@@ -45,7 +45,7 @@ namespace oos::api
 namespace
 {
 
-constexpr const char* PROGRAM_VERSION = "0.2.7";
+constexpr const char* PROGRAM_VERSION = "0.2.8";
 
 solutions::AnalysisKind kindOf(Analysis analysis)
 {
