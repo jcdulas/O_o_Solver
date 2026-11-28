@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <string_view>
 
@@ -44,16 +45,35 @@ constexpr std::array<SolidCard, 4> SOLID_CARDS{{{"SolidTetra", VolumeShape::Tetr
                                                 {"SolidPenta", VolumeShape::Pentahedron, 6, 9, SolidShape::Penta6},
                                                 {"SolidHexa", VolumeShape::Hexahedron, 8, 12, SolidShape::Hexa8}}};
 
-// The bytes of solid kernels the SolidPart keeps once built (SolidPartInput::kernelCacheBytes): about 80 hexahedra of
-// degree 4, or many more tetrahedra, so that the check, the stiffness, the mass and the recovery of a model of that
-// size build each kernel once.
-constexpr std::size_t SOLID_KERNEL_CACHE_BYTES = std::size_t{256} << 20;
+// The bytes of solid kernels the SolidPart keeps in all (SolidPartInput::reducedCacheBytes) when the memory of the
+// run allows it: about 1 100 hexahedra or 11 000 tetrahedra of degree 4 (a hexahedron takes 3.5 MB with its stiffness
+// and 2.5 MB without it, a tetrahedron 376 kB and 264 kB). The loads, the mass and the recovery of a model of that
+// size read its kernels instead of building each again (40 ms for a hexahedron); a larger model builds those beyond
+// for its stiffness, then for each of those uses.
+// PERFORMANCE: 1 GB before, whatever the memory. Measured on eight threads (WebAssembly, statics with the stresses,
+// the same results to the bit): 512 hexahedra of degree 4 from 22.2 s to 11.5 s (4.4 GB to 4.9 GB of memory), 6 000
+// tetrahedra from 30.0 s to 22.3 s (9.5 GB to 10.8 GB).
+constexpr std::uint64_t SOLID_CACHE_BYTES = std::uint64_t{3} << 30;
 
-// The bytes of solid kernels the SolidPart keeps in all, those beyond SOLID_KERNEL_CACHE_BYTES without their stiffness
-// (SolidPartInput::reducedCacheBytes): about 390 hexahedra of degree 4. The loads, the mass and the recovery of a
-// model of that size read its kernels instead of building each again (40 ms for a hexahedron); a larger model builds
-// those beyond for its stiffness, then for each of those uses.
-constexpr std::size_t SOLID_REDUCED_CACHE_BYTES = std::size_t{1} << 30;
+// The kernels kept take no more than this share of the memory the run has left when the part is built (one quarter):
+// the rest is for the factor of the stiffness, which is the largest consumer of a run.
+constexpr std::uint64_t SOLID_CACHE_MEMORY_DIVISOR = 4;
+
+// The share of the bytes above for the kernels kept whole, with their stiffness (SolidPartInput::kernelCacheBytes; one
+// quarter). A kernel without its stiffness serves everything but the stiffness and takes about 30 % less, and an
+// analysis that asks the stiffness of an element once has no use of a whole one: statics and normal modes keep the
+// element matrices between the couplings of the model and the assembly. A buckling analysis asks it three times (the
+// couplings of its model, its preload, its own assembly): a kernel kept whole is built once for the three. Measured
+// on 125 hexahedra of degree 4 (WebAssembly, one thread), with 13 kernels whole and with all of them: buckling in
+// 82.9 s and 74.0 s, normal modes in 21.6 s and 19.9 s, statics in 9.1 s both ways. One half instead of one quarter
+// (eight threads): the statics of 512 hexahedra from 4.9 GB to 5.3 GB of memory with no gain of time.
+constexpr std::size_t SOLID_WHOLE_KERNEL_DIVISOR = 4;
+
+// The bytes of solid kernels a part keeps in all, for a run with `availableBytes` of its memory budget left.
+std::size_t solidCacheBytes(std::uint64_t availableBytes)
+{
+    return static_cast<std::size_t>(std::min(SOLID_CACHE_BYTES, availableBytes / SOLID_CACHE_MEMORY_DIVISOR));
+}
 
 // Two expansion coefficients are the same when they differ by less than this share of the larger.
 constexpr double SAME_EXPANSION = 1.0e-12;
@@ -425,8 +445,11 @@ void MixedHybridModel::buildSolidPart(const SnapshotIndex& index, base::ThreadPo
     const base::FixedListView<double> positions = nodes.positionsInBasic();
 
     SolidPartInput input;
-    input.kernelCacheBytes = SOLID_KERNEL_CACHE_BYTES;
-    input.reducedCacheBytes = SOLID_REDUCED_CACHE_BYTES;
+    // PERFORMANCE: the kernels kept follow the memory of the run (they took 256 MB whole and 1 GB in all whatever the
+    // memory), and their bytes are reserved in its budget as they are kept.
+    input.budget = &index.budget();
+    input.reducedCacheBytes = solidCacheBytes(index.budget().available());
+    input.kernelCacheBytes = input.reducedCacheBytes / SOLID_WHOLE_KERNEL_DIVISOR;
     // The traces, the faces and the stresses of the solids at the degree of the model, as those of the shells and of
     // the lines they share edges with.
     input.options.traceDegree = m_degree;

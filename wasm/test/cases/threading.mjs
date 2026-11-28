@@ -48,6 +48,17 @@ for (const threads of [1, 2, 4, 8].filter(n => n <= info.maximumThreads))
     assert.equal(checks.checkThreads(threads), threads);
   });
 
+// The default memory budget of a run is what the memory query finds free: it must count what every thread holds, and
+// give back what an earlier run released.
+test("the memory query counts the bytes the workers hold and gives them back once released", { skip: !checks }, () => {
+  const threads = Math.min(4, info.maximumThreads);
+  const megabytes = 16;
+  for (let pass = 0; pass < 2; ++pass) {
+    const seen = checks.checkMemoryQuery(threads, megabytes);
+    assert.ok(seen >= threads * megabytes && seen <= 2 * threads * megabytes, `${seen} MB seen taken`);
+  }
+});
+
 // An original clamped plate: many elements exercise assembly, sparse factorisation and recovery.
 function plate() {
   const nx = 8, ny = 2, id = (i, j) => j * (nx + 1) + i + 1;
@@ -81,6 +92,45 @@ for (const analysis of ["statics", "modes"])
         assert.equal(solver.threading().activeWorkers, 0);
       } finally { model?.delete(); deck.delete(); }
     });
+
+// One cell of six tetrahedra around its diagonal, clamped on a face under its weight, in the mixed hybrid formulation.
+// The kernels of its solids are built on the threads of the run, from tables of their shape and of their orientation
+// that the module keeps for every thread and every model.
+function tetrahedra() {
+  const corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+  const lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1",
+    "SinglePointConstrSelection;1", "StaticLoadSelection;2", "EigenMethodSelection;3",
+    "DisplacementOutput;All", "StressOutput;All", "[model]"];
+  corners.forEach(([x, y, z], k) => lines.push(`Node;${k + 1};;${x}.;${y}.;${z}.`));
+  [[0, 1, 2, 6], [0, 2, 3, 6], [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6], [0, 5, 1, 6]].forEach((tetra, k) =>
+    lines.push(`SolidTetra;${k + 1};1;${tetra.map((corner) => corner + 1).join(";")}`));
+  lines.push("SolidProp;1;1", "IsoMat;1;2.E11;;0.3;7800.", "LanczosEigenMethod;3;;;2",
+    "GravityLoad;2;;9.81;0.;0.;-1.", "Parameter;GeometryDeclarations;Given");
+  for (const node of [1, 4, 5, 8]) lines.push(`SinglePointConstr;1;${node};123;0.`);
+  return lines.join("\n") + "\n";
+}
+
+for (const analysis of ["statics", "modes"])
+  test(`${analysis} results of mixed hybrid solids agree at one and several threads`, { skip: !info.enabled }, () => {
+    const threads = Math.min(4, info.maximumThreads);
+    oor.writeFile("/work/threaded-solids.oos", tetrahedra());
+    const deck = oor.readModel("/work/threaded-solids.oos", { strict: true });
+    // One model per count: a model keeps the kernels of its first run.
+    const runWith = (count) => {
+      const model = solver.modelFromReader(oor, deck, { elementFormulation: "MixedHybridFormulation" });
+      try { return solver.run(model, analysis, { threads: count }); } finally { model.delete(); }
+    };
+    try {
+      const reference = runWith(1);
+      assert.deepEqual(reference.diagnostics.filter((d) => d.severity === "error"), []);
+      const actual = runWith(threads);
+      assert.ok(reference.elementTables.length > 0, "the stresses of the solids");
+      assert.deepEqual(actual.nodalTables, reference.nodalTables);
+      assert.deepEqual(actual.elementTables, reference.elementTables);
+      assert.deepEqual(actual.eigenvalues, reference.eigenvalues);
+      assert.equal(solver.threading().activeWorkers, 0);
+    } finally { deck.delete(); }
+  });
 
 test("optimization retains its workers and releases them with its last evaluation", {
   skip: !info.enabled,

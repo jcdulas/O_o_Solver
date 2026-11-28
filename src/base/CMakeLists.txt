@@ -10,3 +10,9 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(oos_base PUBLIC Threads::Threads)
 oos_enable_warnings(oos_base)
+# The shared-memory WebAssembly build links the allocator made for threads (wasm/CMakeLists.txt): the memory query reads
+# the bytes in use from that allocator.
+if(EMSCRIPTEN AND OOS_WASM_THREADS)
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/MemoryInfo.cpp"
+        PROPERTIES COMPILE_DEFINITIONS OOS_WASM_THREAD_ALLOCATOR=1)
+endif()

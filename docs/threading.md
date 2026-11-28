@@ -40,8 +40,9 @@ OOS_SOLVER_DIST=build/wasm-threads/dist node --test --test-concurrency=1 wasm/te
 For a command prompt that sets environment variables separately, set `OOS_SOLVER_DIST` to the threaded distribution
 directory before running the test command. Model defaults to `../O_o_Model/build/wasm/dist`.
 
-The checks run real tasks on distinct threads, nested batches, task exceptions and worker reuse. Numerical checks
-compare statics, modes, gradients and a Hessian-vector product with a one-thread reference. Build the optional C++
+The checks run real tasks on distinct threads, nested batches, task exceptions and worker reuse, and the memory query
+on what the workers hold. Numerical checks compare statics, modes (those of solids of the mixed hybrid formulation
+too), gradients and a Hessian-vector product with a one-thread reference. Build the optional C++
 checks with `OOS_BUILD_WASM_TESTS=ON` when configuring without the preset.
 
 ## Select a thread count
@@ -162,6 +163,14 @@ Threads share the same Memory64 heap; they do not multiply its maximum size. The
 16 GiB. Each active C++ worker has an 8 MiB stack, accounted for separately from solver buffer reservations. Model
 data and factors are shared, while the native algorithms budget their temporary workspaces. Returned JS arrays still
 own copies. Existing memory and output limits continue to apply.
+
+The shared-memory package links the allocator of the toolchain that is made for threads (`-sMALLOC=mimalloc`); the
+single-threaded package keeps the default one. With the default allocator every allocation of every thread waits on
+one lock, and the element kernels of the mixed hybrid formulation allocate many small arrays: 750 tetrahedra of
+degree 4 took 13 s on one thread and 63 s on eight. With the allocator for threads the same model takes 11 s on one
+thread and 3 s on eight, for about a tenth more memory. The default memory budget of a run is the memory ceiling less
+the bytes the allocator has handed out to every thread, so that the memory of a finished analysis is free for the
+next one.
 
 Speedup depends on model size, factorisation structure and memory bandwidth. Compare phases and total time against
 one thread on representative models; increasing the worker count can slow small computations. The numerical methods

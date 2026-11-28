@@ -274,6 +274,7 @@ SolidResult<VolumeGeometry> VolumeGeometry::straight(VolumeShape shape, std::vec
     geometry.traceDegree = p;
     geometry.faceDegree = pf;
     geometry.functionCoefficients = std::move(coefficients.value());
+    geometry.orientation = ranksOf(order);
     return geometry;
 }
 

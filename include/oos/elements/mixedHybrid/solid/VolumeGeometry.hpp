@@ -72,6 +72,11 @@ struct VolumeGeometry
     std::size_t faceDegree = 0;
     // `coef`: the coefficients of the functions on the basis of volumeSpace(shape, traceDegree) (elementFunctions).
     Matrix functionCoefficients;
+    // The rank of the number of each corner among the numbers of the element, as straight() got them: the orientation
+    // of the element, which decides functionCoefficients for its shape and degrees. Elements of the same shape,
+    // degrees and orientation have the same functions on the reference element (a kernel tabulates them once for
+    // all). Empty for a geometry whose coefficients were set otherwise: nothing is then shared.
+    std::vector<std::size_t> orientation;
 
     // An element of corners at `cornerPositions`, of numbers `order`: straight edges and flat faces.
     // Reference: volume::VolumeGeometry::straight

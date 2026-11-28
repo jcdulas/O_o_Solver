@@ -1,6 +1,7 @@
 #include "oos/elements/mixedHybrid/model/SolidPart.hpp"
 
 #include "oos/base/errors/InternalError.hpp"
+#include "oos/base/errors/MemoryBudgetError.hpp"
 #include "oos/elements/core/MaterialMatrices.hpp"
 #include "oos/elements/mixedHybrid/core/Quadrature.hpp"
 #include "oos/elements/mixedHybrid/core/SolidSpaces.hpp"
@@ -24,6 +25,9 @@ constexpr std::size_t STRESS_COMPONENTS = 6;
 // The degree of the traces and of the faces at which the skin is read from the mesh: the reference reads it for
 // quartic traces and faces only (`quartic` in solid.rs::build); below, the skin is straight but for the mid-side grids.
 constexpr std::size_t SKIN_READING_DEGREE = 4;
+
+// The label of the kernels kept in the memory budget of the run, as a refused reservation of the run names them.
+constexpr const char* KEPT_KERNELS_LABEL = "solid elements: kernels kept";
 
 // A mid-side grid moved along its chord d by δ |d| from the middle folds its edge when |δ| reaches 1/4: the parabola
 // x(s) = X_a + s d + 4 s (1 − s) (X_m − (X_a + X_b)/2) has the slope |d| (1 + 4 δ (1 − 2s)) along the chord, which
@@ -630,6 +634,27 @@ SolidPart::SharedKernel SolidPart::keptKernel(std::size_t solid) const
     return solid < cache.kernels.size() ? cache.kernels[solid] : nullptr;
 }
 
+bool SolidPart::reserveEntry(KernelCache& cache, std::size_t solid, std::size_t bytes) const
+{
+    if (m_input.budget == nullptr)
+        return true;
+    if (cache.isBudgetSpent)
+        return false;
+    try
+    {
+        // The new reservation first: an entry that grows (a kernel kept again with its mass) keeps what it had when
+        // the larger one does not fit.
+        base::MemoryReservation reservation = m_input.budget->reserve(bytes, KEPT_KERNELS_LABEL);
+        cache.reservations[solid] = std::move(reservation);
+    }
+    catch (const base::MemoryBudgetError&)
+    {
+        cache.isBudgetSpent = true;
+        return false;
+    }
+    return true;
+}
+
 void SolidPart::keep(std::size_t solid, const SharedKernel& kernel) const
 {
     // A kernel without its stiffness is one the part keeps already, with its mass added: nothing more to keep.
@@ -644,6 +669,7 @@ void SolidPart::keep(std::size_t solid, const SharedKernel& kernel) const
         {
             cache.kernels.resize(m_input.solids.size());
             cache.entryBytes.resize(m_input.solids.size(), 0);
+            cache.reservations.resize(m_input.solids.size());
         }
         const SharedKernel& kept = cache.kernels[solid];
         // Another thread kept one with as much meanwhile.
@@ -654,6 +680,8 @@ void SolidPart::keep(std::size_t solid, const SharedKernel& kernel) const
         const std::size_t others = cache.bytes - cache.entryBytes[solid];
         if (others + wholeBytes <= m_input.kernelCacheBytes)
         {
+            if (!reserveEntry(cache, solid, wholeBytes))
+                return;
             cache.kernels[solid] = kernel;
             cache.entryBytes[solid] = wholeBytes;
             cache.bytes = others + wholeBytes;
@@ -661,14 +689,14 @@ void SolidPart::keep(std::size_t solid, const SharedKernel& kernel) const
             return;
         }
         // No room for the whole kernel: what is kept of it stays, and nothing is kept once every budget is spent.
-        if (kept || cache.bytes >= budget)
+        if (kept || cache.bytes >= budget || cache.isBudgetSpent)
             return;
     }
     // The kernel without its stiffness, copied outside the lock (2.5 MB for a hexahedron).
     SharedKernel reduced = std::make_shared<const VolumeKernel>(kernel->withoutStiffness());
     const std::size_t reducedBytes = reduced->bytes();
     const std::lock_guard<std::mutex> lock(cache.mutex);
-    if (cache.kernels[solid] || cache.bytes + reducedBytes > budget)
+    if (cache.kernels[solid] || cache.bytes + reducedBytes > budget || !reserveEntry(cache, solid, reducedBytes))
         return;
     cache.kernels[solid] = std::move(reduced);
     cache.entryBytes[solid] = reducedBytes;
@@ -683,7 +711,7 @@ bool SolidPart::buildsToValidate(std::size_t solid) const
     const std::lock_guard<std::mutex> lock(cache.mutex);
     if (solid < cache.kernels.size() && cache.kernels[solid])
         return true;
-    return cache.bytes + cache.largestWholeBytes <= m_input.kernelCacheBytes;
+    return !cache.isBudgetSpent && cache.bytes + cache.largestWholeBytes <= m_input.kernelCacheBytes;
 }
 
 std::variant<SolidPart::SharedKernel, std::string> SolidPart::kernelOf(std::size_t solid, EntityLayout::Kind kind,
@@ -695,20 +723,38 @@ std::variant<SolidPart::SharedKernel, std::string> SolidPart::kernelOf(std::size
 std::variant<SolidPart::SharedKernel, std::string> SolidPart::kernelOf(std::size_t solid, EntityLayout::Kind kind,
                                                                        const SolidKernelRequest& request) const
 {
-    // The interior fields of a modal analysis come from the mass, and from bubble matrices no kept kernel has: a
-    // kernel serves them when it was built with them.
-    const bool interior = kind == EntityLayout::Kind::Modal && m_interiorEntities[solid].has_value();
-    const bool mass = request.mass || interior;
+    // The matrices of a solid with interior fields in a modal analysis (its stiffness, its mass) are those of its
+    // parameters and of these fields: a kernel serves them when it has the fields. The other uses (the stresses, the
+    // geometric stiffness, the loads) read the parameters alone.
+    // PERFORMANCE: these other uses take what the part keeps as it is, and what it keeps without its stiffness has
+    // the fields (VolumeKernel::withoutStiffness). Every use of a modal analysis asked for the fields before, which
+    // no kernel kept without its stiffness had: each was built whole again for the mass, then for the stresses of
+    // every mode. Measured on 216 hexahedra of degree 4 (six normal modes with their stresses, WebAssembly, one
+    // thread): 229 s to 53 s; on 1 296 tetrahedra: 170 s to 41 s.
+    const bool interior = kind == EntityLayout::Kind::Modal && m_interiorEntities[solid].has_value() &&
+                          (request.stiffness || request.mass);
     const SharedKernel kept = keptKernel(solid);
     const bool hasStiffness = kept && (!request.stiffness || kept->hasStiffness());
-    if (hasStiffness && (!mass || kept->mass()) && (!interior || kept->interiorFields()))
+    const bool hasInterior = kept && (!interior || kept->interiorFields());
+    if (hasStiffness && hasInterior && (!request.mass || kept->mass()))
         return kept;
-    // PERFORMANCE: a kept kernel that lacks the mass alone gets it added (a third of a build), whether it is kept
+    // PERFORMANCE: a kept kernel that lacks the mass alone gets it added (a quarter of a build), whether it is kept
     // whole or without its stiffness. The inertial loads of a static analysis ask the mass of every element after
     // its stiffness. Measured on 216 hexahedra of degree 4 under gravity: the masses from 9.6 s to 4.5 s.
-    const bool addsMass = hasStiffness && !interior;
-    SolidResult<VolumeKernel> built = addsMass ? kept->withMass(m_basicMaterials[solid].density)
-                                               : buildKernel(solid, kind, request.mass);
+    // PERFORMANCE: a kernel kept whole that lacks the interior fields of a modal analysis gets them added with the
+    // mass (a quarter of a build): the check of the model builds the kernels of a static analysis, and a modal one
+    // built each of them again. Measured on 64 hexahedra of degree 4 (normal modes, WebAssembly, one thread): 10.6 s
+    // to 7.5 s.
+    const double density = m_basicMaterials[solid].density;
+    const auto completeOrBuild = [&]() -> SolidResult<VolumeKernel>
+    {
+        if (hasStiffness && hasInterior)
+            return kept->withMass(density);
+        if (hasStiffness && kept->hasBubbleStiffness())
+            return kept->withInteriorFields(density, kernelOptions(solid, kind).interiorFieldCount);
+        return buildKernel(solid, kind, request.mass);
+    };
+    SolidResult<VolumeKernel> built = completeOrBuild();
     if (!built.ok())
         return built.refusal();
     SharedKernel kernel = std::make_shared<const VolumeKernel>(std::move(built.value()));

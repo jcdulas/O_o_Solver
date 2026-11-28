@@ -977,6 +977,35 @@ for (const shape of ["SolidHexa", "SolidTetra"])
       });
   });
 
+// The kernels of the solids that a run keeps follow its memory: at most a quarter of what the run has left, reserved
+// in its memory budget. A run with little memory keeps fewer kernels and builds the others again for each use: its
+// results are the same to the bit, and the peak of its budget, which counts the kernels kept, is lower.
+test("the kernels kept of the solids of MixedHybridFormulation follow the memory of the run", () => {
+  const delta = 1.0e-3;
+  const tightBytes = 8 * 2 ** 20;
+  const model = solidBlock({ shape: "SolidTetra", nx: 2, records: (node, nx) => {
+    const records = [`SinglePointConstrList;1;23;${node(0, 0, 0)}`, `SinglePointConstrList;1;3;${node(0, 1, 0)}`,
+      `SinglePointConstrList;1;2;${node(0, 0, 1)}`];
+    for (let k = 0; k <= 1; ++k)
+      for (let j = 0; j <= 1; ++j)
+        records.push(`SinglePointConstrList;1;1;${node(0, j, k)}`, `SinglePointConstr;1;${node(nx, j, k)};1;${real(delta)}`);
+    return records;
+  } });
+  const runWith = (settings) => withModel(model.text, "mixed-solid-memory", model.options, (built) => {
+    const run = solver.run(built, "statics", settings);
+    assert.deepEqual(run.diagnostics.filter((d) => d.severity === "error"), []);
+    return run;
+  });
+  const ample = runWith({});
+  const tight = runWith({ memoryBytes: tightBytes });
+  assert.ok(rowsOf(ample, "SolidTetra", "stress").length > 0, "the stresses of the solids");
+  assert.deepEqual(tight.nodalTables, ample.nodalTables);
+  assert.deepEqual(tight.elementTables, ample.elementTables);
+  assert.ok(tight.report.peakBudgetBytes <= tightBytes, `peak ${tight.report.peakBudgetBytes} within the memory given`);
+  assert.ok(tight.report.peakBudgetBytes < ample.report.peakBudgetBytes,
+    `peak ${tight.report.peakBudgetBytes} with little memory, ${ample.report.peakBudgetBytes} with all of it`);
+});
+
 // The pure bending of a block: u = −κ x y', v = κ (x² + ν (y'² − z'²)) / 2, w = κ ν y' z' (y', z' from the centre of
 // the section), and the supports that impose it: u on both ends, and v, w at two grid points of the end x = 0.
 for (const degree of [2, 3])

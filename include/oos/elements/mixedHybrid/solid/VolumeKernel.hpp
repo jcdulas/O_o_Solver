@@ -91,18 +91,29 @@ public:
                                                          bool withMass, std::span<const SolidLoad> loads);
 
     // This kernel with the consistent mass of density `density`, the mass build() gives with `withMass` (the same
-    // values): its fields are tabulated again, its other matrices copied. For a kernel built without the mass, when an
-    // analysis asks for it later (the units of a condensed analysis): about a third of a build. Not for the interior
-    // fields of a modal analysis, which need the bubble matrices build() does not keep. Refused as build() for the
-    // geometry (not for a kernel that build() gave).
+    // values): the values of its fields are tabulated again at the points of its rule, whose weights it keeps, its
+    // other matrices copied. For a kernel built without the mass, when an analysis asks for it later (the inertial
+    // loads of a static analysis, the units of a condensed analysis): about a quarter of a build. The interior fields
+    // of a modal analysis are kept as they are; withInteriorFields adds them. Never refused for a kernel that build()
+    // gave.
     [[nodiscard]] SolidResult<VolumeKernel> withMass(double density) const;
 
-    // This kernel without its stiffness, its mass and its interior fields: the matrices on the parameters that an
-    // analysis assembles once. What is left serves everything else: the stresses of the element (stressCoefficients,
-    // affineBodyStresses, stressAt), its geometry (functionsAt, gradients, the points and the loads of its faces), its
-    // volume, and, by its bubble operator, its geometric stiffness (geometric, geometricGradient) and its mass
-    // (withMass). About five sixths of the bytes of a kernel without mass, for a caller that keeps the kernels of
-    // many elements after their stiffness is assembled. hasStiffness() is false on it and stiffness() is empty.
+    // This kernel with the consistent mass of density `density` and the `fieldCount` interior fields of a modal
+    // analysis (SolidOptions::interiorFieldCount: 0, 3 or 12; none for a density that is not positive): what build()
+    // gives with the mass and that count (the same values), from the stiffness of the bubbles that a kernel with its
+    // stiffness keeps (hasBubbleStiffness() must hold). For a kernel built for a static analysis, when a modal one
+    // asks for it: about a quarter of a build. Refused as build() refuses the count or the fields (interior fields that
+    // are not independent).
+    [[nodiscard]] SolidResult<VolumeKernel> withInteriorFields(double density, std::size_t fieldCount) const;
+    [[nodiscard]] bool hasBubbleStiffness() const { return !m_bubbleStiffness.empty(); }
+
+    // This kernel without its stiffness, the stiffness of its bubbles and its mass: the matrices that an analysis
+    // assembles once, and what only withInteriorFields reads. What is left serves everything else: the stresses of
+    // the element (stressCoefficients, affineBodyStresses, stressAt), its geometry (functionsAt, gradients, the points
+    // and the loads of its faces), its volume, its interior fields when it has them (a few numbers), and, by its
+    // bubble operator, its geometric stiffness (geometric, geometricGradient) and its mass (withMass). About three
+    // quarters of the bytes of a kernel without mass, for a caller that keeps the kernels of many elements after their
+    // stiffness is assembled. hasStiffness() is false on it and stiffness() is empty.
     [[nodiscard]] VolumeKernel withoutStiffness() const;
     [[nodiscard]] bool hasStiffness() const { return !m_stiffness.empty(); }
 
@@ -239,6 +250,9 @@ private:
     std::size_t m_bubbleCount = 0;
     std::size_t m_stressFunctionCount = 0;
     Matrix m_stiffness;
+    // K_bb, the stiffness of the bubbles (n_bubble × n_bubble): what the interior fields of a modal analysis are made
+    // from (withInteriorFields). Kept with the stiffness, left out with it.
+    Matrix m_bubbleStiffness;
     std::optional<Matrix> m_mass;
     Matrix m_stressOperator;
     Matrix m_bubbleOperator;
@@ -250,6 +264,8 @@ private:
     std::vector<base::EntityId> m_order;
     // `quad`: the points of the rule per direction.
     std::size_t m_pointsPerDirection = 0;
+    // The weights of the points of the rule on the element (with |det J|): the mass added later reads them (withMass).
+    Vector m_ruleWeights;
     // `lphi`: the Cholesky factor of the Gram matrix of the stress basis on the element.
     Matrix m_stressGramFactor;
 };

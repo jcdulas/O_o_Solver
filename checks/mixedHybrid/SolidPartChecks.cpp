@@ -1049,3 +1049,135 @@ CHECK_CASE("solid part: a kernel kept without its stiffness serves everything bu
         runner.expect(massive->mass() && hasSameBits(*massive->mass(), *wholeMassive->mass()), what + ": the mass");
     }
 }
+
+// The kernels a part keeps are reserved in the memory budget of the run as they are kept (SolidPartInput::budget) and
+// given back with the part and its copies. A kernel the budget has no room for is not kept, nor any after it, and
+// every call still gets the matrices a part that keeps nothing builds, to the bit.
+CHECK_CASE("solid part: the kernels kept are reserved in the memory budget of the run")
+{
+    const auto hasSameBits = [](const mh::Matrix& a, const mh::Matrix& b)
+    {
+        if (a.rows() != b.rows() || a.columns() != b.columns())
+            return false;
+        for (std::size_t i = 0; i < a.rows(); ++i)
+            for (std::size_t j = 0; j < a.columns(); ++j)
+                if (a(i, j) != b(i, j))
+                    return false;
+        return true;
+    };
+    const auto accepted = [](std::variant<mh::SolidPart::SharedKernel, std::string> kernel)
+    { return std::get<mh::SolidPart::SharedKernel>(std::move(kernel)); };
+    const Mesh referenceMesh = hexaBlock(2, 2);
+    const mh::SolidPart reference(referenceMesh.input);
+    const std::size_t count = referenceMesh.input.solids.size();
+    const mh::SolidPart::SharedKernel first = accepted(reference.kernelOf(0, Kind::Static, false));
+    const std::size_t wholeBytes = first->bytes();
+    const std::size_t reducedBytes = first->withoutStiffness().bytes();
+    runner.expect(reducedBytes < wholeBytes, "a kernel without its stiffness takes less");
+    // a part that would keep one kernel whole and the others without their stiffness, in a budget with room for the
+    // whole one and for one of the others
+    oos::base::MemoryBudget budget(wholeBytes + reducedBytes + reducedBytes / 2);
+    {
+        Mesh mesh = hexaBlock(2, 2);
+        mesh.input.kernelCacheBytes = wholeBytes + wholeBytes / 2;
+        mesh.input.reducedCacheBytes = count * wholeBytes;
+        mesh.input.budget = &budget;
+        const mh::SolidPart part(mesh.input);
+        runner.expect(budget.used() == 0, "nothing is reserved before a kernel is kept");
+        for (std::size_t s = 0; s < count; ++s)
+        {
+            const mh::SolidPart::SharedKernel whole = accepted(reference.kernelOf(s, Kind::Static, false));
+            const mh::SolidPart::SharedKernel stiff = accepted(part.kernelOf(s, Kind::Static, false));
+            runner.expect(hasSameBits(stiff->stiffness(), whole->stiffness()),
+                          "solid " + std::to_string(s) + ": the stiffness");
+        }
+        runner.expect(budget.used() == wholeBytes + reducedBytes, "the bytes of the two kernels kept are reserved");
+        const std::vector<oos::base::MemoryConsumer> consumers = budget.largestConsumers(1);
+        runner.expect(consumers.size() == 1 && consumers[0].label.find("kernels kept") != std::string::npos,
+                      "under the label of the kernels kept");
+        // the first is kept whole, the second without its stiffness; the budget refused the third: none is kept
+        // from there, and a call builds its kernel
+        const mh::SolidPart::SolidKernelRequest asKept{};
+        const mh::SolidPart copy = part;
+        for (std::size_t s = 0; s < count; ++s)
+        {
+            const std::string what = "solid " + std::to_string(s);
+            const mh::SolidPart::SharedKernel whole = accepted(reference.kernelOf(s, Kind::Static, false));
+            const mh::SolidPart::SharedKernel kept = accepted(copy.kernelOf(s, Kind::Static, asKept));
+            runner.expect(kept->hasStiffness() == (s != 1), what + ": kept whole, without its stiffness or built");
+            runner.expect(hasSameBits(kept->stressOperator(), whole->stressOperator()), what + ": the stress operator");
+        }
+        runner.expect(budget.used() == wholeBytes + reducedBytes, "nothing more is reserved once the budget refused");
+        // the kernel kept whole, completed with its mass, would take its place: its entry stays as it was
+        const std::size_t before = budget.used();
+        const mh::SolidPart::SharedKernel massive = accepted(part.kernelOf(0, Kind::Static, true));
+        runner.expect(massive->mass() && budget.used() == before, "an entry the budget refuses stays as it was");
+    }
+    runner.expect(budget.used() == 0, "the bytes are given back with the part and its copies");
+}
+
+// A modal analysis on the kernels a part keeps: the kernel built by the check of the model (a static one) takes its
+// interior fields instead of being built again, a kernel kept without its stiffness keeps its fields and takes its
+// mass again, and a use that reads the parameters alone (the stresses of a mode) takes what is kept as it is. Every
+// matrix is the one a part that keeps nothing builds, to the bit.
+CHECK_CASE("solid part: a modal analysis reads the kernels kept, completed with their interior fields")
+{
+    const auto hasSameBits = [](const mh::Matrix& a, const mh::Matrix& b)
+    {
+        if (a.rows() != b.rows() || a.columns() != b.columns())
+            return false;
+        for (std::size_t i = 0; i < a.rows(); ++i)
+            for (std::size_t j = 0; j < a.columns(); ++j)
+                if (a(i, j) != b(i, j))
+                    return false;
+        return true;
+    };
+    const auto accepted = [](std::variant<mh::SolidPart::SharedKernel, std::string> kernel)
+    { return std::get<mh::SolidPart::SharedKernel>(std::move(kernel)); };
+    const Mesh referenceMesh = hexaBlock(2, 2);
+    const mh::SolidPart reference(referenceMesh.input);
+    const std::size_t count = referenceMesh.input.solids.size();
+    const std::size_t wholeBytes = accepted(reference.kernelOf(0, Kind::Modal, true))->bytes();
+    // room for one kernel whole with its mass, and for all of them without their stiffness
+    Mesh mesh = hexaBlock(2, 2);
+    mesh.input.kernelCacheBytes = wholeBytes + wholeBytes / 2;
+    mesh.input.reducedCacheBytes = count * wholeBytes;
+    const mh::SolidPart part(mesh.input);
+    const mh::SolidPart::SolidKernelRequest asKept{};
+    const mh::SolidPart::SolidKernelRequest withStiffness{true, false};
+    const mh::SolidPart::SolidKernelRequest withMass{false, true};
+    for (std::size_t s = 0; s < count; ++s)
+        runner.expect(!part.validate(s).has_value(), "solid " + std::to_string(s) + " accepted");
+    // the check kept the kernel of the first solid, built for a static analysis
+    const mh::SolidPart::SharedKernel checked = accepted(part.kernelOf(0, Kind::Static, asKept));
+    runner.expect(checked->hasStiffness() && checked->hasBubbleStiffness() && !checked->interiorFields(),
+                  "the check keeps the kernel of a static analysis");
+    for (std::size_t s = 0; s < count; ++s)
+    {
+        const std::string what = "solid " + std::to_string(s);
+        const mh::SolidPart::SharedKernel expected = accepted(reference.kernelOf(s, Kind::Modal, true));
+        const mh::SolidPart::SharedKernel stiff = accepted(part.kernelOf(s, Kind::Modal, withStiffness));
+        const bool hasFields = stiff->interiorFields() && expected->interiorFields();
+        runner.expect(hasFields, what + ": the interior fields with the stiffness");
+        if (!hasFields)
+            continue;
+        runner.expect(hasSameBits(stiff->stiffness(), expected->stiffness()), what + ": the stiffness");
+        runner.expect(stiff->interiorFields()->stiffnesses == expected->interiorFields()->stiffnesses,
+                      what + ": the stiffnesses of the fields");
+        runner.expect(hasSameBits(part.localStiffness(s, *stiff, Kind::Modal),
+                                  reference.localStiffness(s, *expected, Kind::Modal)),
+                      what + ": the stiffness on the parameters and the fields");
+        const mh::SolidPart::SharedKernel massive = accepted(part.kernelOf(s, Kind::Modal, withMass));
+        runner.expect(massive->mass() && massive->interiorFields() &&
+                          hasSameBits(part.localMass(s, *massive, Kind::Modal),
+                                      reference.localMass(s, *expected, Kind::Modal)),
+                      what + ": the mass on the parameters and the fields");
+        // the stresses of a mode read the parameters: the kernel kept serves them as it is, nothing is built
+        const mh::SolidPart::SharedKernel kept = accepted(part.kernelOf(s, Kind::Modal, asKept));
+        runner.expect(kept == accepted(part.kernelOf(s, Kind::Modal, asKept)), what + ": the kernel kept is taken");
+        runner.expect(kept->hasStiffness() == (s == 0), what + ": kept whole or without its stiffness");
+        runner.expect(hasSameBits(kept->stressOperator(), expected->stressOperator()), what + ": the stress operator");
+        runner.expect(s == 0 || (kept->interiorFields() && !kept->mass()),
+                      what + ": what is kept without the stiffness has the fields, not the mass");
+    }
+}

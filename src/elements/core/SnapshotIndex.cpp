@@ -38,7 +38,7 @@ std::size_t coordinateSystemCount(const input::ModelSnapshot& snapshot)
 } // namespace
 
 SnapshotIndex::SnapshotIndex(const input::ModelSnapshot& snapshot, base::MemoryBudget& budget)
-    : m_snapshot(&snapshot),
+    : m_snapshot(&snapshot), m_budget(&budget),
       m_lookups(std::make_shared<const Lookups>(Lookups{input::PointIndex(snapshot.nodes(), budget),
                                                         materialIndex(snapshot, budget),
                                                         coordinateSystemIndex(snapshot, budget)}))
@@ -46,7 +46,7 @@ SnapshotIndex::SnapshotIndex(const input::ModelSnapshot& snapshot, base::MemoryB
 }
 
 SnapshotIndex::SnapshotIndex(const input::ModelSnapshot& snapshot, const SnapshotIndex& sameIds)
-    : m_snapshot(&snapshot), m_lookups(sameIds.m_lookups)
+    : m_snapshot(&snapshot), m_budget(sameIds.m_budget), m_lookups(sameIds.m_lookups)
 {
     const input::ModelSnapshot& other = sameIds.snapshot();
     const bool isSameShape = snapshot.nodes().ids().size() == other.nodes().ids().size() &&

@@ -92,9 +92,15 @@ The folder `mixedHybrid/`:
 
 The shell and solid parts keep the element matrices and kernels they build, within a memory budget (each facet of
 an element then reuses them): a shell of degree 4 takes a few milliseconds to build, a hexahedron about 40 ms (native;
-about twice that in the WebAssembly build). A kept kernel built without the mass gets it when an analysis asks for it
-(`VolumeKernel::withMass`, a third of a build) instead of being built again. The functions of a solid depend only on
-the relative order of its grid IDs and are kept per order.
+about twice that in the WebAssembly build). The kernels of the solids take at most 3 GB and a quarter of the memory
+the run has left when the model is built (`SnapshotIndex::budget()`), a quarter of them with their stiffness; their
+bytes are reserved in the memory budget of the run as they are kept, and a model that needs more builds the kernels
+beyond for each use. A kept kernel built without the mass gets it when an analysis asks for it
+(`VolumeKernel::withMass`, a quarter of a build) instead of being built again, and the kernel that the check of the
+model built for a static analysis gets the interior fields of a modal one the same way
+(`VolumeKernel::withInteriorFields`). The functions of a solid depend only on the relative order of its grid IDs and
+are kept per order, with their values at the points of the rule; the bases of a shape at these points (functions,
+bubbles, stresses) do not depend on the element and are tabulated once per shape and degree.
 
 The families offer `Facet::Derivatives`: the design module differences their facets on the snapshots of the design
 point moved by one field, each building its own model of the formulation. Beside the ties and supports, the model

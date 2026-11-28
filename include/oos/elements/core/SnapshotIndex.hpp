@@ -24,7 +24,8 @@ namespace oos::elements
 // perturbation), see the second constructor.
 //
 // Thread-safety: immutable once built; concurrent lookups are safe (computedOnce builds its values under a lock).
-// Ownership: shares its indices (budgeted) with the indices made from it; borrows the snapshot, which must outlive it.
+// Ownership: shares its indices (budgeted) with the indices made from it; borrows the snapshot and the budget, which
+// must outlive it.
 class SnapshotIndex
 {
 public:
@@ -38,6 +39,9 @@ public:
     SnapshotIndex(const input::ModelSnapshot& snapshot, const SnapshotIndex& sameIds);
 
     [[nodiscard]] const input::ModelSnapshot& snapshot() const noexcept { return *m_snapshot; }
+    // The budget the indices are reserved in (that of the index given to the second constructor): the budget of the
+    // run, where a value computed once reserves what it keeps when that grows with the model.
+    [[nodiscard]] base::MemoryBudget& budget() const noexcept { return *m_budget; }
     [[nodiscard]] const input::PointIndex& points() const noexcept { return m_lookups->points; }
     // The row of a material in the materials table, or nothing (no such material, or no materials table).
     [[nodiscard]] std::optional<std::int32_t> findMaterialRow(std::int32_t matId) const noexcept;
@@ -49,7 +53,8 @@ public:
     // all its batch views (the shared nodal directors of the higher-order shells: shells/HigherOrderGeometry). One
     // value per type T: `build()` returns the T. The value belongs to this index, not to the indices made from it
     // with the second constructor (an overlay may move the grid points). Concurrent callers wait for the one build.
-    // Not budgeted: such values are a few numbers per grid point of the elements that use them.
+    // Not budgeted here: most such values are a few numbers per grid point of the elements that use them, and one
+    // that keeps more reserves it in budget().
     template <typename T, typename Build>
     [[nodiscard]] const T& computedOnce(Build&& build) const
     {
@@ -75,6 +80,7 @@ private:
     };
 
     const input::ModelSnapshot* m_snapshot;
+    base::MemoryBudget* m_budget;
     std::shared_ptr<const Lookups> m_lookups;
     std::shared_ptr<ComputedValues> m_computed = std::make_shared<ComputedValues>();
 };

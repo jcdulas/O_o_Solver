@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oos/base/math/Mat3.hpp"
+#include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/elements/core/EntityLayout.hpp"
 #include "oos/elements/mixedHybrid/core/Matrix.hpp"
 #include "oos/elements/mixedHybrid/geometry/MeshTopology.hpp"
@@ -144,6 +145,10 @@ struct SolidPartInput
     // (SolidKernelRequest), so that the loads, the mass and the recovery of a model do not build again the kernels its
     // stiffness was assembled from. Not above kernelCacheBytes: no such kernel is kept.
     std::size_t reducedCacheBytes = 0;
+    // The memory budget of the run, where the part reserves the bytes of each kernel as it keeps it, so that what the
+    // run plans next (its factorisation) counts them; a kernel the budget has no room for is not kept, and none is
+    // kept after it. Null: nothing is reserved. Not copied: the budget must outlive the part and its copies.
+    base::MemoryBudget* budget = nullptr;
     // The shells of the model (ties 1, 2 and 4), built on the same grids (the same dense indices), or null when the
     // model has none. Not copied: the ShellPart must outlive the SolidPart and its copies.
     const ShellPart* shells = nullptr;
@@ -468,8 +473,9 @@ public:
 
     // The kernel of a usable solid without loads, as buildKernel builds it, kept by the part once built when its
     // budget allows (SolidPartInput::kernelCacheBytes): a kernel with the mass and the interior fields serves the
-    // calls that ask for less; a kept kernel without the mass gets it from VolumeKernel::withMass when a call asks for
-    // the mass without the interior fields (about a third of a build). Or the reason the solid is refused.
+    // calls that ask for less; a kept kernel that lacks the mass, or the interior fields of a modal analysis, gets
+    // them from VolumeKernel::withMass or withInteriorFields (about a quarter of a build). Or the reason the solid is
+    // refused.
     using SharedKernel = std::shared_ptr<const VolumeKernel>;
     [[nodiscard]] std::variant<SharedKernel, std::string> kernelOf(std::size_t solid, EntityLayout::Kind kind,
                                                                    bool withMass) const;
@@ -486,7 +492,10 @@ public:
     // The kernel of a usable solid with what `request` asks, the same matrices as kernelOf(solid, kind, withMass)
     // gives. A call that does not ask for the stiffness takes the kernel the part keeps, whole or without its
     // stiffness (SolidPartInput::reducedCacheBytes; VolumeKernel::hasStiffness says which); the mass alone is added
-    // to it (VolumeKernel::withMass, a third of a build). Or the reason the solid is refused.
+    // to it (VolumeKernel::withMass, a quarter of a build). In a modal analysis the kernel has the interior fields of
+    // its solid when the stiffness or the mass is asked (their matrices are on the parameters and the fields); a call
+    // that asks for neither reads the parameters alone (the stresses of a mode) and takes what is kept as it is. Or
+    // the reason the solid is refused.
     [[nodiscard]] std::variant<SharedKernel, std::string> kernelOf(std::size_t solid, EntityLayout::Kind kind,
                                                                    const SolidKernelRequest& request) const;
 
@@ -663,7 +672,7 @@ private:
     [[nodiscard]] SharedKernel keptKernel(std::size_t solid) const;
     // Keeps `kernel` (with its stiffness, just built) for a solid: whole while kernelCacheBytes lasts, in place of
     // what was kept with less; otherwise without its stiffness while reducedCacheBytes lasts, when nothing of it is
-    // kept.
+    // kept. Nothing is kept that the budget of the run (SolidPartInput::budget) has no room for.
     void keep(std::size_t solid, const SharedKernel& kernel) const;
     // Whether validate() builds the kernel of a solid: the part keeps nothing (every kernel is built), holds it
     // already, or has room to keep it whole.
@@ -680,7 +689,14 @@ private:
         std::size_t bytes = 0;
         // The bytes of the largest kernel kept whole so far: what the next one is expected to take (buildsToValidate).
         std::size_t largestWholeBytes = 0;
+        // The bytes of each entry in the budget of the run (SolidPartInput::budget), given back with the cache; and
+        // whether the budget refused one: the memory of the run is then spent, and the part keeps no more.
+        std::vector<base::MemoryReservation> reservations;
+        bool isBudgetSpent = false;
     };
+    // Reserves `bytes` in the budget of the run for the entry of a solid, in place of what the entry had reserved;
+    // false when the budget has no room (the entry keeps what it had). Called with the mutex of the cache held.
+    [[nodiscard]] bool reserveEntry(KernelCache& cache, std::size_t solid, std::size_t bytes) const;
 
     SolidPartInput m_input;
     std::shared_ptr<KernelCache> m_kernelCache = std::make_shared<KernelCache>();

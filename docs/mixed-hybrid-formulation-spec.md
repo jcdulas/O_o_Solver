@@ -1239,7 +1239,9 @@ computation changing (the default `FieldUse`).
   of which changes a bit of the results:
   - an element is built once: the part keeps it whole while 128 MB last, then with the operators of its stress
     recovery alone (about 0.2 MB a quadrilateral, up to 1 GB), so that the recovery, the thermal loads and the
-    geometric stiffness read it; a use that needs neither the stiffness nor the mass builds it without them;
+    geometric stiffness read it; a use that needs neither the stiffness nor the mass builds it without them. The
+    kernels of the solids are kept the same way, within 3 GB and a quarter of the memory the run has left, their
+    bytes reserved in its memory budget (a quarter of them with their stiffness, the others without it);
   - what an element reads at its points whatever the field is formed once for the element (the membrane functionals,
     section 3.1), products are formed on the columns that are not zero and on one triangle where they are symmetric;
   - the functions of a reference point (a corner rotation, the geometry report, an edge support) read the weight and

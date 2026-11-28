@@ -30,7 +30,9 @@ matter, and where its limits are.
   would exceed it stops with a message instead of swapping, and the factorisation reserves its storage before it
   eliminates the first column. When the memory left is short for the parallel order of the factorisation, the solver
   takes a postorder of the elimination tree, whose working storage is several times smaller, and runs longer with the
-  same results.
+  same results. The element kernels that the solids of `MixedHybridFormulation` keep between the passes of a run are
+  counted in the budget: at most 3 GB and a quarter of the memory left, so a run with less memory builds more of them
+  again, with the same results.
 
 The algorithms and their sources are described in the [linear algebra guide](../src/linalg/README.md).
 

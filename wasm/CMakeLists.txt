@@ -26,7 +26,13 @@ target_link_options(oos_solver_core PRIVATE
 function(oos_wasm_workers target)
     if(OOS_WASM_THREADS)
         math(EXPR worker_count "${OOS_WASM_MAX_THREADS} - 1")
+        # The allocator made for threads: the default one takes one lock for every allocation and release, and the
+        # element kernels allocate many small arrays. Measured on 750 tetrahedra of the mixed hybrid formulation
+        # (statics with stresses): 13 s on one thread and 63 s on eight with the default allocator, 11 s and 3 s with
+        # this one, for about a tenth more memory. src/base/platform/MemoryInfo.cpp reads the bytes in use from
+        # it (src/base/CMakeLists.txt tells that file which allocator the build links).
         target_link_options(${target} PRIVATE
+            -sMALLOC=mimalloc
             "-sPTHREAD_POOL_SIZE=${worker_count}"
             -sPTHREAD_POOL_SIZE_STRICT=2
             -sDEFAULT_PTHREAD_STACK_SIZE=8MB

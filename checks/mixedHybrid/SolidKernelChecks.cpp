@@ -439,6 +439,75 @@ CHECK_CASE("solid: a kernel without its stiffness serves the stresses, the geome
     }
 }
 
+// A kernel built for a static analysis takes the mass and the interior fields of a modal one
+// (VolumeKernel::withInteriorFields) as build() gives them, to the bit; what is kept of it without its stiffness keeps
+// the fields, and takes its mass again.
+CHECK_CASE("solid: the interior fields added to a kernel are those of the build")
+{
+    const std::size_t degree = 3;
+    constexpr std::array<std::size_t, 2> FIELD_COUNTS{3, 12};
+    for (const mh::VolumeShape shape : SHAPES)
+    {
+        const std::vector<GridId> order = numbersOf(shape);
+        const std::optional<mh::VolumeGeometry> geometry =
+            geometryOf(shape, distorted(shape), order, degree, degree, false);
+        runner.expect(geometry.has_value(), name(shape, degree, degree, degree) + ": geometry");
+        if (!geometry)
+            continue;
+        const mh::SolidMaterial material = steel();
+        mh::SolidOptions options = optionsOf(degree, degree, degree);
+        options.interiorFieldCount = 0;
+        const mh::SolidResult<mh::VolumeKernel> forStatics =
+            mh::VolumeKernel::build(*geometry, order, material, options, false, {});
+        runner.expect(forStatics.ok() && forStatics.value().hasBubbleStiffness(),
+                      name(shape, degree, degree, degree) + ": the kernel of a static analysis");
+        if (!forStatics.ok())
+            continue;
+        for (const std::size_t fieldCount : FIELD_COUNTS)
+        {
+            const std::string what =
+                name(shape, degree, degree, degree) + ", " + std::to_string(fieldCount) + " interior fields";
+            options.interiorFieldCount = fieldCount;
+            const mh::SolidResult<mh::VolumeKernel> built =
+                mh::VolumeKernel::build(*geometry, order, material, options, true, {});
+            const mh::SolidResult<mh::VolumeKernel> added =
+                forStatics.value().withInteriorFields(material.density, fieldCount);
+            runner.expect(built.ok() && added.ok(), what + ": kernels");
+            if (!built.ok() || !added.ok())
+                continue;
+            const mh::VolumeKernel& expected = built.value();
+            const mh::VolumeKernel& actual = added.value();
+            runner.expect(hasSameBits(actual.stiffness(), expected.stiffness()), what + ": the stiffness");
+            runner.expect(actual.mass() && hasSameBits(*actual.mass(), *expected.mass()), what + ": the mass");
+            const bool hasFields = actual.interiorFields() && expected.interiorFields();
+            runner.expect(hasFields, what + ": the fields");
+            if (!hasFields)
+                continue;
+            runner.expect(actual.interiorFields()->stiffnesses == expected.interiorFields()->stiffnesses,
+                          what + ": the stiffnesses of the fields");
+            runner.expect(
+                hasSameBits(actual.interiorFields()->massCoupling, expected.interiorFields()->massCoupling),
+                what + ": the mass coupling of the fields");
+            // what is kept after the stiffness is assembled
+            const mh::VolumeKernel reduced = expected.withoutStiffness();
+            runner.expect(!reduced.hasStiffness() && !reduced.hasBubbleStiffness() && !reduced.mass(),
+                          what + ": the matrices are left out");
+            runner.expect(reduced.interiorFields() && hasSameBits(reduced.interiorFields()->massCoupling,
+                                                                  expected.interiorFields()->massCoupling),
+                          what + ": the fields are kept");
+            const mh::SolidResult<mh::VolumeKernel> massive = reduced.withMass(material.density);
+            runner.expect(massive.ok() && massive.value().interiorFields() &&
+                              hasSameBits(*massive.value().mass(), *expected.mass()),
+                          what + ": the mass added to the kernel kept");
+        }
+        // a count the element does not have is refused as by build()
+        runner.expect(!forStatics.value().withInteriorFields(material.density, 5).ok(), "5 interior fields refused");
+        // no field for a solid without density, as build() makes none
+        const mh::SolidResult<mh::VolumeKernel> massless = forStatics.value().withInteriorFields(0.0, 3);
+        runner.expect(massless.ok() && !massless.value().interiorFields(), "no field without density");
+    }
+}
+
 // The check of the geometry alone (VolumeKernel::geometryRefusal) accepts what build() accepts for its geometry, and
 // gives its refusal of an element that folds.
 CHECK_CASE("solid: the refusal of the geometry alone is that of the build")
