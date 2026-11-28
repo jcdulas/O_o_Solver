@@ -147,6 +147,10 @@ const EIGEN_SOLVER_KEYS = ["solver", "scratchFolder", "cutoffFactor"];
 const CONDENSATION_KEYS = ["units", "fullUnits", "retainedNodes", "modeCount", "memoryMode", "cache",
   "cacheModelTag"];
 const SUPERELEMENT_SETTING_KEYS = ["subcases", "memoryBytes", "threads"];
+// The settings of a design problem. Its analyses run on the full path with the Lanczos solver in memory: a
+// condensation or another eigenvalue solver, which run takes, is refused here and not left out in silence.
+const OPTIMIZATION_SETTING_KEYS = ["derivatives", "threads", "memoryBytes", "maximumOutputBytes", "blockItems",
+  "deckOutputs", "analyses"];
 
 export class OosSolver {
   constructor(core, threads = 1) {
@@ -444,6 +448,7 @@ export class OosSolver {
   }
 
   createOptimization(model, declarations = {}, settings = {}) {
+    requireKnownKeys(settings, OPTIMIZATION_SETTING_KEYS, "optimization settings");
     const handle = this.core.createOptimization(model, declarations, { threads: this.defaultThreads, ...settings });
     // The wrapper reads the metadata of the problem: the handle is released when that fails, nobody else holds it.
     try { return new OptimizationProblem(handle); }

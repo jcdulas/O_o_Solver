@@ -94,6 +94,15 @@ root has no unique derivative and is refused, including when its partner was not
 the original pencil's diagonal scales to detect numerically unresolved partners. Eigenvalue first derivatives
 retain their separate repeated-root subspace formulation.
 
+A repeated root (two roots of one solve within 1e-6 of each other, as on a structure with a symmetry) has no
+derivative in a design variable: the roots split, and which one is the lower depends on the side the variable moves
+to. The gradient of an eigenvalue, a frequency or a buckling load factor then gives, variable by variable, the rates
+of the split roots along the increasing variable, the smallest rate to the lowest root. Along the decreasing variable
+the rates change places. Two grid-point rods at right angles with equal areas show it: the root is double, and its
+rates along one area are −λ/(2A) for the first root and +λ/(2A) for the second
+([eigen-derivatives](../wasm/test/cases/eigen-derivatives.mjs), which checks them against one-sided differences of
+the analysis). An optimiser that needs a smooth response should constrain both roots of the pair.
+
 Element matrix and explicit recovery rates use closed forms where available and numerical element rates elsewhere.
 `fieldPerturbations: 0` and `analysisPerturbations: 0` distinguish a fully closed sizing calculation. Modal field rows
 feed response equations, `jvp`, `vjp` and `streamGradients` through the native response linearisation.
