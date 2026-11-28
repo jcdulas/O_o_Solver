@@ -326,7 +326,7 @@ bool ElementOutputSelection::selectsSameAs(const ElementOutputSelection& other) 
                               *gridPointScope == *other.gridPointScope);
     return stress.selectsSameAs(other.stress) && strain.selectsSameAs(other.strain) &&
            forces.selectsSameAs(other.forces) && isStrainAtFibres == other.isStrainAtFibres &&
-           isMaximumShear == other.isMaximumShear && isSameScope;
+           isMaximumShear == other.isMaximumShear && isSameScope && gridPoints.selectsSameAs(other.gridPoints);
 }
 
 namespace
@@ -1314,6 +1314,29 @@ std::int64_t ElementResultBuilder::rangeLengthOf(std::int64_t rows, const base::
     return std::min(m_rangeElements, std::max(MIN_RANGE_ELEMENTS, even));
 }
 
+void ElementResultBuilder::appendShellGridPointTables(std::int32_t subcase,
+                                                      const elements::NodalDisplacements& displacements,
+                                                      const ElementOutputSelection& chosen, base::MemoryBudget& budget,
+                                                      std::vector<ElementResultTable>& tables,
+                                                      base::ThreadPool* pool) const
+{
+    if (!chosen.gridPoints.isRequested())
+        return;
+    const ShellGridPointStresses* shells = nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(m_shellSectors->mutex);
+        if (!m_shellSectors->shells)
+            m_shellSectors->shells = std::make_unique<const ShellGridPointStresses>(*m_set, *m_dofMap, budget, pool);
+        shells = m_shellSectors->shells.get();
+    }
+    const ShellGridPointBlocks blocks = shells->recover(displacements, chosen.gridPoints, budget, pool);
+    appendTable("stress", SHELL_GRID_POINT_TYPE, subcase, {&blocks.stress}, false, budget, tables);
+    appendTable(STRESS_DISCONTINUITY_KIND, SHELL_GRID_POINT_TYPE, subcase, {&blocks.discontinuity}, false, budget,
+                tables);
+    for (const auto& [elementType, block] : blocks.elementDiscontinuities)
+        appendTable(STRESS_DISCONTINUITY_KIND, elementType, subcase, {&block}, false, budget, tables);
+}
+
 void ElementResultBuilder::build(std::int32_t subcase, std::span<const double> displacementsG,
                                  std::span<const std::vector<elements::ElementLineLoad>> lineLoads,
                                  base::MemoryBudget& budget, std::vector<ElementResultTable>& tables,
@@ -1370,6 +1393,7 @@ void ElementResultBuilder::build(std::int32_t subcase, std::span<const double> d
             recoverLayerKind(batch, kind, chosen, subcase, displacements, rangeLength, budget, tables, pool);
     }
     appendGridPointStresses(*m_dofMap, subcase, displacements, chosen, budget, tables);
+    appendShellGridPointTables(subcase, displacements, chosen, budget, tables, pool);
 }
 
 void ElementResultBuilder::buildCases(std::span<const std::int32_t> subcases,
@@ -1626,7 +1650,10 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
     // the whole g set: buildGridPointStresses).
     if (window == nullptr)
         for (std::size_t c = 0; c < subcases.size(); ++c)
+        {
             appendGridPointStresses(*m_dofMap, subcases[c], cases[c], chosen, budget, tables[c]);
+            appendShellGridPointTables(subcases[c], cases[c], chosen, budget, tables[c], pool);
+        }
 }
 
 } // namespace oos::output

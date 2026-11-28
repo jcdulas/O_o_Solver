@@ -90,6 +90,12 @@ The folder `mixedHybrid/`:
 | `model/` | `ShellPart`, `SolidPart` (the elements of one kind in a model, their unknowns, supports, ties and loads), `MixedHybridModel` (the `FormulationModel` of a snapshot: reads the cards as their other families do, numbers the entities, answers the ties, the determined grid components, the derived supports, the affine fields, the grid point stresses of the solids and the pressures given by grid points) |
 | `families/` | the element families of the cards (`MixedHybridLineFamily`, `MixedHybridShellFamily`, `MixedHybridSolidFamily`), thin: they call the model and carry the element matrices to the displacement systems (`LocalMap`) |
 
+The shell families give the axes of their result rows at the centre and at the corners of each element
+(`ElementFamily::recoverRowAxes`: the output frame of the `ShellQuad4` and `ShellTria3`, the element frame of the
+drilling cards, the tangent frame of each place of the `ShellQuad8`, `ShellTria6` and of the shells of
+`MixedHybridFormulation`), so that the stresses of several shells at one grid point are compared in the basic system
+(`output::ShellGridPointStresses`).
+
 The shell and solid parts keep the element matrices and kernels they build, within a memory budget (each facet of
 an element then reuses them): a shell of degree 4 takes a few milliseconds to build, a hexahedron about 40 ms (native;
 about twice that in the WebAssembly build). The kernels of the solids take at most 3 GB and a quarter of the memory

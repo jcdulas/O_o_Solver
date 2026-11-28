@@ -464,7 +464,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         if (m_options.requiredPreload && deck[*preload].subcase.label != *m_options.requiredPreload)
             throw std::invalid_argument("the buckling subcase selects a different static preload subcase");
         item.preloadIndex = *preload;
-        item.plan = output::OutputPlan::forSubcase(snapshot, entry.subcase.tableId, sink);
+        item.plan = output::OutputPlan::forSubcase(snapshot, entry.subcase.tableId, sink, m_options.cornerResults);
         item.plan.addRequired(m_options.requiredOutputs);
         if (item.plan.of(output::OutputKind::AppliedLoads).isRequested ||
             item.plan.of(output::OutputKind::GridPointForces).isRequested)
@@ -498,6 +498,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
                       deck[item.preloadIndex].subcase.label) == staticOptions.keptDisplacements.end())
             staticOptions.keptDisplacements.push_back(deck[item.preloadIndex].subcase.label);
     staticOptions.pool = pool;
+    staticOptions.cornerResults = m_options.cornerResults;
     staticOptions.kernel = m_options.kernel;
     staticOptions.cancellation = cancellation;
     staticOptions.monitor = m_options.monitor;

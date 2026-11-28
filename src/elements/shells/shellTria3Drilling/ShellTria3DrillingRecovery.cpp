@@ -74,6 +74,23 @@ void ShellTria3DrillingElement::recoverOutputs(const ElementBatchView& view, Ele
     }
 }
 
+bool ShellTria3DrillingElement::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                               std::vector<ElementRowAxes>& axes) const
+{
+    const Columns columns(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const Data data = resolve(view, columns, row).required();
+        const base::Mat3& frame = data.geometry.axes; // columns x, y, n in basic
+        const base::Vec3 x{frame(0, 0), frame(1, 0), frame(2, 0)};
+        const base::Vec3 normal{frame(0, 2), frame(1, 2), frame(2, 2)};
+        axes.push_back({row, 0, x, normal});
+        for (const std::int32_t gridId : data.gridIds)
+            axes.push_back({row, gridId, x, normal});
+    }
+    return true;
+}
+
 std::vector<ColumnForm> ShellTria3DrillingElement::outputColumnForms(ElementOutput output) const
 {
     return shellOutputColumnForms(output);

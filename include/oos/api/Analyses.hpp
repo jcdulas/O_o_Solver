@@ -127,6 +127,10 @@ struct AnalysisSettings
     // whole model, the outputs made region by region), for a model whose factor would not fit the memory. Refused with
     // a condensation.
     bool isStreamed = false;
+    // The corner rows of the shells in the stress, strain and force tables, whatever the requests of the model write
+    // (true: with them; false: the centre rows only). Not given, the requests decide: the corner rows when one of them
+    // asks for them, and, in a model in MixedHybridFormulation, unless one of them asks for the centre rows only.
+    std::optional<bool> cornerResults;
     // Normal modes and buckling only, on the full path: the eigenvalue solver (refused with a condensation).
     EigenSolverSettings eigenSolver;
     // Statics only: the external units whose matrices replace zones of elements (empty: none).

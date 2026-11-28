@@ -90,6 +90,9 @@ public:
     // The rows of several outputs from one formulation of each element (the rows at rest of a block of cases).
     void recoverOutputs(const ElementBatchView& view, ElementRange range, std::span<const RecoveryOutput> outputs,
                         const NodalDisplacements& displacements, std::span<ElementResultBlock> blocks) const override;
+    // The element frame, the same at the centre and at the corners.
+    [[nodiscard]] bool recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                      std::vector<ElementRowAxes>& axes) const override;
     [[nodiscard]] std::vector<ColumnForm> outputColumnForms(ElementOutput output) const override;
     [[nodiscard]] std::vector<ColumnForm> layerOutputColumnForms(LayerOutput output) const override;
     // Its rows at unit displacements from one plate (output::SectionLoads).

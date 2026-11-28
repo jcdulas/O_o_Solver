@@ -64,6 +64,9 @@ lists the transverse shear stiffness of each laminate property and the shear fac
 with a message. `streamed=True` solves a static analysis without a factor of the whole
 model, region by region, for a model whose factor would not fit ([large models](large-models.md)).
 
+`corner_results=True` adds the corner rows of the shells to the stress, strain and force tables whatever the model
+asks, `False` keeps their centre rows only ([stresses at grid points](grid-point-stresses.md)).
+
 `eigen_solver` chooses the eigenvalue solver of `modes` and `buckling`: `"lanczos"` (the default), `"substructuring"`
 (approximate roots with a fraction of the memory) or `"out_of_core"` (the roots of `"lanczos"` with the factor in
 scratch files of `scratch_dir`, by default a folder of the temporary one). `cutoff_factor` raises the accuracy of the

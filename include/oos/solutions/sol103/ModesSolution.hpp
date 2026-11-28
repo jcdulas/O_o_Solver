@@ -38,6 +38,9 @@ struct ModesOptions
     // The subcases to solve, in this order; empty: every SUBCASE of the Case Control (the global section of a deck
     // without SUBCASE, as subcase 1).
     std::vector<base::EntityId> subcases;
+    // The corner rows of the shells in the stress, strain and force tables, whatever the requests of the model write
+    // (true: with them; false: the centre rows only); not given, the requests decide (output::OutputPlan::forSubcase).
+    std::optional<bool> cornerResults;
     // The method of every subcase in place of its METHOD (a request of the caller by count or frequency range).
     std::optional<EigenMethod> method;
     base::ThreadPool* pool = nullptr; // null: one thread; not owned

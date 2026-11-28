@@ -19,6 +19,7 @@
 #include "oos/input/tables/PiercingFootprint.hpp"
 #include "oos/linalg/dense/KernelSelection.hpp"
 #include "oos/linalg/kernels/KernelKind.hpp"
+#include "oos/output/arrays/ShellGridPointStresses.hpp"
 #include "oos/reduction/external/ExternalUnit.hpp"
 #include "oos/reduction/units/UnitSet.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <span>
 #include <stdexcept>
@@ -352,6 +354,7 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
             "streamed path; leave one of settings.condensation and settings.streamed out");
     solutions::StaticOptions options;
     options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     options.isStreamed = settings.isStreamed;
@@ -408,6 +411,7 @@ AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSett
     // First: a solver refused with a condensation is refused before the plan of the condensation is made.
     options.eigenSolver = eigenSolverOf(settings, "normal modes");
     options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     std::vector<base::Diagnostic> planDiagnostics;
@@ -435,6 +439,7 @@ AnalysisOutput runBuckling(const input::ModelSnapshot& snapshot, const AnalysisS
     // First: a solver refused with a condensation is refused before the plan of the condensation is made.
     options.eigenSolver = eigenSolverOf(settings, "buckling");
     options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     std::vector<base::Diagnostic> planDiagnostics;
@@ -464,6 +469,7 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
 {
     solutions::TrimOptions options;
     options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
     options.links = aero::trimLinks(snapshot);
     options.links.insert(options.links.end(), settings.links.begin(), settings.links.end());
     options.pool = pool;
@@ -763,6 +769,99 @@ void addFormulationNote(const input::ModelSnapshot& snapshot, std::vector<base::
     diagnostics.push_back(std::move(note));
 }
 
+// A grid point is named when the stresses of the shells of one of its sectors disagree by more than this share of
+// the largest of them (the `relative` column of the discontinuity table: output::ShellGridPointStresses)...
+constexpr double STRESS_DISCONTINUITY_NOTICE = 0.2;
+// ...where that largest stress is at least this share of the largest of the table: a disagreement between stresses
+// near zero says nothing.
+constexpr double STRESS_DISCONTINUITY_STRESS_SHARE = 0.1;
+// The grid points the note names, those of the largest relative discontinuity.
+constexpr std::size_t STRESS_DISCONTINUITY_NAMED = 5;
+
+// What the user should know of the stresses at the grid points before reading them: one information when the table of
+// their discontinuities (NodeStressDiscontinuityOutput) has grid points where the shells disagree much. It counts
+// them, names the worst and says what such a point is: a mesh too coarse for the stress gradient there, or a
+// singularity, where no refinement makes the stresses agree. Nothing without the table or without such a point.
+void addStressDiscontinuityNote(const std::vector<output::ElementResultTable>& tables,
+                                std::vector<base::Diagnostic>& diagnostics)
+{
+    struct Worst
+    {
+        std::int32_t gridId = 0;
+        double relative = 0.0;
+        std::int32_t subcase = 0;
+    };
+    std::vector<Worst> worst; // one per grid point named by a table, then one per grid point
+    for (const output::ElementResultTable& table : tables)
+    {
+        if (table.elementType != output::SHELL_GRID_POINT_TYPE || table.kind != output::STRESS_DISCONTINUITY_KIND)
+            continue;
+        const auto columnOf = [&](std::string_view name)
+        {
+            return static_cast<std::size_t>(std::find(table.components.begin(), table.components.end(), name) -
+                                            table.components.begin());
+        };
+        const std::size_t width = table.componentCount();
+        const std::size_t discontinuity = columnOf("vonMises");
+        const std::size_t relative = columnOf("relative");
+        if (discontinuity == width || relative == width)
+            continue;
+        // The largest stress of a sector is its discontinuity over its relative value.
+        const auto stressOf = [&](std::size_t row)
+        {
+            const double ratio = table.values[row * width + relative];
+            return ratio > 0.0 ? table.values[row * width + discontinuity] / ratio : 0.0;
+        };
+        double largestStress = 0.0;
+        for (std::size_t row = 0; row < table.rowCount(); ++row)
+            largestStress = std::max(largestStress, stressOf(row));
+        for (std::size_t row = 0; row < table.rowCount(); ++row)
+        {
+            const double ratio = table.values[row * width + relative];
+            if (ratio >= STRESS_DISCONTINUITY_NOTICE &&
+                stressOf(row) >= STRESS_DISCONTINUITY_STRESS_SHARE * largestStress)
+                worst.push_back({table.ids[row], ratio, table.subcase});
+        }
+    }
+    if (worst.empty())
+        return;
+    // One entry per grid point, its largest; the grid points by decreasing value.
+    std::sort(worst.begin(), worst.end(), [](const Worst& a, const Worst& b)
+              { return a.gridId != b.gridId ? a.gridId < b.gridId : a.relative > b.relative; });
+    worst.erase(std::unique(worst.begin(), worst.end(),
+                            [](const Worst& a, const Worst& b) { return a.gridId == b.gridId; }),
+                worst.end());
+    std::sort(worst.begin(), worst.end(), [](const Worst& a, const Worst& b)
+              { return a.relative != b.relative ? a.relative > b.relative : a.gridId < b.gridId; });
+    std::string named;
+    for (std::size_t i = 0; i < worst.size() && i < STRESS_DISCONTINUITY_NAMED; ++i)
+    {
+        char percent[32];
+        std::snprintf(percent, sizeof percent, "%.0f", 100.0 * worst[i].relative);
+        named.append(i == 0 ? "" : ", ")
+            .append(std::to_string(worst[i].gridId))
+            .append(" (")
+            .append(percent)
+            .append(" % in subcase ")
+            .append(std::to_string(worst[i].subcase))
+            .append(")");
+    }
+    char threshold[32];
+    std::snprintf(threshold, sizeof threshold, "%.0f", 100.0 * STRESS_DISCONTINUITY_NOTICE);
+    base::Diagnostic note;
+    note.severity = base::Severity::Information;
+    note.code = "stress-discontinuity";
+    note.message = base::concatenate(
+        {"at ", std::to_string(worst.size()), " grid point", worst.size() == 1 ? "" : "s",
+         " the stresses of the shells around the point differ by more than ", threshold,
+         " % of the largest of them (the largest differences at ", named,
+         "): the mesh is too coarse for the stress gradient there, or the point is a singularity (a re-entrant "
+         "corner, a point load or support, a fastener, the end of a stiffener), where the stresses do not settle as "
+         "the mesh is refined. Refine the mesh around these points, or read a nominal stress away from a "
+         "singularity; the table of NodeStressDiscontinuityOutput has every value"});
+    diagnostics.push_back(std::move(note));
+}
+
 } // namespace
 
 AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analysis, const AnalysisSettings& settings)
@@ -796,6 +895,7 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
     output.report.laminateShear = laminateShearOf(snapshot, settings);
     addLaminateShearNote(output.report.laminateShear, output.diagnostics);
     addFormulationNote(snapshot, output.diagnostics);
+    addStressDiscontinuityNote(output.tables.elementTables, output.diagnostics);
     output.report.seconds = watch.lap();
     output.budget = std::move(budget);
     return output;

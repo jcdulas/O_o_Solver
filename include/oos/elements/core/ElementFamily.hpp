@@ -290,6 +290,16 @@ struct NodalDisplacements
     }
 };
 
+// The axes of the rows a shell writes at one of its places, in the basic system: `x` the first axis of the
+// stresses, strains and forces written there and `normal` the third, of unit length (the second is normal × x).
+struct ElementRowAxes
+{
+    std::int64_t elementRow = 0;
+    std::int32_t nodeId = 0; // the grid point of the place, 0 for the centre
+    base::Vec3 x;
+    base::Vec3 normal;
+};
+
 // The plug-in interface of an element type (the only virtual interface of the element library, called once per range
 // of a batch, never per element). One family handles every element of one card type; its facets are hand-written in
 // the files of the element's folder and loop over the rows of the range with the batch's columns read once, in place.
@@ -474,6 +484,13 @@ public:
     virtual void recoverOutputs(const ElementBatchView& view, ElementRange range,
                                 std::span<const RecoveryOutput> outputs, const NodalDisplacements& displacements,
                                 std::span<ElementResultBlock> blocks) const;
+    // The axes of the rows of a shell at its places: appends to `axes`, for each element of `range`, one entry for
+    // its centre then one per corner in the order of the card, whether recover() writes rows there or not. True when
+    // the family gives them (the shells with a stress at two fibres); by default false and nothing appended. What
+    // reads the stresses of several shells at one grid point (output::ShellGridPointStresses) turns them by these
+    // axes to the basic system first.
+    [[nodiscard]] virtual bool recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                              std::vector<ElementRowAxes>& axes) const;
     // The rows recover() gives the element of batch row `row` for `output` at a unit displacement of each DOF of its
     // stiffness, without temperatures (its recovery matrix column by column, as output::SectionLoads makes its rows):
     // `dofs` gets the DOFs computeStiffness gives the element, in their order, and blocks[d] (one block per DOF, each

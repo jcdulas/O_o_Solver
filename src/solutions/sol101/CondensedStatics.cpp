@@ -2295,6 +2295,8 @@ output::OutputPlan CondensedStatics::outputPlanOf(const output::OutputPlan& plan
     // The strain energy percentages need every element's energy.
     if (plan.of(output::OutputKind::StrainEnergy).isRequested)
         filtered.setRequest(output::OutputKind::StrainEnergy, output::OutputRequestPlan{});
+    // The stresses of the shells at their grid points need the stresses of every shell around each.
+    filtered.clearGridPointStresses();
     return filtered;
 }
 
@@ -2464,6 +2466,9 @@ output::OutputPlan CondensedStatics::interfaceOutputPlanOf(const output::OutputP
 {
     listUnitOutputs();
     output::OutputPlan filtered = plan;
+    // The stresses of the shells at their grid points: no recovery of the units one by one sees every shell around
+    // a grid point of the interface.
+    filtered.clearGridPointStresses();
     restrictRequest(filtered, output::OutputKind::Displacement, m_interfacePoints);
     for (const output::OutputKind kind : ELEMENT_TABLE_KINDS)
         restrictRequest(filtered, kind, m_interfaceElements);
@@ -2492,6 +2497,7 @@ output::OutputPlan CondensedStatics::unitOutputPlanOf(const output::OutputPlan& 
             base::concatenate({"CondensedStatics::unitOutputPlanOf: expected a unit below ",
                                std::to_string(m_unitOutputs.size()), ", found ", std::to_string(unit)}));
     output::OutputPlan filtered = plan;
+    filtered.clearGridPointStresses();
     for (std::size_t k = 0; k < output::OUTPUT_KIND_COUNT; ++k)
     {
         const auto kind = static_cast<output::OutputKind>(k);
@@ -2533,6 +2539,7 @@ output::OutputPlan CondensedStatics::unitOnlyOutputPlanOf(const output::OutputPl
     std::sort(points.begin(), points.end());
     points.erase(std::unique(points.begin(), points.end()), points.end());
     output::OutputPlan filtered = plan;
+    filtered.clearGridPointStresses();
     for (std::size_t k = 0; k < output::OUTPUT_KIND_COUNT; ++k)
     {
         const auto kind = static_cast<output::OutputKind>(k);

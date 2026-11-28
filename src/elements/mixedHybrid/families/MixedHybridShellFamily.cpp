@@ -583,6 +583,46 @@ void MixedHybridShellFamily::recover(const ElementBatchView& view, ElementRange 
     }
 }
 
+namespace
+{
+
+// The axes of the rows of a shell at one point of its surface: the normal there, and the side G1→G2 of the element
+// projected on the tangent plane (the x axis outputPlaceOf turns the rows to).
+ElementRowAxes rowAxesAt(std::int64_t row, std::int32_t nodeId, const ShellPointState& point, const SpaceVector& side)
+{
+    const base::Vec3 normal{point.normal[0], point.normal[1], point.normal[2]};
+    const base::Vec3 along{side[0], side[1], side[2]};
+    return {row, nodeId, base::normalized(along - base::dot(along, normal) * normal), normal};
+}
+
+} // namespace
+
+bool MixedHybridShellFamily::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                            std::vector<ElementRowAxes>& axes) const
+{
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const ShellPart& part = *model.shellPart();
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const MixedShell& shell = requiredShell(model, view, row);
+        // The frames of the places are those of the geometry: the results at rest give them.
+        const std::shared_ptr<const ShellElementData> kept = part.keptElement(shell.partIndex);
+        const std::optional<ShellElementData> built =
+            kept ? std::nullopt : std::optional<ShellElementData>(shellElementOf(model, shell, RECOVERY_OPERATORS));
+        const ShellElementData& element = kept ? *kept : *built;
+        const Vector atRest(shellMapOf(view, model, shell).toLocal.rows());
+        const ShellRecovery recovery = part.recover(element, atRest, nullptr, {}, {});
+        const SpaceVector& g1 = part.input().grids[shell.part.corners.at(0)].position;
+        const SpaceVector& g2 = part.input().grids[shell.part.corners.at(1)].position;
+        const SpaceVector side{g2[0] - g1[0], g2[1] - g1[1], g2[2] - g1[2]};
+        axes.push_back(rowAxesAt(row, 0, recovery.centre.state, side));
+        for (std::size_t c = 0; c < recovery.corners.size(); ++c)
+            axes.push_back(rowAxesAt(row, part.input().grids[shell.part.corners.at(c)].id, recovery.corners[c].state,
+                                     side));
+    }
+    return true;
+}
+
 void MixedHybridShellFamily::recoverLayers(const ElementBatchView& view, ElementRange range, LayerOutput output,
                                            const NodalDisplacements& displacements, ElementResultBlock& block) const
 {

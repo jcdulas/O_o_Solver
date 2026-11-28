@@ -134,6 +134,10 @@ template <typename Shape>
 void recoverHigherOrderShellOutputs(const ElementBatchView& view, ElementRange range,
                                     std::span<const RecoveryOutput> outputs, const NodalDisplacements& displacements,
                                     std::span<ElementResultBlock> blocks);
+// The axes of the rows of each element at its centre then at its corners, in the basic system
+// (ElementFamily::recoverRowAxes): the tangent frame of each place.
+template <typename Shape>
+void higherOrderShellRowAxes(const ElementBatchView& view, ElementRange range, std::vector<ElementRowAxes>& axes);
 template <typename Shape>
 void recoverHigherOrderShellLayers(const ElementBatchView& view, ElementRange range, LayerOutput output,
                                    const NodalDisplacements& displacements, ElementResultBlock& block);

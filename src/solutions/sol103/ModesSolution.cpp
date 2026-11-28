@@ -424,7 +424,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         // Member by member: GCC 12 warns falsely (-Wmaybe-uninitialized) on the aggregate with an empty method.
         ModalSubcase modal;
         modal.subcase = subcase;
-        modal.plan = output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink);
+        modal.plan = output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink, m_options.cornerResults);
         modal.plan.addRequired(m_options.requiredOutputs);
         if (m_options.method)
             modal.method = *m_options.method;
@@ -545,8 +545,19 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         inputs.stage = CondensedStage::Condensation;
         inputs.isCraigBampton = true;
         condensed = std::make_unique<CondensedStatics>(inputs, budget, sink);
-        for (const output::OutputPlan& plan : modalPlans)
-            condensedPlans.push_back(condensed->outputPlanOf(plan));
+        // The plans of the subcases, in their order (modalPlans); the stresses of the shells at their grid points
+        // are left out when a unit is not recovered (CondensedStatics::outputPlanOf).
+        for (std::size_t s = 0; s < modalPlans.size(); ++s)
+        {
+            condensedPlans.push_back(condensed->outputPlanOf(modalPlans[s]));
+            if (modalPlans[s].gridPointStresses().isRequested() &&
+                !condensedPlans.back().gridPointStresses().isRequested())
+                sink.report(subcaseProblem(
+                    subcases[s].subcase.label, base::Severity::Information, "output-not-produced",
+                    "NodeStressOutput, NodeStressDiscontinuityOutput and ElemStressDiscontinuityOutput are not "
+                    "produced on the condensed path when a unit is not recovered (they read the stresses of every "
+                    "shell around a grid point); run the full path (no condensation) for them"));
+        }
         if (stage != nullptr)
             stage->advance();
         results.path = AnalysisPath::Condensed;

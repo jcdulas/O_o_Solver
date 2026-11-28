@@ -142,7 +142,7 @@ const CONDENSATION_QUERIES = {
 const MODEL_OPTION_KEYS = ["elementFormulations", "elementFormulation", "formulationGeometry", "condensation"];
 const GEOMETRY_KEYS = ["smoothEdges", "sharpEdges", "rawEdges", "rawElements", "lineContinuations", "lineEnds"];
 const RUN_SETTING_KEYS = ["subcases", "memoryBytes", "threads", "condensation", "streamed", "eigenSolver",
-  "externalUnits", "envelopes", "keepsCaseTables"];
+  "externalUnits", "envelopes", "keepsCaseTables", "cornerResults"];
 const EIGEN_SOLVER_KEYS = ["solver", "scratchFolder", "cutoffFactor"];
 const CONDENSATION_KEYS = ["units", "fullUnits", "retainedNodes", "modeCount", "memoryMode", "cache",
   "cacheModelTag"];
@@ -480,7 +480,10 @@ export class OosSolver {
 
   // Runs an analysis ("statics", "modes", "buckling" or "aeroelastic") on a model.
   // settings: { subcases?: number[], memoryBytes?: number, threads?: number, condensation?, streamed?: boolean,
-  // externalUnits?, envelopes?, keepsCaseTables?: boolean }; another key throws a TypeError that lists these.
+  // externalUnits?, envelopes?, keepsCaseTables?: boolean, cornerResults?: boolean }; another key throws a
+  // TypeError that lists these. cornerResults: the corner rows of the shells in the stress, strain and force tables
+  // whatever the requests of the model write (true: with them; false: the centre rows only); not given, the requests
+  // decide, and a model in MixedHybridFormulation writes them unless a request asks for the centre rows only.
   // condensation (a model read with { condensation: true }): "all", "recommended" (every unit but those whose
   // condensed stiffness would cost more than their interior), or { units: "all" | "recommended" | unitIds,
   // fullUnits?: unitIds, retainedNodes?: gridIds, modeCount?: number, memoryMode?: "auto" | "speed" | "low_memory",

@@ -52,6 +52,9 @@ struct StaticOptions
     // The subcases to solve, in this order; empty: every subcase of the Case Control (SUBCASE rows of subcasesTable,
     // or the global section when the deck has no SUBCASE).
     std::vector<base::EntityId> subcases;
+    // The corner rows of the shells in the stress, strain and force tables, whatever the requests of the model write
+    // (true: with them; false: the centre rows only); not given, the requests decide (output::OutputPlan::forSubcase).
+    std::optional<bool> cornerResults;
     base::ThreadPool* pool = nullptr; // null: one thread; not owned
     linalg::KernelKind kernel = linalg::KernelKind::Reference;
     const base::CancellationToken* cancellation = nullptr; // not owned, may be null

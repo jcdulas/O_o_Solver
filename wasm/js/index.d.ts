@@ -170,9 +170,12 @@ export interface NodalTable {
 
 // One element table: one element type, one step; values row-major (rows x components).
 export interface ElementTable {
-  kind: string; // "stress", "strain", "forces", "strainEnergy", "failureIndices", "strengthRatios"
+  // "stress", "strain", "forces", "strainEnergy", "failureIndices", "strengthRatios", "stressDiscontinuity"
+  kind: string;
   // The result element type of O_o_Model: the exact neutral card type ("ShellQuad4",
-  // "ShellTria3"), or a layout of its own ("ShellQuad4Composite": the plies of a laminate).
+  // "ShellTria3"), or a layout of its own ("ShellQuad4Composite": the plies of a laminate; "ShellGridPoints": the
+  // stresses of the shells at their grid points, whose ids are grid point IDs; "SolidGridPoints": those of the
+  // solids of MixedHybridFormulation).
   elementType: string;
   subcase: number;
   analysis: "static" | "modes" | "buckling" | "aeroelastic";
@@ -384,6 +387,9 @@ export declare class OosSolver {
   run(model: Model, analysis?: Analysis,
       settings?: { subcases?: number[]; memoryBytes?: number; threads?: number;
                    condensation?: CondensationSettings; streamed?: boolean;
+                   // the corner rows of the shells in the stress, strain and force tables, whatever the requests of
+                   // the model write; not given, the requests decide (the corner rows in MixedHybridFormulation)
+                   cornerResults?: boolean;
                    // modes and buckling on the full path: the eigenvalue solver
                    eigenSolver?: EigenSolverName | EigenSolverSettings;
                    externalUnits?: ExternalUnitSettings[];

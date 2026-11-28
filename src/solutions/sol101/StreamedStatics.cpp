@@ -411,6 +411,14 @@ StreamedStatics::GroupResult StreamedStatics::solveGroup(const GroupInputs& inpu
                     base::concatenate({"the full path streamed gives the displacements and the element tables, not ",
                                        output::requestNameOf(kind),
                                        " (a product with the stiffness it never assembles); ", otherPaths})));
+        if (other.gridPointStresses().isRequested())
+            sink.report(problem(
+                base::Severity::Warning, "streamed-output-not-produced", "NodeStressOutput", inputs.subcases[c].label,
+                base::concatenate({"the full path streamed gives the displacements and the element tables, not the "
+                                   "stresses of the shells at their grid points nor their discontinuities "
+                                   "(NodeStressOutput, NodeStressDiscontinuityOutput, ElemStressDiscontinuityOutput: "
+                                   "its regions do not hold every shell around a grid point); ",
+                                   otherPaths})));
     }
     stopOnErrors(sink, "the full path streamed");
 

@@ -37,6 +37,9 @@ struct BucklingOptions
     // without SUBCASE, as subcase 1). The static subcases of the deck are solved in any case (the preloads, and the
     // static results of the deck).
     std::vector<base::EntityId> subcases;
+    // The corner rows of the shells in the stress, strain and force tables, whatever the requests of the model write
+    // (true: with them; false: the centre rows only); not given, the requests decide (output::OutputPlan::forSubcase).
+    std::optional<bool> cornerResults;
     // The method of every buckling subcase in place of its METHOD (a request of the caller by count or range).
     std::optional<EigenMethod> method;
     base::ThreadPool* pool = nullptr; // null: one thread; not owned

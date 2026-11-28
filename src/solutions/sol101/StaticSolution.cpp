@@ -1150,7 +1150,8 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         subcases = staticSubcasesOf(snapshot, m_options.subcases, caseSink);
         for (const StaticSubcase& subcase : subcases)
         {
-            plans.push_back(output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink));
+            plans.push_back(
+                output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink, m_options.cornerResults));
             if (m_options.usesCaseControlOutputs)
                 plans.back().addRequired(m_options.requiredOutputs);
             else
@@ -1756,6 +1757,15 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             condensedPlans.push_back(givenUnit
                                          ? condensed->unitOnlyOutputPlanOf(condensed->outputPlanOf(plan), *givenUnit)
                                          : condensed->outputPlanOf(plan));
+        // The stresses of the shells at their grid points are made by a recovery that sees every shell around each:
+        // the condensed path with a unit left out of the recovery makes none (CondensedStatics::outputPlanOf).
+        for (std::size_t s = 0; s < plans.size(); ++s)
+            if (plans[s].gridPointStresses().isRequested() && !condensedPlans[s].gridPointStresses().isRequested())
+                sink.report(subcaseProblem(
+                    subcases[s].label, base::Severity::Information, "output-not-produced",
+                    "NodeStressOutput, NodeStressDiscontinuityOutput and ElemStressDiscontinuityOutput are not "
+                    "produced on the condensed path when a unit is not recovered (they read the stresses of every "
+                    "shell around a grid point); run the full path (no condensation) for them"));
         if (progress != nullptr)
             progress->advance();
         results.path = AnalysisPath::Condensed;
@@ -2370,7 +2380,16 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             {
                 unitByUnitPlans = condensedPlans;
                 for (const std::size_t s : group)
+                {
                     unitByUnitPlans[s] = condensed->interfaceOutputPlanOf(condensedPlans[s]);
+                    if (condensedPlans[s].gridPointStresses().isRequested())
+                        sink.report(subcaseProblem(
+                            subcases[s].label, base::Severity::Information, "output-not-produced",
+                            "NodeStressOutput, NodeStressDiscontinuityOutput and ElemStressDiscontinuityOutput are "
+                            "not produced when the condensed path recovers its units one by one (they read the "
+                            "stresses of every shell around a grid point); run the full path (no condensation) for "
+                            "them"));
+                }
             }
             const std::vector<output::OutputPlan>& casePlans = isUnitByUnit ? unitByUnitPlans : condensedPlans;
             // The element tables of the block cases of each batch (blockCasesOf), made when the batch's displacements

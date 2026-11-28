@@ -69,6 +69,23 @@ void ShellQuad4DrillingElement::recoverOutputs(const ElementBatchView& view, Ele
     }
 }
 
+bool ShellQuad4DrillingElement::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                               std::vector<ElementRowAxes>& axes) const
+{
+    const Columns columns(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const Data data = resolve(view, columns, row).required();
+        const base::Mat3& frame = data.geometry.axes; // columns x, y, n in basic
+        const base::Vec3 x{frame(0, 0), frame(1, 0), frame(2, 0)};
+        const base::Vec3 normal{frame(0, 2), frame(1, 2), frame(2, 2)};
+        axes.push_back({row, 0, x, normal});
+        for (const std::int32_t gridId : data.gridIds)
+            axes.push_back({row, gridId, x, normal});
+    }
+    return true;
+}
+
 // The rows of recover() at each unit displacement: recoverOutputs' steps for one element (no temperature: the rest
 // state of placeThermal), the plate and its place operators built once; placeStates(operators, thermal, q, ...) gives
 // the bits of placeStates(q, ...) and localUnitDisplacements those of localDisplacements, so each block holds the bits

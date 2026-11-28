@@ -72,7 +72,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         for (const StaticSubcase& subcase : subcases)
         {
             trimCases.emplace_back();
-            plans.push_back(output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink));
+            plans.push_back(
+                output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink, m_options.cornerResults));
             plans.back().addRequired(m_options.requiredOutputs);
             if (subcase.isCombination)
             {

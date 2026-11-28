@@ -1363,7 +1363,11 @@ preload displacements, not its loads; adding the loads (`ElementLoadContext`) to
 Rows of `shells/ShellRecovery` (forces, stresses at Z1 and Z2, strains and curvatures, plies and failure indices of
 laminates), at the centre and at the corners, in the frame of `ClassicFormulation` (x along G1→G2 projected): the
 same tables and columns, so that every client reads them unchanged. The resultants are those of the reference
-(`resultants`): about the middle of an offset section.
+(`resultants`): about the middle of an offset section. The corner rows are written unless a request asks for the
+centre rows only (`CenterOnly`), where `ClassicFormulation` writes them on request: the element carries a stress field
+of the degree of the model, right at its corners on a coarse mesh, and its centre is one point of it. The stresses at
+the grid points and their discontinuities are those of [grid-point-stresses.md](grid-point-stresses.md): the shells
+of a smooth sector agree at a grid point.
 
 ### 10.3 Solids
 

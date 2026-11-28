@@ -850,6 +850,20 @@ auto MindlinShell<Shape>::placeStates(const std::array<double, DOFS>& q, const s
 }
 
 template <typename Shape>
+auto MindlinShell<Shape>::placeFrames() const -> std::array<std::array<base::Vec3, 3>, C + 1>
+{
+    std::array<std::array<base::Vec3, 3>, C + 1> frames;
+    for (std::size_t place = 0; place <= C; ++place)
+    {
+        const bool isCentre = place == 0;
+        frames[place] = pointAt(isCentre ? Shape::CENTRE_XI : Shape::XI[place - 1],
+                                isCentre ? Shape::CENTRE_ETA : Shape::ETA[place - 1])
+                            .frame;
+    }
+    return frames;
+}
+
+template <typename Shape>
 auto MindlinShell<Shape>::placeOperators() const -> PlaceOperators
 {
     PlaceOperators operators;

@@ -332,6 +332,20 @@ void recoverHigherOrderShellOutputs(const ElementBatchView& view, ElementRange r
     }
 }
 
+template <typename Shape>
+void higherOrderShellRowAxes(const ElementBatchView& view, ElementRange range, std::vector<ElementRowAxes>& axes)
+{
+    const HigherOrderShellColumns columns(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
+        const auto frames = data.shell().placeFrames(); // e1, e2, e3 of each place in the element frame
+        for (std::size_t place = 0; place < frames.size(); ++place)
+            axes.push_back({row, place == 0 ? 0 : data.gridIds[place - 1], data.axes * frames[place][0],
+                            data.axes * frames[place][2]});
+    }
+}
+
 // PERFORMANCE: the slopes of the higher-order shells' rows from one shell and its place states per unit displacement
 // (1 + 6N place states for every output asked), where recoveries at unit displacements resolved the element and built
 // its shell again for each DOF and output (49 recoveries per output of a ShellQuad8).
@@ -510,6 +524,8 @@ bool higherOrderShellLayerRates(const ElementBatchView& view, std::int64_t row, 
     template void recoverHigherOrderShellOutputs<Shape>(const ElementBatchView&, ElementRange,                         \
                                                         std::span<const RecoveryOutput>, const NodalDisplacements&,    \
                                                         std::span<ElementResultBlock>);                                \
+    template void higherOrderShellRowAxes<Shape>(const ElementBatchView&, ElementRange,                                \
+                                                 std::vector<ElementRowAxes>&);                                        \
     template void higherOrderShellStabilisationEnergies<Shape>(const ElementBatchView&, ElementRange,                  \
                                                                const NodalDisplacements&, std::span<double>);          \
     template void higherOrderShellSlopes<Shape>(const ElementBatchView&, std::int64_t,                                 \

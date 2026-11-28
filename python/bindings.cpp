@@ -426,7 +426,8 @@ PYBIND11_MODULE(_native, m)
             "run",
             [](const Model& model, const std::string& name, std::optional<std::size_t> threads,
                const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes, bool streamed,
-               const std::string& eigenSolver, const std::optional<std::string>& scratchDir, double cutoffFactor)
+               const std::string& eigenSolver, const std::optional<std::string>& scratchDir, double cutoffFactor,
+               std::optional<bool> cornerResults)
             {
                 auto kind = analysis(name);
                 api::AnalysisSettings settings;
@@ -436,6 +437,8 @@ PYBIND11_MODULE(_native, m)
                 settings.memoryBytes = memoryBytes;
                 // Statics only: the equations solved without a factor of the whole model (a factor too large).
                 settings.isStreamed = streamed;
+                // The corner rows of the shells whatever the requests of the model write (None: they decide).
+                settings.cornerResults = cornerResults;
                 // Normal modes and buckling: the eigenvalue solver (api::EigenSolverSettings).
                 if (eigenSolver == "substructuring")
                     settings.eigenSolver.solver = api::EigenSolver::Substructuring;
@@ -456,7 +459,7 @@ PYBIND11_MODULE(_native, m)
             py::arg("analysis") = "statics", py::kw_only(), py::arg("threads") = py::none(),
             py::arg("subcases") = std::vector<std::int32_t>{}, py::arg("memory_bytes") = 0,
             py::arg("streamed") = false, py::arg("eigen_solver") = "lanczos", py::arg("scratch_dir") = py::none(),
-            py::arg("cutoff_factor") = 0.0)
+            py::arg("cutoff_factor") = 0.0, py::arg("corner_results") = py::none())
         .def("_optimization",
              [](const Model& model, const py::dict& tables, const py::object& analyses,
                 std::optional<std::size_t> threads)

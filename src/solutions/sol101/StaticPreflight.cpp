@@ -161,7 +161,8 @@ StaticPreflightReport StaticPreflight::run(base::MemoryBudget& budget) const
     report.subcaseCount = static_cast<std::int64_t>(subcases.size());
     std::vector<output::OutputPlan> plans; // bounded by the subcases
     for (const StaticSubcase& subcase : subcases)
-        plans.push_back(output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink));
+        plans.push_back(
+            output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink, m_options.cornerResults));
     // The glued contact of each subcase: its pairs listed, touching contact refused; a model whose contact tables
     // lack the columns glued contact needs is a problem here (the check never throws for the model).
     try

@@ -88,6 +88,9 @@ public:
     }
     void recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                  const NodalDisplacements& displacements, ElementResultBlock& block) const override;
+    // At each place the tangent plane of the surface there, its x axis the side G1→G2 projected on it.
+    [[nodiscard]] bool recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                      std::vector<ElementRowAxes>& axes) const override;
     [[nodiscard]] std::vector<std::string> layerOutputColumns(LayerOutput output) const override
     {
         return m_classic->layerOutputColumns(output);

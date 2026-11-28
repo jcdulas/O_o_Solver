@@ -777,6 +777,8 @@ val runAnalysis(Model& model, const std::string& analysis, const val& settings)
                 chosen.condensation = condensationSettingsOf(settings["condensation"]);
                 if (const val streamed = settings["streamed"]; !streamed.isUndefined() && !streamed.isNull())
                     chosen.isStreamed = streamed.as<bool>();
+                if (const val corners = settings["cornerResults"]; !corners.isUndefined() && !corners.isNull())
+                    chosen.cornerResults = corners.as<bool>();
                 chosen.eigenSolver = eigenSolverSettingsOf(settings["eigenSolver"]);
                 chosen.externalUnits = externalUnitsOf(settings["externalUnits"]);
                 chosen.envelopes = envelopesOf(settings["envelopes"]);

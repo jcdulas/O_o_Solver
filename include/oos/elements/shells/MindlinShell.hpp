@@ -199,6 +199,9 @@ public:
     [[nodiscard]] std::array<ShellPlaceState, C + 1> placeStates(const std::array<double, DOFS>& q,
                                                                  const std::array<std::int32_t, N>& gridIds,
                                                                  const ShellTemperatureChange& temperature = {}) const;
+    // The tangent frames of the places of placeStates (the centre, then the C corner nodes): e1, e2, e3 in the
+    // element frame, e3 the normal of the surface there and e1 the element x axis projected on its tangent plane.
+    [[nodiscard]] std::array<std::array<base::Vec3, 3>, C + 1> placeFrames() const;
     // placeStates in parts: what does not depend on the displacements nor on the
     // temperatures (PlaceOperators: the shape functions and strain rows of each place, its thickness, its bending,
     // coupling and transverse shear stiffnesses), what depends on the temperatures only (PlaceThermal), formed once

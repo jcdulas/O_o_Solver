@@ -40,6 +40,13 @@ void ShellQuad8Element::recoverOutputs(const ElementBatchView& view, ElementRang
     recoverHigherOrderShellOutputs<SerendipityQuadShape>(view, range, outputs, displacements, blocks);
 }
 
+bool ShellQuad8Element::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                       std::vector<ElementRowAxes>& axes) const
+{
+    higherOrderShellRowAxes<SerendipityQuadShape>(view, range, axes);
+    return true;
+}
+
 bool ShellQuad8Element::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
                                       RecoverySlopes& slopes) const
 {

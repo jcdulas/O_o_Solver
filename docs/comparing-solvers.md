@@ -17,6 +17,7 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | `forces-read-along-edges` | information | Mixed formulation: forces at both grid points of outline edges were read as tractions |
 | `point-forces-on-shells` | information | Mixed formulation: forces left at grid points of shells are concentrated forces (see [loads](#loads-along-an-edge)) |
 | `laminate-shear-factor` | information | Laminates whose transverse shear stiffness is not 5/6 of the sum of their plies (see [laminates](#transverse-shear-of-a-laminate)) |
+| `stress-discontinuity` | information | With `NodeStressDiscontinuityOutput`: grid points where the stresses of the shells disagree (see [stresses at grid points](grid-point-stresses.md)) |
 
 ## Checklist
 
@@ -30,6 +31,7 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | Load on a surface | A pressure, or the nodal forces that stand for it | Mixed formulation: give the pressure (`ShellPressureLoad`); forces left at grid points are concentrated forces (`point-forces-on-shells`) |
 | Mass | Lumped or consistent | `Parameter;CoupledMass;1` for the consistent mass of the classic elements (default `-1`: lumped); the mixed formulation always uses its consistent mass |
 | Mesh | A convergence sequence, not one mesh | Report the element count and the formulation with each value |
+| Where a stress is read | At the same points: element centres, corners or grid points | Corner rows (`CornerResults`, the default of the mixed formulation) and `NodeStressOutput` ([stresses at grid points](grid-point-stresses.md)) |
 | Eigenvalue units | Hz, rad/s, eigenvalue | The eigenvalue rows give `eigenvalue` (ω² or the load factor), `radians` and `cycles` |
 | Time | The same work, threads and machine | `report` of every run: threads, kernels, sizes, stage times, memory |
 

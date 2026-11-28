@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -38,7 +39,8 @@ inline constexpr std::size_t OUTPUT_KIND_COUNT = 9;
 
 // What one request asks for in one subcase: whether it is on, the points or elements of its SET (all of them for
 // "= ALL"), and the describers that change the tables (of STRESS, STRAIN, FORCE): CORNER (or BILIN, CUBIC, SGAGE) for
-// the corner rows of the shells, CENTER for the centre rows only (the default); FIBER for the strains at the fibres,
+// the corner rows of the shells, CENTER for the centre rows only (the default of ClassicFormulation; a model in
+// MixedHybridFormulation writes the corner rows unless CENTER is written); FIBER for the strains at the fibres,
 // STRCUR (the default) for the membrane strains and curvatures; VONMISES for the von Mises stress column, MAXS (the
 // default) for the maximum shear.
 struct OutputRequestPlan
@@ -52,6 +54,22 @@ struct OutputRequestPlan
 
     // Whether the request takes a point or element of this ID.
     [[nodiscard]] bool takes(std::int32_t id) const;
+};
+
+// The requests of the stresses of the shells at their grid points (ShellGridPointStresses): NodeStressOutput (the
+// stresses, a SET of grid points), NodeStressDiscontinuityOutput (their discontinuities, a SET of grid points) and
+// ElemStressDiscontinuityOutput (the discontinuity of each element, a SET of elements). Their describers change
+// nothing.
+struct GridPointStressRequests
+{
+    OutputRequestPlan stress;
+    OutputRequestPlan discontinuity;
+    OutputRequestPlan elementDiscontinuity;
+
+    [[nodiscard]] bool isRequested() const noexcept
+    {
+        return stress.isRequested || discontinuity.isRequested || elementDiscontinuity.isRequested;
+    }
 };
 
 // The modal effective mass request of a subcase (Case Control MEFFMASS, read by SOL 103): the reference point of
@@ -71,7 +89,7 @@ struct ModalEffectiveMassRequest
 // of every element at the centre and corners with the von Mises column; GPFORCE, ESE and OLOAD are then not produced
 // (a warning says the requests are not known).
 //
-// A request the solver does not produce (GPSTRESS, ACCELERATION, ...) is a warning, never a refusal; a SET that the
+// A request the solver does not produce (ACCELERATION, ...) is a warning, never a refusal; a SET that the
 // subcase cannot see is an error Diagnostic.
 //
 // Thread-safety: an immutable value.
@@ -79,9 +97,12 @@ class OutputPlan
 {
 public:
     // The plan of the subcase `subcase` (its ID in the Case Control tables; 0 the global section of a deck without
-    // SUBCASE).
+    // SUBCASE). cornerResults: the corner rows of the shells asked by the caller of the analysis, whatever the
+    // requests write (true: with them; false: the centre rows only); not given, the requests decide, and a model in
+    // MixedHybridFormulation writes them unless a request says CENTER.
     [[nodiscard]] static OutputPlan forSubcase(const input::ModelSnapshot& snapshot, std::int32_t subcase,
-                                               base::DiagnosticSink& sink);
+                                               base::DiagnosticSink& sink,
+                                               std::optional<bool> cornerResults = std::nullopt);
     // The plan used without a requests table.
     [[nodiscard]] static OutputPlan everything();
 
@@ -110,6 +131,10 @@ public:
         return m_gridPointScope;
     }
     void setGridPointScope(std::shared_ptr<const GridPointStressScope> scope) { m_gridPointScope = std::move(scope); }
+    // The stresses of the shells at their grid points; clearGridPointStresses() for a recovery that does not see
+    // every shell around a grid point (a unit of the condensed path, a window of the streamed path).
+    [[nodiscard]] const GridPointStressRequests& gridPointStresses() const noexcept { return m_gridPointStresses; }
+    void clearGridPointStresses() { m_gridPointStresses = {}; }
 
 private:
     std::array<OutputRequestPlan, OUTPUT_KIND_COUNT> m_requests;
@@ -118,6 +143,7 @@ private:
     bool m_isAeroPressureRequested = false;
     bool m_isAeroForceRequested = false;
     std::shared_ptr<const GridPointStressScope> m_gridPointScope;
+    GridPointStressRequests m_gridPointStresses;
 };
 
 // The element tables a plan asks for (STRESS, STRAIN, FORCE with their SETs, CENTER or CORNER, FIBER or STRCUR). The

@@ -130,6 +130,10 @@ public:
                        const NodalDisplacements& displacements, ElementResultBlock& block) const override;
     void recoverOutputs(const ElementBatchView& view, ElementRange range, std::span<const RecoveryOutput> outputs,
                         const NodalDisplacements& displacements, std::span<ElementResultBlock> blocks) const override;
+    // The output frame of the element (its x axis the reference direction, G1→G2 projected on the plane normal to
+    // z), the same at its centre and at its corners.
+    [[nodiscard]] bool recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                      std::vector<ElementRowAxes>& axes) const override;
     [[nodiscard]] std::vector<ColumnForm> outputColumnForms(ElementOutput output) const override;
     [[nodiscard]] std::vector<ColumnForm> layerOutputColumnForms(LayerOutput output) const override;
     bool recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,

@@ -153,6 +153,9 @@ DesignResp1;10;TIP;Displacement;;;1;;2
     # The streamed path within a memory bound gives the same displacement.
     streamed = model.run("statics", streamed=True, memory_bytes=1 << 30)
     assert streamed["report"]["dofs"] == 12
+    # The corner rows of the shells may be asked for, or left out, whatever the model writes.
+    for corners in (True, False, None):
+        assert model.run("statics", corner_results=corners)["report"]["dofs"] == 12
     moved = next(t for t in streamed["nodal_tables"] if t["kind"] == "displacements")
     np.testing.assert_allclose(moved["values"][moved["ids"].tolist().index(2), 0], expected)
     del streamed, moved

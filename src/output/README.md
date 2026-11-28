@@ -46,7 +46,14 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
 - `OutputPlan`: the case section requests of a subcase (`outputRequestsTable` and the members of their SETs, the
   requests and their describers by their neutral names: `DisplacementOutput`, `CornerResults`) mapped to the tables: DISPLACEMENT, SPCFORCES, MPCFORCES, OLOAD, STRESS, STRAIN, PointForceLoad, GPFORCE, ESE, MEFFMASS, and the
   describers that change a table: CENTER or CORNER (one option for all the element outputs of a subcase), FIBER or
-  STRCUR, VONMISES or MAXS. A request the solver does not produce is a warning, never a refusal. Without a requests
+  STRCUR, VONMISES or MAXS. Without CENTER or CORNER the formulation of the model decides (the centre rows in
+  `ClassicFormulation`, the corner rows in `MixedHybridFormulation`), and the caller of an analysis may ask for either
+  (`cornerResults`). The requests `NodeStressOutput`, `NodeStressDiscontinuityOutput` and
+  `ElemStressDiscontinuityOutput` are kept apart (`GridPointStressRequests`): `ShellGridPointStresses` makes their
+  tables from the corner stresses of every shell, cut into sectors around each grid point
+  ([docs/grid-point-stresses.md](../../docs/grid-point-stresses.md)); a recovery that does not see every shell (a
+  window of the streamed path, a unit of the condensed path) clears them.
+  A request the solver does not produce is a warning, never a refusal. Without a requests
   table, every table of every point and element is given. `elementSelectionOf(plan)` gives the
   `ElementOutputSelection` the static and modal recoveries share.
 - `ElementResultBuilder`: the element tables of a subcase from the displacements, for every family with a Recovery

@@ -8,9 +8,11 @@
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/linalg/dense/DenseMatrixView.hpp"
 #include "oos/output/arrays/ElementResultTable.hpp"
+#include "oos/output/arrays/ShellGridPointStresses.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -64,6 +66,9 @@ struct ElementOutputSelection
     // The rows of the grid point stress table of the solids of an element formulation; null: every grid point of the
     // solids the stress selection takes.
     std::shared_ptr<const GridPointStressScope> gridPointScope;
+    // The tables of the stresses of the shells at their grid points (ShellGridPointStresses), made by build() and
+    // buildCases(), which see every shell of the set; a window (buildWindow) makes none.
+    ShellGridPointSelection gridPoints;
 
     // Whether the two make the same tables (the same kinds, elements, places and forms).
     [[nodiscard]] bool selectsSameAs(const ElementOutputSelection& other) const;
@@ -220,10 +225,24 @@ private:
                       std::span<const CaseLoads> loads, const RecoveryWindow* window) const;
     // The elements of one task for a batch of `rows` rows (RANGES_PER_THREAD).
     [[nodiscard]] std::int64_t rangeLengthOf(std::int64_t rows, const base::ThreadPool* pool) const noexcept;
+    // Appends the tables of the stresses of the shells at their grid points that `chosen` asks for (their sectors
+    // read on the first call).
+    void appendShellGridPointTables(std::int32_t subcase, const elements::NodalDisplacements& displacements,
+                                    const ElementOutputSelection& chosen, base::MemoryBudget& budget,
+                                    std::vector<ElementResultTable>& tables, base::ThreadPool* pool) const;
+
+    // The shells of the set around their grid points, read on the first request (the axes of every shell), shared by
+    // the copies of the builder.
+    struct ShellSectors
+    {
+        std::mutex mutex;
+        std::unique_ptr<const ShellGridPointStresses> shells;
+    };
 
     const assembly::ElementSet* m_set;
     const assembly::DofMap* m_dofMap;
     std::int64_t m_rangeElements;
+    std::shared_ptr<ShellSectors> m_shellSectors = std::make_shared<ShellSectors>();
 };
 
 } // namespace oos::output

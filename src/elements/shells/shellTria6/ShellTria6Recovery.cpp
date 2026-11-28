@@ -30,6 +30,13 @@ void ShellTria6Element::recoverLayers(const ElementBatchView& view, ElementRange
     recoverHigherOrderShellLayers<QuadraticTriangleShape>(view, range, output, displacements, block);
 }
 
+bool ShellTria6Element::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                       std::vector<ElementRowAxes>& axes) const
+{
+    higherOrderShellRowAxes<QuadraticTriangleShape>(view, range, axes);
+    return true;
+}
+
 void ShellTria6Element::recoverOutputs(const ElementBatchView& view, ElementRange range,
                                       std::span<const RecoveryOutput> outputs, const NodalDisplacements& displacements,
                                       std::span<ElementResultBlock> blocks) const

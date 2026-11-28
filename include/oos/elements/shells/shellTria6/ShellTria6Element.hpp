@@ -101,6 +101,9 @@ public:
     // The rows of several outputs from one formulation of each element (the rows at rest of a block of cases).
     void recoverOutputs(const ElementBatchView& view, ElementRange range, std::span<const RecoveryOutput> outputs,
                         const NodalDisplacements& displacements, std::span<ElementResultBlock> blocks) const override;
+    // The tangent frame of each place (MindlinShell::placeFrames).
+    [[nodiscard]] bool recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                      std::vector<ElementRowAxes>& axes) const override;
     void checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                             base::DiagnosticSink& sink) const override;
     void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,

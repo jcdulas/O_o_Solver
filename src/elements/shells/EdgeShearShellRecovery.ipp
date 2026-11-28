@@ -294,6 +294,29 @@ void EdgeShearShellFamily<Shell>::recoverOutputs(const ElementBatchView& view, E
     }
 }
 
+template <typename Shell>
+bool EdgeShearShellFamily<Shell>::recoverRowAxes(const ElementBatchView& view, ElementRange range,
+                                                 std::vector<ElementRowAxes>& axes) const
+{
+    const Columns columns(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const Data data = resolve(view, columns, row).required();
+        // The output x axis: the x axis of the element frame turned about its normal by the angle of the reference
+        // direction (inOutputFrame turns the rows by the same angle).
+        const base::Mat3& frame = data.geometry.axes; // columns x, y, z in basic
+        const double c = std::cos(data.geometry.userAngle);
+        const double s = std::sin(data.geometry.userAngle);
+        const base::Vec3 x{c * frame(0, 0) + s * frame(0, 1), c * frame(1, 0) + s * frame(1, 1),
+                           c * frame(2, 0) + s * frame(2, 1)};
+        const base::Vec3 normal{frame(0, 2), frame(1, 2), frame(2, 2)};
+        axes.push_back({row, 0, x, normal});
+        for (const std::int32_t gridId : data.gridIds)
+            axes.push_back({row, gridId, x, normal});
+    }
+    return true;
+}
+
 // The slopes of the rows: the recovery operator formed once, its rows at the unit local displacements
 // (shellRecoverySlopes: exact, the rows are affine in q).
 template <typename Shell>

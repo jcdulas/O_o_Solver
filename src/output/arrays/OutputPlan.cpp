@@ -1,6 +1,7 @@
 #include "oos/output/arrays/OutputPlan.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/core/ElementFormulation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -82,6 +83,23 @@ std::optional<OutputKind> kindOf(std::string_view request)
 }
 
 base::Diagnostic requestProblem(base::Severity severity, std::string code, std::int32_t subcase, std::string message);
+
+// The requests of the stresses of the shells at their grid points (GridPointStressRequests).
+constexpr std::string_view GRID_POINT_STRESSES = "NodeStressOutput";
+constexpr std::string_view GRID_POINT_DISCONTINUITIES = "NodeStressDiscontinuityOutput";
+constexpr std::string_view ELEMENT_DISCONTINUITIES = "ElemStressDiscontinuityOutput";
+
+// Whether the model is computed in MixedHybridFormulation: the choice of the program that built the snapshot, else
+// the model parameter (elements::ElementRegistry reads it the same way, and reports a wrong choice).
+bool isMixedHybridModel(const input::ModelSnapshot& snapshot)
+{
+    if (!snapshot.modelFormulation().empty())
+        return snapshot.modelFormulation() == elements::MIXED_HYBRID_FORMULATION;
+    if (!snapshot.hasTable(input::TableRole::Params))
+        return false;
+    const std::optional<input::ParamValue> value = snapshot.params().find(elements::MODEL_FORMULATION_PARAMETER);
+    return value && value->kind == input::ParamValue::Kind::Text && value->text == elements::MIXED_HYBRID_FORMULATION;
+}
 
 // The Case Control request MEFFMASS and its reference point describer GRID = gid (a describer O_o_Model keeps as the
 // deck writes it, with its value).
@@ -205,6 +223,11 @@ ElementOutputSelection elementSelectionOf(const OutputPlan& plan)
     selection.isStrainAtFibres = plan.of(OutputKind::Strain).isFiber;
     selection.isMaximumShear = false;
     selection.gridPointScope = plan.gridPointScope();
+    const auto gridKindOf = [](const OutputRequestPlan& request)
+    { return GridPointKindSelection{request.isRequested, request.isAll, request.members}; };
+    selection.gridPoints.stress = gridKindOf(plan.gridPointStresses().stress);
+    selection.gridPoints.discontinuity = gridKindOf(plan.gridPointStresses().discontinuity);
+    selection.gridPoints.elementDiscontinuity = gridKindOf(plan.gridPointStresses().elementDiscontinuity);
     return selection;
 }
 
@@ -290,17 +313,50 @@ OutputPlan OutputPlan::everything()
 }
 
 OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int32_t subcase,
-                                  base::DiagnosticSink& sink)
+                                  base::DiagnosticSink& sink, std::optional<bool> cornerResults)
 {
+    constexpr std::array<OutputKind, 3> ELEMENT_KINDS{OutputKind::Stress, OutputKind::Strain, OutputKind::Force};
     // A Case Control without any output request (a model built in memory, a snapshot without the table) gives every
     // output, so that the caller always gets results; a deck with requests gets those of each subcase. O_o_Model
     // gives output_requests_table for every model since data contract 31, with no row when there is no request.
     if (!snapshot.hasTable(input::TableRole::OutputRequests) ||
         snapshot.outputRequests().requestReader().rowCount() == 0)
-        return everything();
+    {
+        OutputPlan plan = everything();
+        if (cornerResults)
+            for (const OutputKind kind : ELEMENT_KINDS)
+                plan.m_requests[static_cast<std::size_t>(kind)].isCorner = *cornerResults;
+        return plan;
+    }
     OutputPlan plan;
     plan.m_isFromCaseControl = true;
     const input::OutputRequests& requests = snapshot.outputRequests();
+    // The points or elements of the SET of a request, into `entry`; false (an error reported) for a SET the subcase
+    // does not see.
+    const auto takeSet = [&](const input::OutputRequest& request, OutputRequestPlan& entry)
+    {
+        if (request.scope != input::OutputRequest::Scope::Set)
+            return true;
+        const std::optional<std::span<const std::int32_t>> members = requests.setMembers(request.setId, subcase);
+        if (!members)
+        {
+            sink.report(requestProblem(
+                base::Severity::Error, "output-unknown-set", subcase,
+                base::concatenate({"expected Case Control SetDefinition ", std::to_string(request.setId), " of ",
+                                   std::string(request.request), " in subcase ", std::to_string(subcase),
+                                   " or in the global section, found none; define the "
+                                   "SetDefinition or write the request with = ALL"})));
+            return false;
+        }
+        entry.isAll = false;
+        entry.members.assign(members->begin(), members->end());
+        std::sort(entry.members.begin(), entry.members.end());
+        entry.members.erase(std::unique(entry.members.begin(), entry.members.end()), entry.members.end());
+        return true;
+    };
+    // Whether a request of the subcase writes the corner rows, or the centre rows only.
+    bool isCornerWritten = false;
+    bool isCentreWritten = false;
 
     for (const input::OutputRequest& request : requests.requestsOf(subcase))
     {
@@ -327,6 +383,25 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
                                                           "the design module)"})));
             continue;
         }
+        if (request.request == GRID_POINT_STRESSES || request.request == GRID_POINT_DISCONTINUITIES ||
+            request.request == ELEMENT_DISCONTINUITIES)
+        {
+            OutputRequestPlan entry;
+            entry.isRequested = request.scope != input::OutputRequest::Scope::None;
+            for (const std::string& describer : request.describers)
+                if (!isOneOf(describer, NO_EFFECT_DESCRIBERS))
+                    sink.report(requestProblem(base::Severity::Warning, "output-describer-ignored", subcase,
+                                               base::concatenate({requestName, "(", describer,
+                                                                  "): this describer is not applied by this version of "
+                                                                  "O_o_Solver; the table is given without it"})));
+            if (!takeSet(request, entry))
+                continue;
+            (request.request == GRID_POINT_STRESSES          ? plan.m_gridPointStresses.stress
+             : request.request == GRID_POINT_DISCONTINUITIES ? plan.m_gridPointStresses.discontinuity
+                                                             : plan.m_gridPointStresses.elementDiscontinuity) =
+                std::move(entry);
+            continue;
+        }
         const std::optional<OutputKind> kind = kindOf(request.request);
         if (!kind)
         {
@@ -339,7 +414,9 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
                                                           "AppliedLoadOutput, StressOutput, "
                                                           "StrainOutput, ElemForceOutput, "
                                                           "NodeForceOutput, "
-                                                          "ElemStrainEnergyOutput are); it is ignored"})));
+                                                          "ElemStrainEnergyOutput, NodeStressOutput, "
+                                                          "NodeStressDiscontinuityOutput, "
+                                                          "ElemStressDiscontinuityOutput are); it is ignored"})));
             continue;
         }
         OutputRequestPlan entry;
@@ -347,9 +424,9 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
         for (const std::string& describer : request.describers)
         {
             if (isOneOf(describer, CORNER_DESCRIBERS))
-                entry.isCorner = true;
+                isCornerWritten = true;
             else if (describer == CENTER_DESCRIBER)
-                entry.isCorner = false;
+                isCentreWritten = true;
             else if (describer == FIBER_DESCRIBER)
                 entry.isFiber = true;
             else if (describer == CURVATURE_DESCRIBER)
@@ -375,32 +452,19 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
                                                               "): this describer is not applied by this version of "
                                                               "O_o_Solver; the table is given without it"})));
         }
-        if (request.scope == input::OutputRequest::Scope::Set)
-        {
-            const std::optional<std::span<const std::int32_t>> members = requests.setMembers(request.setId, subcase);
-            if (!members)
-            {
-                sink.report(requestProblem(
-                    base::Severity::Error, "output-unknown-set", subcase,
-                    base::concatenate({"expected Case Control SetDefinition ", std::to_string(request.setId), " of ",
-                                       requestName, " in subcase ", std::to_string(subcase),
-                                       " or in the global section, found none; define the "
-                                       "SetDefinition or write the request with = ALL"})));
-                continue;
-            }
-            entry.isAll = false;
-            entry.members.assign(members->begin(), members->end());
-            std::sort(entry.members.begin(), entry.members.end());
-            entry.members.erase(std::unique(entry.members.begin(), entry.members.end()), entry.members.end());
-        }
+        if (!takeSet(request, entry))
+            continue;
         plan.setRequest(*kind, std::move(entry));
     }
     // The corner option of one element output request applies to the others of the subcase (STRESS(BILIN) also gives
-    // the corner forces of FORCE(PLOT)), so that the element tables of a subcase have the same places.
-    bool isCorner = false;
-    for (const OutputKind kind : {OutputKind::Stress, OutputKind::Strain, OutputKind::Force})
-        isCorner = isCorner || plan.of(kind).isCorner;
-    for (const OutputKind kind : {OutputKind::Stress, OutputKind::Strain, OutputKind::Force})
+    // the corner forces of FORCE(PLOT)), so that the element tables of a subcase have the same places. Without a
+    // corner or a centre describer the formulation of the model decides: the centre rows in ClassicFormulation (the
+    // default of the Case Control); the corner rows in MixedHybridFormulation, whose elements carry a stress field of
+    // the degree of the model, so that the centre of an element tells little of the stresses at its edges. The
+    // caller of the analysis has the last word.
+    const bool isCorner =
+        cornerResults ? *cornerResults : isCornerWritten || (!isCentreWritten && isMixedHybridModel(snapshot));
+    for (const OutputKind kind : ELEMENT_KINDS)
         plan.m_requests[static_cast<std::size_t>(kind)].isCorner = isCorner;
     return plan;
 }

@@ -324,6 +324,12 @@ void ElementFamily::recoverOutputs(const ElementBatchView& view, ElementRange ra
     }
 }
 
+bool ElementFamily::recoverRowAxes(const ElementBatchView& /*view*/, ElementRange /*range*/,
+                                   std::vector<ElementRowAxes>& /*axes*/) const
+{
+    return false;
+}
+
 FieldUse ElementFamily::designFieldUse(const DesignedField& /*field*/) const
 {
     return FieldUse::all();

@@ -15,6 +15,8 @@ Run static, modal, buckling and aeroelastic analyses from JavaScript (WebAssembl
   the measured scaling.
 - [Comparing with another solver](docs/comparing-solvers.md): what to align before reading a difference of results or
   of run time.
+- [Stresses at grid points](docs/grid-point-stresses.md): the corner rows of the shells, their stresses at the grid
+  points and the discontinuity that tells where a mesh is too coarse.
 - [Composites](docs/composites.md): laminated shells, ply results and their design variables.
 - [Couple an external aerodynamic solver](docs/external-aeroelastic-coupling.md) with SOL 101, 103 and 105, or use the built-in SOL 144 trim. The RBE3 wing example gives results for JavaScript, Python and C++.
 - [External optimizer API for JavaScript, Python and C++](docs/optimization.md) covers retained points, batched derivatives and CSR callbacks.
@@ -62,6 +64,7 @@ docs/large-models
 docs/benchmarks/scaling/README
 docs/benchmarks/scaling/results
 docs/comparing-solvers
+docs/grid-point-stresses
 docs/composites
 docs/static-inputs
 docs/external-aeroelastic-coupling
