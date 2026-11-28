@@ -524,6 +524,13 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         staticOptions.cacheModelTag = m_options.cacheModelTag;
         staticOptions.designStamps = m_options.designStamps;
     }
+    // PERFORMANCE: on the full path too the preload takes the index of this model, with what it computed once (the
+    // model of a formulation with unknowns on edges and faces, and the element kernels it keeps): the preload built
+    // them a second time. Measured on hexahedra of MixedHybridFormulation of degree 4 (WebAssembly): 125 of them on
+    // eight threads from 61.6 s to 51.8 s and from 2.1 GB to 2.0 GB of memory, 27 of them on one thread from 9.9 s to
+    // 8.9 s.
+    if (staticOptions.snapshotIndex == nullptr)
+        staticOptions.snapshotIndex = model.sharedIndex();
     results.timings.assembly += watch.lap();
     if (!staticOptions.subcases.empty())
         results.preload = StaticSolution(snapshot, staticOptions).run(budget);

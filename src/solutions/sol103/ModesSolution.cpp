@@ -389,7 +389,22 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
     AnalysisModelOptions modelOptions;
     modelOptions.usesAeroTransfer = m_options.usesAeroTransfer;
     modelOptions.index = m_options.snapshotIndex;
-    const AnalysisModel model(snapshot, AnalysisKind::Modes, budget, pool, cancellation, sink, modelOptions);
+    // The condensed path (Craig-Bampton for SOL 103) assembles no Kgg: each unit computes its own matrices. Multilevel
+    // substructuring and the factor out of core take their pencil from the elements: no matrix of the analysis set
+    // assembled; the outputs that need Kgg or Mgg are not produced there.
+    const bool isCondensedPath = m_options.condensation && !m_options.condensation->isFullPath();
+    const bool isSubstructuring = m_options.eigenSolver.solver == EigenSolver::Substructuring;
+    const bool isFromElements = (isSubstructuring || m_options.eigenSolver.solver == EigenSolver::OutOfCore) &&
+                                m_options.eigenSolver.pencil == EigenPencil::Elements;
+    // PERFORMANCE: the element stiffness matrices are computed once, as in a static analysis: the connectivity pass
+    // keeps them (within KEPT_STIFFNESS_BUDGET_FRACTION of the budget left) for the assembly of Kgg, which adds the
+    // same matrices in the same order (the same bits). The paths that assemble no Kgg keep none.
+    // Measured on hexahedra of MixedHybridFormulation of degree 4, whose kernels beyond those their part keeps whole
+    // were built twice (WebAssembly, six modes with their stresses): 125 of them with 2 GB of memory on one thread
+    // from 27.0 s to 21.7 s, 512 of them on eight threads from 127.3 s to 118.6 s.
+    modelOptions.keptStiffnessBudgetFraction =
+        isCondensedPath || isFromElements ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
+    AnalysisModel model(snapshot, AnalysisKind::Modes, budget, pool, cancellation, sink, modelOptions);
     if (progress != nullptr)
         progress->advance();
     const assembly::DofMap& dofMap = model.dofMap();
@@ -480,7 +495,6 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
     // The condensed path (Craig-Bampton for SOL 103): the units of the plan condensed once
     // for every subcase with their mass (CondensedStatics with isCraigBampton), the outputs of the units not recovered
     // left out of the plans (and listed).
-    const bool isCondensedPath = m_options.condensation && !m_options.condensation->isFullPath();
     std::vector<StaticSubcase> condensedSubcases; // bounded by the subcases
     std::vector<assembly::SpcSet> spcSets;
     std::vector<std::size_t> solvedIndices;
@@ -578,11 +592,6 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         progress = beginStage(m_options.monitor, "assembly", 1);
         const ConstraintSelection selection{first.subcase.label, first.subcase.spc, first.subcase.mpc, std::nullopt,
                                             first.subcase.contact};
-        const bool isSubstructuring = m_options.eigenSolver.solver == EigenSolver::Substructuring;
-        // multilevel substructuring and the factor out of core take their pencil from the elements: no
-        // matrix of the analysis set assembled; the outputs that need Kgg or Mgg are not produced there.
-        const bool isFromElements = (isSubstructuring || m_options.eigenSolver.solver == EigenSolver::OutOfCore) &&
-                                    m_options.eigenSolver.pencil == EigenPencil::Elements;
         std::unique_ptr<ElementEigenSystem> elementSystem;
         std::unique_ptr<ConstrainedSystem> assembledSystem;
         if (isFromElements)
@@ -602,6 +611,10 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         {
             ConstrainedSystemOptions systemOptions;
             systemOptions.structures = m_options.structures;
+            // The matrices the connectivity pass kept, released after the first assembly of Kgg: no eigenvalue solve
+            // runs with them held, and a constraint set after the first computes its matrices again.
+            systemOptions.keptStiffness = &model.keptStiffness();
+            systemOptions.releasesKeptStiffness = true;
             assembledSystem =
                 std::make_unique<ConstrainedSystem>(model, selection, budget, pool, cancellation, sink, systemOptions);
         }

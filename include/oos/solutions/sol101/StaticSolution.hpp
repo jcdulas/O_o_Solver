@@ -136,8 +136,9 @@ struct StaticOptions
     // plan that condenses no unit is the full path.
     std::shared_ptr<const reduction::CondensationPlan> condensation;
     // The index of the snapshot that the model of the plan used (CondensationPlanner::analysisModel().sharedIndex()),
-    // so that the analysis takes what it computed once (the model of an element formulation and its kernels) instead
-    // of computing it again; null: a new index (AnalysisModelOptions::index).
+    // or that of the model of the buckling solution this analysis is the preload of, so that the analysis takes what
+    // it computed once (the model of an element formulation and its kernels) instead of computing it again; null: a
+    // new index (AnalysisModelOptions::index).
     std::shared_ptr<const elements::SnapshotIndex> snapshotIndex;
     // With a plan: whether the condensed units a design point drives (a non-empty design stamp, designStamps) are
     // recovered whatever the outputs ask (their pseudo-loads read the displacements of their elements), and

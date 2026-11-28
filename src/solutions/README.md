@@ -119,12 +119,17 @@ for full and streamed statics, for the mass of a real eigenvalue analysis and fo
   block Lanczos solve per group (`linalg::SparsePencil`, `BlockLanczos`), the eigenvalue table (λ, radians, cycles,
   generalised mass s², generalised stiffness s²·λ), MEFFMASS (participation factors, effective masses and fractions
   about the Node= point), Parameter WeightReferenceNode, the output volume checked before the recovery. FreeBodySupport is not separated as an r
-  set (a warning: the rigid-body modes come from the free stiffness).
+  set (a warning: the rigid-body modes come from the free stiffness). The element stiffness matrices of the
+  connectivity pass are kept for the first assembly of Kgg, as in the static solution
+  (`KEPT_STIFFNESS_BUDGET_FRACTION`), and released before the first eigenvalue solve; the condensed path and the
+  pencil from the elements keep none.
 - `sol105/BucklingSolution`: the static solution of the preload subcases (`StaticOptions::keptDisplacements` keeps
   their g-set displacements; `StaticOptions::analysis` makes its support check read the method cards), K of the
   buckling subcase's constraints, K_d from `assembly::DifferentialStiffnessAssembler` on K's pattern reduced to the n
   set, the solve on `linalg::BucklingPencil`, the eigenvalue table (generalised stiffness s², "generalised mass"
-  s²/λ), the tables of the shapes appended to the static result arrays. The preload of a buckling subcase: the column
+  s²/λ), the tables of the shapes appended to the static result arrays. The preload takes the index of the buckling
+  model (`StaticOptions::snapshotIndex`), so that what was computed once on it (the model of a formulation and the
+  element kernels it keeps) serves both. The preload of a buckling subcase: the column
   `staticSubcaseSelection` of subcasesTable when O_o_Model gives it; else the first static subcase of the deck (the
   first subcase without a method that is not a combination, wherever the buckling subcase stands and whatever it
   selects itself); in a deck without a static subcase, the subcase itself when it has a LoadCombination or

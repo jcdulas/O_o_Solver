@@ -93,7 +93,8 @@ folders in that order, which is the order in which the pieces depend on one anot
   element): the groups of the node graph. It takes one pass over the element matrices because the connectivity
   columns O_o_Model gives do not cover the springs, Bushing and Bar2. The stiffness matrices it computes are kept for
   the assembly of Kgg in an `assemble/ElementMatrixStore` within a share of the budget (on a 1 M DOF plate model,
-  setup and assembly went from 1.57 s to 1.2 s), dropped beyond it (the assembly then computes them again).
+  setup and assembly went from 1.57 s to 1.2 s), dropped beyond it (the assembly then computes them again). The
+  solutions that assemble Kgg right after the pass ask for the store: statics and normal modes.
 - `assemble/StiffnessAssembler`, `assemble/MassAssembler`: Kgg and Mgg through linalg's `SparseAssembler`
   (ElementDof → NodeDof); the mass lumped or coupled (Parameter CoupledMass), times Parameter WeightToMass once assembled, with the
   non-structural mass of an NonStructMass set (`assemble/NonStructuralMassShares`: NonStructMass and NonStructMass1 per unit length or area;

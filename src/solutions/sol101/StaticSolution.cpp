@@ -86,12 +86,6 @@ constexpr std::size_t THERMAL_GROUP_MIN_CASES = 4;
 // The vectors a subcase that a SUBCOM combines keeps (StoredCase: displacements, applied loads, SPC and MPC forces, as
 // doubles; its constrained flags, one byte, counted as one more), and a kept displacement vector.
 constexpr std::uint64_t STORED_CASE_VECTORS = 5;
-// The share of the memory budget left at the start that the element stiffness matrices kept by the connectivity pass
-// may take (assembly::ElementMatrixStore): a ShellQuad4 keeps 4.8 KB, so 166 464 of them (the 1 M DOF plate) 0.8 GB,
-// released before the factorisation. Measured on the 1 M DOF plate (6 threads, three runs each): setup + assembly
-// 1.56-1.59 s without the store, 1.15-1.25 s with it (the assembly 0.68-0.73 s -> 0.32-0.41 s); the budget peak
-// unchanged (5.12 GB, in the factorisation).
-constexpr double KEPT_STIFFNESS_BUDGET_FRACTION = 0.25;
 // PARAM WeightReferenceNode: −1 (the default) no grid point weight generator; 0 about the origin; a grid point about
 // it.
 constexpr std::int32_t NO_WEIGHT_REFERENCE_NODE = -1;

@@ -26,8 +26,15 @@
 namespace oos::solutions
 {
 
-// What a solution adds to the building of its AnalysisModel (the static solution; the eigenvalue solutions take the
-// defaults).
+// The share of the memory budget left at the start that the element stiffness matrices kept by the connectivity pass
+// may take (assembly::ElementMatrixStore, AnalysisModelOptions::keptStiffnessBudgetFraction): a ShellQuad4 keeps
+// 4.8 KB, so 166 464 of them (the 1 M DOF plate) 0.8 GB, released before the factorisation. Measured on the 1 M DOF
+// plate (statics, 6 threads, three runs each): setup + assembly 1.56-1.59 s without the store, 1.15-1.25 s with it (the
+// assembly 0.68-0.73 s -> 0.32-0.41 s); the budget peak unchanged (5.12 GB, in the factorisation).
+inline constexpr double KEPT_STIFFNESS_BUDGET_FRACTION = 0.25;
+
+// What a solution adds to the building of its AnalysisModel (the static solution and the normal modes; the buckling
+// solution takes the defaults).
 struct AnalysisModelOptions
 {
     // Called after the element check, before the model stops on errors: the caller's checks of the same pass (the

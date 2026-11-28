@@ -249,3 +249,48 @@ for (const [path, settings, modelOptions] of [["streamed", { streamed: true }, {
       assert.ok(run.diagnostics.filter(isNoteOf("DofSetPrint")).length >= 1, "the DOF set table");
     }, modelOptions);
   });
+
+// --- The element stiffness matrices of normal modes ------------------------------------------------------------------
+
+// A plate of nx × ny cells, each of them `layers` ShellQuad4 on the same grid points, with two constraint sets: set 1
+// clamps the edge x = 0, set 4 both ends. The stacked shells make the element matrices outweigh every other array of
+// the run.
+function stackedPlate({ nx = 16, ny = 4, layers = 16 } = {}) {
+  const id = (i, j) => j * (nx + 1) + i + 1;
+  const bulk = [];
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i) bulk.push(`Node;${id(i, j)};;${real(i * 0.1)};${real(j * 0.1)};0.`);
+  let element = 0;
+  for (let layer = 0; layer < layers; ++layer)
+    for (let j = 0; j < ny; ++j)
+      for (let i = 0; i < nx; ++i)
+        bulk.push(`ShellQuad4;${++element};1;${id(i, j)};${id(i + 1, j)};${id(i + 1, j + 1)};${id(i, j + 1)}`);
+  bulk.push("ShellProp;1;1;0.02;1;;1", "IsoMat;1;7.E10;;0.3;2700.", "LanczosEigenMethod;3;;;3");
+  for (let j = 0; j <= ny; ++j)
+    bulk.push(`SinglePointConstrList;1;123456;${id(0, j)}`, `SinglePointConstrList;4;123456;${id(0, j)};${id(nx, j)}`);
+  return deckOf(103, ["DisplacementOutput;All", "StressOutput;All",
+    "SubcaseStart;1", "SinglePointConstrSelection;1", "EigenMethodSelection;3",
+    "SubcaseStart;2", "SinglePointConstrSelection;4", "EigenMethodSelection;3"], bulk);
+}
+
+// Normal modes keep the element stiffness matrices that their connectivity pass computes for the first assembly of
+// Kgg, within a quarter of the memory of the run; beyond it, and for the constraint sets after the first, the
+// assembly computes them again. With all the memory the matrices of the stacked plate are kept (the peak of the
+// budget counts them while they are held); with 8 MB they are not. The results are the same to the bit.
+test("normal modes are the same to the bit whether their element stiffness matrices are kept or computed again", () => {
+  const text = stackedPlate();
+  const runWith = (settings) => withModel(text, (model) => {
+    const run = solver.run(model, "modes", settings);
+    hasNoError(run);
+    return run;
+  }, {}, "review-kept-stiffness");
+  const kept = runWith({});
+  const computedAgain = runWith({ memoryBytes: 8 * 2 ** 20 });
+  assert.equal(kept.eigenvalues.length, 2, "one eigenvalue table per constraint set");
+  assert.ok(kept.eigenvalues[1].rows[0].eigenvalue > kept.eigenvalues[0].rows[0].eigenvalue, "two constraint sets");
+  assert.deepEqual(computedAgain.eigenvalues, kept.eigenvalues);
+  assert.deepEqual(computedAgain.nodalTables, kept.nodalTables);
+  assert.deepEqual(computedAgain.elementTables, kept.elementTables);
+  assert.ok(kept.report.peakBudgetBytes > 1.5 * computedAgain.report.peakBudgetBytes,
+    `peaks of ${kept.report.peakBudgetBytes} and ${computedAgain.report.peakBudgetBytes} bytes`);
+});
