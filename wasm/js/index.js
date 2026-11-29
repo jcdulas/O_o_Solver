@@ -140,7 +140,12 @@ const CONDENSATION_QUERIES = {
 // Every key of the options of modelFromReader, of its formulationGeometry, of the settings of run and of
 // runSuperelements and of a condensation given as an object: another key is refused (requireKnownKeys).
 const MODEL_OPTION_KEYS = ["elementFormulations", "elementFormulation", "formulationGeometry", "condensation"];
-const GEOMETRY_KEYS = ["smoothEdges", "sharpEdges", "rawEdges", "rawElements", "lineContinuations", "lineEnds"];
+// The keys of modelFromReader's condensation given as an object: the units of the model and what makes the automatic
+// ones.
+const MODEL_CONDENSATION_KEYS = ["units", "maxUnitBytes", "memoryBytes", "threads"];
+const MODEL_UNIT_KINDS = ["components", "automatic"];
+const GEOMETRY_KEYS = ["smoothEdges", "sharpEdges", "rawEdges", "rawElements", "lineContinuations", "lineEnds",
+  "normals"];
 const RUN_SETTING_KEYS = ["subcases", "memoryBytes", "threads", "condensation", "streamed", "eigenSolver",
   "externalUnits", "envelopes", "keepsCaseTables", "cornerResults"];
 const EIGEN_SOLVER_KEYS = ["solver", "scratchFolder", "cutoffFactor"];
@@ -151,6 +156,24 @@ const SUPERELEMENT_SETTING_KEYS = ["subcases", "memoryBytes", "threads"];
 // condensation or another eigenvalue solver, which run takes, is refused here and not left out in silence.
 const OPTIMIZATION_SETTING_KEYS = ["derivatives", "threads", "memoryBytes", "maximumOutputBytes", "blockItems",
   "deckOutputs", "analyses"];
+
+// modelFromReader's condensation option: undefined or false (no component table), true or "components" (the units
+// are the components of the reader), "automatic" or { units: "automatic", maxUnitBytes?, memoryBytes?, threads? } (the
+// solver makes the units from the structure of the stiffness matrix). Gives null, or { units, ...the settings }.
+function modelUnitOptions(given) {
+  if (given === undefined || given === false) return null;
+  if (given === true) return { units: "components" };
+  const options = typeof given === "string" ? { units: given } : given;
+  if (options === null || typeof options !== "object" || Array.isArray(options))
+    throw new TypeError("modelFromReader options.condensation is true, \"components\", \"automatic\" or " +
+      "{ units, maxUnitBytes?, memoryBytes?, threads? }; give the units to condense to run (settings.condensation)");
+  requireKnownKeys(options, MODEL_CONDENSATION_KEYS, "modelFromReader options.condensation");
+  if (!MODEL_UNIT_KINDS.includes(options.units))
+    throw new TypeError(`modelFromReader options.condensation: units is ${MODEL_UNIT_KINDS.map((kind) =>
+      `"${kind}"`).join(" or ")}, not ${JSON.stringify(options.units)}; give the units to condense to run ` +
+      "(settings.condensation)");
+  return options;
+}
 
 export class OosSolver {
   constructor(core, threads = 1) {
@@ -228,9 +251,17 @@ export class OosSolver {
   // model's ElementFormulation parameter. `options.formulationGeometry` gives the geometry declarations of that
   // formulation, by grid point and element IDs: { smoothEdges, sharpEdges: [[g1, g2] or [g1, g2, element], ...],
   // rawEdges: [[g1, g2], ...], rawElements: [id, ...], lineContinuations: [[g1, g, g2], ...],
-  // lineEnds: [[g1, g], ...] }. An empty object says that the model's ShellNormalAngle decides every edge.
-  // `options.condensation`: true also takes the component tables of the model, which a condensed static analysis reads
-  // (run(model, "statics", { condensation: "all" })).
+  // lineEnds: [[g1, g], ...], normals: [[g, nx, ny, nz] or [g, nx, ny, nz, element], ...] }. An empty object says
+  // that the model's ShellNormalAngle decides every edge. `normals` is optional: the normal of the surface of the
+  // shells at the grid points where the program knows it (from the geometry the mesh was made on), in the basic
+  // coordinate system, of any length and sense; with an element, for the side of that shell at a grid point where the
+  // surface folds. A grid point without one keeps the normal read from the mesh.
+  // `options.condensation` says what the units of a condensed analysis are, and takes the component tables of the
+  // model, which the condensed path reads: true or "components", the components of the reader; "automatic" or
+  // { units: "automatic", maxUnitBytes?, memoryBytes?, threads? }, the units the solver makes from the structure of the
+  // stiffness matrix (the largest subtrees of the elimination tree of a nested dissection whose recovery fits
+  // maxUnitBytes; model.condensationUnits() says what it found). run says which units are condensed
+  // (run(model, "statics", { condensation: "recommended" })).
   // The model's ModelParams OffsetDefinition is read (where the mass of an offset element is; another value than
   // those the solver takes is refused by checkSupport and run).
   // Throws an Error naming the table and the column when a table of the reader is not what the solver reads, and a
@@ -238,10 +269,8 @@ export class OosSolver {
   modelFromReader(oor, deck, options = {}) {
     requireKnownKeys(options, MODEL_OPTION_KEYS, "modelFromReader options");
     requireKnownKeys(options.formulationGeometry, GEOMETRY_KEYS, "modelFromReader options.formulationGeometry");
-    // The units to condense are given to run; here the option only says whether the component tables are taken.
-    if (options.condensation !== undefined && typeof options.condensation !== "boolean")
-      throw new TypeError("modelFromReader options.condensation is true or false; give the units to condense to " +
-        "run (settings.condensation)");
+    // What the units of the model are; which of them are condensed is given to run.
+    const unitOptions = modelUnitOptions(options.condensation);
     const reader = oor.core;
     const input = new this.core.ModelInput();
     const putTable = (name, bytes, added = null) => input.setTable(name, bytes, added);
@@ -264,6 +293,12 @@ export class OosSolver {
             throw new Error(`formulationGeometry.${name}: each item is [g1, g2] or [g1, g2, element]`);
           return [side[0], side[1], side[2] ?? 0];
         });
+        // the declared normals: the grid point and the element of one side (0: every shell there), then the vector
+        const normals = geometry.normals ?? [];
+        for (const normal of normals) {
+          if (!Array.isArray(normal) || (normal.length !== 4 && normal.length !== 5))
+            throw new Error("formulationGeometry.normals: each item is [g, nx, ny, nz] or [g, nx, ny, nz, element]");
+        }
         input.setFormulationGeometry({
           smoothEdges: flatSides("smoothEdges"),
           sharpEdges: flatSides("sharpEdges"),
@@ -271,6 +306,8 @@ export class OosSolver {
           rawElements: geometry.rawElements ?? [],
           lineContinuations: flat("lineContinuations", 3, "[g1, g, g2]"),
           lineEnds: flat("lineEnds", 2, "[g1, g]"),
+          normalGrids: normals.flatMap((normal) => [normal[0], normal[4] ?? 0]),
+          normalDirections: normals.flatMap((normal) => [normal[1], normal[2], normal[3]]),
         });
       }
       const versions = reader.modelVersions(deck);
@@ -312,9 +349,13 @@ export class OosSolver {
         putTable("scalarPoints", packageOf(reader.cardTable(deck, source, ["id"])));
       }
 
-      // The normals given at grid points, which the ShellQuad4 and ShellTria3 take as their directors there.
+      // The normals given at grid points: the classic ShellQuad4 and ShellTria3 take them as their directors there,
+      // the mixed hybrid formulation as the declared normals of its surface. The element of a card (the side of a
+      // fold it is meant for) is read from a reader whose card has it.
       if (counts.ShellNormal > 0) {
-        putTable("shellNormals", packageOf(reader.cardTable(deck, "ShellNormal", ["nodeId", "frameId", "vector"])));
+        const columns = ["nodeId", "frameId", "vector"];
+        if (reader.cardTableColumns("ShellNormal").stored.includes("elementId")) columns.push("elementId");
+        putTable("shellNormals", packageOf(reader.cardTable(deck, "ShellNormal", columns)));
       }
 
       // The geometry declarations of the deck: where the surface of the shells and the skin of the solids are
@@ -423,7 +464,7 @@ export class OosSolver {
       }
 
       // The component tables of a condensed analysis.
-      if (options.condensation === true) {
+      if (unitOptions) {
         for (const [name, [queryName, args]] of Object.entries(CONDENSATION_QUERIES)) {
           if (!hasQuery(queryName)) throw new Error(`condensation: the reader has no ${queryName} query`);
           putTable(name, packageOf(query(queryName, args)));
@@ -441,7 +482,31 @@ export class OosSolver {
             input.addAeroCardTable(card, idColumn, packageOf(reader.cardTable(deck, card, null)));
         }
       }
-      return input.build();
+      const model = input.build();
+      if (unitOptions?.units !== "automatic") return model;
+      // The automatic units: the solver cuts the model along the elimination tree of its stiffness, the reader says
+      // what each unit holds beside its elements, its boundary and its revision stamp.
+      try {
+        if (!hasQuery("groupRevisions") || !takesParameter("componentBoundaries", "groups"))
+          throw new Error("condensation: the reader has no groupRevisions query or no groups in componentBoundaries, " +
+            "which the automatic units need");
+        const automatic = this.core.automaticUnits(model, { threads: this.defaultThreads, ...unitOptions });
+        try {
+          const groups = Object.fromEntries(
+            automatic.groups().map((group) => [String(group.id), { elements: Array.from(group.elements) }]));
+          automatic.apply(model,
+            packageOf(query("groupRevisions", { groups, detail: "elements" })),
+            packageOf(query("groupRevisions", { groups, detail: "nodes" })),
+            packageOf(query("componentBoundaries", { groups })),
+            packageOf(query("groupRevisions", { groups })));
+        } finally {
+          automatic.delete();
+        }
+      } catch (error) {
+        model.delete();
+        throw error;
+      }
+      return model;
     } finally {
       input.delete();
     }
@@ -484,10 +549,13 @@ export class OosSolver {
   // TypeError that lists these. cornerResults: the corner rows of the shells in the stress, strain and force tables
   // whatever the requests of the model write (true: with them; false: the centre rows only); not given, the requests
   // decide, and a model in MixedHybridFormulation writes them unless a request asks for the centre rows only.
-  // condensation (a model read with { condensation: true }): "all", "recommended" (every unit but those whose
+  // condensation (a model read with its units, { condensation: true } or "automatic"): "automatic" (the solver
+  // chooses between the full path and the condensed path, and says which and why in the result's condensation.path
+  // and pathChoice), "all", "recommended" (every unit but those whose
   // condensed stiffness would cost more than their interior), or { units: "all" | "recommended" | unitIds,
   // fullUnits?: unitIds, retainedNodes?: gridIds, modeCount?: number, memoryMode?: "auto" | "speed" | "low_memory",
-  // cache?: CondensationCache, cacheModelTag?: string }; the units are the components of the reader. Statics and the
+  // cache?: CondensationCache, cacheModelTag?: string }; the units are those of the model: the components of the
+  // reader, or its automatic units (modelFromReader's condensation: "automatic"). Statics and the
   // trim condense their units statically; modes and buckling reduce them by Craig-Bampton (modeCount fixed-interface
   // modes per unit, 0: those below a cut-off). streamed (statics): the full path without a factor of the whole model.
   // eigenSolver (modes and buckling on the full path): "lanczos" (the default), "substructuring" (approximate roots,

@@ -23,9 +23,15 @@ export type Analysis = "statics" | "modes" | "buckling" | "aeroelastic";
 // or more).
 export type EdgeSide = [number, number] | [number, number, number];
 
+// The normal of the surface of the shells declared at a grid point: [grid, nx, ny, nz], or
+// [grid, nx, ny, nz, element] for the side of that shell element at a grid point where the surface folds. The vector
+// is in the basic coordinate system, of any length and sense.
+export type SurfaceNormal = [number, number, number, number] | [number, number, number, number, number];
+
 // The geometry declarations of the mixed hybrid formulation: where the surface of the shells and the skin of the
-// solids are smooth, where they fold, and which mesh line goes on into which (grid point and element IDs). Where
-// nothing is declared, the model's ShellNormalAngle decides the state of an edge.
+// solids are smooth, where they fold, which mesh line goes on into which (grid point and element IDs), and the
+// normals of the surface where the program knows them. Where nothing is declared, the model's ShellNormalAngle
+// decides the state of an edge and the normals are read from the mesh.
 export interface FormulationGeometry {
   // The surface is smooth across the edge.
   smoothEdges?: EdgeSide[];
@@ -39,6 +45,9 @@ export interface FormulationGeometry {
   lineContinuations?: [number, number, number][];
   // [g1, g]: the mesh line of edge g1 - g ends at grid point g.
   lineEnds?: [number, number][];
+  // Optional: the normals of the surface at the corners of the shells, from the geometry the mesh was made on, in the
+  // place of those read from the mesh. A grid point without one keeps the normal read.
+  normals?: SurfaceNormal[];
 }
 
 // The edges of the surfaces that MixedHybridFormulation read from the mesh, column by column, one entry per edge.
@@ -69,14 +78,41 @@ export interface ModelOptions {
   elementFormulation?: string;
   // Mandatory for a model with shells or solids in MixedHybridFormulation.
   formulationGeometry?: FormulationGeometry;
-  // Also take the component tables of the reader, which a condensed static analysis reads. A boolean: the units to
-  // condense are given to run (settings.condensation).
-  condensation?: boolean;
+  // What the units of a condensed analysis are, with the component tables of the reader, which the condensed path
+  // reads: true or "components", the components of the reader; "automatic", the units the solver makes from the
+  // structure of the stiffness matrix (AutomaticUnitOptions gives their bound). Which units are condensed is given to
+  // run (settings.condensation).
+  condensation?: boolean | "components" | "automatic" | AutomaticUnitOptions;
 }
 
-// The units a condensed analysis condenses: the components of the reader. "recommended": every unit but those
-// whose condensed stiffness would cost more than their interior; an array: these unit IDs.
-export type CondensedUnits = "all" | "recommended" | "none" | number[];
+// The automatic units of a model: the node graph of its stiffness (every element, rigid element, multipoint constraint
+// and fastener an edge) is ordered by nested dissection, the units are the largest subtrees of its elimination tree
+// whose recovery fits maxUnitBytes, and the top of the tree is the interface problem. A model whose whole factor fits
+// the bound is one unit, and takes the full path.
+export interface AutomaticUnitOptions {
+  units: "components" | "automatic";
+  // The bound of a unit: the bytes of its interior factor and of the working storage of its factorisation. Not given:
+  // a quarter of the memory divided between the threads, and at least 16 MB.
+  maxUnitBytes?: number;
+  memoryBytes?: number; // the memory the default bound is taken from; not given: what the module's memory has left
+  threads?: number;     // the threads of the dissection and of the default bound
+}
+
+// What the dissection of a model read with automatic units found.
+export interface AutomaticUnitSummary {
+  unitCount: number;
+  dofs: number;             // the DOFs the dissection ordered
+  interfaceDofs: number;    // those above the units: the interface problem of a plan that condenses every unit
+  maxUnitBytes: number;     // the bound in force
+  largestUnitBytes: number; // the recovery of the largest unit
+}
+
+// The units a condensed analysis condenses, among those of the model (the components of the reader, or its automatic
+// units). "automatic": the solver chooses between the full path and the condensed path of the recommended plan, by
+// the estimated memory and time of both (statics) or by the size of the model and of its factor (the other
+// analyses); the summary says which and why. "recommended": every unit but those whose condensed stiffness would
+// cost more than their interior; an array: these unit IDs.
+export type CondensedUnits = "automatic" | "all" | "recommended" | "none" | number[];
 export type CondensationSettings = CondensedUnits | {
   units: CondensedUnits;
   fullUnits?: number[];     // kept full whatever `units` says
@@ -109,6 +145,9 @@ export interface CondensationSummary {
   fullUnits: number[];
   interfaceDofs: number; // the DOFs of the interface problem, as the plan estimates them
   note: string;          // why the plan differs from the request (a model of one unit and no connection), or ""
+  path: "full" | "condensed"; // the path the analysis took
+  pathChosen: boolean;   // "automatic": the solver chose the path
+  pathChoice: string;    // why it chose it, in a sentence; "" when the caller named the units
   // Statics: whether a constraint set recovered its units unit by unit (each unit's recovery made once for every case;
   // with memoryMode "low_memory", envelopes and keepsCaseTables false).
   unitByUnit: boolean;
@@ -322,6 +361,9 @@ export interface Model {
   aeroTransfer(): AeroTransfer;
   tableNames(): string[];
   checkSupport(analysis: Analysis): SupportCheck;
+  // The automatic units of the model (modelFromReader's condensation: "automatic"); null when its units are the
+  // components of the reader, or when it was read without them.
+  condensationUnits(): AutomaticUnitSummary | null;
   // What MixedHybridFormulation read at every edge of the surface of the shells and of the skin of the solids; every
   // array is empty for a model in another formulation.
   surfaceEdges(): SurfaceEdges;

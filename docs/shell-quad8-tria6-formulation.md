@@ -68,7 +68,8 @@ acts on these strains by its resultants (section 4 of the quadrilateral document
 **Directors shared at the grids.** As section 3 of the triangle document, for the four elements of a model
 together: at each grid, the elements whose normals there make, in direction, an angle of at most $\alpha_n$ (20° by
 default) are in one smooth group, and a group whose normals are not equal shares the normalised sum of its unit
-normals; a normal may also be given at a grid. The normals of two elements are compared in direction: two neighbours
+normals; a normal may also be given at a grid, for all its elements or for the side of one of them (the rule of
+the triangle document). The normals of two elements are compared in direction: two neighbours
 numbered in opposite senses are in one group, and each takes the shared normal on its own side. The own normals of
 two quadratic elements that meet at a grid of a curved surface differ by the interpolation error of their surfaces,
 a small angle: without shared normals the rotation about them is held by a stiffness smaller as the mesh is refined.

@@ -64,6 +64,24 @@ lists the transverse shear stiffness of each laminate property and the shear fac
 with a message. `streamed=True` solves a static analysis without a factor of the whole
 model, region by region, for a model whose factor would not fit ([large models](large-models.md)).
 
+`condensation` solves a model by parts ([large models by condensation](condensation.md)). The model says what its
+units are: `model_from_reader(deck, condensation="automatic")` lets the solver cut it from the structure of its
+stiffness matrix (`max_unit_bytes` bounds a unit; `model.condensation_units` says what it found), and
+`condensation=True` takes the components of the model. A run says which units it condenses:
+`model.run("statics", condensation="automatic")` leaves the solver the choice between the full path and the condensed
+path, `"recommended"`, `"all"` or a list of unit IDs name the units, with `full_units`, `retained_nodes`, `mode_count`
+(the modes a unit keeps in `modes` and `buckling`), `memory_mode` (`"speed"`, `"auto"` or `"low_memory"`, with the
+same results) and `cache=oo_solver.condensation_cache()`, which keeps the units between runs. The result's
+`condensation` entry gives the units condensed and kept full, the size of the interface, the `path` taken and, when
+the solver chose it, why (`path_choice`).
+
+`model_from_reader(deck, formulation="MixedHybridFormulation", formulation_geometry={...})` gives the geometry
+declarations of the mixed hybrid formulation from the program, added to those of the cards of the deck: `smooth_edges`
+and `sharp_edges` (`(g1, g2)` or `(g1, g2, element)`), `raw_edges`, `raw_elements`, `line_continuations`, `line_ends`,
+and `normals`, the normal of the surface at the grid points of a mesh made on a known geometry, as `(g, nx, ny, nz)`
+or `(g, nx, ny, nz, element)` for one side of a fold. The normals are optional
+([getting started](getting-started.md), [specification](mixed-hybrid-formulation-spec.md), section 4.4).
+
 `corner_results=True` adds the corner rows of the shells to the stress, strain and force tables whatever the model
 asks, `False` keeps their centre rows only ([stresses at grid points](grid-point-stresses.md)).
 

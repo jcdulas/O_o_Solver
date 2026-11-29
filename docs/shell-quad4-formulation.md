@@ -63,7 +63,8 @@ $\widehat{\mathbf x_{,\xi}\times\mathbf x_{,\eta}}$ evaluated there, with $\math
 director $\mathbf n_i$ of an element alone at a grid, of a grid whose elements have the same normal (a flat mesh), and
 on each side of a fold or a junction. Elsewhere $\mathbf n_i$ is the normal the grid shares with the neighbouring
 elements whose normals there are, in direction, within the angle $\alpha_n$ (20° by default) of each other, taken on
-the side of the own normal; a normal may also be given at a grid. Section 3 of
+the side of the own normal; a normal may also be given at a grid, for all its elements or for the side of one of
+them. Section 3 of
 [shell-tria3-formulation.md](shell-tria3-formulation.md) states the rule, which the quadrilaterals and the triangles
 of a model follow together. Everything below holds for any unit directors $\mathbf n_i$; the element of the checks of
 section 14 has its own normals.

@@ -4,7 +4,8 @@ import warnings
 
 from oo_model import card_columns
 
-from ._native import AeroModalBasis, AeroStaticPreload, AeroTransfer, DesignPoint, Model, OptimizationProblem, _Builder
+from ._native import (AeroModalBasis, AeroStaticPreload, AeroTransfer, CondensationCache, DesignPoint, Model,
+                      OptimizationProblem, _Builder, condensation_cache)
 
 
 
@@ -50,11 +51,87 @@ _DESIGN_TABLES = (
 )
 
 
-def model_from_reader(deck, *, formulation=None):
-    """Build an immutable snapshot. Table buffers transfer through the Arrow C Data Interface."""
+# The component tables of a condensed analysis: the role of each in the snapshot, the query that makes it and its
+# arguments (the components and their elements, their boundaries, the points of each component, every connection
+# between them, the rigid elements with their legs and the connections at each grid point).
+_COMPONENT_QUERIES = (
+    ("connectedComponents", "connectedComponents", {}),
+    ("componentElements", "connectedComponents", {"detail": "elements"}),
+    ("componentBoundaries", "componentBoundaries", {}),
+    ("componentNodes", "connectedComponents", {"detail": "nodes"}),
+    ("connectionList", "connectionClusters", {"detail": "connections"}),
+    ("spiders", "spiders", {}),
+    ("connectionSharing", "connectionSharing", {}),
+)
+
+
+def _unit_kind(condensation):
+    """What the units of a model are: None (no component table), "components" or "automatic"."""
+    if condensation is None or condensation is False:
+        return None
+    if condensation is True:
+        return "components"
+    if condensation in ("components", "automatic"):
+        return condensation
+    raise ValueError(f"Unknown condensation: {condensation!r} (expected True, 'components' or 'automatic'; give the "
+                     "units to condense to Model.run)")
+
+
+_GEOMETRY_KEYS = ("smooth_edges", "sharp_edges", "raw_edges", "raw_elements", "line_continuations", "line_ends",
+                  "normals")
+
+
+def _geometry_lists(geometry):
+    """The geometry declarations as the flat lists the builder takes."""
+    unknown = sorted(set(geometry) - set(_GEOMETRY_KEYS))
+    if unknown:
+        raise TypeError(f"Unknown formulation_geometry keys: {unknown} (expected {list(_GEOMETRY_KEYS)})")
+
+    def groups(key, sizes, form):
+        items = [tuple(item) for item in geometry.get(key, ())]
+        if any(len(item) not in sizes for item in items):
+            raise ValueError(f"formulation_geometry[{key!r}]: each item is {form}")
+        return items
+
+    def sides(key):
+        return [value for side in groups(key, (2, 3), "(g1, g2) or (g1, g2, element)")
+                for value in (side[0], side[1], side[2] if len(side) == 3 else 0)]
+
+    def flat(key, size, form):
+        return [value for item in groups(key, (size,), form) for value in item]
+
+    normals = groups("normals", (4, 5), "(g, nx, ny, nz) or (g, nx, ny, nz, element)")
+    return (sides("smooth_edges"), sides("sharp_edges"), flat("raw_edges", 2, "(g1, g2)"),
+            list(geometry.get("raw_elements", ())), flat("line_continuations", 3, "(g1, g, g2)"),
+            flat("line_ends", 2, "(g1, g)"),
+            [value for normal in normals for value in (int(normal[0]), int(normal[4]) if len(normal) == 5 else 0)],
+            [float(value) for normal in normals for value in normal[1:4]])
+
+
+def model_from_reader(deck, *, formulation=None, formulation_geometry=None, condensation=None, max_unit_bytes=0,
+                      memory_bytes=0, threads=None):
+    """Build an immutable snapshot. Table buffers transfer through the Arrow C Data Interface.
+
+    ``formulation_geometry`` gives the geometry declarations of ``"MixedHybridFormulation"`` from the program, added
+    to those of the cards of the deck: a dict of ``smooth_edges`` and ``sharp_edges`` (``(g1, g2)`` or
+    ``(g1, g2, element)``), ``raw_edges`` (``(g1, g2)``), ``raw_elements`` (IDs), ``line_continuations``
+    (``(g1, g, g2)``), ``line_ends`` (``(g1, g)``) and ``normals``. ``normals`` is optional: the normal of the surface
+    of the shells at the grid points where the program knows it (from the geometry the mesh was made on), as
+    ``(g, nx, ny, nz)`` in the basic coordinate system, of any length and sense, or ``(g, nx, ny, nz, element)`` for
+    the side of that shell where the surface folds. A grid point without one keeps the normal read from the mesh. An
+    empty dict says that the model was prepared and that its ``ShellNormalAngle`` decides every edge.
+
+    ``condensation`` says what the units of a condensed analysis are, and takes the component tables of the model:
+    ``True`` or ``"components"`` for the components of the model, ``"automatic"`` for the units the solver makes from
+    the structure of the stiffness matrix, each within ``max_unit_bytes`` (0: a share of ``memory_bytes``, or of the
+    memory the machine has left, for each of the ``threads``). ``Model.run(..., condensation="recommended")`` then
+    says which units are condensed."""
+    units = _unit_kind(condensation)
     builder = _Builder()
     if formulation is not None:
         builder.formulation(formulation)
+    if formulation_geometry is not None:
+        builder.geometry(*_geometry_lists(formulation_geometry))
     counts = deck.card_counts
     builder.cards(counts)
     builder.versions(*deck.versions[:2])
@@ -68,8 +145,12 @@ def model_from_reader(deck, *, formulation=None):
         if len(points) != len(scalar) and len(scalar) != 1:
             raise ValueError(f"Ambiguous scalar point types: {points}")
         builder.table("scalarPoints", deck.card_table("points" if len(points) == len(scalar) else scalar[0], ["id"]))
+    # the element of a ShellNormal (the side of a fold it is meant for) is read from a reader whose card has it
+    normal_columns = ["nodeId", "frameId", "vector"]
+    if counts.get("ShellNormal") and "elementId" in card_columns("ShellNormal")[0]:
+        normal_columns.append("elementId")
     for card, role, columns in (
-        ("ShellNormal", "shellNormals", ["nodeId", "frameId", "vector"]),
+        ("ShellNormal", "shellNormals", normal_columns),
         ("SurfaceEdge", "surfaceEdges", ["id", "node1Id", "node2Id", "state", "elementId"]),
         ("SurfaceFacet", "surfaceFacets", ["elementId"]),
         ("SurfaceLine", "surfaceLines", ["id", "node1Id", "throughNodeId", "node2Id"]),
@@ -127,21 +208,36 @@ def model_from_reader(deck, *, formulation=None):
         for card in ("AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroTrimLink"):
             if counts.get(card):
                 builder.card("aero", card, deck.card_table(card))
-    return builder.build()
+    if units:
+        for role, name, arguments in _COMPONENT_QUERIES:
+            builder.table(role, deck.query(name, **arguments))
+    model = builder.build()
+    if units == "automatic":
+        # The solver cuts the model along the elimination tree of its stiffness; the model library says what each
+        # unit holds beside its elements, its boundary and its revision stamp.
+        automatic = model._automatic_units(max_unit_bytes, memory_bytes, threads)
+        groups = {str(group): {"elements": elements.tolist()} for group, elements in automatic.groups()}
+        automatic.apply(model,
+                        deck.query("groupRevisions", groups=groups, detail="elements"),
+                        deck.query("groupRevisions", groups=groups, detail="nodes"),
+                        deck.query("componentBoundaries", groups=groups),
+                        deck.query("groupRevisions", groups=groups))
+    return model
 
 
-def prepare_optimization(deck, *, analysis="statics", formulation=None, threads=None):
+def prepare_optimization(deck, *, analysis="statics", formulation=None, formulation_geometry=None, threads=None):
     """Prepare a C++ design problem. Select an analysis name or a map of names to subcase IDs.
 
-    ``threads=None`` runs the evaluations on every core of the machine; the results do not depend on it."""
+    ``formulation_geometry`` is that of ``model_from_reader``. ``threads=None`` runs the evaluations on every core of
+    the machine; the results do not depend on it."""
     deck.validate_design()
-    model = model_from_reader(deck, formulation=formulation)
+    model = model_from_reader(deck, formulation=formulation, formulation_geometry=formulation_geometry)
     return model._optimization({name: deck.query(name) for name in _DESIGN_TABLES}, analysis, threads)
 
 
 optimization_from_reader = prepare_optimization
 
 
-__all__ = ["AeroModalBasis", "AeroStaticPreload", "AeroTransfer", "DesignPoint", "Model", "OptimizationProblem",
-           "SolverInformation", "SolverWarning", "model_from_reader", "optimization_from_reader",
-           "prepare_optimization"]
+__all__ = ["AeroModalBasis", "AeroStaticPreload", "AeroTransfer", "CondensationCache", "DesignPoint", "Model",
+           "OptimizationProblem", "SolverInformation", "SolverWarning", "condensation_cache", "model_from_reader",
+           "optimization_from_reader", "prepare_optimization"]

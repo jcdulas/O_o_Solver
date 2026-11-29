@@ -10,6 +10,12 @@ The [source index](../index.md) and the Markdown guides can also be read directl
 The Documentation workflow builds and publishes `main`. Pull requests build the site and validate its local links,
 images and diagrams; publication follows a successful build on `main` or a manual run.
 
+Every page carries a description for search engines, which is its first paragraph: a guide opens with a sentence that
+says what it holds, in the words a reader would search for. The site also publishes
+[`sitemap.xml`](https://jcdulas.github.io/O_o_Solver/sitemap.xml), the list of its pages
+(`docs/_ext/search_metadata.py`). The [questions and answers](questions-and-answers.md) gather the facts asked most
+often, each with the page that holds the detail: add a question there when a reader does not find an answer.
+
 ## Download HTML
 
 1. Open the [Documentation workflow](https://github.com/jcdulas/O_o_Solver/actions/workflows/documentation.yml).

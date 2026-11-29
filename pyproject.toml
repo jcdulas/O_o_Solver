@@ -13,7 +13,8 @@ requires-python = ">=3.10"
 dependencies = ["oo-model>=0.2.0,<0.3", "numpy>=1.23"]
 keywords = ["finite element", "FEA", "structural analysis", "linear statics", "modal analysis", "buckling",
             "aeroelasticity", "composites", "laminated shells", "sensitivity analysis", "adjoint", "optimization",
-            "sparse direct solver", "WebAssembly"]
+            "sparse direct solver", "static condensation", "substructuring", "Craig-Bampton", "multithreading",
+            "WebAssembly"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
@@ -34,6 +35,10 @@ classifiers = [
 [project.urls]
 Documentation = "https://jcdulas.github.io/O_o_Solver/"
 Repository = "https://github.com/jcdulas/O_o_Solver"
+"Questions and answers" = "https://jcdulas.github.io/O_o_Solver/docs/questions-and-answers.html"
+"Performance results" = "https://jcdulas.github.io/O_o_Solver/docs/benchmarks/scaling/results.html"
+"Derivatives" = "https://jcdulas.github.io/O_o_Solver/docs/derivatives.html"
+"Large models by condensation" = "https://jcdulas.github.io/O_o_Solver/docs/condensation.html"
 "Large models" = "https://jcdulas.github.io/O_o_Solver/docs/large-models.html"
 "Benchmark comparison" = "https://jcdulas.github.io/O_o_Solver/docs/structural-benchmark-comparison.html"
 Validation = "https://jcdulas.github.io/O_o_Solver/docs/testing.html"

@@ -149,6 +149,79 @@ void reportInertiaOnShellNormal(const elements::SnapshotIndex& index, AnalysisKi
     sink.report(std::move(diagnostic));
 }
 
+// What became of the ShellNormal cards that name an element and were not simply applied
+// (elements::ShellDirectors::cardProblems): a normal far beyond what an element can turn by is an error of the model;
+// the cards whose element is none of the shells that read them at their grid point, and those farther than the shell
+// normal angle from their element, are counted by one warning each, with the first or the farthest.
+void reportShellNormalCards(const elements::SnapshotIndex& index, base::DiagnosticSink& sink)
+{
+    using Kind = elements::ShellNormalCardProblem::Kind;
+    const std::vector<elements::ShellNormalCardProblem>& problems = elements::shellDirectors(index).cardProblems();
+    if (problems.empty())
+        return;
+    const std::span<const std::int32_t> gridIds = index.snapshot().nodes().ids();
+    const auto about = [&](const elements::ShellNormalCardProblem& problem, base::Severity severity,
+                           std::string_view code, std::string message)
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.severity = severity;
+        diagnostic.code = std::string(code);
+        diagnostic.card = "ShellNormal";
+        diagnostic.id = gridIds[static_cast<std::size_t>(problem.gridRow)];
+        diagnostic.field = "elementId";
+        diagnostic.message = std::move(message);
+        sink.report(std::move(diagnostic));
+    };
+    const auto gridOf = [&](const elements::ShellNormalCardProblem& problem)
+    { return std::to_string(gridIds[static_cast<std::size_t>(problem.gridRow)]); };
+    std::size_t noShellCount = 0;
+    std::size_t farCount = 0;
+    const elements::ShellNormalCardProblem* firstWithoutShell = nullptr;
+    const elements::ShellNormalCardProblem* farthest = nullptr;
+    for (const elements::ShellNormalCardProblem& problem : problems)
+    {
+        if (problem.kind == Kind::AgainstShell)
+            about(problem, base::Severity::Error, "geometry-declaration-conflict",
+                  base::concatenate(
+                      {"expected the normal of a ShellNormal card within ",
+                       std::to_string(elements::SHELL_NORMAL_LARGEST_ANGLE_DEGREES),
+                       " degrees of the normal of the element it names at its grid point, found the card of grid "
+                       "point ",
+                       gridOf(problem), " ", std::to_string(problem.degrees), " degrees from the normal of element ",
+                       std::to_string(problem.elementId),
+                       " there; check the grid point and the coordinate system of the normal, or name the element of "
+                       "the side it is meant for"}));
+        else if (problem.kind == Kind::NoSuchShell && noShellCount++ == 0)
+            firstWithoutShell = &problem;
+        else if (problem.kind == Kind::FarFromShell)
+        {
+            ++farCount;
+            if (farthest == nullptr || problem.degrees > farthest->degrees)
+                farthest = &problem;
+        }
+    }
+    if (firstWithoutShell != nullptr)
+        about(*firstWithoutShell, base::Severity::Warning, "geometry-declaration-not-applied",
+              base::concatenate(
+                  {std::to_string(noShellCount),
+                   " ShellNormal cards name an element that is no ShellQuad4, ShellTria3, ShellQuad8 or ShellTria6 "
+                   "with the grid point of the card: the first is the card of grid point ",
+                   gridOf(*firstWithoutShell), " for element ", std::to_string(firstWithoutShell->elementId),
+                   "; these cards are not taken, name a shell that has the grid point or leave the element blank"}));
+    if (farthest != nullptr)
+        about(*farthest, base::Severity::Warning, "geometry-normal-far",
+              base::concatenate(
+                  {std::to_string(farCount),
+                   " ShellNormal cards give a normal farther than the shell normal angle of the model "
+                   "(ShellNormalAngle) from the normal of the element they name at their grid point: the farthest "
+                   "is the card of grid point ",
+                   gridOf(*farthest), ", ", std::to_string(farthest->degrees), " degrees from the normal of element ",
+                   std::to_string(farthest->elementId),
+                   " there. These normals are used: if the mesh is that coarse for the curvature there, they are "
+                   "what the elements need; otherwise check that they are those of the surface at these grid "
+                   "points"}));
+}
+
 } // namespace
 
 AnalysisModel::AnalysisModel(const input::ModelSnapshot& snapshot, AnalysisKind analysis, base::MemoryBudget& budget,
@@ -178,6 +251,7 @@ AnalysisModel::AnalysisModel(const input::ModelSnapshot& snapshot, AnalysisKind 
     else
     {
         reportInertiaOnShellNormal(*m_index, analysis, sink);
+        reportShellNormalCards(*m_index, sink);
     }
     m_elementSet = std::make_unique<assembly::ElementSet>(*m_index, m_registry, entities);
     m_elementSet->check(sink, pool);

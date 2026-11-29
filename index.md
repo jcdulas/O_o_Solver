@@ -1,8 +1,20 @@
 # O_o_Solver documentation
 
-Run static, modal, buckling and aeroelastic analyses from JavaScript (WebAssembly), Python or native C++20. An application builds a deck with O_o_Model, passes it to the Solver and reads result arrays directly.
+O_o_Solver is an open-source linear finite element solver for statics, normal modes, buckling and static aeroelastic trim, with multithreaded sparse direct and eigenvalue solvers and analytic design sensitivities by the direct and adjoint methods, for Python, JavaScript (WebAssembly) and C++20. An application builds a deck with O_o_Model, passes it to the Solver and reads result arrays directly.
 
 **[Published documentation](https://jcdulas.github.io/O_o_Solver/)** · [JavaScript / WASM releases](https://github.com/jcdulas/O_o_Solver/releases) · [Python wheels on PyPI](https://pypi.org/project/oo-solver/) | [C++ packages for vcpkg](https://github.com/jcdulas/O_o_vcpkg)
+
+## At a glance
+
+| Question | Answer |
+| --- | --- |
+| Performance | Measured and published: on a six-core desktop computer, the statics of a shell model of one million degrees of freedom take about 5 s and 4.3 to 5.4 GB, of two million about 12 s and 9 to 10 GB; the first ten normal modes of one million take 31 to 37 s ([large models](docs/large-models.md), [all results](docs/benchmarks/scaling/results.md)) |
+| Large models | Solved by parts on one machine: the solver cuts the model into units from the structure of its stiffness matrix, condenses them onto their boundaries side by side on every core and joins them in a small interface problem; a unit that has not changed is read from a cache. No factor of the whole model, exact in statics, and no MPI by design ([large models by condensation](docs/condensation.md)) |
+| Parallelism | The threads of one machine, shared memory, the same results on any number of threads ([threads](docs/threading.md)) |
+| Gradients | Analytic, by the direct or the adjoint method, for displacements, stresses, mass, natural frequencies, buckling load factors and trim results; Jacobian-vector, vector-Jacobian and Hessian-vector products ([derivative coverage](docs/derivatives.md)) |
+| Validation | More than 900 validation tests against closed-form solutions and published values, run on every change ([testing](docs/testing.md)); a [benchmark comparison](docs/structural-benchmark-comparison.md) of 86 measurements on ten classical problems |
+
+More in the [questions and answers](docs/questions-and-answers.md).
 
 ## Start here
 
@@ -11,6 +23,8 @@ Run static, modal, buckling and aeroelastic analyses from JavaScript (WebAssembl
 - [Project overview](README.md): capabilities, repository layout and build commands.
 - [API reference](docs/api.rst): JavaScript, Python and C++ operations, TypeScript declarations and C++ headers.
 - [Threads](docs/threading.md): the native thread count, the shared-memory WebAssembly package and browser Workers.
+- [Large models by condensation](docs/condensation.md): the strategy for size, a model cut into units by the solver
+  and solved by parts on one machine, the units condensed on every core.
 - [Large models](docs/large-models.md): the sparse direct and eigenvalue solvers, the settings that matter for size and
   the measured scaling.
 - [Comparing with another solver](docs/comparing-solvers.md): what to align before reading a difference of results or
@@ -30,6 +44,8 @@ Run static, modal, buckling and aeroelastic analyses from JavaScript (WebAssembl
 
 - [Scaling benchmark](docs/benchmarks/scaling/README.md): time and memory against model size and thread count, with
   the generated models and the script that measures them.
+- [Condensation benchmark](docs/benchmarks/condensation/README.md): the condensed path against the full path on an
+  assembly of panels joined by fasteners, and what the solver chooses.
 - [Structural benchmark comparison](docs/structural-benchmark-comparison.md) compares both formulations across shells, solids, vibration and buckling with analytical targets and published commercial results.
 - [Thin-plate bending with solid elements](docs/thin-plate-solid-bending.md) compares element degree, mesh
   distortion and the number of layers against a three-dimensional elasticity solution.
@@ -58,11 +74,15 @@ JavaScript transfers typed table packages between the two WASM memories. Python 
 :caption: User guide
 
 docs/getting-started
+docs/questions-and-answers
 docs/python
 docs/threading
+docs/condensation
 docs/large-models
 docs/benchmarks/scaling/README
 docs/benchmarks/scaling/results
+docs/benchmarks/condensation/README
+docs/benchmarks/condensation/results
 docs/comparing-solvers
 docs/grid-point-stresses
 docs/composites

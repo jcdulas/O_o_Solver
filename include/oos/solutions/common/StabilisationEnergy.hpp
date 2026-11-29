@@ -3,6 +3,7 @@
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
+#include "oos/base/threading/ThreadPool.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -45,9 +46,11 @@ struct StabilisationEnergy
 };
 
 // The stabilisation energy of the elements of `set` (ElementFamily::computeStabilisationEnergies) under the g-set
-// vector `displacements` (6 values per grid point, then the scalar points: a model without entities).
+// vector `displacements` (6 values per grid point, then the scalar points: a model without entities). The energies
+// are computed on `pool` by ranges of elements and summed in element order: the same bits on any number of threads.
 [[nodiscard]] StabilisationEnergy stabilisationEnergyOf(const assembly::ElementSet& set, const assembly::DofMap& dofMap,
-                                                        std::span<const double> displacements);
+                                                        std::span<const double> displacements,
+                                                        base::ThreadPool* pool = nullptr);
 
 // Reports the warning `stabilisation-carries-load` when `energy` is more than STABILISATION_ENERGY_SHARE of
 // `strainEnergy` (½ uᵀ K u of the same vector; nothing when it is not positive). `where` names the solution in the

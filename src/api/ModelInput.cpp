@@ -133,9 +133,26 @@ std::vector<Item> groupsOf(const std::vector<std::int32_t>& values, std::size_t 
     return items;
 }
 
+// The declared normals of the two flat lists: (grid point, element) and the three components of each.
+std::vector<input::SurfaceNormal> normalsOf(const std::vector<std::int32_t>& grids,
+                                            const std::vector<double>& directions)
+{
+    if (grids.size() % 2 != 0 || directions.size() != 3 * (grids.size() / 2))
+        throw std::invalid_argument("setFormulationGeometry: expected two IDs (the grid point, then the element or 0) "
+                                    "and three components for each of the normals, found " +
+                                    std::to_string(grids.size()) + " IDs and " + std::to_string(directions.size()) +
+                                    " components");
+    std::vector<input::SurfaceNormal> normals;
+    normals.reserve(grids.size() / 2);
+    for (std::size_t i = 0; i < grids.size() / 2; ++i)
+        normals.push_back({grids[2 * i], grids[2 * i + 1],
+                           {directions[3 * i], directions[3 * i + 1], directions[3 * i + 2]}});
+    return normals;
+}
+
 } // namespace
 
-void ModelInput::setFormulationGeometry(const FormulationGeometryLists& lists)
+input::FormulationGeometry formulationGeometryOf(const ModelInput::FormulationGeometryLists& lists)
 {
     const auto side = [](const std::int32_t* v) { return input::EdgeSide{{v[0], v[1]}, v[2]}; };
     const auto edge = [](const std::int32_t* v) { return input::GridEdge{v[0], v[1]}; };
@@ -148,7 +165,13 @@ void ModelInput::setFormulationGeometry(const FormulationGeometryLists& lists)
     geometry.lineContinuations =
         groupsOf<input::LineContinuation>(lists.lineContinuations, 3, "line continuations", line);
     geometry.lineEnds = groupsOf<input::LineEnd>(lists.lineEnds, 2, "line ends", edge);
-    m_builder.setFormulationGeometry(std::move(geometry));
+    geometry.normals = normalsOf(lists.normalGrids, lists.normalDirections);
+    return geometry;
+}
+
+void ModelInput::setFormulationGeometry(const FormulationGeometryLists& lists)
+{
+    m_builder.setFormulationGeometry(formulationGeometryOf(lists));
 }
 
 std::shared_ptr<const input::ModelSnapshot> ModelInput::build()

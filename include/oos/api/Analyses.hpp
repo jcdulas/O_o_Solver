@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/api/AutomaticUnits.hpp"
 #include "oos/api/Threading.hpp"
 #include "oos/base/diagnostics/Diagnostic.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
@@ -35,14 +36,21 @@ enum class Analysis : std::uint8_t
 
 // Which units of condensation an analysis condenses. The units are the components of the model as O_o_Model
 // computes them (connectedComponents: elements joined through shared grid points; rigid elements, multipoint
-// constraints, fasteners, springs and glued contacts between them are the connections), so the model must carry the
-// component tables (in JavaScript: modelFromReader(oor, deck, { condensation: true })).
+// constraints, fasteners, springs and glued contacts between them are the connections), or the automatic units the
+// solver makes from the structure of the stiffness matrix (CondensationSettings::unitSet, AutomaticUnits.hpp). Either
+// way the model must carry the component tables (in JavaScript: modelFromReader(oor, deck, { condensation: true })).
 enum class CondensedUnits : std::uint8_t
 {
     None,        // the full path (the default)
     All,         // every unit
     Recommended, // every unit but those whose condensed stiffness would hold more values than their interior factor
-    Listed       // the units of CondensationSettings::condensedUnits
+    Listed,      // the units of CondensationSettings::condensedUnits
+    // The solver chooses the path (solutions::choosePath): the full path, or the condensed path of the Recommended
+    // plan. Statics: by the estimated memory and time of both paths (the full path when it fits the memory and the
+    // outputs would recover most of the units; the condensed path when the full factor does not fit, or when few units
+    // are recovered on a large model). Normal modes and the trim: by the size of the model and of its factor.
+    // Buckling: the condensed path only when the full factor does not fit. CondensationSummary::pathChoice says why.
+    Automatic
 };
 
 // The condensed path of an analysis (solutions::CondensationPlanner, reduction::CondensationPlan): each condensed unit
@@ -53,7 +61,10 @@ enum class CondensedUnits : std::uint8_t
 struct CondensationSettings
 {
     CondensedUnits units = CondensedUnits::None;
-    std::vector<std::int64_t> condensedUnits; // with Listed: the component IDs
+    // The units of the model in place of its components: the automatic units the solver makes from the structure of the
+    // stiffness matrix (AutomaticUnits::unitsFrom), made from the snapshot the analysis runs on. Null: the components.
+    std::shared_ptr<const ModelUnits> unitSet;
+    std::vector<std::int64_t> condensedUnits; // with Listed: the unit IDs (those of the components, or of unitSet)
     std::vector<std::int64_t> fullUnits;      // kept full whatever `units` says
     std::vector<std::int32_t> retainedNodes;  // grid points kept on the boundary of their unit
     // Normal modes and buckling: the fixed-interface modes kept per unit; 0: those below the cut-off of
@@ -151,6 +162,11 @@ struct CondensationSummary
     std::string note;                         // why the plan differs from the request (the one-unit rule), or empty
     // Statics: whether a constraint set recovered its units unit by unit (CondensedStatics::GroupInputs::visitUnit).
     bool isUnitByUnit = false;
+    // CondensedUnits::Automatic: the path the solver chose (false: the full path, every unit then listed in fullUnits)
+    // and why, in a sentence. isPathChosen is false when the caller named the units.
+    bool isPathChosen = false;
+    bool isCondensedPath = true;
+    std::string pathChoice;
 };
 
 // One stage of a run and its wall time, in seconds.

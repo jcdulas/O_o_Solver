@@ -1,7 +1,9 @@
 #include "oos/api/AeroCoupling.hpp"
 #include "oos/api/Analyses.hpp"
+#include "oos/api/AutomaticUnits.hpp"
 #include "oos/api/Capabilities.hpp"
 #include "oos/api/ConstraintJacobian.hpp"
+#include "oos/api/ModelInput.hpp"
 #include "oos/api/Optimization.hpp"
 #include "oos/input/snapshot/SnapshotBuilder.hpp"
 
@@ -23,6 +25,9 @@ using Snapshot = std::shared_ptr<const input::ModelSnapshot>;
 struct Model
 {
     Snapshot snapshot;
+    // The units of a condensed analysis in place of the components of the model: the automatic units made for this
+    // snapshot (model_from_reader's condensation="automatic"), with what the dissection found; null: the components.
+    std::shared_ptr<const api::ModelUnits> automaticUnits;
 };
 struct Point
 {
@@ -195,6 +200,30 @@ base::ImportedTable importTable(const py::object& table)
     return base::ImportedTable::takeOver(schema, array);
 }
 
+// run's condensation: None (the full path), "automatic" (the solver chooses the path), "all", "recommended", "none"
+// or the IDs of the units condensed.
+void setCondensedUnits(api::CondensationSettings& settings, const py::object& given)
+{
+    if (given.is_none())
+        return;
+    if (!py::isinstance<py::str>(given))
+    {
+        settings.units = api::CondensedUnits::Listed;
+        settings.condensedUnits = given.cast<std::vector<std::int64_t>>();
+        return;
+    }
+    const std::string name = given.cast<std::string>();
+    if (name == "all")
+        settings.units = api::CondensedUnits::All;
+    else if (name == "recommended")
+        settings.units = api::CondensedUnits::Recommended;
+    else if (name == "automatic")
+        settings.units = api::CondensedUnits::Automatic;
+    else if (name != "none")
+        throw py::value_error("Unknown condensation: " + name +
+                              " (expected automatic, all, recommended, none or a list of unit IDs)");
+}
+
 api::Analysis analysis(const std::string& name)
 {
     if (name == "statics")
@@ -274,6 +303,16 @@ py::dict results(api::AnalysisOutput&& run)
     report["laminate_shear"] = laminates;
     py::dict out("nodal_tables"_a = nodal, "element_tables"_a = elements, "grid_point_forces"_a = forces,
                  "eigenvalues"_a = eigen, "diagnostics"_a = diagnostics, "report"_a = report);
+    // What the plan of a condensed analysis decided; None on the full path.
+    out["condensation"] = py::none();
+    if (r.condensation)
+        out["condensation"] =
+            py::dict("condensed_units"_a = r.condensation->condensedUnits, "full_units"_a = r.condensation->fullUnits,
+                     "interface_dofs"_a = r.condensation->interfaceDofs, "note"_a = r.condensation->note,
+                     "unit_by_unit"_a = r.condensation->isUnitByUnit,
+                     // "automatic": the path the solver chose and why; "" when the caller named the units.
+                     "path"_a = r.condensation->isCondensedPath ? "condensed" : "full",
+                     "path_chosen"_a = r.condensation->isPathChosen, "path_choice"_a = r.condensation->pathChoice);
     if (r.selectedQuarticShells)
         out["selected_quartic_shells"] = view(*r.selectedQuarticShells, owner);
     if (r.aeroelastic)
@@ -320,6 +359,32 @@ PYBIND11_MODULE(_native, m)
     py::class_<input::SnapshotBuilder>(m, "_Builder")
         .def(py::init<>())
         .def("formulation", &input::SnapshotBuilder::setModelFormulation)
+        .def("geometry",
+             // The geometry declarations as flat lists (api::ModelInput::FormulationGeometryLists).
+             [](input::SnapshotBuilder& b, const std::vector<std::int32_t>& smoothEdges,
+                const std::vector<std::int32_t>& sharpEdges, const std::vector<std::int32_t>& rawEdges,
+                const std::vector<std::int32_t>& rawElements, const std::vector<std::int32_t>& lineContinuations,
+                const std::vector<std::int32_t>& lineEnds, const std::vector<std::int32_t>& normalGrids,
+                const std::vector<double>& normalDirections)
+             {
+                 api::ModelInput::FormulationGeometryLists lists;
+                 lists.smoothEdges = smoothEdges;
+                 lists.sharpEdges = sharpEdges;
+                 lists.rawEdges = rawEdges;
+                 lists.rawElements = rawElements;
+                 lists.lineContinuations = lineContinuations;
+                 lists.lineEnds = lineEnds;
+                 lists.normalGrids = normalGrids;
+                 lists.normalDirections = normalDirections;
+                 try
+                 {
+                     b.setFormulationGeometry(api::formulationGeometryOf(lists));
+                 }
+                 catch (const std::invalid_argument& error)
+                 {
+                     throw py::value_error(error.what());
+                 }
+             })
         .def("offset", &input::SnapshotBuilder::setOffsetDefinitionValue)
         .def("versions", &input::SnapshotBuilder::setVersions)
         .def("cards",
@@ -372,7 +437,8 @@ PYBIND11_MODULE(_native, m)
                      throw py::value_error("Unknown card category: " + group);
              })
         .def("build",
-             [](input::SnapshotBuilder& b) { return Model{std::make_shared<input::ModelSnapshot>(b.build())}; });
+             [](input::SnapshotBuilder& b)
+             { return Model{std::make_shared<input::ModelSnapshot>(b.build()), nullptr}; });
     py::class_<api::AeroStaticPreload, std::shared_ptr<api::AeroStaticPreload>>(m, "AeroStaticPreload");
     py::class_<api::AeroModalBasis, std::shared_ptr<api::AeroModalBasis>>(m, "AeroModalBasis")
         .def("generalized_loads", [](const api::AeroModalBasis& modes, const Numbers& forces) {
@@ -417,6 +483,42 @@ PYBIND11_MODULE(_native, m)
             }();
             return ownedArray(std::move(loads), {static_cast<py::ssize_t>(t.nodeIds().size()), 6});
         }, py::arg("box_forces"));
+    py::class_<reduction::CondensationCache, std::shared_ptr<reduction::CondensationCache>>(m, "CondensationCache")
+        .def("statistics",
+             [](const reduction::CondensationCache& cache)
+             {
+                 const reduction::CacheStatistics statistics = cache.statistics();
+                 py::dict causes;
+                 for (const auto& [cause, count] : statistics.missCauses)
+                     causes[py::str(cause)] = count;
+                 return py::dict("memory_hits"_a = statistics.memoryHits, "disk_hits"_a = statistics.diskHits,
+                                 "misses"_a = statistics.misses, "stores"_a = statistics.stores,
+                                 "refused_stores"_a = statistics.refusedStores,
+                                 "evictions"_a = statistics.evictions, "miss_causes"_a = causes);
+             });
+    m.def(
+        "condensation_cache",
+        [](std::uint64_t memoryBytes) { return api::makeCondensationCache(memoryBytes); },
+        py::arg("memory_bytes") = 0);
+    py::class_<api::AutomaticUnits, std::shared_ptr<api::AutomaticUnits>>(m, "_AutomaticUnits")
+        .def("groups",
+             [](const api::AutomaticUnits& units)
+             {
+                 // What the model library is asked for: (group ID, its element IDs) pairs.
+                 py::list groups;
+                 for (const api::UnitGroup& group : units.groups())
+                     groups.append(py::make_tuple(
+                         group.id, py::array_t<std::int32_t>(static_cast<py::ssize_t>(group.elementIds.size()),
+                                                             group.elementIds.data())));
+                 return groups;
+             })
+        .def("apply",
+             [](const api::AutomaticUnits& units, Model& model, const py::object& elements, const py::object& nodes,
+                const py::object& boundaries, const py::object& summary)
+             {
+                 model.automaticUnits = units.unitsFrom(
+                     {importTable(elements), importTable(nodes), importTable(boundaries), importTable(summary)});
+             });
     py::class_<Model>(m, "Model")
         .def("aero_transfer", [](const Model& model) {
             py::gil_scoped_release release;
@@ -427,10 +529,32 @@ PYBIND11_MODULE(_native, m)
             [](const Model& model, const std::string& name, std::optional<std::size_t> threads,
                const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes, bool streamed,
                const std::string& eigenSolver, const std::optional<std::string>& scratchDir, double cutoffFactor,
-               std::optional<bool> cornerResults)
+               std::optional<bool> cornerResults, const py::object& condensation,
+               const std::vector<std::int64_t>& fullUnits, const std::vector<std::int32_t>& retainedNodes,
+               std::int32_t modeCount, const std::string& memoryMode,
+               const std::shared_ptr<reduction::CondensationCache>& cache, const std::string& cacheModelTag)
             {
                 auto kind = analysis(name);
                 api::AnalysisSettings settings;
+                // The condensed path (api::CondensationSettings): which units of the model are condensed. The units
+                // are its automatic units when it was read with them, else its components.
+                setCondensedUnits(settings.condensation, condensation);
+                settings.condensation.unitSet = model.automaticUnits;
+                settings.condensation.fullUnits = fullUnits;
+                settings.condensation.retainedNodes = retainedNodes;
+                if (modeCount < 0)
+                    throw py::value_error("mode_count must be an integer from 0");
+                settings.condensation.modeCount = modeCount;
+                try
+                {
+                    settings.condensation.memoryMode = reduction::memoryModeOf(memoryMode);
+                }
+                catch (const std::invalid_argument& error)
+                {
+                    throw py::value_error(error.what());
+                }
+                settings.condensation.cache = cache;
+                settings.condensation.cacheModelTag = cacheModelTag;
                 settings.threads = threads.value_or(api::AUTOMATIC_THREADS);
                 settings.subcases = subcases;
                 // 0: the memory the machine has left (api::AnalysisSettings::memoryBytes).
@@ -459,7 +583,35 @@ PYBIND11_MODULE(_native, m)
             py::arg("analysis") = "statics", py::kw_only(), py::arg("threads") = py::none(),
             py::arg("subcases") = std::vector<std::int32_t>{}, py::arg("memory_bytes") = 0,
             py::arg("streamed") = false, py::arg("eigen_solver") = "lanczos", py::arg("scratch_dir") = py::none(),
-            py::arg("cutoff_factor") = 0.0, py::arg("corner_results") = py::none())
+            py::arg("cutoff_factor") = 0.0, py::arg("corner_results") = py::none(),
+            py::arg("condensation") = py::none(), py::arg("full_units") = std::vector<std::int64_t>{},
+            py::arg("retained_nodes") = std::vector<std::int32_t>{}, py::arg("mode_count") = 0,
+            py::arg("memory_mode") = "speed", py::arg("cache") = std::shared_ptr<reduction::CondensationCache>{},
+            py::arg("cache_model_tag") = "")
+        .def(
+            "_automatic_units",
+            [](const Model& model, std::uint64_t maxUnitBytes, std::uint64_t memoryBytes,
+               std::optional<std::size_t> threads)
+            {
+                api::AutomaticUnitSettings settings;
+                settings.maxUnitBytes = maxUnitBytes;
+                settings.memoryBytes = memoryBytes;
+                settings.threads = threads.value_or(api::AUTOMATIC_THREADS);
+                py::gil_scoped_release unlock;
+                return std::make_shared<api::AutomaticUnits>(*model.snapshot, settings);
+            })
+        .def_property_readonly(
+            "condensation_units",
+            [](const Model& model) -> py::object
+            {
+                // The units a condensed analysis of the model condenses: "components", or what the dissection made.
+                if (!model.automaticUnits)
+                    return py::none();
+                const api::AutomaticUnitSummary& summary = model.automaticUnits->summary();
+                return py::dict("unit_count"_a = summary.unitCount, "dofs"_a = summary.dofCount,
+                                "interface_dofs"_a = summary.interfaceDofs, "max_unit_bytes"_a = summary.maxUnitBytes,
+                                "largest_unit_bytes"_a = summary.largestUnitBytes);
+            })
         .def("_optimization",
              [](const Model& model, const py::dict& tables, const py::object& analyses,
                 std::optional<std::size_t> threads)

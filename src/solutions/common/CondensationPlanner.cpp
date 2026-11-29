@@ -521,6 +521,39 @@ GlueUnitCheck CondensationPlanner::glueUnitCheck(const reduction::UnitSet& units
     return checkGlueAgainstUnits(*m_glue, dofMap, unitOf.span());
 }
 
+reduction::DissectionUnits CondensationPlanner::dissect(const reduction::UnitSet& units,
+                                                        std::uint64_t maxUnitBytes) const
+{
+    const assembly::ElementConnectivity& connectivity = m_model->connectivity();
+    // The elements to place: those of the units (the connections between them follow their points, by the groups of
+    // O_o_Model and the cluster absorption of the plan).
+    std::vector<base::EntityId> placed; // bounded by the elements of the model
+    for (const reduction::CondensationUnit& unit : units.units())
+        placed.insert(placed.end(), unit.elementIds.begin(), unit.elementIds.end());
+    std::sort(placed.begin(), placed.end());
+    std::vector<std::int32_t> pointElementIds; // the elements of one node: bounded by the elements
+    std::vector<std::int32_t> pointElementNodes;
+    for (const assembly::ElementConnectivity::PointElement& element : connectivity.pointElements())
+    {
+        pointElementIds.push_back(element.elementId);
+        pointElementNodes.push_back(element.node);
+    }
+    std::vector<std::int32_t> interfaceNodes; // the FreeBodySupport points: bounded by their cards
+    for (std::size_t node = 0; node < m_nodeIds.size() && !m_supportNodes.empty(); ++node)
+        if (std::binary_search(m_supportNodes.begin(), m_supportNodes.end(), m_nodeIds[node]))
+            interfaceNodes.push_back(static_cast<std::int32_t>(node));
+    const reduction::DissectionInputs inputs{m_graph.get(),
+                                             m_unconstrainedDofCounts.span(),
+                                             m_positions.span(),
+                                             connectivity.groups(),
+                                             connectivity.groupElementIds(),
+                                             pointElementIds,
+                                             pointElementNodes,
+                                             placed,
+                                             interfaceNodes};
+    return reduction::DissectionUnits(inputs, reduction::DissectionRequest{maxUnitBytes}, *m_budget, m_pool);
+}
+
 reduction::CondensationPlan CondensationPlanner::plan(const reduction::UnitSet& units,
                                                       const reduction::PlanRequest& request, bool absorbsClusters) const
 {

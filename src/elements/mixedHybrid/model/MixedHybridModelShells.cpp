@@ -1017,6 +1017,7 @@ void MixedHybridModel::reportGeometry()
             {"; ", std::to_string(foldsByAngle.size()), " edges are sharp by the fold angle alone with an angle under ",
              std::to_string(FOLD_WARNING_FACTOR * foldDegrees), " degrees (a shallow fold, or a mesh coarse for its "
                                                                  "curvature)"});
+    summary.message += declaredNormalSummary();
     // The rules the matrices of the shells are integrated on, chosen from the shape of each
     // (SHELL_QUADRATURE_TOLERANCE).
     std::map<std::size_t, std::size_t> shellsByPoints;

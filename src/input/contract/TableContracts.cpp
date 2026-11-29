@@ -268,8 +268,11 @@ TableContract contractOf(TableRole role)
              "f1", "f2"});
     case TableRole::ShellNormals:
         // cardTable(deck, "ShellNormal"): one row per card, the grid point, the coordinate system of the vector
-        // (null or 0: the basic system) and the vector; a zero vector gives the grid point no shared normal.
-        return tableOf(role, {required("nodeId", INT32), optional("frameId", INT32), required("vector", VECTOR)});
+        // (null or 0: the basic system), the vector, and the shell element whose side of the grid point is meant (0:
+        // every shell there); a zero vector gives the grid point no normal. The element is optional: a table without
+        // it (an earlier O_o_Model, whose card has no such field) names no side.
+        return tableOf(role, {required("nodeId", INT32), optional("frameId", INT32), required("vector", VECTOR),
+                              optional("elementId", INT32)});
     case TableRole::BarStations:
         // cardTable(deck, "Bar2Stations"): one row per card, the Bar2 it gives stations to (id), the scale of its
         // stations ("FractionalLength": fractions of the length of the bar; "ActualLength": distances from end A),

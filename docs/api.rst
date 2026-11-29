@@ -20,6 +20,10 @@ Configure the `O_o Git registry <https://github.com/jcdulas/O_o_vcpkg>`_ in your
 
 Include ``<oos/api/ModelFromDeck.hpp>`` to call ``oos::api::modelFromDeck(deck)``. The returned snapshot retains
 the imported column buffers. The source deck can be released before calling ``oos::api::runAnalysis``.
+``oos::api::DeckOptions`` chooses the formulation of the model (``elementFormulation``) and gives the geometry
+declarations of the mixed hybrid formulation from the program (``formulationGeometry``: the smooth, sharp and raw
+edges, the mesh lines, and the normals of the surface at the grid points of a mesh made on a known geometry), as
+``formulationGeometry`` does in JavaScript and ``formulation_geometry`` in Python.
 The `standalone rod example <https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod>`_ builds and solves a model in memory.
 
 .. list-table::
@@ -230,6 +234,16 @@ Analyses.hpp
 ~~~~~~~~~~~~
 
 .. literalinclude:: ../include/oos/api/Analyses.hpp
+   :language: cpp
+   :linenos:
+
+AutomaticUnits.hpp
+~~~~~~~~~~~~~~~~~~
+
+The units of condensation the solver makes from the structure of the stiffness matrix
+(:doc:`large models by condensation <condensation>`).
+
+.. literalinclude:: ../include/oos/api/AutomaticUnits.hpp
    :language: cpp
    :linenos:
 

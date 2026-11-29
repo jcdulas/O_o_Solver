@@ -347,6 +347,34 @@ These are properties of the formulation; the port reproduces them and does not t
     camber: an in-plane displacement of a wing box is then 51 % from the `ClassicFormulation` value on a finer mesh.
     Declared sharp for the rib alone, the skin goes on across the rib, the outline follows the camber, and the
     same displacement is 0.05 % from that value (the other tip displacements under 1 %, for 2 % before).
+- A triangle far from regular on a curved surface (an angle of 150 degrees, a grid point moved by half a cell)
+  breaks the mesh lines of the triangles around it: the edge that faces another is no longer the one that goes on,
+  a line ends inside the mesh or bends into its neighbour, and the tangent plane read from the lines is off by up
+  to a degree at the grid points around. The element itself is not the cause: on flat meshes of triangles with an
+  angle of 152 degrees, in rows or one alone, the deflections, the moments and the membrane forces are those of
+  right triangles of the same longest edge, at degrees 2, 3 and 4. Measured on a quarter of a cylinder under
+  internal pressure (R / t = 100) cut in triangles, one grid point moved so that one triangle has an angle of
+  152 degrees: radial displacements from −1.3 to 3.4 times the exact one and fibre stresses from 0.77 to 1.19 on
+  4 × 4 cells, 0.70 to 1.48 and 0.94 to 1.07 on 8 × 8, without a warning (a kink of the surface read bends a thin
+  shell under a membrane load). Lifted here where the chords say the surface (not in the reference): the chord
+  between two grid points makes opposite angles with the normals at its two ends, exactly on a sphere and on a
+  cylinder and to the second order elsewhere, whatever the mesh lines do, and the normals of the triangles that
+  the lines spoiled are replaced by those that best meet the chords and the lines that can be trusted (section 12,
+  `SurfaceReconstruction::relaxTriangleNormals`). The same cylinders then give 0.9999 to 1.0000 and 0.995 to 1.005
+  (the fibre stresses of the theory), and a coarse sphere in triangles has the normals of the sphere at its grid
+  points. What stays:
+  - on a surface that is neither, a normal is replaced only where the least squares move it far more than they move
+    the normals around it, since the regular lines say more than the chords there (0.032 against 0.055 degree on a
+    torus with elements that turn by 5.6 degrees): the gross errors go, the others stay;
+  - a mesh distorted everywhere is read from the fitted quadric as before, exact on a sphere and a cylinder, and off
+    by several degrees at the outline of a surface that is no quadric. Lifted where the geometry is known (not in
+    the reference): the normals of the surface declared at the grid points take the place of those read
+    (section 4.4). On patches of a torus and of a doubly sinusoidal surface clamped under pressure, 16 × 16 cells
+    moved by 0.3 cell, the displacements are then 0.3e-3 and 0.08e-3 from those of a fine regular mesh in
+    quadrilaterals (9.6e-3 and 0.8e-3 with the normals read) and 0.3e-3 and 0.04e-3 in triangles (5.5e-3 and
+    2.3e-3);
+  - flat triangles whose normals differ by more than 90 degrees across an edge of a smooth surface (rows of
+    triangles of 152 degrees whose long edge turns by 45 degrees) are refused (`degenerate-geometry`).
 - A force at a grid point of shells or solids is a concentrated force on a continuum of degree 4: the grid point
   moves more than the section around it (the displacement under a point force has no limit as the element
   resolves it), and the stresses at that grid point mean nothing. The rest of the structure is not affected, and the
@@ -457,6 +485,7 @@ warning (`geometry-fold-by-angle`, section 10.5); a fold shallower than the angl
 | raw element | `element` | every edge of this shell that nothing declares smooth or sharp is raw: a facet |
 | line continuation | `[g1, g, g2]` | at grid point g, the mesh line of edge g1 - g goes on into edge g - g2, and back |
 | line end | `[g1, g]` | the mesh line of edge g1 - g ends at grid point g |
+| normal | `[g, nx, ny, nz]` or `[g, nx, ny, nz, element]` | the normal of the surface of the shells at grid point g, known from the geometry the mesh was made on (optional; "Declared normals" below) |
 
 - A smooth or sharp edge and a declared line apply to every surface that has the edges they name: the shells, the
   skin of the solids, or both where a shell lies on the skin.
@@ -492,33 +521,124 @@ third ring supplies samples when two rings leave the fit poorly constrained. Eac
 of folds and junctions. An informed outline keeps its own tangent. This geometry reading applies with every shell
 degree, including Auto. The distorted Scordelis-Lo and pressurised-cylinder cases in section 13.3 exercise it.
 
-**How they are given.** Two ways, which add up; where both name the same edge or the same mesh line, the program
-wins, as for the choice of the formulation:
+Before that comparison, the normals that the lines give the triangles are checked against the chords of the edges:
+the chord between two grid points of a smooth surface makes opposite angles with the normals at its two ends,
+(n_a + n_b) · (b − a) = 0, exactly on a sphere and on a cylinder and to the second order elsewhere, whatever the
+mesh. The normals that best meet these conditions and the tangents of the lines, each weighed by its uncertainty,
+are found by least squares over the mesh; a normal of the lines is replaced by that one where the two differ by far
+more than they do at the grid points around (40 times the lower quartile within five edges). A triangle far from
+regular in a regular mesh, which breaks the lines around it, then leaves a cylinder or a sphere as it is read on the
+regular mesh (section 3.6); a mesh whose lines are regular is read as before, to the last bit. The cylinders with a
+triangle of 152 degrees of section 13.3 exercise it.
 
-- the program: `SnapshotBuilder::setFormulationGeometry`, `api::ModelInput::setFormulationGeometry`, and in
-  JavaScript `modelFromReader(oor, deck, { formulationGeometry: { smoothEdges, sharpEdges, rawEdges, rawElements,
-  lineContinuations, lineEnds } })`;
-- the deck, by three cards of the O_o model format, which the solver reads as the tables `surfaceEdges`,
-  `surfaceFacets` and `surfaceLines`:
+**Declared normals.** The reading has the normals of a plane, of a sphere and of a cylinder exactly. On any other
+surface the normal it gives a grid point is an estimate, close on a regular mesh and off by a degree and more on an
+irregular one, and the shell takes what two elements then disagree by as a fold (section 3.6). A preprocessor that
+meshed a known geometry has the normal of the surface at each grid point. Declared, it is the normal of the surface
+there for the shells that take it (not in the reference):
+
+- **Optional, grid point by grid point.** A grid point without a declared normal keeps the one read, and a model
+  may declare some of its grid points only.
+- **What it replaces.** The normal of the reading at that corner of the shell (`SurfaceReconstruction::normal`), and
+  nothing else: each edge still leaves the grid point in the direction of its mesh line, taken in the declared
+  tangent plane, and an edge that is a plane section of the surface takes its plane and the weight of its conic from
+  the declared normals at its two grid points.
+- **The vector** is in the basic coordinate system, of any length, and its sense plays no part: each shell takes it
+  on its own side.
+- **Sides.** Where the surface folds at a grid point it has one normal on each side. A side is made of the shells at
+  the grid point that the walk around it joins across edges that are neither sharp nor raw, as the declarations and
+  the fold angle make them. A normal with an element holds for the side of that shell. A normal without an element
+  needs a grid point of one side.
+- **The corners of the shells only.** A normal at a grid point of the solids or of the line elements alone is not
+  taken: the skin of the solids is read from the mesh. Nor is a normal at a mid-side grid point, or at a corner whose
+  edges all have one: an edge with a mid-side grid point is the parabola through it, whatever the normals at its
+  ends, so the declared normals change nothing of a `ShellQuad8` or a `ShellTria6`.
+- **It must come from the geometry.** A normal computed from the mesh (the mean of the normals of the elements
+  around a grid point) is farther from the surface than the one read, and makes the results worse.
+
+Two checks guard against a normal given at another grid point or in another coordinate system, both against the
+normal of the shell at that corner (the cross product of its two edges there, section 4.4 above): farther than 45
+degrees, the normal is refused; farther than the fold angle, it is used and one warning (`geometry-normal-far`)
+counts them and names the farthest. The normals of the shells around a grid point of a surface read smooth by the
+fold angle are within that angle of each other, and the normal of the surface is among them.
+
+Measured by `wasm/test/validation/declared-normals.test.mjs` on patches clamped on their outline under pressure
+(radii of the order of 100 thicknesses), the displacements at five grid points against a regular mesh of 32 × 32
+quadrilaterals with declared normals:
+
+| Surface, mesh | Normals read | Normals declared |
+|---|---|---|
+| torus, 16 × 16 irregular quadrilaterals | 9.6e-3 | 0.27e-3 |
+| torus, 16 × 16 irregular triangles | 5.5e-3 | 0.30e-3 |
+| torus, 8 × 8 irregular quadrilaterals | 105e-3 | 3.4e-3 |
+| torus, 8 × 8 irregular triangles | 83e-3 | 3.5e-3 |
+| torus, 16 × 16 regular triangles | 0.20e-3 | 0.03e-3 |
+| doubly sinusoidal, 16 × 16 irregular quadrilaterals | 0.78e-3 | 0.08e-3 |
+| doubly sinusoidal, 16 × 16 irregular triangles | 2.3e-3 | 0.04e-3 |
+| doubly sinusoidal, 8 × 8 irregular quadrilaterals | 4.5e-3 | 1.1e-3 |
+| doubly sinusoidal, 8 × 8 irregular triangles | 19e-3 | 0.66e-3 |
+| doubly sinusoidal, 16 × 16 regular quadrilaterals | 0.66e-3 | 0.02e-3 |
+
+No case is farther with the declared normals than with those read, and nothing changes on a sphere or a cylinder,
+which the reading has exactly. What stays:
+
+- the surface read does not have the declared normal exactly at a grid point: the curve of an edge shares the
+  difference of its two end slopes where they are uncertain (`endSlopeBulge`), which leaves 0.6e-3 radian in
+  quadrilaterals and 2e-3 in triangles on the irregular torus above (26e-3 and 23e-3 with the normals read). Taking
+  the declared slopes as exact halves the kinks on that torus and makes those of the regular doubly sinusoidal mesh
+  thirty times larger (0.05e-3 to 1.6e-3 radian), where the edges have inflections: it is not done;
+- the direction of an edge in the tangent plane is still that of its mesh line. Declaring the point of the surface
+  at the middle of each edge, or the tangents of the curves that the mesher drew between the grid points, was
+  tried: exact on a sphere, worse elsewhere, since such a curve is twisted and the edge of an element is a plane
+  conic;
+- along a fold the line of the fold is read from the mesh, not from the two declared tangent planes;
+- the declared normals are data of the model: a design variable that moves grid points (section 5.15) does not turn
+  them, the derivatives are those of the model with these normals, and a shape whose curvature changed needs its
+  normals declared again.
+
+**How they are given.** Two ways, which add up; where both name the same edge, the same mesh line or the same grid
+point, the program wins, as for the choice of the formulation:
+
+- the program: `SnapshotBuilder::setFormulationGeometry`, `api::ModelInput::setFormulationGeometry`
+  (`normalGrids` and `normalDirections` for the normals), in JavaScript `modelFromReader(oor, deck,
+  { formulationGeometry: { smoothEdges, sharpEdges, rawEdges, rawElements, lineContinuations, lineEnds,
+  normals } })`, in Python `model_from_reader(deck, formulation_geometry={"smooth_edges": ..., "normals": ...})`,
+  in C++ `api::modelFromDeck(deck, {.formulationGeometry = lists})`;
+- the deck, by four cards of the O_o model format, which the solver reads as the tables `surfaceEdges`,
+  `surfaceFacets`, `surfaceLines` and `shellNormals`:
 
   | Record | Meaning |
   |---|---|
   | `SurfaceEdge;id;g1;g2;state;element` | `state` is `Smooth`, `Sharp` or `Raw`; `element` is optional, and not allowed with `Raw` |
   | `SurfaceFacet;element` | a raw element |
   | `SurfaceLine;id;g1;g;g2` | with g2 a line continuation; without it, the line of edge g1 - g ends at g |
+  | `ShellNormal;g;frame;nx;ny;nz;element` | a declared normal, in the coordinate system `frame` taken at the grid point (blank: the basic system); `element` is optional; a zero vector gives none |
+
+`ShellNormal` is the card by which a model gives the classic shells the normal of a grid point
+(`elements::ShellDirectors`): one card says the same thing to both formulations, its element included. In the
+classic shells a card with an element is for the side of that element too, with the same two checks against its
+normal there (45 degrees, then the angle). They differ where the formulations do:
+
+| | `MixedHybridFormulation` | `ClassicFormulation` |
+|---|---|---|
+| A side at a grid point | the shells joined around it by edges that are neither sharp nor raw | the shells whose normals there are within `ShellNormalAngle` of each other (a smooth group) |
+| Two cards that name elements of one side | refused when their normals differ: a fold needs its edge sharp | each element takes the card that names it, the others the card nearest to their own normal: the two sides of a fold shallower than the angle |
+| A card without an element where the surface folds | refused | taken by the elements whose normal is within the angle of it, as before the card had an element |
+| A card whose element is no shell with a corner there | refused | not taken, counted by a warning (the card may name a shell that only the other formulation reads) |
 
 The declarations enter the identity of the model of the formulation, as the formulation choice does.
 
 **Mandatory.** A model with shells or solids in the new formulation and no declaration at all is refused
 (`geometry-declarations-missing`). An empty declaration is accepted and says that the fold angle decides every edge
 and the rules of the reading every mesh line: `formulationGeometry: {}` from the program,
-`Parameter;GeometryDeclarations;Given` in a deck without any of the three cards.
+`Parameter;GeometryDeclarations;Given` in a deck without any of the three `Surface` cards. The `ShellNormal` cards
+alone are no declaration: a deck written for the classic shells has them, and nothing says that it was prepared.
 
 | Refusal | Case |
 |---|---|
 | `geometry-declarations-missing` | no declaration, from the program or from the deck |
-| `geometry-declaration-unknown` | a declaration names an edge, an element or two edges that neither the shells nor the solids have |
-| `geometry-declaration-conflict` | an edge side declared both smooth and sharp, an edge declared raw and also smooth or sharp, a mesh line both ended and continued at one grid point |
+| `geometry-declaration-unknown` | a declaration names an edge, an element or two edges that neither the shells nor the solids have; a normal names a grid point that the model does not have, or an element that is no shell with a corner there |
+| `geometry-declaration-conflict` | an edge side declared both smooth and sharp, an edge declared raw and also smooth or sharp, a mesh line both ended and continued at one grid point; one normal without an element at a grid point of several sides, two different normals for one side, a normal farther than 45 degrees from the normal of a shell that takes it |
 
 A declaration that names edges of the model and changes nothing of its reading is no refusal: one warning
 (`geometry-declaration-not-applied`) counts them and names the first. They are:
@@ -528,6 +648,9 @@ A declaration that names edges of the model and changes nothing of its reading i
 - an edge of the outline of the shells declared smooth or sharp, unless its shell is a raw element (the declaration
   then keeps the edge out of the raw edges);
 - an edge declared smooth or sharp, or a mesh line, on edges inside the solids: only their skin is read.
+
+The normals declared at grid points where no shell reads one (above) are counted by a second warning of the same
+code.
 
 A sharp side at a junction that no shell faces is not among them: that side ends there, which is what the
 declaration says. A declared mesh line goes to a smooth part of the skin of the solids when its edges are edges of
@@ -1418,9 +1541,12 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 **The diagnostics** of a run (`geometry_report` of the reference, extended):
 
 - `geometry-report`: a summary for the shells (the edges, how many raw, how many sharp and how many of these by the
-  fold angle alone, the largest kink, rounding and turn of the outline, the number of shells on each quadrature
+  fold angle alone, the largest kink, rounding and turn of the outline, the number of corners of shells that take a
+  declared normal and how far the farthest is from the normal of its shell, the number of shells on each quadrature
   rule, section 6, and, with `MixedHybridDegree` `Auto`, the number of shells of each degree, section 3.1) and one for
   the skin of the solids;
+- `geometry-normal-far`: a warning that counts the declared normals farther than the fold angle from the normal of a
+  shell that takes them, and names the farthest (section 4.4);
 - `geometry-fold-by-angle`: a warning for an edge that the fold angle alone made sharp while its angle is under twice
   the fold angle, which a curved surface meshed coarsely gives as a shallow fold does; the edges above are folds and
   are only counted. The nearest to the fold angle are named first;
@@ -1468,6 +1594,8 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | Warnings for what is read without effect or under a limit: a rotation both grid points of an edge hold and the edge does not take (`support-note`), triangular shells on a quadrilateral face of solids (`shell-triangles-on-solid-face`), a mid-side node under a line alone (`mid-side-grid-ignored`), declarations that change nothing (`geometry-declaration-not-applied`); a declared mesh line goes to a part of the skin only by edges of that part (sections 3.6, 4.4, 5.6) | The reference states its supports and its raw edges on the edges themselves and has no model file to check; here a model file may say more than the reading takes, and it is told. |
 | Forces at both grid points of an edge of the outline of the shells are read as a traction along the edge, with the resultant force and moment of the forces (section 7) | The reference puts a force on the translations of its grid point and states tractions on the edges; a model file states the traction of an edge as forces at its grid points, concentrated forces on elements of degree 4 (a critical load 4.8 % low on 2 × 2 elements). The owner's decision of 26 November 2026. |
 | A warning counts the soft supports on elements too deep across the edge for their edge layer (`edge-layer-not-resolved`, sections 3.6 and 5.6) | The reference says nothing of it; a comparison with a thin-plate formula then reads the layer as an error of the element. The owner's decision of 26 November 2026. |
+| The normals of the triangles at a grid point whose mesh lines are bent by a triangle far from regular are those that best meet, by weighted least squares, the chord conditions (n_a + n_b) · (b − a) = 0 of the edges around and the tangents of the lines by their uncertainty; a normal is replaced where that moves it by more than 40 times the lower quartile of the moves of the normals within five edges (section 3.6) | The reference takes the normal from the tangents of the mesh lines alone: off by 0.6 degree around a triangle of 152 degrees on a cylinder, by 0.2 degree on its own coarse sphere in triangles. |
+| The normal of the surface at a corner of a shell is the one declared for its grid point when the model gives one, from the program or by a `ShellNormal` card, for every shell there or for the side of one shell at a fold; the edges are read in its tangent plane (section 4.4) | The reference reads every normal from the mesh. On irregular meshes of a torus and of a doubly sinusoidal surface the displacements are 10 to 50 times nearer to those of a fine mesh with the declared normals. |
 | A shell can have a degree of its own, chosen from its shape, and its edges with a shell of a lower degree take that one: transition elements (section 3.1) | The reference has one degree for all its elements. |
 | The matrices of a shell are integrated on a rule chosen from its shape, of 6 to 2k + 4 points per direction (section 6) | The reference has 2k + 4 points on every element, which an affine element needs a quarter of and a curved element of a regular mesh less than half; the results are those of 2k + 4 points to 3e-11 on the meshes measured. |
 
@@ -1517,6 +1645,11 @@ by `SurfaceEdge`, `SurfaceFacet` and `SurfaceLine` records, or by `Parameter;Geo
 is nothing to declare; the program only chooses the formulation. A curved surface without fold declares every inner
 edge smooth, a fold its edges raw or sharp, a skin of solids its sharp and smooth edges, an outline its corners that
 the mesh does not show. The `formulationGeometry` option of the program is checked by the fast suite.
+
+`wasm/test/validation/declared-normals.test.mjs` computes irregular meshes of a torus and of a doubly sinusoidal
+surface with the normals read from the mesh and with the normals of the surface written as `ShellNormal` records
+(section 4.4): within 5e-4 of a fine regular mesh at 16 × 16 cells with the declared normals, at least five times
+nearer than with those read, and no farther on regular meshes or at 8 × 8 cells.
 
 ### 13.4 Checks of this repository
 

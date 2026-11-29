@@ -69,16 +69,30 @@ using LineContinuation = std::array<std::int32_t, 3>;
 // A mesh line that ends: {from, at} says that the line of edge from − at ends at grid point `at`.
 using LineEnd = std::array<std::int32_t, 2>;
 
+// The normal of the surface declared at a grid point, from the geometry the mesh was made on: the grid point, the
+// shell element whose side of the grid point is meant (0: every shell there, which needs a grid point where the
+// surface does not fold), and the unit normal in the basic coordinate system. The sense of the normal plays no part.
+struct SurfaceNormal
+{
+    std::int32_t gridId = 0;
+    std::int32_t elementId = 0;
+    std::array<double, 3> direction{};
+
+    friend auto operator<=>(const SurfaceNormal&, const SurfaceNormal&) = default;
+};
+
 // The geometry declarations of the formulation that reads the surface of its shells and the skin of its solids from
 // the mesh (MixedHybridFormulation, docs/mixed-hybrid-formulation-spec.md section 4.4): where the surface is smooth,
-// where it folds, and which mesh line goes on into which. Where nothing is declared the model's ShellNormalAngle
-// decides the state of an edge and the rules of the reading the mesh lines. Given by the program that builds the
-// snapshot; every list sorted, without repetition, each edge with its lower grid point ID first.
+// where it folds, which mesh line goes on into which, and the normal of the surface at the grid points where the
+// program knows it. Where nothing is declared the model's ShellNormalAngle decides the state of an edge, the rules of
+// the reading the mesh lines, and the reading the normals. Given by the program that builds the snapshot; every list
+// sorted, without repetition, each edge with its lower grid point ID first.
 struct FormulationGeometry
 {
     // Puts the lists in the form the snapshot keeps them in: each edge with its lower grid point ID first, each
-    // continuation with its lower end first, every list sorted, without repetition. Throws std::invalid_argument
-    // for an edge of one grid point or a mesh line that names a grid point twice.
+    // continuation with its lower end first, each normal of unit length, every list sorted, without repetition.
+    // Throws std::invalid_argument for an edge of one grid point, a mesh line that names a grid point twice or a
+    // normal that is zero or not finite.
     void normalise();
 
     // Edges across which the surface (of the shells, of the skin of the solids) is smooth.
@@ -93,6 +107,9 @@ struct FormulationGeometry
     // The mesh lines declared, in place of the rules of the reading at the grid point and edge they name.
     std::vector<LineContinuation> lineContinuations;
     std::vector<LineEnd> lineEnds;
+    // The normals of the surface of the shells declared at grid points, in the place of those read from the mesh
+    // there. Optional: a grid point without one keeps the normal read.
+    std::vector<SurfaceNormal> normals;
 
     friend bool operator==(const FormulationGeometry&, const FormulationGeometry&) = default;
 };

@@ -54,7 +54,8 @@ test("modelFromReader refuses an option it does not have", () => {
       "elementFormulation");
     refuses(() => solver.modelFromReader(oor, deck, { formulationGeometry: { smoothEdge: [[1, 2]] } }), "smoothEdge",
       "smoothEdges");
-    assert.throws(() => solver.modelFromReader(oor, deck, { condensation: "all" }), /true or false/);
+    assert.throws(() => solver.modelFromReader(oor, deck, { condensation: "all" }),
+      /units is "components" or "automatic"/);
     for (const options of [undefined, {}, { elementFormulation: "ClassicFormulation" },
       { elementFormulations: { [card]: formulations[0] }, formulationGeometry: {}, condensation: false },
       { formulationGeometry: null }])

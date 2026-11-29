@@ -22,7 +22,9 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   elements the caller declares connections (`DeclaredConnection`) leave every unit and ride with the `UnitSet`;
   `units/ConnectionSystem` adds them as connectors.
 - `units/DissectionUnits`: automatic units that follow the connectivity of the model rather than
-  its components. The model's node graph (every connection as edges: the planner's element and relation couplings)
+  its components (`solutions::CondensationPlanner::dissect` gives it the model, `api::AutomaticUnits` asks O_o_Model
+  for the tables of its units and regroups; the interfaces offer them as the model's `condensation: "automatic"`).
+  The model's node graph (every connection as edges: the planner's element and relation couplings)
   ordered by the geometric nested dissection (the FreeBodySupport points last), its symbolic factor, per supernode its
   subtree's panels, flops and working storage (Liu's stack, the panel of each front beside its children's update
   matrices); the units the maximal subtrees whose recovery (8·(panels + stack) bytes) is at most the bound, consecutive

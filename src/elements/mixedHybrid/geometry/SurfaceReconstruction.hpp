@@ -16,6 +16,11 @@
 // whether the surface is symmetric there or cut: the tangent moves towards the normal of the plane of the boundary
 // when that normal is within its uncertainty.
 //
+// A normal declared at a grid (Topology::declaredNormals, from the geometry the mesh was made on) is the normal of the
+// surface there for the shells that take it, in the place of the one read from the mesh lines and from the fit: the
+// tangents of their edges are taken in its plane, and the edges that are plane sections of the surface take their
+// weight from it. The lines of the mesh still say in which direction each edge leaves the grid.
+//
 // The reading caches what it computes (tangents, normals, fits) as it goes: every quantity is a function of the mesh
 // alone, so the order of the queries does not change the results. Thread-safety: none (one reading on one thread).
 // Ownership: borrows the input and the topology, which must outlive it.
@@ -93,6 +98,29 @@ private:
         Vector3 direction{};
         double value = 0.0;
     };
+    // A triangle at one of its grids in the agreement of the normals of the triangles (relaxTriangleNormals), with
+    // its normal.
+    struct AgreementSite
+    {
+        std::size_t element = 0;
+        std::size_t grid = 0;
+        Vector3 normal{};
+    };
+    // A condition of that agreement: Σ_k coefficient_k (n_k · direction) = value over the sites (site, coefficient)
+    // of `terms`, with its weight in the least squares. The site the condition belongs to is the last term.
+    struct AgreementRow
+    {
+        Vector3 direction{};
+        double value = 0.0;
+        double weight = 1.0;
+        bool chord = false;
+        std::vector<std::pair<std::size_t, double>> terms;
+    };
+    struct NormalAgreement
+    {
+        std::vector<AgreementSite> sites;
+        std::vector<AgreementRow> rows;
+    };
     // The normal, the fit weight, and the variances of the fits at one grid of an edge, over its elements.
     struct EdgeGridNormal
     {
@@ -139,11 +167,27 @@ private:
     [[nodiscard]] std::optional<FanNormal> fanNormalAt(std::size_t e, std::size_t a, std::size_t level);
     [[nodiscard]] Vector3 facetNormal(std::size_t e, std::size_t a, std::size_t b);
     [[nodiscard]] std::optional<Vector3> farNormal(std::size_t e, std::size_t a, std::size_t b, std::size_t level);
+    [[nodiscard]] static std::optional<Vector3> normalMeeting(const std::vector<NormalCondition>& conditions,
+                                                              const Vector3& start);
+    [[nodiscard]] static double conditionsLeft(const std::vector<NormalCondition>& conditions, const Vector3& n);
+    [[nodiscard]] std::vector<std::size_t> fanEnds(std::size_t e, std::size_t a);
+    [[nodiscard]] std::optional<FanNormal> firstFanNormal(std::size_t e, std::size_t a);
+    [[nodiscard]] NormalAgreement normalAgreement();
+    [[nodiscard]] static double chordVariance(const NormalAgreement& agreement, const std::vector<double>& residuals);
+    [[nodiscard]] static std::vector<double> usualMoves(const NormalAgreement& agreement,
+                                                        const std::vector<double>& moves);
+    [[nodiscard]] static std::vector<double> agreementResiduals(const NormalAgreement& agreement);
+    [[nodiscard]] static std::vector<double> agreementStep(const NormalAgreement& agreement,
+                                                           const std::vector<std::array<Vector3, 2>>& bases,
+                                                           const std::vector<double>& residuals);
+    void relaxTriangleNormals();
     [[nodiscard]] std::optional<FanNormal> triangleNormal(std::size_t e, std::size_t a);
     [[nodiscard]] Vector3 lineNormal(std::size_t e, std::size_t a);
     [[nodiscard]] std::optional<QuadricFit> fit(std::size_t e, std::size_t g);
     [[nodiscard]] bool reversesTurn(std::size_t a, std::size_t b);
     [[nodiscard]] std::optional<QuadricFit> fitAt(std::size_t e, std::size_t g);
+    [[nodiscard]] Vector3 normalFromMesh(std::size_t e, std::size_t a);
+    [[nodiscard]] const Vector3* declaredNormal(std::size_t e, std::size_t a) const;
     [[nodiscard]] Vector3 normal(std::size_t e, std::size_t a);
     [[nodiscard]] EdgeGridNormal edgeGridNormal(const std::vector<std::size_t>& owners, const Vector3& frameNormal,
                                                 std::size_t g);
@@ -175,6 +219,10 @@ private:
     std::map<GridPair, Vector3> m_section;
     // (element, grid, level) → fanNormal.
     std::map<std::tuple<std::size_t, std::size_t, std::size_t>, std::optional<FanNormal>> m_fanNormals;
+    // (triangle, grid) → the normal of its fan once relaxed, where the relaxation moved it (relaxTriangleNormals,
+    // run at the first query of a triangle normal).
+    std::map<GridPair, FanNormal> m_relaxedNormals;
+    bool m_relaxed = false;
 };
 
 // The bulge of the conic of chord u (unit), of length `length`, in the plane (u, direction), whose end tangents are

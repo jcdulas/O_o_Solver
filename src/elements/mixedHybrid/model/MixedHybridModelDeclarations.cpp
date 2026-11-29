@@ -66,15 +66,18 @@ input::GridEdge sortedEdge(std::int32_t first, std::int32_t second)
     return first < second ? input::GridEdge{first, second} : input::GridEdge{second, first};
 }
 
-// What the declarations of the program name: the edges, and the mesh lines as (grid point the line goes through or
-// ends at, far grid point of the edge). The deck says nothing more of these.
+// What the declarations of the program name: the edges, the mesh lines as (grid point the line goes through or
+// ends at, far grid point of the edge), and the grid points given a normal. The deck says nothing more of these.
 struct NamedByProgram
 {
     std::set<input::GridEdge> edges;
     std::set<std::pair<std::int32_t, std::int32_t>> lines;
+    std::set<std::int32_t> normalGrids;
 
     explicit NamedByProgram(const input::FormulationGeometry& geometry)
     {
+        for (const input::SurfaceNormal& normal : geometry.normals)
+            normalGrids.insert(normal.gridId);
         for (const auto* sides : {&geometry.smoothEdges, &geometry.sharpEdges})
             for (const input::EdgeSide& side : *sides)
                 edges.insert(side.grids);
@@ -139,6 +142,20 @@ void addDeckLines(const base::ContractReader& table, const NamedByProgram& progr
             geometry.lineEnds.push_back({from[row], through[row]});
         else if (!program.lines.contains({through[row], to[row]}))
             geometry.lineContinuations.push_back({from[row], through[row], to[row]});
+    }
+}
+
+// Adds the normals of the ShellNormal cards of the deck to `geometry`: each is the normal of the surface at its grid
+// point, for the side of the shell element it names when it names one. A card with a zero vector gives none.
+void addDeckNormals(const SnapshotIndex& index, const NamedByProgram& program, input::FormulationGeometry& geometry)
+{
+    const std::span<const std::int32_t> gridIds = index.snapshot().nodes().ids();
+    for (const GivenShellNormal& given : givenShellNormals(index))
+    {
+        const std::int32_t gridId = gridIds[static_cast<std::size_t>(given.gridRow)];
+        if (given.normal == base::Vec3{} || program.normalGrids.contains(gridId))
+            continue;
+        geometry.normals.push_back({gridId, given.elementId, {given.normal[0], given.normal[1], given.normal[2]}});
     }
 }
 
@@ -372,12 +389,17 @@ void MixedHybridModel::readDeclarations(const SnapshotIndex& index)
     const base::ContractReader* edges = snapshot.surfaceEdges();
     const base::ContractReader* facets = snapshot.surfaceFacets();
     const base::ContractReader* lines = snapshot.surfaceLines();
-    if (edges == nullptr && facets == nullptr && lines == nullptr && !isDeclaredByParameter(snapshot))
+    const bool isDeclaredByDeck =
+        edges != nullptr || facets != nullptr || lines != nullptr || isDeclaredByParameter(snapshot);
+    // The ShellNormal cards alone are no declaration of the geometry: a model written for the classic shells has
+    // them, and nothing says that it was prepared for this formulation.
+    if (!m_declarations && !isDeclaredByDeck)
         return;
-    // Where the program and the deck name the same edge or the same mesh line, the program wins, as it does for the
-    // choice of the formulation.
+    // Where the program and the deck name the same edge, the same mesh line or the same grid point, the program
+    // wins, as it does for the choice of the formulation.
     input::FormulationGeometry merged = m_declarations.value_or(input::FormulationGeometry{});
     const NamedByProgram program(merged);
+    addDeckNormals(index, program, merged);
     if (edges != nullptr)
         addDeckEdges(*edges, program, merged, m_problems);
     if (facets != nullptr)
@@ -410,6 +432,11 @@ void MixedHybridModel::checkDeclarations(const SnapshotIndex& index)
         m_declarationUse.sharpEdges.assign(m_declarations->sharpEdges.size(), 0);
         m_declarationUse.lineContinuations.assign(m_declarations->lineContinuations.size(), 0);
         m_declarationUse.lineEnds.assign(m_declarations->lineEnds.size(), 0);
+        // a grid point of the model has no shell until the shells say so (declareShellNormals)
+        m_declarationUse.normals.clear();
+        for (const input::SurfaceNormal& normal : m_declarations->normals)
+            m_declarationUse.normals.push_back(index.points().findGrid(normal.gridId) ? NormalUse::NoShell
+                                                                                      : NormalUse::UnknownGrid);
         for (base::Diagnostic& conflict : conflictsOf(*m_declarations))
             m_problems.push_back(std::move(conflict));
         return;
@@ -519,6 +546,61 @@ void MixedHybridModel::declareShellGeometry(const SnapshotIndex& index, ShellPar
             continue;
         input.declaredLines.try_emplace({gridOf(end[1]), gridOf(end[0])});
         m_declarationUse.lineEnds[i] = 1;
+    }
+    declareShellNormals(index, input);
+}
+
+bool MixedHybridModel::readsNormalAt(std::size_t partIndex, std::size_t grid) const
+{
+    const MixedShell& shell = m_shells[partIndex];
+    for (std::size_t k = 0; k < shell.cornerCount; ++k)
+        if (static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[k])) == grid)
+            return shell.midRows[k] < 0 || shell.midRows[(k + shell.cornerCount - 1) % shell.cornerCount] < 0;
+    return false;
+}
+
+void MixedHybridModel::declareShellNormals(const SnapshotIndex& index, ShellPartInput& input)
+{
+    if (m_declarations->normals.empty())
+        return;
+    // The shells that have a corner at each grid, by part index and element ID.
+    std::map<std::size_t, std::vector<std::pair<std::size_t, std::int32_t>>> shellsAtGrid;
+    for (const MixedShell& shell : m_shells)
+        for (std::size_t k = 0; k < shell.cornerCount; ++k)
+            shellsAtGrid[static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[k]))].emplace_back(
+                shell.partIndex, shell.elementId);
+    for (std::size_t i = 0; i < m_declarations->normals.size(); ++i)
+    {
+        const input::SurfaceNormal& normal = m_declarations->normals[i];
+        const std::int32_t grid = gridIndexOfId(index, normal.gridId);
+        const auto shells = grid < 0 ? shellsAtGrid.end() : shellsAtGrid.find(static_cast<std::size_t>(grid));
+        if (shells == shellsAtGrid.end())
+            continue; // an unknown grid point, or one where no shell has a corner: reported
+        const bool isRead =
+            std::any_of(shells->second.begin(), shells->second.end(), [&](const auto& entry)
+                        { return readsNormalAt(entry.first, static_cast<std::size_t>(grid)); });
+        if (!isRead)
+            continue; // every edge of the shells there has a mid-side grid point: reported
+        m_declarationUse.normals[i] = NormalUse::Given;
+        std::size_t named = MeshReadingInput::WHOLE_GRID;
+        if (normal.elementId != 0)
+        {
+            const auto shell = std::find_if(shells->second.begin(), shells->second.end(),
+                                            [&](const auto& entry) { return entry.second == normal.elementId; });
+            if (shell == shells->second.end())
+            {
+                m_problems.push_back(declarationProblem(
+                    "geometry-declaration-unknown",
+                    base::concatenate({"expected the element of a declared normal to be a shell of ",
+                                       MIXED_HYBRID_FORMULATION, " with a corner at its grid point, found element ",
+                                       std::to_string(normal.elementId), " for the normal at grid point ",
+                                       std::to_string(normal.gridId),
+                                       ", where it has no corner; correct the declaration"})));
+                continue;
+            }
+            named = shell->first;
+        }
+        input.declaredNormals[static_cast<std::size_t>(grid)].push_back({named, normal.direction});
     }
 }
 
@@ -642,6 +724,161 @@ void MixedHybridModel::reportUnknownDeclarations()
                                  m_declarationUse.lineContinuations, m_declarationUse.lineEnds,
                                  DeclarationReading(m_gridIds, m_shellPart.get(), m_solidPart.get(), m_shellOfId),
                                  m_problems);
+    reportDeclaredNormals();
+}
+
+namespace
+{
+
+double degreesOf(double radians)
+{
+    return radians * 180.0 / std::numbers::pi;
+}
+
+// The message of a declared normal that the reading could not apply (`grid` and `element` are IDs).
+std::string normalProblemMessage(const DeclaredNormalProblem& problem, const std::string& grid,
+                                 const std::string& element)
+{
+    switch (problem.kind)
+    {
+    case DeclaredNormalProblem::Kind::SeveralSheets:
+        return base::concatenate(
+            {"expected a normal declared without an element at a grid point where the surface of the shells does not "
+             "fold, found grid point ",
+             grid, ", where sharp or raw edges, a junction or the outline part the shells into several sides; declare "
+                   "one normal for each side, with an element of that side"});
+    case DeclaredNormalProblem::Kind::TwoNormals:
+        return base::concatenate(
+            {"expected one normal for each side of the surface at a grid point, found a second normal at grid point ",
+             grid, " for the side of element ", element, ", ", std::to_string(degreesOf(problem.angle)),
+             " degrees from the first (the shells that no sharp or raw edge parts at the grid point are one side); "
+             "keep one of the two declarations"});
+    case DeclaredNormalProblem::Kind::AgainstShell:
+        break;
+    }
+    return base::concatenate(
+        {"expected a declared normal within ", std::to_string(degreesOf(DECLARED_NORMAL_LARGEST_ANGLE)),
+         " degrees of the normal of each shell that takes it at its grid point, found the normal at grid point ", grid,
+         " ", std::to_string(degreesOf(problem.angle)), " degrees from that of element ", element,
+         " there; check the grid point and the coordinate system of the normal (the basic system), or name the "
+         "element of the side it is meant for"});
+}
+
+} // namespace
+
+void MixedHybridModel::reportDeclaredNormals()
+{
+    if (m_declarations->normals.empty())
+        return;
+    // Before the reading: the grid points the model does not have, and those where no shell has a corner.
+    std::size_t withoutShell = 0;
+    std::int32_t firstWithoutShell = 0;
+    for (std::size_t i = 0; i < m_declarations->normals.size(); ++i)
+    {
+        const std::int32_t gridId = m_declarations->normals[i].gridId;
+        if (m_declarationUse.normals[i] == NormalUse::UnknownGrid)
+            m_problems.push_back(declarationProblem(
+                "geometry-declaration-unknown",
+                base::concatenate({"expected each declared normal at a grid point of the model, found grid point ",
+                                   std::to_string(gridId), "; correct the declaration"})));
+        else if (m_declarationUse.normals[i] == NormalUse::NoShell && withoutShell++ == 0)
+            firstWithoutShell = gridId;
+    }
+    if (withoutShell > 0)
+    {
+        base::Diagnostic warning = declarationProblem(
+            "geometry-declaration-not-applied",
+            base::concatenate({std::to_string(withoutShell), " declared normals are at grid points where no shell of ",
+                               MIXED_HYBRID_FORMULATION,
+                               " reads a normal (a mid-side grid point, a corner of shells whose edges there all have "
+                               "a mid-side grid point, a grid point of the solids or of the line elements alone): the "
+                               "first is at grid point ",
+                               std::to_string(firstWithoutShell),
+                               "; the normals are taken at the corners of the shells, on their edges without a "
+                               "mid-side grid point, remove the others"}));
+        warning.severity = base::Severity::Warning;
+        m_problems.push_back(std::move(warning));
+    }
+    if (m_shellPart == nullptr || !m_shellPart->usable())
+        return;
+    const Topology& topology = m_shellPart->topology();
+    for (const DeclaredNormalProblem& problem : topology.declaredNormalProblems)
+    {
+        const std::string element = problem.shell == MeshReadingInput::WHOLE_GRID
+                                        ? std::string()
+                                        : std::to_string(m_shells[problem.shell].elementId);
+        base::Diagnostic refusal =
+            declarationProblem("geometry-declaration-conflict",
+                               normalProblemMessage(problem, std::to_string(m_gridIds[problem.grid]), element));
+        refusal.card = "Node";
+        refusal.id = m_gridIds[problem.grid];
+        m_problems.push_back(std::move(refusal));
+    }
+    // The normals farther from that of their shell at the grid point than the fold angle of the model: their count
+    // and the farthest. The normals of the shells around a grid point of a surface read smooth by that angle are
+    // within it of each other, and the normal of the surface is among them: a normal farther than that from a shell
+    // is either at a place where the mesh is coarser than the angle (its edges declared smooth) or a mistake (another
+    // grid point, another coordinate system), which only the model can tell apart.
+    const double limit = m_foldAngle > 0.0 ? degreesOf(m_foldAngle) : DEFAULT_SHELL_NORMAL_ANGLE_DEGREES;
+    std::size_t farCount = 0;
+    std::pair<std::size_t, std::size_t> farthest{};
+    double largest = 0.0;
+    for (const auto& [corner, declared] : topology.declaredNormals)
+    {
+        const double degrees = degreesOf(declared.angleFromShell);
+        if (!(degrees > limit) || !readsNormalAt(corner.first, corner.second))
+            continue;
+        ++farCount;
+        if (degrees > largest)
+        {
+            largest = degrees;
+            farthest = corner;
+        }
+    }
+    if (farCount == 0)
+        return;
+    base::Diagnostic warning = declarationProblem(
+        "geometry-normal-far",
+        base::concatenate({std::to_string(farCount), " declared normals are more than ", std::to_string(limit),
+                           " degrees (the fold angle of the model) from the normal of a shell that takes them at "
+                           "their grid point: the farthest is at grid point ",
+                           std::to_string(m_gridIds[farthest.second]), ", ", std::to_string(largest),
+                           " degrees from the normal of element ",
+                           std::to_string(m_shells[farthest.first].elementId),
+                           " there. The declared normals are used: if the mesh is that coarse for the curvature "
+                           "there, they are what makes it readable; otherwise check that they are those of the "
+                           "surface at these grid points, in the basic coordinate system"}));
+    warning.severity = base::Severity::Warning;
+    warning.card = "Node";
+    warning.id = m_gridIds[farthest.second];
+    m_problems.push_back(std::move(warning));
+}
+
+std::string MixedHybridModel::declaredNormalSummary() const
+{
+    const Topology& topology = m_shellPart->topology();
+    std::size_t count = 0;
+    std::pair<std::size_t, std::size_t> farthest{};
+    double largest = -1.0;
+    for (const auto& [corner, declared] : topology.declaredNormals)
+    {
+        if (!readsNormalAt(corner.first, corner.second))
+            continue;
+        ++count;
+        if (declared.angleFromShell > largest)
+        {
+            largest = declared.angleFromShell;
+            farthest = corner;
+        }
+    }
+    if (count == 0)
+        return {};
+    return base::concatenate({"; ", std::to_string(count),
+                              " corners of shells take the declared normal of their grid point, up to ",
+                              std::to_string(degreesOf(largest)),
+                              " degrees from the normal of their shell there (element ",
+                              std::to_string(m_shells[farthest.first].elementId), " at grid point ",
+                              std::to_string(m_gridIds[farthest.second]), ")"});
 }
 
 } // namespace oos::elements::mixedHybrid

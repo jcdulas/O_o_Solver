@@ -19,6 +19,7 @@
 #include "TrimResults.hpp"
 #include "oos/api/AeroCoupling.hpp"
 #include "oos/api/Analyses.hpp"
+#include "oos/api/AutomaticUnits.hpp"
 #include "oos/api/Capabilities.hpp"
 #include "oos/api/ModelInput.hpp"
 #include "oos/api/Optimization.hpp"
@@ -252,8 +253,8 @@ void setModelFormulation(api::ModelInput& input, const std::string& formulation)
     guarded([&] { input.setModelFormulation(formulation); });
 }
 
-// setFormulationGeometry(lists): an object of flat arrays of IDs, the members of
-// api::ModelInput::FormulationGeometryLists by name (a missing member is an empty list).
+// setFormulationGeometry(lists): an object of flat arrays of IDs (and of the components of the declared normals),
+// the members of api::ModelInput::FormulationGeometryLists by name (a missing member is an empty list).
 void setFormulationGeometry(api::ModelInput& input, const val& lists)
 {
     const auto idsOf = [&](const char* name)
@@ -272,6 +273,10 @@ void setFormulationGeometry(api::ModelInput& input, const val& lists)
             geometry.rawElements = idsOf("rawElements");
             geometry.lineContinuations = idsOf("lineContinuations");
             geometry.lineEnds = idsOf("lineEnds");
+            geometry.normalGrids = idsOf("normalGrids");
+            const val directions = lists["normalDirections"];
+            if (!directions.isUndefined())
+                geometry.normalDirections = numbersOf(directions);
             input.setFormulationGeometry(geometry);
         });
 }
@@ -451,8 +456,8 @@ val eigenvalueTableObject(const output::EigenvalueTable& table)
     return object;
 }
 
-// settings.condensation: "all", "recommended", number[] (the units condensed), or { units: "all" | "recommended" |
-// number[], fullUnits?: number[],
+// settings.condensation: "automatic" (the solver chooses the path), "all", "recommended", number[] (the units
+// condensed), or { units: "automatic" | "all" | "recommended" | number[], fullUnits?: number[],
 // retainedNodes?: number[], modeCount?: number, memoryMode?: "auto" | "speed" | "low_memory",
 // cache?: CondensationCache, cacheModelTag?: string } (an array of units: those condensed).
 api::CondensationSettings condensationSettingsOf(const val& given)
@@ -475,11 +480,13 @@ api::CondensationSettings condensationSettingsOf(const val& given)
             settings.units = api::CondensedUnits::All;
         else if (name == "recommended")
             settings.units = api::CondensedUnits::Recommended;
+        else if (name == "automatic")
+            settings.units = api::CondensedUnits::Automatic;
         else if (name == "none")
             settings.units = api::CondensedUnits::None;
         else
-            throw std::invalid_argument(
-                "condensation: expected \"all\", \"recommended\", \"none\" or an array of unit IDs");
+            throw std::invalid_argument("condensation: expected \"automatic\", \"all\", \"recommended\", "
+                                        "\"none\" or an array of unit IDs");
     };
     // The units alone: a name, or the list of those condensed.
     if (given.isString() || given.isArray())
@@ -507,6 +514,85 @@ api::CondensationSettings condensationSettingsOf(const val& given)
     if (const val tag = given["cacheModelTag"]; !tag.isUndefined() && !tag.isNull())
         settings.cacheModelTag = tag.as<std::string>();
     return settings;
+}
+
+// automaticUnits(model, settings): the automatic units of a model, before the reader is asked for their tables.
+// settings: { maxUnitBytes?: number, memoryBytes?: number, threads?: number }.
+std::shared_ptr<api::AutomaticUnits> automaticUnits(Model& model, const val& settings)
+{
+    return guarded(
+        [&]
+        {
+            api::AutomaticUnitSettings chosen;
+            const auto bytesNamed = [&](const char* name, std::uint64_t& into)
+            {
+                const val given = settings.isUndefined() || settings.isNull() ? val::undefined() : settings[name];
+                if (given.isUndefined() || given.isNull())
+                    return;
+                const double bytes = given.as<double>();
+                if (!std::isfinite(bytes) || bytes < 0)
+                    throw std::invalid_argument(std::string("automatic units: ") + name +
+                                                " must be a number of bytes from 0");
+                into = static_cast<std::uint64_t>(bytes);
+            };
+            bytesNamed("maxUnitBytes", chosen.maxUnitBytes);
+            bytesNamed("memoryBytes", chosen.memoryBytes);
+            if (const val threads =
+                    settings.isUndefined() || settings.isNull() ? val::undefined() : settings["threads"];
+                !threads.isUndefined() && !threads.isNull())
+            {
+                const double count = threads.as<double>();
+                if (!std::isfinite(count) || count < 1 || count > 64 || std::floor(count) != count)
+                    throw std::invalid_argument("threads must be an integer from 1 to 64");
+                chosen.threads = static_cast<std::size_t>(count);
+            }
+            return std::make_shared<api::AutomaticUnits>(*model.snapshot, chosen);
+        });
+}
+
+// The groups the reader is asked for: [{ id, elements: Int32Array }, ...].
+val automaticUnitGroups(const api::AutomaticUnits& units)
+{
+    val groups = val::array();
+    for (const api::UnitGroup& group : units.groups())
+    {
+        val entry = val::object();
+        entry.set("id", static_cast<double>(group.id));
+        entry.set("elements", typedArray("Int32Array", group.elementIds.data(), group.elementIds.size()));
+        groups.call<void>("push", entry);
+    }
+    return groups;
+}
+
+// What the dissection found: { unitCount, dofs, interfaceDofs, maxUnitBytes, largestUnitBytes }.
+val unitSummaryObject(const api::AutomaticUnitSummary& summary)
+{
+    val result = val::object();
+    result.set("unitCount", static_cast<double>(summary.unitCount));
+    result.set("dofs", static_cast<double>(summary.dofCount));
+    result.set("interfaceDofs", static_cast<double>(summary.interfaceDofs));
+    result.set("maxUnitBytes", static_cast<double>(summary.maxUnitBytes));
+    result.set("largestUnitBytes", static_cast<double>(summary.largestUnitBytes));
+    return result;
+}
+
+// model.condensationUnits(): what the automatic units of the model are, or null when its units are its components.
+val condensationUnits(const Model& model)
+{
+    return model.automaticUnits ? unitSummaryObject(model.automaticUnits->summary()) : val::null();
+}
+
+// The units of the model from the reader's tables of the groups (table packages): the condensed analyses of the model
+// take them in place of its components.
+void applyAutomaticUnits(const api::AutomaticUnits& units, Model& model, const val& elements, const val& nodes,
+                         const val& boundaries, const val& summary)
+{
+    guarded(
+        [&]
+        {
+            model.automaticUnits =
+                units.unitsFromPackages(bytesOf(elements), bytesOf(nodes), bytesOf(boundaries), bytesOf(summary));
+        });
 }
 
 // condensationCache(memoryBytes): a condensation cache in memory (0: its default size).
@@ -707,6 +793,10 @@ val analysisObject(const api::AnalysisOutput& output)
         condensation.set("interfaceDofs", static_cast<double>(output.condensation->interfaceDofs));
         condensation.set("note", output.condensation->note);
         condensation.set("unitByUnit", output.condensation->isUnitByUnit);
+        // "automatic": the path the solver chose and why; null and "" when the caller named the units.
+        condensation.set("path", output.condensation->isCondensedPath ? "condensed" : "full");
+        condensation.set("pathChosen", output.condensation->isPathChosen);
+        condensation.set("pathChoice", output.condensation->pathChoice);
         result.set("condensation", condensation);
     }
     else
@@ -775,6 +865,8 @@ val runAnalysis(Model& model, const std::string& analysis, const val& settings)
                 if (const val bytes = settings["memoryBytes"]; !bytes.isUndefined() && !bytes.isNull())
                     chosen.memoryBytes = static_cast<std::uint64_t>(bytes.as<double>());
                 chosen.condensation = condensationSettingsOf(settings["condensation"]);
+                // The units of the model: its automatic units when it was read with them, else its components.
+                chosen.condensation.unitSet = model.automaticUnits;
                 if (const val streamed = settings["streamed"]; !streamed.isUndefined() && !streamed.isNull())
                     chosen.isStreamed = streamed.as<bool>();
                 if (const val corners = settings["cornerResults"]; !corners.isUndefined() && !corners.isNull())
@@ -1001,8 +1093,15 @@ EMSCRIPTEN_BINDINGS(oos_solver)
         .smart_ptr<std::shared_ptr<Model>>("ModelPointer")
         .function("aeroTransfer", &aeroTransfer)
         .function("tableNames", &modelTableNames)
+        .function("condensationUnits", &condensationUnits)
         .function("checkSupport", &checkSupport)
         .function("surfaceEdges", &surfaceEdges);
+
+    class_<api::AutomaticUnits>("AutomaticUnits")
+        .smart_ptr<std::shared_ptr<api::AutomaticUnits>>("AutomaticUnitsPointer")
+        .function("groups", &automaticUnitGroups)
+        .function("apply", &applyAutomaticUnits);
+    function("automaticUnits", &automaticUnits);
 
     function("runAnalysis", &runAnalysis);
     function("runSuperelements", &runSuperelements);

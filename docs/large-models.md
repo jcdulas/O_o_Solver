@@ -4,6 +4,18 @@ O_o_Solver solves its equations with linear algebra written in the project: no e
 model and its factor. This page says what it does with a large model, how it scales on one machine, which settings
 matter, and where its limits are.
 
+## The strategy for size
+
+O_o_Solver solves a large model by parts on one machine, every core at work: the solver cuts the model into units
+from the structure of its stiffness matrix, condenses them onto their boundaries side by side, solves a small
+interface problem that joins them, and recovers the interiors where results are asked. No factor of the whole model
+is made, a unit that has not changed is read from a cache, and the results of a static analysis are those of the full
+model to round-off. This takes the place of distributing one factorisation over several machines with MPI:
+[large models by condensation](condensation.md) explains the method, what it costs and how to ask for it.
+
+The rest of this page is about the full path, which solves a model whose factor fits the memory faster, and each
+unit of a condensed model: its solvers, its measured scaling, and what it does when one factor does not fit.
+
 ## What the solver does
 
 - **Sparse direct solver.** The equations are factorised by a supernodal multifrontal LDLᵀ: without pivoting for
@@ -134,13 +146,14 @@ degrees of freedom, where the first factor takes 18 s (`lanczos`), 48 s (`substr
 | Memory bound | `memory_bytes` | `memoryBytes` | `memoryBytes` |
 | Statics without a factor of the whole model | `streamed=True` | `streamed: true` | `isStreamed` |
 | Eigenvalue solver of modes and buckling | `eigen_solver`, `scratch_dir`, `cutoff_factor` | `eigenSolver` | `eigenSolver` |
-| Condensed components (Craig-Bampton for modes and buckling) | — | `condensation` | `condensation` |
+| [Condensed units](condensation.md) (Craig-Bampton for modes and buckling), or the path left to the solver (`"automatic"`) | `condensation`, `memory_mode`, `cache` | `condensation` | `condensation` |
+| The units of the model: its components, or cut by the solver | `model_from_reader(deck, condensation="automatic")` | `modelFromReader(oor, deck, { condensation: "automatic" })` | `automaticUnitsOf(deck, model)` |
 | Only some subcases | `subcases` | `subcases` | `subcases` |
 
 The streamed path solves a static analysis whose factor would not fit in memory: the equations are solved region by
-region and the outputs are made as they come. The condensed path reduces components to their boundaries and can keep
-them in a condensation cache, so that the components a run finds there unchanged are not condensed again
-([API reference](api.rst)).
+region and the outputs are made as they come. The condensed path reduces the units of the model to their boundaries
+and can keep them in a condensation cache, so that the units a run finds there unchanged are not condensed again
+([large models by condensation](condensation.md)).
 
 ## Choosing a formulation for size
 
@@ -160,8 +173,9 @@ counts the matrices, factors and tables the solver reserves; the process holds a
 
 ## Limits
 
-- One machine, shared memory: the solver does not distribute a model over several machines; the memory of the machine
-  bounds the size of the factor (the streamed path lifts that bound for statics).
+- One machine, shared memory, by design: the solver does not distribute a model over several machines. The memory of
+  the machine bounds the factor of one part and of the interface on the [condensed path](condensation.md), and the
+  factor of the model on the full path (the streamed path lifts that bound for statics).
 - WebAssembly: the module's memory is limited to 16 GB, and browsers often allow less.
 - A static analysis and the preload of a buckling analysis hold their factor in memory (statics has the streamed
   path); the design sensitivities of modes and buckling use the Lanczos solver in memory.

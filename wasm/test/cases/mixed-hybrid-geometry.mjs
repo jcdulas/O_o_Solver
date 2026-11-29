@@ -466,3 +466,244 @@ test("a re-entrant corner of three ShellQuad4 of MixedHybridFormulation beside a
   assert.deepEqual(warnings.map((d) => d.code), [], JSON.stringify(warnings));
   assert.ok(Math.abs(carried(run) / (3 * pressure) - 1) < 1e-9, `the L carries ${carried(run)}`);
 });
+
+// ---- the declared normals (formulationGeometry.normals, the ShellNormal cards) ----------------------------------
+
+// A strip of `cells` ShellQuad4 over a quarter of a cylinder of radius 1 along x, of length 0.5, clamped on the
+// generator θ = 0 and loaded at the other: grid points 1 + 2 j and 2 + 2 j at the angle θ_j = j π / (2 cells).
+// Returns the model file and the normals of the cylinder at its grid points, as [g, nx, ny, nz].
+function cylinderStrip(cells) {
+  const lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All", "[model]", "ShellProp;1;1;0.01;1;;1",
+    "IsoMat;1;7.e10;;0.3;2700."];
+  const angle = (j) => 0.5 * Math.PI * j / cells;
+  for (let j = 0; j <= cells; ++j)
+    for (const [k, x] of [[1, 0], [2, 0.5]])
+      lines.push(`Node;${k + 2 * j};;${real(x)};${real(Math.sin(angle(j)))};${real(Math.cos(angle(j)))}`);
+  for (let j = 0; j < cells; ++j)
+    lines.push(`ShellQuad4;${j + 1};1;${1 + 2 * j};${2 + 2 * j};${4 + 2 * j};${3 + 2 * j}`);
+  lines.push("SinglePointConstrList;1;123456;1;2", `PointForceLoad;2;${1 + 2 * cells};;1.;0.;1.;0.`,
+    `PointForceLoad;2;${2 + 2 * cells};;1.;0.;1.;0.`);
+  const normals = [];
+  for (let j = 0; j <= cells; ++j)
+    for (const k of [1, 2]) normals.push([k + 2 * j, 0, Math.sin(angle(j)), Math.cos(angle(j))]);
+  return { text: lines.join("\n") + "\n", normals };
+}
+
+// The ShellNormal records of declared normals [g, nx, ny, nz] or [g, nx, ny, nz, element], in the basic system.
+const normalRecords = (normals) => normals
+  .map(([g, x, y, z, element]) => `ShellNormal;${g};;${real(x)};${real(y)};${real(z)}${element ? `;${element}` : ""}\n`)
+  .join("");
+
+// The message of the refusal of a static run of `text` ("" when it runs).
+function refusalOf(text, formulationGeometry) {
+  return withModel(text, formulationGeometry, (model) => {
+    try { solver.run(model, "statics"); } catch (error) { return error.message; }
+    return "";
+  });
+}
+
+// Reads `text` as a model file, builds the model with the classic shells and runs `action(model)`.
+function withClassicModel(text, action) {
+  const file = `/work/mixed-geometry-${++deckCount}.oos`;
+  oor.writeFile(file, text);
+  const deck = oor.readModel(file);
+  try {
+    const model = solver.modelFromReader(oor, deck);
+    try { return action(model); } finally { model.delete(); }
+  } finally { deck.delete(); }
+}
+
+// The static run of `text` with the classic shells; an error diagnostic fails the case.
+function classicRun(text) {
+  return withClassicModel(text, (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    return run;
+  });
+}
+
+const reportOf = (run) => run.diagnostics.find((d) => d.code === "geometry-report").text;
+const warningsOf = (run) => run.diagnostics.filter((d) => d.severity === "warning");
+
+test("the normals declared for the shells of MixedHybridFormulation are optional, and the report says what takes them", () => {
+  const { text, normals } = cylinderStrip(6);
+  const fromMesh = solve(text, {});
+  assert.doesNotMatch(reportOf(fromMesh), /declared normal/);
+  // The cylinder is read exactly from its mesh lines: its normals declared change nothing, in either sense and
+  // whatever their length. An element turns by 15 degrees: its normal at a corner is 7.5 degrees from the cylinder's.
+  const taken = /; 24 corners of shells take the declared normal of their grid point, up to 7\.5\d+ degrees from the normal of their shell there \(element \d+ at grid point \d+\)/;
+  for (const scale of [1, -2.5]) {
+    const declared = solve(text, { normals: normals.map(([g, ...n]) => [g, ...n.map((v) => scale * v)]) });
+    assert.match(reportOf(declared), taken);
+    assert.deepEqual(warningsOf(declared), []);
+    const difference = relativeDifference(table(fromMesh, "displacements"), table(declared, "displacements"));
+    assert.ok(difference < 1e-6, `displacements changed by ${difference}`);
+  }
+  // some of the grid points only: the others keep the normal read
+  const partial = solve(text, { normals: normals.filter(([g]) => g % 4 === 1) });
+  assert.match(reportOf(partial), /; 6 corners of shells take/);
+});
+
+test("the ShellNormal cards of a deck are the declared normals of MixedHybridFormulation, and the program wins at the grid points it names", () => {
+  const { text, normals } = cylinderStrip(6);
+  const byProgram = solve(text, { normals });
+  // the cards alone declare nothing of the geometry: a deck of the classic shells has them too
+  assert.match(refusalOf(text + normalRecords(normals), undefined), /geometry-declarations-missing/);
+  const byDeck = solve(text + normalRecords(normals), {});
+  assert.match(reportOf(byDeck), /; 24 corners of shells take the declared normal/);
+  assert.ok(relativeDifference(table(byProgram, "displacements"), table(byDeck, "displacements")) < 1e-9);
+  // a card with a zero vector gives no normal
+  assert.match(reportOf(solve(text + "ShellNormal;7\n" + normalRecords(normals.filter(([g]) => g !== 7)), {})),
+    /; 22 corners of shells take/);
+  // a card 60 degrees off at grid point 7 is refused; the program's normal there replaces it
+  const off = `ShellNormal;7;;0.;${real(Math.sin(-Math.PI / 12))};${real(Math.cos(-Math.PI / 12))}\n`;
+  assert.match(refusalOf(text + off, {}), /geometry-declaration-conflict/);
+  const won = solve(text + off, { normals: normals.filter(([g]) => g === 7) });
+  assert.match(reportOf(won), /; 2 corners of shells take/);
+});
+
+test("a declared normal of MixedHybridFormulation far from the normal of its shell is used with a warning, and refused beyond 45 degrees", () => {
+  const { text, normals } = cylinderStrip(6);
+  // grid point 7 (θ = 45 degrees) turned about x by `degrees` towards the clamped generator
+  const turned = (degrees) => normals.map(([g, x, y, z]) => {
+    if (g !== 7) return [g, x, y, z];
+    const [c, s] = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
+    return [g, x, c * y - s * z, s * y + c * z];
+  });
+  // 20 degrees from the surface: 12.5 degrees from the normal of element 3 there, 27.5 from that of element 4
+  // (a normal that is not the surface's also kinks the edges around it, which the report names)
+  const far = warningsOf(solve(text, { normals: turned(20) })).filter((d) => d.code === "geometry-normal-far");
+  assert.deepEqual(far.map((d) => [d.card, d.id]), [["Node", 7]]);
+  assert.match(far[0].text, /1 declared normals are more than 20\.0+ degrees \(the fold angle of the model\) from the normal of a shell that takes them at their grid point: the farthest is at grid point 7, 27\.5\d* degrees from the normal of element 4 there\. The declared normals are used/);
+  // 60 degrees from the surface: more than 45 degrees from the normal of each of the two shells there
+  const refused = refusalOf(text, { normals: turned(60) });
+  assert.match(refused, /the model has 2 problems/);
+  assert.match(refused, /error \[geometry-declaration-conflict\] Node 7: expected a declared normal within 45\.0+ degrees of the normal of each shell that takes it at its grid point, found the normal at grid point 7 52\.5\d* degrees from that of element 3 there; check the grid point and the coordinate system of the normal \(the basic system\), or name the element of the side it is meant for/);
+});
+
+test("the normals declared at a fold of MixedHybridFormulation are given side by side", () => {
+  // the two legs of angleSection: element 1 in the plane z = 0, element 2 in the plane y = 0, the fold from 1 to 2
+  const text = angleSection("ShellQuad4");
+  const [z, y] = [[0, 0, 1], [0, 1, 0]];
+  // one normal for the two sides of the fold
+  assert.match(refusalOf(text, { normals: [[1, ...z]] }), /error \[geometry-declaration-conflict\] Node 1: expected a normal declared without an element at a grid point where the surface of the shells does not fold, found grid point 1, where sharp or raw edges, a junction or the outline part the shells into several sides; declare one normal for each side, with an element of that side/);
+  // one normal for each side, and one for a grid point of one leg
+  const sides = solve(text, { normals: [[1, ...z, 1], [1, ...y, 2], [2, ...z, 1], [2, ...y, 2], [3, ...z]] });
+  assert.match(reportOf(sides), /; 5 corners of shells take the declared normal of their grid point, up to 0\.0+ degrees/);
+  assert.deepEqual(warningsOf(sides), []);
+  // the same by ShellNormal records, whose last field is the shell element of the side: two cards at grid point 1
+  const records = "ShellNormal;1;;0.;0.;1.;1\nShellNormal;1;;0.;1.;0.;2\nShellNormal;3;;0.;0.;1.\n";
+  const byRecords = solve(text + records, {});
+  assert.match(reportOf(byRecords), /; 3 corners of shells take the declared normal of their grid point, up to 0\.0+ degrees/);
+  assert.deepEqual(warningsOf(byRecords), []);
+  assert.match(refusalOf(text + "ShellNormal;1;;0.;0.;1.\n", {}), /geometry-declaration-conflict/);
+  // the classic shells take the same cards, each for the side of its element: each leg has the normal of its plane
+  // at the fold, as without the cards (a fold of 90 degrees, which the shell normal angle parts already)
+  const [withCards, without] = [classicRun(text + records), classicRun(text)];
+  assert.ok(relativeDifference(table(without, "displacements"), table(withCards, "displacements")) < 1e-12);
+  // two normals for one side
+  assert.match(refusalOf(text, { normals: [[3, ...z], [3, 0, 0.2, 1, 1]] }),
+    /error \[geometry-declaration-conflict\] Node 3: expected one normal for each side of the surface at a grid point, found a second normal at grid point 3 for the side of element 1, 11\.3\d* degrees from the first/);
+});
+
+test("a declared normal of MixedHybridFormulation that names nothing of the model is refused", () => {
+  const text = angleSection("ShellQuad8");
+  const z = [0, 0, 1];
+  // a grid point the model does not have
+  assert.match(refusalOf(text, { normals: [[99, ...z]] }), /error \[geometry-declaration-unknown\]: expected each declared normal at a grid point of the model, found grid point 99; correct the declaration/);
+  // an element that has no corner at the grid point
+  assert.match(refusalOf(angleSection("ShellQuad4"), { normals: [[3, ...z, 2]] }), /error \[geometry-declaration-unknown\]: expected the element of a declared normal to be a shell of MixedHybridFormulation with a corner at its grid point, found element 2 for the normal at grid point 3, where it has no corner/);
+  // The edges of a ShellQuad8 are the parabolas through its mid-side grid points, whatever the normals at their
+  // ends: neither a normal at a mid-side grid point nor one at a corner is taken, and the report counts none.
+  const midSide = solve(text, { normals: [[3, ...z], [12, ...z]] });
+  assert.deepEqual(warningsOf(midSide).map((d) => d.code), ["geometry-declaration-not-applied"]);
+  assert.match(warningsOf(midSide)[0].text, /2 declared normals are at grid points where no shell of MixedHybridFormulation reads a normal \(a mid-side grid point, a corner of shells whose edges there all have a mid-side grid point, a grid point of the solids or of the line elements alone\): the first is at grid point 3; the normals are taken at the corners of the shells, on their edges without a mid-side grid point, remove the others$/);
+  assert.doesNotMatch(reportOf(midSide), /declared normal/);
+  // what the program gives is checked when the model is made
+  const make = (normals) => () => withModel(text, { normals }, () => undefined);
+  assert.throws(make([[3, 0, 0, 0]]), /expected a vector that is not zero for the normal declared at grid point 3/);
+  assert.throws(make([[3, 0, 1]]), /formulationGeometry\.normals: each item is \[g, nx, ny, nz\] or \[g, nx, ny, nz, element\]/);
+  assert.throws(() => withModel(text, { normal: [] }, () => undefined), TypeError);
+});
+
+// ---- the ShellNormal cards with an element in the classic shells ------------------------------------------------
+
+// Two strips of `along` ShellQuad4 folded by `degrees` along the x axis: the elements 1 + i in the plane z = 0, the
+// elements 101 + i turned down from that plane by the angle. The grid points of the fold are 1 + i, those of the
+// far edges 101 + i and 201 + i; clamped at x = 0, a force and a moment at the end of the fold. Returns the model
+// file and the normals of the two planes.
+function shallowFold(degrees, along = 1) {
+  const [c, s] = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
+  const lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All", "[model]", "ShellProp;1;1;0.01;1;;1",
+    "IsoMat;1;7.e10;;0.3;2700.", "SinglePointConstrList;1;123456;1;101;201",
+    `PointForceLoad;2;${1 + along};;1.;0.;0.;-1.`, `PointMomentLoad;2;${1 + along};;1.;1.;0.;0.`];
+  for (let i = 0; i <= along; ++i) {
+    const x = real(i / along);
+    lines.push(`Node;${1 + i};;${x};0.;0.`, `Node;${101 + i};;${x};0.3;0.`,
+      `Node;${201 + i};;${x};${real(-0.3 * c)};${real(-0.3 * s)}`);
+  }
+  for (let i = 0; i < along; ++i)
+    lines.push(`ShellQuad4;${1 + i};1;${1 + i};${2 + i};${102 + i};${101 + i}`,
+      `ShellQuad4;${101 + i};1;${1 + i};${201 + i};${202 + i};${2 + i}`);
+  return { text: lines.join("\n") + "\n", planes: [[0, 0, 1], [0, -s, c]] };
+}
+
+// A ShellNormal record at grid point g, for the side of `element` when one is given.
+const shellNormal = (g, normal, element) =>
+  `ShellNormal;${g};;${normal.map(real).join(";")}${element ? `;${element}` : ""}\n`;
+
+test("a ShellNormal card with an element gives the classic shells the normal of the side of that element", () => {
+  const { text, planes } = shallowFold(10);
+  const displacementsOf = (model, extra) => table(classicRun(model + extra), "displacements");
+  // Without a card the two elements share one normal along the fold, which is shallower than the shell normal
+  // angle; with ShellNormalAngle -1 each keeps its own, that of its plane.
+  const [shared, own] = [displacementsOf(text, ""), displacementsOf(text, "Parameter;ShellNormalAngle;-1.\n")];
+  const sharing = relativeDifference(own, shared);
+  assert.ok(sharing > 1e-6, `sharing a normal along the fold changes the displacements by ${sharing}`);
+  // One card for each side at the two grid points of the fold: each element takes the normal of its plane.
+  const sided = [1, 2].map((g) => shellNormal(g, planes[0], 1) + shellNormal(g, planes[1], 101)).join("");
+  const bySide = relativeDifference(own, displacementsOf(text, sided));
+  assert.ok(bySide < 1e-8, `each side with the normal of its plane: ${bySide}`);
+  // The same cards without their element are both within the angle of both elements: the last one is kept for both.
+  const unsided = [1, 2].map((g) => shellNormal(g, planes[0]) + shellNormal(g, planes[1])).join("");
+  const byAngle = relativeDifference(own, displacementsOf(text, unsided));
+  assert.ok(byAngle > 1e-6, `one normal for both sides: ${byAngle}`);
+  // One card that names an element is for its whole smooth group: both elements take it, as from a card without one.
+  const oneCard = relativeDifference(displacementsOf(text, [1, 2].map((g) => shellNormal(g, planes[1])).join("")),
+    displacementsOf(text, [1, 2].map((g) => shellNormal(g, planes[1], 101)).join("")));
+  assert.ok(oneCard < 1e-12, `one card for the side of the two elements: ${oneCard}`);
+
+  // Two elements on each side of the fold: at its middle grid point one card names one element of each side, and
+  // the two others take the card whose normal is the nearest to theirs, that of their own side.
+  const strips = shallowFold(10, 2);
+  const cards = shellNormal(1, planes[0], 1) + shellNormal(1, planes[1], 101) + shellNormal(2, planes[0], 2) +
+    shellNormal(2, planes[1], 101) + shellNormal(3, planes[0], 2) + shellNormal(3, planes[1], 102);
+  const nearest = relativeDifference(displacementsOf(strips.text, "Parameter;ShellNormalAngle;-1.\n"),
+    displacementsOf(strips.text, cards));
+  assert.ok(nearest < 1e-8, `the elements no card names take the normal of their side: ${nearest}`);
+});
+
+test("a ShellNormal card with an element is checked against that element by the classic shells", () => {
+  const { text } = shallowFold(10);
+  const turned = (degrees) => [0, Math.sin(degrees * Math.PI / 180), Math.cos(degrees * Math.PI / 180)];
+  const noted = (extra) => classicRun(text + extra).diagnostics.filter((d) => d.severity === "warning");
+  assert.deepEqual(noted(shellNormal(1, turned(0), 1)), []);
+  // 30 degrees from the normal of its element: used, with a warning
+  const far = noted(shellNormal(1, turned(30), 1));
+  assert.deepEqual(far.map((d) => [d.code, d.card, d.id]), [["geometry-normal-far", "ShellNormal", 1]]);
+  assert.match(far[0].text, /1 ShellNormal cards give a normal farther than the shell normal angle of the model \(ShellNormalAngle\) from the normal of the element they name at their grid point: the farthest is the card of grid point 1, (29\.9|30\.0)\d* degrees from the normal of element 1 there\. These normals are used/);
+  // an element that has not the grid point: the card is not taken
+  const elsewhere = noted(shellNormal(101, turned(0), 101));
+  assert.deepEqual(elsewhere.map((d) => [d.code, d.card, d.id]),
+    [["geometry-declaration-not-applied", "ShellNormal", 101]]);
+  assert.match(elsewhere[0].text, /1 ShellNormal cards name an element that is no ShellQuad4, ShellTria3, ShellQuad8 or ShellTria6 with the grid point of the card: the first is the card of grid point 101 for element 101; these cards are not taken/);
+  // 60 degrees from the normal of its element: refused
+  const refusal = withClassicModel(text + shellNormal(1, turned(60), 1), (model) => {
+    try { solver.run(model, "statics"); } catch (error) { return error.message; }
+    return "";
+  });
+  assert.match(refusal, /geometry-declaration-conflict/);
+  assert.match(refusal, /expected the normal of a ShellNormal card within 45\.0+ degrees of the normal of the element it names at its grid point, found the card of grid point 1 (59\.9|60\.0)\d* degrees from the normal of element 1 there/);
+});

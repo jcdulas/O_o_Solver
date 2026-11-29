@@ -32,6 +32,10 @@ namespace oos::elements::mixedHybrid
 // which mesh line goes on into which is declared too where its own rules are not wanted (declaredLines). Not in the
 // reference, which has the raw edges and elements alone.
 //
+// The normal of the surface at a grid is read from the mesh too, unless the model declares it (declaredNormals): a
+// preprocessor that meshed a known geometry has it, and no reading of the grids reaches it on a surface that is
+// neither a plane, a sphere nor a cylinder. Not in the reference.
+//
 // Invariants: grids, shells and lines are given by index (0-based, into MeshReadingInput::grids). The edges of the
 // shells are numbered in the order they are met (shells in order, edge k of a shell from its grid k to its grid
 // k + 1), then the edges of the line elements that no shell has. Thread-safety: plain values; a Topology is immutable
@@ -90,6 +94,15 @@ struct LineGrids
     std::optional<Vector3> orientation;
 };
 
+// The normal of the surface declared at a grid, from the geometry the mesh was made on (MeshReadingInput::
+// declaredNormals): the shell whose side of the grid is meant (MeshReadingInput::WHOLE_GRID: every shell at the grid)
+// and the unit normal, whose sense plays no part.
+struct DeclaredNormal
+{
+    std::size_t shell = 0;
+    Vector3 normal{};
+};
+
 // Everything the reading of the surface takes from the model.
 struct MeshReadingInput
 {
@@ -116,6 +129,12 @@ struct MeshReadingInput
     // on into; no grid: the line ends at a. A key replaces the rules of the reading for that edge at that grid
     // (SurfaceReconstruction::candidates); the other end of a continuation is another key.
     std::map<std::pair<std::size_t, std::size_t>, std::set<std::size_t>> declaredLines;
+    // The normals of the surface declared at grids, by grid, in the place of those the reading takes from the mesh
+    // lines and from the fit there. A normal named for a shell holds for its sheet at the grid: the shells it reaches
+    // around the grid across edges that are neither sharp nor raw. A normal named for the whole grid needs a grid of
+    // one sheet. What cannot be applied is listed by the topology (Topology::declaredNormalProblems). Empty: every
+    // normal is read from the mesh. Not in the reference.
+    std::map<std::size_t, std::vector<DeclaredNormal>> declaredNormals;
     // The grids of the boundary of the mesh through which the boundary line goes on, when that is known (the others
     // are corners): set on the skin of the solids, where the sharp edges say it. Empty: the rule of the shells, by
     // the elements at the grid.
@@ -126,7 +145,41 @@ struct MeshReadingInput
 
     // In smoothSides and sharpSides: every side of the edge.
     static constexpr std::size_t WHOLE_EDGE = static_cast<std::size_t>(-1);
+    // In declaredNormals: every shell at the grid.
+    static constexpr std::size_t WHOLE_GRID = static_cast<std::size_t>(-1);
 };
+
+// The declared normal that a shell takes at one of its grids (Topology::declaredNormals): the unit normal on the side
+// of the shell, and the angle (radians) between it and the normal of the shell there (cornerNormal), which says how
+// much the shell turns at that grid: half of what an element turns on a regular mesh of a smooth surface.
+struct DeclaredNormalReading
+{
+    Vector3 normal{};
+    double angleFromShell = 0.0;
+};
+
+// A declared normal that cannot be applied (Topology::declaredNormalProblems).
+struct DeclaredNormalProblem
+{
+    enum class Kind
+    {
+        SeveralSheets, // named for the whole grid, whose shells are on more than one sheet
+        TwoNormals,    // a second normal for one sheet of the grid, which differs from the first
+        AgainstShell,  // farther than DECLARED_NORMAL_LARGEST_ANGLE from the normal of a shell of its sheet there
+    };
+    Kind kind = Kind::SeveralSheets;
+    std::size_t grid = 0;
+    // The shell named, or the shell the normal is against; MeshReadingInput::WHOLE_GRID for SeveralSheets.
+    std::size_t shell = 0;
+    // The angle (radians) between the two normals, or between the normal and that of the shell at the grid.
+    double angle = 0.0;
+};
+
+// A declared normal is refused when it makes more than this angle (radians, 45 degrees) with the normal of a shell
+// of its sheet at the grid (cornerNormal): the element would turn by more than a quarter of a turn by itself, which
+// no mesh of a surface does, and the two edge tangents of the shell there would be taken far out of its plane. The
+// usual causes are a normal given at the wrong grid or in another coordinate system.
+inline constexpr double DECLARED_NORMAL_LARGEST_ANGLE = 0.78539816339744830962;
 
 // What the surface does at an edge of two shells or more.
 enum class EdgeState
@@ -200,6 +253,10 @@ struct Topology
     // sharp edge, or at a junction where no shell faces it. Across a raw edge the two shells keep each other: the
     // reading asks the raw edges apart (isRaw), as the reference does.
     std::vector<std::map<std::size_t, std::size_t>> partners;
+    // The declared normal of each (shell, grid) that takes one, and the declared normals that cannot be applied, in
+    // the order of the grids (MeshReadingInput::declaredNormals).
+    std::map<std::pair<std::size_t, std::size_t>, DeclaredNormalReading> declaredNormals;
+    std::vector<DeclaredNormalProblem> declaredNormalProblems;
 
     // The shared edges of the mesh, their common frames and their curves.
     // Reference: src/model.rs::Topology::new.

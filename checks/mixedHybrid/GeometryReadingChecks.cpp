@@ -386,6 +386,82 @@ CHECK_CASE("geometry: triangles on a sphere")
     runner.expect(kink > 1.5e-3 && kink < 1.9e-3, "kinks of the fitted interiors: " + std::to_string(kink));
 }
 
+// The spherical zone of the reference tests in triangles, whose elements turn by 18 to 22.5 degrees: its meridians and
+// its diagonals are not evenly spaced circles, and the normals that their tangents give are off the sphere by 3.5e-3
+// radian (the reference keeps them: its bulges, patches and moments on this mesh were compared here before). The
+// chords are exact on a sphere, most normals of the mesh meet them, and those that do not are replaced
+// (SurfaceReconstruction::relaxTriangleNormals): the normals at the grids are those of the sphere and the edges are
+// on it. The kinks of the fitted interiors stay, 1.1e-3 radian against 1.4e-3 in the reference.
+CHECK_CASE("geometry: coarse triangles on a sphere take the normals of their chords")
+{
+    const ReadMesh mesh = read(geo::cellMesh(
+        4, 4, [](double s, double t) { return spherePoint(1.0, s, t); }, CellPattern::FirstDiagonal));
+    const auto normal = [](const Vector3& x) { return mh::unit3(x); };
+    const double atGrids = gridNormalError(mesh, normal);
+    runner.expect(atGrids < 1e-9, "normals at the grids: " + std::to_string(atGrids));
+    double worstEdge = 0.0;
+    for (std::size_t e = 0; e < mesh.topology.edges.size(); ++e)
+        for (const double tau : {0.1, 0.35, 0.5, 0.8})
+        {
+            const Vector3 x = conicPoint(mesh.input.grids[mesh.topology.edges[e].lower],
+                                         mesh.input.grids[mesh.topology.edges[e].higher], mesh.topology.bulges[e],
+                                         mesh.topology.weights[e], tau);
+            worstEdge = std::fmax(worstEdge, std::abs(mh::norm3(x) - 1.0));
+        }
+    runner.expect(worstEdge < 1e-9, "edges on the sphere: " + std::to_string(worstEdge));
+    const double kink = geo::largestKink(mh::geometryReport(mesh.input, mesh.topology, mesh.surfaces, REPORT_POINTS));
+    runner.expect(kink > 0.9e-3 && kink < 1.3e-3, "kinks of the fitted interiors: " + std::to_string(kink));
+}
+
+// A quarter of a cylinder of n × n cells cut in triangles along their first diagonal, the grid (3, 2) moved on the
+// surface towards the middle of the diagonal of cell (2, 2), to 1 / tan(76°) of the way from it: the triangle of that
+// grid and of the diagonal takes an angle of 152 degrees. `alongAxis`: the first parameter of the cells runs along
+// the axis (else around it).
+mh::MeshReadingInput cylinderWithMovedGrid(std::size_t n, bool alongAxis)
+{
+    const auto point = [&](double s, double t)
+    { return alongAxis ? cylinderPoint(1.0, 1.0, 0.5 * PI, s, t) : cylinderPoint(1.0, 1.0, 0.5 * PI, t, s); };
+    mh::MeshReadingInput input = geo::cellMesh(n, n, point, CellPattern::FirstDiagonal);
+    const double left = 1.0 / std::tan(76.0 * DEGREE);
+    const double cells = static_cast<double>(n);
+    input.grids[3 * (n + 1) + 2] = point((2.5 + 0.5 * left) / cells, (2.5 - 0.5 * left) / cells);
+    return input;
+}
+
+// One grid moved on a cylinder meshed in triangles breaks the mesh lines around it: the edge that faces another is
+// no longer the one that continues it, lines end inside the mesh or bend into their neighbours, and the tangents of
+// their circles leave the tangent planes. The normals at the grids were off by 1.0e-2 radian on 4 × 4 cells along the
+// axis and by 6.7e-3 on 8 × 8 cells around it, the patches kinked by as much along their edges, and a thin cylinder
+// under pressure answered such kinks by bending (radial displacements from −1.3 to 3.4 times the exact one at
+// R / t = 100). The chords are exact on a cylinder: the normals they give replace those the bent lines spoiled
+// (SurfaceReconstruction::relaxTriangleNormals), and the cylinder is read as on a regular mesh, to 1e-6 radian (what
+// the bent lines still weigh in the least squares).
+CHECK_CASE("geometry: a triangle with an angle of 152 degrees on a cylinder keeps the normals of the cylinder")
+{
+    const auto dist = [](const Vector3& x) { return std::hypot(x[1], x[2]) - 1.0; };
+    const auto normal = [](const Vector3& x) { return mh::unit3(Vector3{0.0, x[1], x[2]}); };
+    for (const auto& [n, alongAxis] : {std::pair<std::size_t, bool>{4, true}, {8, false}, {8, true}})
+    {
+        const std::string name = std::to_string(n) + " x " + std::to_string(n) + (alongAxis ? " along" : " around");
+        const mh::MeshReadingInput input = cylinderWithMovedGrid(n, alongAxis);
+        // the angle of the triangle at the moved grid
+        const std::size_t moved = 3 * (n + 1) + 2;
+        const Vector3 first = mh::unit3(mh::sub3(input.grids[2 * (n + 1) + 2], input.grids[moved]));
+        const Vector3 second = mh::unit3(mh::sub3(input.grids[3 * (n + 1) + 3], input.grids[moved]));
+        const double angle = std::acos(mh::dot3(first, second)) / DEGREE;
+        runner.expect(angle > 151.0 && angle < 155.0, name + ": angle of the triangle " + std::to_string(angle));
+        const ReadMesh mesh = read(input);
+        const double atGrids = gridNormalError(mesh, normal);
+        runner.expect(atGrids < 1e-5, name + ": normals at the grids: " + std::to_string(atGrids));
+        const std::array<double, 2> error = surfaceError(mesh, dist, normal);
+        runner.expect(error[0] < 1e-6, name + ": points on the cylinder: " + std::to_string(error[0]));
+        runner.expect(error[1] < 1e-5, name + ": normals of the cylinder: " + std::to_string(error[1]));
+        const double kink =
+            geo::largestKink(mh::geometryReport(mesh.input, mesh.topology, mesh.surfaces, REPORT_POINTS));
+        runner.expect(kink < 1e-5, name + ": kinks " + std::to_string(kink));
+    }
+}
+
 // A flat mesh is read flat, with every pattern, distorted or not: the patches are in the plane with its normal, and
 // the edges are straight (document 25, 3.2: a distorted flat mesh has straight interior edges).
 CHECK_CASE("geometry: flat mesh is read flat")
@@ -628,38 +704,6 @@ CHECK_CASE("geometry: reading against the reference")
                              {-1.44503428818529983e-4, -5.08559059861000279e-4, -6.41961609732666187e-4}}},
                            {9.98408573041862368e-1, 0.0, 3.18285391627825404e-4}}},
                          2.40966467180637363e-2);
-    compareWithReference(
-        runner, "sphere, triangles",
-        read(geo::cellMesh(
-            4, 4, [](double s, double t) { return spherePoint(1.0, s, t); }, CellPattern::FirstDiagonal)),
-        56,
-        {{0, {5.67484766811277800e-3, 3.83992132140978977e-9, 1.10216862829890846e-2}, NAN_WEIGHT},
-         {5, {3.19349662379657395e-3, 2.13382622428825953e-3, 5.38995450686983579e-3}, 9.93403499413136881e-1},
-         {18, {9.83918483175196153e-3, 2.18849085177872998e-3, 7.46855917052073170e-3}, 9.87602941530663414e-1},
-         {40, {3.53241948770563995e-3, 1.61523266586146817e-2, 5.46838198981384159e-3}, 9.82838166445272554e-1}},
-        {{9,
-          -0.4,
-          -0.2,
-          {6.28513686896942536e-1, 1.86049334183526510e-1, 7.55185879344303035e-1},
-          9.91621042625167926e-1,
-          {6.28879861897323589e-1, 1.85729805521754526e-1, 7.54993085160953314e-1}},
-         {20,
-          0.1,
-          -0.6,
-          {5.97047178273831913e-1, 7.02937527475869905e-1, 3.86584602891503426e-1},
-          9.90037052560321928e-1,
-          {5.97232458282558110e-1, 7.02975179290126984e-1, 3.86185561713260350e-1}}},
-        {{5,
-          {{{4.80395827213676074e-1, 3.20990229489748979e-1, 8.10807700461423475e-1},
-            {-2.12359710545909144e-2, 3.17818766560982874e-2, 3.46944695195361419e-18},
-            {-2.12195254489829475e-4, -1.41784336117945810e-4, -3.58141217294943512e-4}}},
-          {9.97801166471045775e-1, -3.81639164714897561e-17, 4.39766705791180129e-4}},
-         {18,
-          {{{7.81487854222462697e-1, 1.55599923947559393e-1, 5.90273630249646741e-1},
-            {-1.02637919696891098e-2, 5.15995667081822831e-2, -2.08166817117216851e-17},
-            {-6.52447151316232557e-4, -1.60244764602479779e-4, -4.97675591434546677e-4}}},
-          {9.95867647176888138e-1, -3.81639164714897561e-17, 8.26470564622754089e-4}}},
-        1.41341370308883116e-3);
     compareWithReference(
         runner, "ellipsoid, quadrilaterals and triangles",
         read(geo::cellMesh(4, 4, ellipsoidPoint, CellPattern::Mixed)), 48,

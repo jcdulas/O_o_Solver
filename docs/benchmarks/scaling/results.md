@@ -1,5 +1,7 @@
 # Solver scaling
 
+Performance figures of O_o_Solver: the wall time and the peak memory of linear statics, normal modes and linear buckling against the number of degrees of freedom of a model, on one thread and on several threads of one machine.
+
 - Machine: 12th Gen Intel(R) Core(TM) i5-12400F, 6 cores, 12 logical cores, 32 GiB of memory, Windows-11-10.0.26200-SP0.
 - Software: oo-solver 0.2.5, oo-model 0.2.4, Python 3.13.3; element formulation: the solver's default.
 - Measured on 2026-11-27T09:13:31+00:00.

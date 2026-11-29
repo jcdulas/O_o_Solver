@@ -1852,16 +1852,18 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         // The stabilisation of the elements against the strain energy of the case, ½ uᵀ K u = ½ u·(p + q) with the
         // applied loads p and the support forces q (the forces of the relations do no work). Not for a case with
         // temperatures, whose loads are not all in p, nor for a model with entities or a vector that is not the whole
-        // g set.
+        // g set, nor on the condensed path with a unit not recovered: the displacements of its interior are not
+        // computed, and the energies of its elements would be those of another shape.
         const auto gSetSize = static_cast<std::size_t>(dofMap.gSetSize());
-        if (!entityCarry && !temperatures && state.displacements.size() == gSetSize &&
+        const bool hasEveryDisplacement = !condensed || !condensed->hasUnrecoveredUnits();
+        if (!entityCarry && !temperatures && hasEveryDisplacement && state.displacements.size() == gSetSize &&
             state.applied.size() == gSetSize && state.spcForces.size() == gSetSize)
         {
             double work = 0.0;
             for (std::size_t i = 0; i < gSetSize; ++i)
                 work += state.displacements[i] * (state.applied[i] + state.spcForces[i]);
-            reportStabilisationEnergy(stabilisationEnergyOf(elementSet, dofMap, state.displacements), 0.5 * work,
-                                      base::concatenate({"subcase ", std::to_string(subcase.label)}), sink);
+            reportStabilisationEnergy(stabilisationEnergyOf(elementSet, dofMap, state.displacements, pool),
+                                      0.5 * work, base::concatenate({"subcase ", std::to_string(subcase.label)}), sink);
         }
         for (output::ElementResultTable& table : elementTables)
         {

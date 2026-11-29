@@ -89,7 +89,8 @@ public:
     // The geometry declarations of the mixed hybrid formulation (section 4.4 of the specification), as flat lists of
     // IDs. Mandatory for a model with shells or solids in that formulation; empty lists say that the model's
     // ShellNormalAngle decides every edge. Throws std::invalid_argument for a list whose length is not a multiple of
-    // its group, an edge of one grid point or a mesh line that names a grid point twice.
+    // its group, an edge of one grid point, a mesh line that names a grid point twice, or a normal that is zero or not
+    // finite.
     struct FormulationGeometryLists
     {
         // Three values per edge: its two grid point IDs, then the shell element whose side is meant (0: every side).
@@ -103,6 +104,14 @@ public:
         std::vector<std::int32_t> lineContinuations;
         // Two grid point IDs per end: the far end of the edge, then the grid point its line ends at.
         std::vector<std::int32_t> lineEnds;
+        // The normals of the surface of the shells at the grid points where the program knows them (from the geometry
+        // the mesh was made on), in the place of those read from the mesh. Optional: a grid point without one keeps
+        // the normal read. Two IDs per normal in normalGrids: the grid point, then the shell element whose side of the
+        // grid point is meant (0: every shell there, at a grid point where the surface does not fold). Three
+        // components per normal in normalDirections, in the same order, in the basic coordinate system; any length
+        // and sense.
+        std::vector<std::int32_t> normalGrids;
+        std::vector<double> normalDirections;
     };
     void setFormulationGeometry(const FormulationGeometryLists& lists);
 
@@ -114,5 +123,9 @@ public:
 private:
     input::SnapshotBuilder m_builder;
 };
+
+// The declarations of the flat lists as the snapshot builder takes them (SnapshotBuilder::setFormulationGeometry):
+// what ModelInput::setFormulationGeometry gives its builder. Throws as that function does.
+[[nodiscard]] input::FormulationGeometry formulationGeometryOf(const ModelInput::FormulationGeometryLists& lists);
 
 } // namespace oos::api

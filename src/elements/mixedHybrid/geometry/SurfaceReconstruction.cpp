@@ -26,6 +26,33 @@ constexpr double PARALLEL_TANGENTS = 1e-12;
 constexpr int FAN_NORMAL_ITERATIONS = 12;
 // The highest level of the conditions of a fan normal (see fanNormalAt).
 constexpr std::size_t LAST_FAN_LEVEL = 4;
+// The agreement of the normals of the triangles (relaxTriangleNormals). The variance (a squared angle) added to that
+// of every condition: under 0.1 milliradian a condition is held exact.
+constexpr double AGREEMENT_CONDITION_VARIANCE = 1e-8;
+// The variance given to the tangent of a mesh line too short to measure its own (normalAgreement): 0.1 radian.
+constexpr double AGREEMENT_UNMEASURED_LINE_VARIANCE = 1e-2;
+// Below what a condition leaves (radians), the first normals meet it to the round-off: when all do, they are kept.
+constexpr double AGREEMENT_MET = 1e-12;
+// A first normal is replaced when the agreement moves it by more than this many times the lower quartile of the
+// moves of the sites around it, those within this many chords (usualMoves), and by more than AGREEMENT_MOVED
+// (radians), under which a normal has not moved. The quartile, not the median: around a moved grid most normals of a
+// small mesh are spoiled, and a quarter that do not move at all is enough to say that the chords are exact there.
+// Measured on meshes of 4 x 4 to 32 x 32 cells without a moved grid, where nothing is to be replaced: the largest
+// move is 7 times that quartile on a doubly sinusoidal surface and 16 to 17 on a torus (30 with elements that
+// turn by 22.5 degrees), at the grids of the outline, whose chords are all on one side. Around a grid moved so that
+// a triangle takes an angle of 152 degrees it is 90 to 500 times on that torus, and the quartile is zero on a
+// cylinder and on a sphere.
+constexpr double AGREEMENT_OUTLIER = 40.0;
+constexpr std::size_t AGREEMENT_NEIGHBOURHOOD = 5;
+constexpr double AGREEMENT_MOVED = 1e-9;
+// The Gauss-Newton steps: the conditions are linear in the normals but for their unit length, and a step that moves
+// no normal by more than the tolerance (radians) ends them.
+constexpr int AGREEMENT_STEPS = 8;
+constexpr double AGREEMENT_STEP_TOLERANCE = 1e-13;
+// The conjugate gradients of a step: the reduction asked of the preconditioned gradient, and a bound of the
+// iterations.
+constexpr double AGREEMENT_SOLVE_TOLERANCE = 1e-12;
+constexpr int AGREEMENT_SOLVE_ITERATIONS = 2000;
 // The coefficients of the quadric fitted at a grid, and the least number of other grids it needs.
 constexpr std::size_t QUADRIC_COEFFICIENTS = 8;
 constexpr std::size_t QUADRIC_LEAST_GRIDS = 9;
@@ -734,6 +761,69 @@ std::vector<std::size_t> SurfaceReconstruction::fan(std::size_t e, std::size_t g
     return out;
 }
 
+// The other grids of the edges at grid a of the elements of the fan of e there, in the order they are met.
+std::vector<std::size_t> SurfaceReconstruction::fanEnds(std::size_t e, std::size_t a)
+{
+    std::vector<std::size_t> ends;
+    for (const std::size_t f : fan(e, a))
+        for (const std::size_t h : neighboursIn(shell(f), a))
+            pushUnique(ends, h);
+    return ends;
+}
+
+// The unit vector n that best meets the conditions n · direction = value, by least squares: Gauss-Newton on
+// the unit sphere from `start`, in a tangent basis (p, q) at the iterate. None when the conditions do not fix it
+// (their directions are along one line of the tangent plane). The conditions are quadratic in the components of a
+// unit vector: where they leave two roots, the one nearest to `start` is found.
+std::optional<Vector3> SurfaceReconstruction::normalMeeting(const std::vector<NormalCondition>& conditions,
+                                                            const Vector3& start)
+{
+    Vector3 n = start;
+    for (int iteration = 0; iteration < FAN_NORMAL_ITERATIONS; ++iteration)
+    {
+        const Vector3 seed = seedAcross(n);
+        const Vector3 p = unit3(sub3(seed, scl3(n, dot3(seed, n))));
+        const Vector3 q = cross3(n, p);
+        double a11 = 0.0;
+        double a12 = 0.0;
+        double a22 = 0.0;
+        double b1 = 0.0;
+        double b2 = 0.0;
+        for (const NormalCondition& c : conditions)
+        {
+            const double r = dot3(c.direction, n) - c.value;
+            const double dp = dot3(c.direction, p);
+            const double dq = dot3(c.direction, q);
+            a11 += dp * dp;
+            a12 += dp * dq;
+            a22 += dq * dq;
+            b1 -= dp * r;
+            b2 -= dq * r;
+        }
+        const double det = a11 * a22 - a12 * a12;
+        if (!(det > 0.0))
+            return std::nullopt;
+        const double x = (a22 * b1 - a12 * b2) / det;
+        const double y = (a11 * b2 - a12 * b1) / det;
+        n = unit3(add3(n, add3(scl3(p, x), scl3(q, y))));
+    }
+    if (!(std::isfinite(n[0]) && std::isfinite(n[1]) && std::isfinite(n[2])))
+        return std::nullopt;
+    return n;
+}
+
+// The mean square of what the conditions leave at n.
+double SurfaceReconstruction::conditionsLeft(const std::vector<NormalCondition>& conditions, const Vector3& n)
+{
+    double left = 0.0;
+    for (const NormalCondition& c : conditions)
+    {
+        const double r = dot3(c.direction, n) - c.value;
+        left += r * r;
+    }
+    return left / static_cast<double>(conditions.size());
+}
+
 // Reference: Reconstruction::fan_normal (cached fanNormalAt).
 std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::fanNormal(std::size_t e, std::size_t a,
                                                                                  std::size_t level)
@@ -770,10 +860,7 @@ std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::fanNormal
 std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::fanNormalAt(std::size_t e, std::size_t a,
                                                                                    std::size_t level)
 {
-    std::vector<std::size_t> ends;
-    for (const std::size_t f : fan(e, a))
-        for (const std::size_t h : neighboursIn(shell(f), a))
-            pushUnique(ends, h);
+    const std::vector<std::size_t> ends = fanEnds(e, a);
     // conditions n · direction = value, one per edge; squared uncertainties of the tangents among them
     std::vector<NormalCondition> conditions;
     std::vector<double> uncertainties;
@@ -841,45 +928,12 @@ std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::fanNormal
             ++lines;
     if (lines < 2)
         return std::nullopt;
-    // Gauss-Newton on the unit sphere, from the normal of the element, in a tangent basis (p, q) at the iterate
-    Vector3 n = m_topology.normals[e];
-    for (int iteration = 0; iteration < FAN_NORMAL_ITERATIONS; ++iteration)
-    {
-        const Vector3 seed = seedAcross(n);
-        const Vector3 p = unit3(sub3(seed, scl3(n, dot3(seed, n))));
-        const Vector3 q = cross3(n, p);
-        double a11 = 0.0;
-        double a12 = 0.0;
-        double a22 = 0.0;
-        double b1 = 0.0;
-        double b2 = 0.0;
-        for (const NormalCondition& c : conditions)
-        {
-            const double r = dot3(c.direction, n) - c.value;
-            const double dp = dot3(c.direction, p);
-            const double dq = dot3(c.direction, q);
-            a11 += dp * dp;
-            a12 += dp * dq;
-            a22 += dq * dq;
-            b1 -= dp * r;
-            b2 -= dq * r;
-        }
-        const double det = a11 * a22 - a12 * a12;
-        if (!(det > 0.0))
-            return std::nullopt;
-        const double x = (a22 * b1 - a12 * b2) / det;
-        const double y = (a11 * b2 - a12 * b1) / det;
-        n = unit3(add3(n, add3(scl3(p, x), scl3(q, y))));
-    }
-    if (!(std::isfinite(n[0]) && std::isfinite(n[1]) && std::isfinite(n[2])))
+    // from the normal of the element
+    const std::optional<Vector3> met = normalMeeting(conditions, m_topology.normals[e]);
+    if (!met)
         return std::nullopt;
-    double left = 0.0;
-    for (const NormalCondition& c : conditions)
-    {
-        const double r = dot3(c.direction, n) - c.value;
-        left += r * r;
-    }
-    left /= static_cast<double>(conditions.size());
+    const Vector3 n = *met;
+    const double left = conditionsLeft(conditions, n);
     double tangentsTerm = 0.0;
     if (!uncertainties.empty() && lines < 3)
     {
@@ -942,7 +996,7 @@ std::optional<Vector3> SurfaceReconstruction::farNormal(std::size_t e, std::size
 
 // The normal of a triangle e at its grid a from fanNormal, at the first level that gives one, with its uncertainty.
 // Reference: Reconstruction::triangle_normal.
-std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::triangleNormal(std::size_t e, std::size_t a)
+std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::firstFanNormal(std::size_t e, std::size_t a)
 {
     if (shell(e).count != 3)
         return std::nullopt;
@@ -950,6 +1004,346 @@ std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::triangleN
         if (const std::optional<FanNormal> n = fanNormal(e, a, level))
             return n;
     return std::nullopt;
+}
+
+// The least squares of relaxTriangleNormals: its sites, every triangle at each of its grids where its fan gives a
+// normal (firstFanNormal), and its rows, the chords first weighed as certain (see chordVariance).
+SurfaceReconstruction::NormalAgreement SurfaceReconstruction::normalAgreement()
+{
+    NormalAgreement out;
+    std::map<GridPair, std::size_t> siteOf;
+    for (std::size_t e = 0; e < m_input.shells.size(); ++e)
+        for (const std::size_t a : shell(e).view())
+            if (const std::optional<FanNormal> first = firstFanNormal(e, a))
+            {
+                siteOf.emplace(GridPair{e, a}, out.sites.size());
+                out.sites.push_back({e, a, first->normal});
+            }
+    for (std::size_t s = 0; s < out.sites.size(); ++s)
+    {
+        const std::size_t a = out.sites[s].grid;
+        const Vector3& own = out.sites[s].normal;
+        const std::vector<std::size_t> sheet = fan(out.sites[s].element, a);
+        for (const std::size_t h : fanEnds(out.sites[s].element, a))
+        {
+            const std::vector<std::size_t>& owners = elementsOf(a, h);
+            // the tangent of a mesh line that goes on through a, or of the outline, by how certain it is
+            if (continuation(a, h).smooth || (owners.size() == 1 && informed(a, h)))
+            {
+                const Vector3 t = lineTangent(a, h);
+                // A line inside the mesh that has no other triple of grids to compare its circle with (it ends at
+                // both neighbours of a) cannot tell how certain its tangent is: tangentUncertaintySquared is zero
+                // there whatever the line.
+                const bool measured = owners.size() == 1 || chain(h, a, 2).size() >= 2 || !chain(a, h, 1).empty();
+                const double variance =
+                    measured ? tangentUncertaintySquared(a, h) : AGREEMENT_UNMEASURED_LINE_VARIANCE;
+                out.rows.push_back({t, 0.0, 1.0 / (variance + AGREEMENT_CONDITION_VARIANCE), false, {{s, 1.0}}});
+            }
+            // the chord to h, with the mean of the normals there of the elements of the edge that are on the sheet of
+            // the site, each turned to the side of the normal of the site: those of the sites, sought with it, and
+            // those of the quadrilaterals, given
+            AgreementRow chord{
+                unit3(sub3(position(h), position(a))), 0.0, 1.0 / AGREEMENT_CONDITION_VARIANCE, true, {}};
+            std::vector<Vector3> given;
+            for (const std::size_t f : owners)
+            {
+                if (std::find(sheet.begin(), sheet.end(), f) == sheet.end())
+                    continue;
+                if (const auto found = siteOf.find({f, h}); found != siteOf.end())
+                    chord.terms.emplace_back(found->second,
+                                             dot3(out.sites[found->second].normal, own) < 0.0 ? -1.0 : 1.0);
+                else if (shell(f).count == 4)
+                    given.push_back(lineNormal(f, h));
+            }
+            const double shared = static_cast<double>(chord.terms.size() + given.size());
+            if (shared == 0.0)
+                continue;
+            for (std::pair<std::size_t, double>& term : chord.terms)
+                term.second /= shared;
+            for (const Vector3& v : given)
+                chord.value -= (dot3(v, own) < 0.0 ? -1.0 : 1.0) * dot3(v, chord.direction) / shared;
+            chord.terms.emplace_back(s, 1.0);
+            out.rows.push_back(std::move(chord));
+        }
+    }
+    return out;
+}
+
+// The variance of the chord conditions of a mesh: the square of the median of what they leave with the first
+// normals. The chord condition is exact on a sphere and on a cylinder and of the second order elsewhere, by an amount
+// that depends on the surface and that nothing says beforehand; where the mesh lines are regular the first normals
+// are closer to the surface than that, and what the chords leave with them is that amount. The median keeps it apart
+// from the grids where the lines are broken and the first normals wrong, as long as they are not half of the mesh
+// (where they are, the chords are weighed down to the level of the lines, which is then what is known).
+double SurfaceReconstruction::chordVariance(const NormalAgreement& agreement, const std::vector<double>& residuals)
+{
+    std::vector<double> left;
+    for (std::size_t i = 0; i < agreement.rows.size(); ++i)
+        if (agreement.rows[i].chord)
+            left.push_back(std::abs(residuals[i]));
+    if (left.empty())
+        return 0.0;
+    const auto middle = left.begin() + static_cast<std::ptrdiff_t>(left.size() / 2);
+    std::nth_element(left.begin(), middle, left.end());
+    return *middle * *middle;
+}
+
+// What the rows leave with the normals the sites have: Σ_k c_k (n_k · direction) − value, per row.
+std::vector<double> SurfaceReconstruction::agreementResiduals(const NormalAgreement& agreement)
+{
+    std::vector<double> residuals;
+    residuals.reserve(agreement.rows.size());
+    for (const AgreementRow& row : agreement.rows)
+    {
+        double r = -row.value;
+        for (const auto& [site, coefficient] : row.terms)
+            r += coefficient * dot3(agreement.sites[site].normal, row.direction);
+        residuals.push_back(r);
+    }
+    return residuals;
+}
+
+// The step of the normals that best brings the rows to zero, two components per site in the tangent basis
+// `bases[site]` at its normal: the least squares min Σ w (J x + r)² solved by conjugate gradients on its normal
+// equations Jᵀ W J x = −Jᵀ W r, preconditioned by their diagonal (M. R. Hestenes, E. Stiefel, Methods of conjugate
+// gradients for solving linear systems, J. Res. Nat. Bur. Standards 49, 1952). The matrix is never formed: a product
+// by J is a pass over the rows. A site that no row fixes in a direction keeps a zero component there (the iterate
+// starts from zero and stays in the range of the matrix).
+std::vector<double> SurfaceReconstruction::agreementStep(const NormalAgreement& agreement,
+                                                         const std::vector<std::array<Vector3, 2>>& bases,
+                                                         const std::vector<double>& residuals)
+{
+    const std::size_t unknowns = 2 * agreement.sites.size();
+    // J x, per row
+    const auto forward = [&](const std::vector<double>& x)
+    {
+        std::vector<double> y(agreement.rows.size(), 0.0);
+        for (std::size_t i = 0; i < agreement.rows.size(); ++i)
+            for (const auto& [site, coefficient] : agreement.rows[i].terms)
+                for (std::size_t c = 0; c < 2; ++c)
+                    y[i] += coefficient * dot3(bases[site][c], agreement.rows[i].direction) * x[2 * site + c];
+        return y;
+    };
+    // Jᵀ W y, per unknown
+    const auto backward = [&](const std::vector<double>& y)
+    {
+        std::vector<double> z(unknowns, 0.0);
+        for (std::size_t i = 0; i < agreement.rows.size(); ++i)
+            for (const auto& [site, coefficient] : agreement.rows[i].terms)
+                for (std::size_t c = 0; c < 2; ++c)
+                    z[2 * site + c] += coefficient * dot3(bases[site][c], agreement.rows[i].direction) *
+                                       agreement.rows[i].weight * y[i];
+        return z;
+    };
+    // the diagonal of Jᵀ W J
+    std::vector<double> diagonal(unknowns, 0.0);
+    for (const AgreementRow& row : agreement.rows)
+        for (const auto& [site, coefficient] : row.terms)
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                const double entry = coefficient * dot3(bases[site][c], row.direction);
+                diagonal[2 * site + c] += row.weight * entry * entry;
+            }
+    const auto preconditioned = [&](const std::vector<double>& g)
+    {
+        std::vector<double> z(unknowns, 0.0);
+        for (std::size_t k = 0; k < unknowns; ++k)
+            z[k] = diagonal[k] > 0.0 ? g[k] / diagonal[k] : 0.0;
+        return z;
+    };
+    const auto product = [](const std::vector<double>& u, const std::vector<double>& v)
+    {
+        double sum = 0.0;
+        for (std::size_t k = 0; k < u.size(); ++k)
+            sum += u[k] * v[k];
+        return sum;
+    };
+    std::vector<double> x(unknowns, 0.0);
+    std::vector<double> gradient = backward(residuals);
+    for (double& g : gradient)
+        g = -g;
+    std::vector<double> z = preconditioned(gradient);
+    std::vector<double> direction = z;
+    double gz = product(gradient, z);
+    const double target = AGREEMENT_SOLVE_TOLERANCE * AGREEMENT_SOLVE_TOLERANCE * gz;
+    for (int iteration = 0; iteration < AGREEMENT_SOLVE_ITERATIONS && gz > target; ++iteration)
+    {
+        const std::vector<double> ad = backward(forward(direction));
+        const double curvature = product(direction, ad);
+        if (!(curvature > 0.0))
+            break;
+        const double alpha = gz / curvature;
+        for (std::size_t k = 0; k < unknowns; ++k)
+        {
+            x[k] += alpha * direction[k];
+            gradient[k] -= alpha * ad[k];
+        }
+        z = preconditioned(gradient);
+        const double next = product(gradient, z);
+        for (std::size_t k = 0; k < unknowns; ++k)
+            direction[k] = z[k] + next / gz * direction[k];
+        gz = next;
+    }
+    return x;
+}
+
+// The lower quartile of `moves` over the sites around each site that moved: those reached from it through at most
+// AGREEMENT_NEIGHBOURHOOD chords, itself included. Zero for a site that did not move (it is not asked).
+std::vector<double> SurfaceReconstruction::usualMoves(const NormalAgreement& agreement,
+                                                      const std::vector<double>& moves)
+{
+    const std::size_t count = agreement.sites.size();
+    // the sites that share a chord condition
+    std::vector<std::vector<std::size_t>> linked(count);
+    for (const AgreementRow& row : agreement.rows)
+        for (const auto& [site, coefficient] : row.terms)
+            if (site != row.terms.back().first)
+            {
+                pushUnique(linked[row.terms.back().first], site);
+                pushUnique(linked[site], row.terms.back().first);
+            }
+    std::vector<double> usual(count, 0.0);
+    std::vector<std::size_t> reachedAt(count, count);
+    for (std::size_t s = 0; s < count; ++s)
+    {
+        if (!(moves[s] > AGREEMENT_MOVED))
+            continue;
+        // breadth first, ring by ring
+        std::vector<std::size_t> around{s};
+        reachedAt[s] = s;
+        std::size_t ringStart = 0;
+        for (std::size_t ring = 0; ring < AGREEMENT_NEIGHBOURHOOD; ++ring)
+        {
+            const std::size_t ringEnd = around.size();
+            for (std::size_t k = ringStart; k < ringEnd; ++k)
+                for (const std::size_t other : linked[around[k]])
+                    if (reachedAt[other] != s)
+                    {
+                        reachedAt[other] = s;
+                        around.push_back(other);
+                    }
+            ringStart = ringEnd;
+        }
+        std::vector<double> values;
+        values.reserve(around.size());
+        for (const std::size_t other : around)
+            values.push_back(moves[other]);
+        const auto quartile = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 4);
+        std::nth_element(values.begin(), quartile, values.end());
+        usual[s] = *quartile;
+    }
+    return usual;
+}
+
+// The normals of the triangles made to agree with each other over the mesh.
+//
+// The normal of a triangle at a grid comes from the tangents of the mesh lines there (fanNormalAt). Around a triangle
+// that is far from regular (an angle of 150 degrees, a grid moved by half a cell) the lines of a mesh of triangles
+// break: the edge that faces another is no longer the one that continues it, a line ends inside the mesh or goes on
+// into a neighbouring one and zigzags, and the tangent of its circle leaves the tangent plane of the surface by a
+// degree. Measured on a quarter of a cylinder of 4 × 4 cells cut in triangles, one grid moved so that one triangle has
+// an angle of 152 degrees: normals off by 0.1 to 0.6 degrees at nine grids, the tangent planes of the elements apart
+// along their edges, and under an internal pressure radial displacements between −1.3 and 3.4 times the exact one
+// (R / t = 100: a kink of the surface bends a thin shell under membrane load).
+//
+// The chord between two grids of a smooth surface makes opposite angles with the normals at its two ends:
+// (n_a + n_b) · (b − a) = 0, exactly on a sphere and on a cylinder for every chord, and to the second order of the
+// length of the chord on a smooth surface. It asks nothing of the mesh lines.
+//
+// The normals sought best meet, by weighted least squares over the mesh,
+// - this chord condition on every edge of the fan of each triangle, with the weight 1 / (c² + v), c² the variance of
+//   the chord conditions on this surface (chordVariance: zero on a sphere and on a cylinder);
+// - the tangent of each mesh line that goes on through the grid, and of the outline, with the weight 1 / (u² + v),
+//   u the uncertainty of the tangent (tangentUncertaintySquared): zero on a circle of the surface, 0.005 to 0.3 on
+//   a line that a moved grid bends. The chords alone leave some combinations of the normals nearly free; the lines
+//   hold them;
+// with v = AGREEMENT_CONDITION_VARIANCE, the square of the angle under which a condition is held exact.
+//
+// Where the lines are regular, their circles, corrected for the variation of the curvature, say more than the
+// chords: on regular meshes of a torus and of a doubly sinusoidal surface the first normals are 1.4 to 1.9 times
+// closer to the surface than those of the least squares (0.032 against 0.055 degree with elements that turn by 5.6
+// degrees). So the least squares only replace the first normals that are wrong: those they move by far more than
+// they move the normals around (AGREEMENT_OUTLIER, usualMoves). On a sphere or a cylinder the normals around do not
+// move at all, and every normal that a bent line spoiled is replaced by the exact one (measured on the cylinder
+// above and on a sphere: 0.6 and 5 degrees before, the round-off after). On a surface where the chords are not exact
+// only the gross errors are replaced, and a mesh distorted everywhere is left to the local fit (fitAt), as before.
+//
+// The unknowns are unit vectors: Gauss-Newton steps in the tangent planes of the normals, from those of
+// firstFanNormal, each step solved by conjugate gradients (agreementStep). A mesh whose first normals already meet
+// every condition to the round-off is left alone: a plane, a cylinder or a sphere meshed along its circles keeps the
+// normals of its lines to the last bit.
+//
+// The normals of the quadrilaterals of a mixed mesh are not sought: they follow their own two lines (lineNormal) and
+// enter the chords as given.
+// Not in the reference, which takes the first fan normal.
+void SurfaceReconstruction::relaxTriangleNormals()
+{
+    m_relaxed = true;
+    NormalAgreement agreement = normalAgreement();
+    const std::size_t count = agreement.sites.size();
+    // the first normals already agree, or the chords take their weight on this surface
+    {
+        const std::vector<double> residuals = agreementResiduals(agreement);
+        double left = 0.0;
+        for (const double r : residuals)
+            left = std::fmax(left, std::abs(r));
+        if (left <= AGREEMENT_MET)
+            return;
+        const double variance = chordVariance(agreement, residuals);
+        for (AgreementRow& row : agreement.rows)
+            if (row.chord)
+                row.weight = 1.0 / (variance + AGREEMENT_CONDITION_VARIANCE);
+    }
+    std::vector<Vector3> first(count);
+    for (std::size_t s = 0; s < count; ++s)
+        first[s] = agreement.sites[s].normal;
+    for (int step = 0; step < AGREEMENT_STEPS; ++step)
+    {
+        const std::vector<double> residuals = agreementResiduals(agreement);
+        std::vector<std::array<Vector3, 2>> bases(count);
+        for (std::size_t s = 0; s < count; ++s)
+        {
+            const Vector3& n = agreement.sites[s].normal;
+            const Vector3 seed = seedAcross(n);
+            bases[s][0] = unit3(sub3(seed, scl3(n, dot3(seed, n))));
+            bases[s][1] = cross3(n, bases[s][0]);
+        }
+        const std::vector<double> x = agreementStep(agreement, bases, residuals);
+        double largest = 0.0;
+        for (std::size_t s = 0; s < count; ++s)
+        {
+            Vector3& n = agreement.sites[s].normal;
+            n = unit3(add3(n, add3(scl3(bases[s][0], x[2 * s]), scl3(bases[s][1], x[2 * s + 1]))));
+            largest = std::fmax(largest, std::hypot(x[2 * s], x[2 * s + 1]));
+        }
+        if (largest <= AGREEMENT_STEP_TOLERANCE)
+            break;
+    }
+    // A normal replaced keeps the uncertainty of its first normal, which says how far the mesh lines are from
+    // agreeing at the grid: that is what the local fit is weighed against (fitAt), and what the conditions leave here
+    // is small wherever the chords agree, whatever the lines do.
+    std::vector<double> moves(count);
+    for (std::size_t s = 0; s < count; ++s)
+        moves[s] = norm3(sub3(agreement.sites[s].normal, first[s]));
+    const std::vector<double> usual = usualMoves(agreement, moves);
+    for (std::size_t s = 0; s < count; ++s)
+        if (moves[s] > AGREEMENT_OUTLIER * usual[s] + AGREEMENT_MOVED)
+            m_relaxedNormals[{agreement.sites[s].element, agreement.sites[s].grid}] = FanNormal{
+                agreement.sites[s].normal,
+                firstFanNormal(agreement.sites[s].element, agreement.sites[s].grid)->uncertainty};
+}
+
+// The normal of a triangle e at its grid a, with its uncertainty: that of its fan (firstFanNormal), made to agree
+// with those of the triangles around it (relaxTriangleNormals).
+std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::triangleNormal(std::size_t e, std::size_t a)
+{
+    if (shell(e).count != 3)
+        return std::nullopt;
+    if (!m_relaxed)
+        relaxTriangleNormals();
+    if (const auto relaxed = m_relaxedNormals.find({e, a}); relaxed != m_relaxedNormals.end())
+        return relaxed->second;
+    return firstFanNormal(e, a);
 }
 
 // The unit normal of element e at its grid a according to the mesh lines: normal to the tangents of the lines of its
@@ -1169,15 +1563,38 @@ std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(st
     return QuadricFit{n, dl2 * dl2 / (dl2 * dl2 + df2 * df2 + TINY), dq2, sigma2 * size * size, irregular};
 }
 
-// The unit normal of the surface at grid a on the side of element e: that of the mesh lines and that of the local
-// fit, each by its weight.
+// The unit normal of the surface at grid a on the side of element e as the mesh gives it: that of the mesh lines and
+// that of the local fit, each by its weight.
 // Reference: Reconstruction::normal.
-Vector3 SurfaceReconstruction::normal(std::size_t e, std::size_t a)
+Vector3 SurfaceReconstruction::normalFromMesh(std::size_t e, std::size_t a)
 {
     const Vector3 nl = lineNormal(e, a);
     if (const std::optional<QuadricFit> f = fit(e, a))
         return unit3(add3(scl3(nl, 1.0 - f->weight), scl3(f->normal, f->weight)));
     return nl;
+}
+
+// The normal declared for element e at its grid a (Topology::declaredNormals), or null.
+const Vector3* SurfaceReconstruction::declaredNormal(std::size_t e, std::size_t a) const
+{
+    if (m_topology.declaredNormals.empty())
+        return nullptr;
+    const auto found = m_topology.declaredNormals.find({e, a});
+    return found == m_topology.declaredNormals.end() ? nullptr : &found->second.normal;
+}
+
+// The unit normal of the surface at grid a on the side of element e: the one declared there, else the one the mesh
+// gives. A declared normal is that of the surface the mesh was made on, which no reading of the grids reaches on a
+// surface that is not a quadric: on patches of a torus and of a doubly sinusoidal surface clamped under pressure
+// (16 x 16 cells, radius over thickness about 100), declaring the normals took the error of the displacements from
+// 0.06 - 0.96 % to 0.002 - 0.03 % (quadrilaterals and triangles, regular and irregular), and changed nothing on a
+// sphere, which the reading has exactly.
+// Not in the reference, which has no declared normal.
+Vector3 SurfaceReconstruction::normal(std::size_t e, std::size_t a)
+{
+    if (const Vector3* declared = declaredNormal(e, a))
+        return *declared;
+    return normalFromMesh(e, a);
 }
 
 // The normal, the weight and the variances of the fit at grid g of an edge, over the elements of the edge (their
@@ -1245,9 +1662,11 @@ Vector3 SurfaceReconstruction::tangent(std::size_t a, std::size_t b)
         if (owners.size() == 1 && !sectionOnly)
         {
             // An informed outline supplies its own tangent. Projecting it onto a plane inferred from
-            // irregular interior triangles can take a planar boundary out of its symmetry plane.
+            // irregular interior triangles can take a planar boundary out of its symmetry plane. A declared plane
+            // is not inferred: the tangent is taken in it.
             const auto local = fit(owners.front(), a);
-            t = local && local->irregularLines ? line : inPlane;
+            const bool isInferred = declaredNormal(owners.front(), a) == nullptr;
+            t = local && local->irregularLines && isInferred ? line : inPlane;
         }
         else
         {

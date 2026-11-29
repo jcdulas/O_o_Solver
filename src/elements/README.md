@@ -194,7 +194,9 @@ register it in `ElementRegistry::standard()` after the card's default.
   (20° by default) of each other
   (`ShellDirectors`: Hughes & Liu 1981, Bathe 1996; smooth groups, so that a fold, a junction or a stiffener
   on a skin keeps one normal per side, and a flat mesh the elements' own; a ShellNormal card gives a grid point
-  its normal, or none with a zero vector). The rotation of a grid point about its
+  its normal, or none with a zero vector, for every element within the angle of it or, when it names an element, for
+  the side of that element; the mixed hybrid formulation takes the same cards as the declared normals of its
+  surface). The rotation of a grid point about its
   normal then moves nothing in any of its elements, and a curved surface no longer softens with the refinement of
   its mesh (a twisted beam of `ShellTria3` gave 1.19, 1.38 and 1.89 times its tip displacement at 12 × 2, 24 × 4 and
   48 × 8 cells with each element's own normal; 0.978, 0.990 and 0.995 with shared normals). That rotation is held by

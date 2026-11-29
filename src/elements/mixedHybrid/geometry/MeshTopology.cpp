@@ -307,6 +307,119 @@ std::size_t addEdge(Topology& topology, const EdgeKey& key)
     return it->second;
 }
 
+// ---- the declared normals (MeshReadingInput::declaredNormals) ---------------------------------------------------
+
+// Below this sine of their angle two normals declared for one sheet are the same normal (a preprocessor may write
+// one per element of the sheet, each from its own evaluation of the surface); the first is kept.
+constexpr double SAME_DECLARED_NORMAL_SINE = 1e-6;
+
+// The angle (radians, 0 to π/2) between two unit normals whatever their senses.
+double angleOfDirections(const Vector3& first, const Vector3& second)
+{
+    return std::atan2(norm3(cross3(first, second)), std::abs(dot3(first, second)));
+}
+
+// The shells at each grid that has a declared normal, in the order of the shells.
+std::map<std::size_t, std::vector<std::size_t>> shellsAtDeclaredGrids(const MeshReadingInput& input)
+{
+    std::map<std::size_t, std::vector<std::size_t>> shellsAt;
+    for (std::size_t ie = 0; ie < input.shells.size(); ++ie)
+        for (const std::size_t grid : input.shells[ie].view())
+            if (input.declaredNormals.contains(grid))
+                shellsAt[grid].push_back(ie);
+    return shellsAt;
+}
+
+// The sheets of the surface at a grid: the shells there (`shells`) in groups that the walk around the grid joins,
+// from a shell to the shell it is smooth with across an edge at the grid that is not raw. Returns, for each shell
+// (by its place in `shells`), the place of the first shell of its sheet.
+std::vector<std::size_t> sheetsAt(const MeshReadingInput& input, const Topology& topology, std::size_t grid,
+                                  const std::vector<std::size_t>& shells)
+{
+    std::vector<std::size_t> sheet(shells.size());
+    for (std::size_t i = 0; i < shells.size(); ++i)
+        sheet[i] = i;
+    const auto placeOf = [&](std::size_t shell)
+    { return static_cast<std::size_t>(std::find(shells.begin(), shells.end(), shell) - shells.begin()); };
+    const auto join = [&](std::size_t i, std::size_t j)
+    {
+        const std::size_t from = std::max(sheet[i], sheet[j]);
+        const std::size_t to = std::min(sheet[i], sheet[j]);
+        for (std::size_t& s : sheet)
+            if (s == from)
+                s = to;
+    };
+    for (std::size_t i = 0; i < shells.size(); ++i)
+    {
+        const ShellCorners& shell = input.shells[shells[i]];
+        const std::size_t k = cornerIndex(shell, grid);
+        for (const std::size_t far : {shell.at(k + 1), shell.at(k + shell.count - 1)})
+        {
+            if (topology.isRaw(grid, far))
+                continue;
+            const std::map<std::size_t, std::size_t>& partners = topology.partners[topology.indexOf(grid, far)];
+            if (const auto partner = partners.find(shells[i]); partner != partners.end())
+                join(i, placeOf(partner->second));
+        }
+    }
+    return sheet;
+}
+
+// Gives the shells of the mesh the normals declared at their grids (Topology::declaredNormals), sheet by sheet, and
+// lists those that cannot be applied (Topology::declaredNormalProblems): one normal for a grid of several sheets, two
+// different normals for one sheet, a normal far from that of a shell of its sheet at the grid.
+void resolveDeclaredNormals(const MeshReadingInput& input, Topology& topology)
+{
+    const std::map<std::size_t, std::vector<std::size_t>> shellsAt = shellsAtDeclaredGrids(input);
+    for (const auto& [grid, declared] : input.declaredNormals)
+    {
+        const auto found = shellsAt.find(grid);
+        if (found == shellsAt.end())
+            continue; // no shell at the grid: nothing takes the normal
+        const std::vector<std::size_t>& shells = found->second;
+        const std::vector<std::size_t> sheet = sheetsAt(input, topology, grid, shells);
+        const bool hasOneSheet = std::all_of(sheet.begin(), sheet.end(), [](std::size_t s) { return s == 0; });
+        // the normal of each sheet, by the place of its first shell
+        std::map<std::size_t, Vector3> normalOfSheet;
+        for (const DeclaredNormal& normal : declared)
+        {
+            const bool isWhole = normal.shell == MeshReadingInput::WHOLE_GRID;
+            if (isWhole && !hasOneSheet)
+            {
+                topology.declaredNormalProblems.push_back(
+                    {DeclaredNormalProblem::Kind::SeveralSheets, grid, normal.shell, 0.0});
+                continue;
+            }
+            const auto place = isWhole ? shells.begin() : std::find(shells.begin(), shells.end(), normal.shell);
+            if (place == shells.end())
+                continue; // a shell that is not at the grid: the integrator reports it
+            const std::size_t first = sheet[static_cast<std::size_t>(place - shells.begin())];
+            const auto [kept, added] = normalOfSheet.try_emplace(first, normal.normal);
+            if (!added && norm3(cross3(kept->second, normal.normal)) > SAME_DECLARED_NORMAL_SINE)
+                topology.declaredNormalProblems.push_back({DeclaredNormalProblem::Kind::TwoNormals, grid,
+                                                           isWhole ? shells.front() : normal.shell,
+                                                           angleOfDirections(kept->second, normal.normal)});
+        }
+        for (std::size_t i = 0; i < shells.size(); ++i)
+        {
+            const auto normal = normalOfSheet.find(sheet[i]);
+            if (normal == normalOfSheet.end())
+                continue;
+            const Vector3 own = cornerNormal(input.grids, input.shells[shells[i]], grid, topology.normals[shells[i]]);
+            const double angle = angleOfDirections(own, normal->second);
+            if (angle > DECLARED_NORMAL_LARGEST_ANGLE)
+            {
+                topology.declaredNormalProblems.push_back(
+                    {DeclaredNormalProblem::Kind::AgainstShell, grid, shells[i], angle});
+                continue;
+            }
+            // on the side of the shell
+            const Vector3 turned = dot3(normal->second, own) < 0.0 ? scl3(normal->second, -1.0) : normal->second;
+            topology.declaredNormals[{shells[i], grid}] = DeclaredNormalReading{turned, angle};
+        }
+    }
+}
+
 } // namespace
 
 std::set<EdgeKey> rawEdgeSet(const MeshReadingInput& input)
@@ -383,6 +496,7 @@ Topology Topology::fromMesh(const MeshReadingInput& input)
         topology.states.push_back(state);
         topology.partners.push_back(std::move(partners));
     }
+    resolveDeclaredNormals(input, topology);
     detail::SurfaceReconstruction reading(input, topology);
     std::vector<Vector3> bulges(edgeCount, Vector3{});
     for (std::size_t e = 0; e < edgeCount; ++e)

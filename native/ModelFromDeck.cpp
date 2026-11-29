@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 
 namespace oos::api
 {
@@ -95,7 +96,13 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
     const auto optional = [&](const char* type, const char* role, const std::vector<std::string>& columns) {
         if (has(type)) put(role, card(type, columns));
     };
-    optional("ShellNormal", "shellNormals", {"nodeId", "frameId", "vector"});
+    if (options.formulationGeometry)
+        builder.setFormulationGeometry(formulationGeometryOf(*options.formulationGeometry));
+    // the element of a ShellNormal (the side of a fold it is meant for) is read from a reader whose card has it
+    std::vector<std::string> normalColumns{"nodeId", "frameId", "vector"};
+    if (contains(oor::api::cardTableColumns("ShellNormal").stored, "elementId"))
+        normalColumns.emplace_back("elementId");
+    optional("ShellNormal", "shellNormals", normalColumns);
     optional("SurfaceEdge", "surfaceEdges", {"id", "node1Id", "node2Id", "state", "elementId"});
     optional("SurfaceFacet", "surfaceFacets", {"elementId"});
     optional("SurfaceLine", "surfaceLines", {"id", "node1Id", "throughNodeId", "node2Id"});
@@ -166,6 +173,32 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
             if (has(name)) builder.addAeroCardTable(name, "id", card(name));
     }
     return std::make_shared<const input::ModelSnapshot>(builder.build());
+}
+
+std::shared_ptr<const ModelUnits> automaticUnitsOf(const std::shared_ptr<oor::api::Deck>& deck,
+                                                   const input::ModelSnapshot& snapshot,
+                                                   const AutomaticUnitSettings& settings)
+{
+    if (!deck) throw std::invalid_argument("automaticUnitsOf requires a deck");
+    const AutomaticUnits automatic(snapshot, settings);
+    // The groups as the queries read them: {"<group ID>": {"elements": [IDs]}, ...}.
+    std::string groups = "{";
+    for (const UnitGroup& group : automatic.groups())
+    {
+        groups += (groups.size() > 1 ? ",\"" : "\"") + std::to_string(group.id) + "\":{\"elements\":[";
+        for (std::size_t k = 0; k < group.elementIds.size(); ++k)
+            groups += (k > 0 ? "," : "") + std::to_string(group.elementIds[k]);
+        groups += "]}";
+    }
+    groups += "}";
+    const auto query = [&](const char* name, const std::string& detail) {
+        const std::string json =
+            "{\"groups\":" + groups + (detail.empty() ? "" : ",\"detail\":\"" + detail + "\"") + "}";
+        auto args = oor::api::argumentsFromJson(name, json);
+        return importTable(oor::api::runQuery(name, deck, nullptr, args));
+    };
+    return automatic.unitsFrom({query("groupRevisions", "elements"), query("groupRevisions", "nodes"),
+                                query("componentBoundaries", ""), query("groupRevisions", "")});
 }
 
 std::shared_ptr<OptimizationProblem> prepareOptimization(const std::shared_ptr<oor::api::Deck>& deck,

@@ -221,7 +221,7 @@ for (const analysis of ["modes", "buckling"]) {
 test("condensation names an unknown unit", () => {
   withComponents(platePair("springs"), (model) => {
     assert.throws(() => solver.run(model, "statics", { condensation: { units: [7] } }), /unit 7/);
-    assert.throws(() => solver.run(model, "statics", { condensation: "most" }), /expected "all"/);
+    assert.throws(() => solver.run(model, "statics", { condensation: "most" }), /expected "automatic", "all"/);
   });
 });
 
@@ -673,3 +673,255 @@ for (const connection of ["rotationSprings", "fastener"])
       }
     });
   });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The automatic units: the solver cuts the model along the elimination tree of its stiffness matrix
+// (modelFromReader's condensation: "automatic"), and the reader gives each unit what it holds beside its elements, its
+// boundary and its revision stamp. A model of one component is then condensed too.
+
+// A square plate of n × n ShellQuad4 in one component, clamped along x = 0, loaded along x = 1 out of its plane and in
+// it; `analysis`: "statics", or "modes" (its first six modes).
+const ONE_PLATE_DIVISIONS = 16;
+export function onePlate(n = ONE_PLATE_DIVISIONS, analysis = "statics") {
+  const id = (i, j) => i * (n + 1) + j + 1;
+  const bulk = [];
+  for (let i = 0; i <= n; ++i)
+    for (let j = 0; j <= n; ++j) bulk.push(`Node;${id(i, j)};;${real(i / n)};${real(j / n)};0.`);
+  let element = 1;
+  for (let i = 0; i < n; ++i)
+    for (let j = 0; j < n; ++j)
+      bulk.push(`ShellQuad4;${element++};1;${id(i, j)};${id(i + 1, j)};${id(i + 1, j + 1)};${id(i, j + 1)}`);
+  bulk.push("ShellProp;1;1;0.01;1;;1", "IsoMat;1;7.e10;;0.3;2700.");
+  for (let j = 0; j <= n; ++j) bulk.push(`SinglePointConstrList;1;123456;${id(0, j)}`);
+  for (let j = 0; j <= n; ++j) bulk.push(`PointForceLoad;2;${id(n, j)};;1.;0.;0.3;1.`);
+  const control = analysis === "statics"
+    ? ["SinglePointConstrSelection;1", "DisplacementOutput;All", "SinglePointConstrForceOutput;All",
+      "StressOutput;All", "SubcaseStart;1", "StaticLoadSelection;2"]
+    : ["SinglePointConstrSelection;1", "DisplacementOutput;All", "EigenMethodSelection;5"];
+  if (analysis !== "statics") bulk.push("LanczosEigenMethod;5;;;6");
+  return ["[executive]", `SolutionSequence;${analysis === "statics" ? 101 : 103}`, "[case]", ...control, "[model]",
+    ...bulk, "Parameter;AutoSingularityConstr;Yes", ""].join("\n");
+}
+
+// Runs `action(model)` on a model read with automatic units of at most `maxUnitBytes` (undefined: the solver's bound).
+function withAutomaticUnits(text, maxUnitBytes, action, options = {}) {
+  oor.writeFile("/work/condensation.oos", text);
+  const deck = oor.readModel("/work/condensation.oos", { strict: true });
+  let model;
+  try {
+    model = solver.modelFromReader(oor, deck, { ...options,
+      condensation: maxUnitBytes === undefined ? "automatic" : { units: "automatic", maxUnitBytes } });
+    return action(model);
+  } finally {
+    model?.delete();
+    deck.delete();
+  }
+}
+
+// The bounds that cut the plate of ONE_PLATE_DIVISIONS into a few units and into many (4 and 23 on this plate).
+const FEW_UNITS_BYTES = 1e6;
+const MANY_UNITS_BYTES = 1e5;
+
+for (const maxUnitBytes of [FEW_UNITS_BYTES, MANY_UNITS_BYTES])
+  test(`the automatic units of a plate of one component give the statics of the full path maxUnitBytes=${maxUnitBytes}`,
+    () => {
+      withAutomaticUnits(onePlate(), maxUnitBytes, (model) => {
+        const units = model.condensationUnits();
+        assert.ok(units.unitCount > 1, `the plate is cut: ${JSON.stringify(units)}`);
+        assert.equal(units.maxUnitBytes, maxUnitBytes);
+        assert.ok(units.largestUnitBytes <= maxUnitBytes, "every unit within the bound");
+        assert.ok(units.interfaceDofs > 0 && units.interfaceDofs < units.dofs, "an interface above the units");
+        const full = solver.run(model, "statics");
+        assert.equal(full.condensation, null, "a run without condensation is the full path");
+        const condensed = solver.run(model, "statics", { condensation: "all" });
+        assert.equal(condensed.condensation.condensedUnits.length, units.unitCount, "every unit condensed");
+        assert.deepEqual(condensed.condensation.fullUnits, []);
+        assertSameResults(full, condensed);
+        // The units are those of the model: one of them listed, the others kept full.
+        const [first] = condensed.condensation.condensedUnits;
+        const listed = solver.run(model, "statics", { condensation: [first] });
+        assert.deepEqual(listed.condensation.condensedUnits, [first]);
+        assert.equal(listed.condensation.fullUnits.length, units.unitCount - 1);
+        assertSameResults(full, listed);
+      });
+    });
+
+test("the recommended plan of automatic units keeps full the small ones and gives the statics of the full path", () => {
+  withAutomaticUnits(onePlate(), MANY_UNITS_BYTES, (model) => {
+    const full = solver.run(model, "statics");
+    const condensed = solver.run(model, "statics", { condensation: "recommended" });
+    const { condensedUnits, fullUnits } = condensed.condensation;
+    assert.ok(condensedUnits.length > 0 && fullUnits.length > 0, JSON.stringify(condensed.condensation));
+    assert.equal(condensedUnits.length + fullUnits.length, model.condensationUnits().unitCount);
+    assertSameResults(full, condensed);
+  });
+});
+
+test("automatic units give the same bits in every memory mode", () => {
+  withAutomaticUnits(onePlate(), FEW_UNITS_BYTES, (model) => {
+    const speed = solver.run(model, "statics", { condensation: { units: "all", memoryMode: "speed" } });
+    const low = solver.run(model, "statics", { condensation: { units: "all", memoryMode: "low_memory" } });
+    for (const kind of ["displacements", "singlePointConstrForces"]) assertSameBits(speed, low, kind);
+    assertSameBits(speed, low, "stress", "elementTables");
+  });
+});
+
+test("a model whose factor fits the bound of the automatic units is one unit, on the full path", () => {
+  withAutomaticUnits(onePlate(), undefined, (model) => {
+    assert.equal(model.condensationUnits().unitCount, 1);
+    assert.equal(model.condensationUnits().interfaceDofs, 0);
+    const run = solver.run(model, "statics", { condensation: "recommended" });
+    assert.deepEqual(run.condensation.condensedUnits, []);
+    assert.match(run.condensation.note, /one unit/);
+  });
+});
+
+// Six divisions a plate and a bound of 30 kB cut each plate of the pair: the connections between the plates are then
+// inside a unit or on the interface as the dissection puts their points.
+const PAIR_DIVISIONS = 6;
+const PAIR_UNIT_BYTES = 3e4;
+for (const connection of CONNECTIONS)
+  test(`the automatic units of two plates give the statics of the full path connection=${connection}`, () => {
+    withAutomaticUnits(platePair(connection, PAIR_DIVISIONS), PAIR_UNIT_BYTES, (model) => {
+      assert.ok(model.condensationUnits().unitCount > 2, "more units than plates");
+      const full = solver.run(model, "statics");
+      const condensed = solver.run(model, "statics", { condensation: "all" });
+      assert.ok(condensed.condensation.condensedUnits.length > 2, JSON.stringify(condensed.condensation));
+      assertSameResults(full, condensed);
+    });
+  });
+
+// Craig-Bampton on the automatic units of the plate: each unit keeps its fixed-interface modes below the cut-off, and
+// the first six roots are those of the full path within 3e-5 (measured: 5e-8 for the first, 2.6e-5 for the sixth).
+const AUTOMATIC_MODES_DIFFERENCE = 1e-4;
+test("Craig-Bampton modes on the automatic units of a plate are close to those of the full path", () => {
+  withAutomaticUnits(onePlate(ONE_PLATE_DIVISIONS, "modes"), FEW_UNITS_BYTES, (model) => {
+    const full = solver.run(model, "modes");
+    const condensed = solver.run(model, "modes", { condensation: "all" });
+    assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
+    assert.ok(condensed.condensation.condensedUnits.length > 1);
+    const difference = eigenvalueDifference(full, condensed);
+    assert.ok(difference < AUTOMATIC_MODES_DIFFERENCE, `roots ${difference}`);
+  });
+});
+
+test("the automatic units of a model are taken from the condensation cache by their stamps", () => {
+  withAutomaticUnits(onePlate(), FEW_UNITS_BYTES, (model) => {
+    const cache = solver.condensationCache();
+    try {
+      const settings = { condensation: { units: "all", cache } };
+      const first = solver.run(model, "statics", settings);
+      const count = first.condensation.condensedUnits.length;
+      assert.equal(cache.statistics().misses, count, "the first run condenses every unit");
+      const second = solver.run(model, "statics", settings);
+      assert.equal(cache.statistics().memoryHits, count, JSON.stringify(cache.statistics()));
+      for (const kind of ["displacements", "singlePointConstrForces"]) assertSameBits(first, second, kind);
+      assertSameBits(first, second, "stress", "elementTables");
+    } finally {
+      cache.delete();
+    }
+  });
+});
+
+test("the units of a model are named components or automatic, and a bound no part fits is refused", () => {
+  oor.writeFile("/work/condensation.oos", onePlate());
+  const deck = oor.readModel("/work/condensation.oos", { strict: true });
+  try {
+    assert.throws(() => solver.modelFromReader(oor, deck, { condensation: "all" }), TypeError);
+    assert.throws(() => solver.modelFromReader(oor, deck, { condensation: { units: "automatic", bound: 1 } }),
+      TypeError);
+    assert.throws(() => solver.modelFromReader(oor, deck, { condensation: { units: "automatic", maxUnitBytes: 1 } }),
+      /no part of the model fits/);
+    for (const condensation of [true, "components", { units: "components" }]) {
+      const model = solver.modelFromReader(oor, deck, { condensation });
+      try {
+        assert.equal(model.condensationUnits(), null, "the units are the components of the reader");
+        assert.match(solver.run(model, "statics", { condensation: "all" }).condensation.note, /one unit/);
+      } finally {
+        model.delete();
+      }
+    }
+  } finally {
+    deck.delete();
+  }
+});
+
+// The mixed hybrid formulation has unknowns on the edges, the faces and the interiors of its elements: its entity
+// nodes are nodes of the graph the dissection cuts, and go to the units of their elements or to the interface. A plate
+// of 6 × 6 ShellQuad4 cut into 11 units, and two plates joined by fasteners.
+const MIXED_PLATE_DIVISIONS = 6;
+const MIXED_PLATE_UNIT_BYTES = 1e6;
+const MIXED_PAIR_UNIT_BYTES = 2e5;
+const MIXED_FORMULATION = { elementFormulation: "MixedHybridFormulation", formulationGeometry: {} };
+for (const [name, text, maxUnitBytes] of [
+  ["a plate of one component", onePlate(MIXED_PLATE_DIVISIONS), MIXED_PLATE_UNIT_BYTES],
+  ["two plates joined by fasteners", overlappingPlates("fastener"), MIXED_PAIR_UNIT_BYTES]])
+  test(`the automatic units of mixed hybrid shells give the statics of the full path: ${name}`, () => {
+    withAutomaticUnits(text, maxUnitBytes, (model) => {
+      assert.ok(model.condensationUnits().unitCount > 2, JSON.stringify(model.condensationUnits()));
+      const full = solver.run(model, "statics");
+      const condensed = solver.run(model, "statics", { condensation: "all" });
+      assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
+      assert.equal(condensed.condensation.condensedUnits.length, model.condensationUnits().unitCount);
+      assert.ok(relativeDifference(full, condensed, "displacements") < MIXED_SAME_RESULT, "displacements");
+      assert.ok(relativeDifference(full, condensed, "stress", "elementTables") < MIXED_SAME_RESULT, "stress");
+    }, MIXED_FORMULATION);
+  });
+
+// The path left to the solver (run's condensation: "automatic"): it plans every unit, estimates the memory and the
+// time of both paths and takes one, which the summary names with its reason.
+test("the solver left the choice takes the full path of a small plate, and says why", () => {
+  withAutomaticUnits(onePlate(), FEW_UNITS_BYTES, (model) => {
+    const full = solver.run(model, "statics");
+    const chosen = solver.run(model, "statics", { condensation: "automatic" });
+    assert.equal(chosen.condensation.pathChosen, true);
+    assert.equal(chosen.condensation.path, "full");
+    assert.match(chosen.condensation.pathChoice, /^the full path: .*fits the memory budget/);
+    assert.deepEqual(chosen.condensation.condensedUnits, []);
+    assert.equal(chosen.condensation.fullUnits.length, model.condensationUnits().unitCount);
+    assert.equal(chosen.condensation.interfaceDofs, 0);
+    for (const kind of ["displacements", "singlePointConstrForces"]) assertSameBits(full, chosen, kind);
+    assertSameBits(full, chosen, "stress", "elementTables");
+    // The units named by the caller: no choice of the solver.
+    const named = solver.run(model, "statics", { condensation: "all" });
+    assert.equal(named.condensation.pathChosen, false);
+    assert.equal(named.condensation.path, "condensed");
+    assert.equal(named.condensation.pathChoice, "");
+  });
+});
+
+test("the solver left the choice of the path of normal modes reads the size of the model", () => {
+  withAutomaticUnits(onePlate(ONE_PLATE_DIVISIONS, "modes"), FEW_UNITS_BYTES, (model) => {
+    const chosen = solver.run(model, "modes", { condensation: "automatic" });
+    assert.equal(chosen.condensation.path, "full");
+    assert.match(chosen.condensation.pathChoice, /at most FULL_PATH_MAX_DOFS/);
+    assert.equal(chosen.report.eigenSolver, "lanczos");
+  });
+});
+
+test("the solver left the choice of the path of a model of one unit takes the full path", () => {
+  withComponents(onePlate(), (model) => {
+    const chosen = solver.run(model, "statics", { condensation: "automatic" });
+    assert.equal(chosen.condensation.pathChosen, true);
+    assert.equal(chosen.condensation.path, "full");
+    assert.match(chosen.condensation.pathChoice, /^the full path: .*one unit/);
+  });
+});
+
+// A plate of 32 × 32 ShellQuad4 whose full path is estimated at 16.8 MB (its run holds 19 MB) and whose condensed
+// path recovered in sequence is planned at 13.6 MB (its run holds 10 MB): within 15 MB the full path is refused, and
+// the solver left the choice takes the condensed path, which gives the results of the full path with all the memory.
+const TIGHT_PLATE_DIVISIONS = 32;
+const TIGHT_MEMORY_BYTES = 15e6;
+test("the solver left the choice takes the condensed path when the full factor does not fit the memory", () => {
+  withAutomaticUnits(onePlate(TIGHT_PLATE_DIVISIONS), MANY_UNITS_BYTES, (model) => {
+    assert.throws(() => solver.run(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES }), /memory budget exceeded/);
+    const chosen = solver.run(model, "statics",
+      { memoryBytes: TIGHT_MEMORY_BYTES, condensation: { units: "automatic", memoryMode: "auto" } });
+    assert.equal(chosen.condensation.path, "condensed");
+    assert.match(chosen.condensation.pathChoice, /^the condensed path: the full path's estimated memory/);
+    assert.ok(chosen.condensation.condensedUnits.length > 1);
+    assert.ok(chosen.report.peakBudgetBytes <= TIGHT_MEMORY_BYTES);
+    assertSameResults(solver.run(model, "statics"), chosen);
+  });
+});

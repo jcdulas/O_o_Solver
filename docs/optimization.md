@@ -1,5 +1,9 @@
 # External optimizer API for JavaScript, Python and C++
 
+O_o_Solver evaluates the design variables, the responses and their analytic derivatives for an optimizer written in
+JavaScript, Python or C++: gradients by the direct or the adjoint method, Jacobian-vector, vector-Jacobian and
+Hessian-vector products, for linear statics, normal modes, buckling and static aeroelastic trim.
+
 The examples assume a loaded model named `deck`. In JavaScript, `oor` and `solver` are the loaded WASM modules. In Python, `deck` comes from `oo_model.read_model`. In C++, `deck` is a `std::shared_ptr<oor::api::Deck>`. See [Getting started](getting-started.md) for package setup.
 
 For model edits and result fields beyond native design declarations, see

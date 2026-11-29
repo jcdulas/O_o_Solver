@@ -34,7 +34,8 @@ have their full names in `paramsTable`, such as `WeightToMass` and `ShellQuad4Fo
   `ContactTable`
   (glued contact: the node pairs, read as the two surfaces near each other, the glue parameters, the pairs a BCONTACT
   selects), `CoordinateSystemTable`; the normals the ShellNormal cards give at grid points (`shellNormals`, read
-  through its contract by the ShellQuad4, ShellTria3, ShellQuad8 and ShellTria6); the output stations the
+  through its contract by the ShellQuad4, ShellTria3, ShellQuad8 and ShellTria6, and by the model of the mixed hybrid
+  formulation as the declared normals of its surface); the output stations the
   Bar2Stations cards give to bars (`barStations`, read through its contract by the Bar2); the geometry declarations
   of the deck (`surfaceEdges`, `surfaceFacets` and `surfaceLines`, the SurfaceEdge, SurfaceFacet and SurfaceLine
   cards, which the model of the mixed hybrid formulation adds to those of the program).

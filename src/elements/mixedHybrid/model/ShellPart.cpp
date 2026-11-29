@@ -22,6 +22,8 @@ namespace
 // Two mid-side grids of one edge given by two shells are the same point when they are closer than this share of the
 // chord of the edge.
 constexpr double SAME_MIDSIDE_TOLERANCE = 1e-9;
+// A declared normal is a unit vector to within this (the integrator scales those of the model).
+constexpr double UNIT_NORMAL_TOLERANCE = 1e-9;
 // How the refusal of an element for its section begins (elementRefusal); every other refusal of an element is one of
 // its geometry.
 constexpr std::string_view SINGULAR_SECTION = "singular section";
@@ -85,6 +87,7 @@ ShellPart::ShellPart(ShellPartInput input) : m_input(std::move(input))
     m_reading.sharpSides = m_input.sharpSides;
     m_reading.foldAngle = m_input.foldAngle;
     m_reading.declaredLines = m_input.declaredLines;
+    m_reading.declaredNormals = m_input.declaredNormals;
     m_reading.heldTranslations = m_input.heldTranslations;
     m_topology = Topology::fromMesh(m_reading);
     applyMidsideGrids();
@@ -208,6 +211,22 @@ bool ShellPart::checkInput()
         if (!isKnown)
         {
             addProblem(ShellPartProblem::Subject::Model, 0, "a declared mesh line is not between grids of the shells");
+            readable = false;
+        }
+    }
+    for (const auto& [grid, normals] : m_input.declaredNormals)
+    {
+        bool isKnown = grid < ng;
+        for (const DeclaredNormal& normal : normals)
+        {
+            const bool isShell = normal.shell == MeshReadingInput::WHOLE_GRID || normal.shell < m_input.shells.size();
+            isKnown = isKnown && isShell && std::abs(norm3(normal.normal) - 1.0) < UNIT_NORMAL_TOLERANCE;
+        }
+        if (!isKnown)
+        {
+            addProblem(ShellPartProblem::Subject::Model, 0,
+                       "a declared normal is not at a grid of the shells, names a side that is not a shell, or is not "
+                       "a unit vector");
             readable = false;
         }
     }

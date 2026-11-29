@@ -37,9 +37,21 @@ namespace oos::elements
 // held by their drilling term alone. A negative or zero ShellNormalAngle shares no normal.
 //
 // A ShellNormal card gives a grid point its normal (in the basic system, or in a coordinate system taken at the grid
-// point): the elements whose own normal there is within the angle of it, on either side, take it in place of the
-// normal of their group (within 20 degrees when ShellNormalAngle is not positive); a zero vector leaves every element
-// of the grid point its own normal. The other shell elements do not read these cards.
+// point). A zero vector leaves the elements that would take it their own normal. The other shell elements of this
+// formulation do not read these cards; the mixed hybrid formulation takes them as the declared normals of its
+// surface (givenShellNormals).
+// - A card without an element is for every element of the grid point: those whose own normal there is within the
+//   angle of it, on either side, take it in place of the normal of their group (within 20 degrees when
+//   ShellNormalAngle is not positive).
+// - A card with an element is for the side of that element, where the surface folds at the grid point and has one
+//   normal on each side. The element takes it, and so do the other elements of its smooth group; where cards name
+//   several elements of one group (a fold shallower than the angle, whose two sides are one group), each of the
+//   others takes the card whose normal is the nearest to its own. These cards come after those without an element.
+//   The angle alone would give both sides of a shallow fold the last card, and would leave out without a word a
+//   normal farther than the angle from the element it is given for.
+// What cannot be applied is kept for the analysis to report (cardProblems): a card whose element is none of these
+// shells at its grid point, a normal farther than SHELL_NORMAL_LARGEST_ANGLE from the own normal of the element it
+// names (not taken), and one farther than the angle (taken).
 //
 // The drilling factor c_d of the elements (docs/shell-quad4-formulation.md, section 8): 1e-6 times ModelParams
 // ShellDrillingStiffness, 100 by default; zero or negative: no drilling term (the automatic constraint of singular
@@ -51,6 +63,11 @@ inline constexpr double DEFAULT_SHELL_DRILLING_STIFFNESS = 100.0;
 inline constexpr double SHELL_DRILLING_STIFFNESS_SCALE = 1.0e-6;
 // Normals whose cross product is below this sine are the same normal.
 inline constexpr double SAME_SHELL_NORMAL_SINE = 1.0e-12;
+// A ShellNormal card that names an element is refused when its normal makes more than this angle (degrees) with the
+// own normal of that element at the grid point: no element of a mesh turns by a quarter of a turn by itself, and the
+// usual causes are a normal given at another grid point or in another coordinate system (the bound of the declared
+// normals of the mixed hybrid formulation, mixedHybrid::DECLARED_NORMAL_LARGEST_ANGLE).
+inline constexpr double SHELL_NORMAL_LARGEST_ANGLE_DEGREES = 45.0;
 
 // The cards of the elements that take their normals and their drilling factor here, and their number of grid points.
 struct DirectorShellCard
@@ -71,6 +88,22 @@ inline constexpr std::array<DirectorShellCard, 4> DIRECTOR_SHELL_CARDS{
     return false;
 }
 
+// What became of a ShellNormal card that names an element and was not simply applied.
+struct ShellNormalCardProblem
+{
+    enum class Kind
+    {
+        NoSuchShell,  // its element is none of the director shells at its grid point: the card is not taken
+        AgainstShell, // farther than SHELL_NORMAL_LARGEST_ANGLE_DEGREES from the own normal of its element: not taken
+        FarFromShell, // farther than the shell normal angle from the own normal of its element: taken
+    };
+    Kind kind = Kind::NoSuchShell;
+    std::int32_t gridRow = 0;
+    std::int32_t elementId = 0;
+    // The angle (degrees) between the normal of the card and the own normal of its element (0 for NoSuchShell).
+    double degrees = 0.0;
+};
+
 class ShellDirectors
 {
 public:
@@ -83,6 +116,8 @@ public:
                                                          std::size_t node) const;
     // c_d.
     [[nodiscard]] double drillingFactor() const noexcept { return m_drillingFactor; }
+    // The ShellNormal cards with an element that were not simply applied, by grid point row, then in card order.
+    [[nodiscard]] const std::vector<ShellNormalCardProblem>& cardProblems() const noexcept { return m_cardProblems; }
     // Whether the elements of these cards at grid point row `gridRow` are on one smooth side (their normals there in
     // one smooth group, whatever ShellNormalAngle; false for a grid point of none of them): the rotation of the grid
     // point about their normal is then held by nothing else in these elements than their drilling term.
@@ -96,8 +131,23 @@ private:
     // Per card of DIRECTOR_SHELL_CARDS: row · nodes + node; the zero vector: not shared.
     std::array<std::vector<base::Vec3>, DIRECTOR_SHELL_CARDS.size()> m_normals;
     std::vector<std::uint8_t> m_hasOneSmoothSide; // by grid point row
+    std::vector<ShellNormalCardProblem> m_cardProblems;
     double m_drillingFactor = DEFAULT_SHELL_DRILLING_STIFFNESS * SHELL_DRILLING_STIFFNESS_SCALE;
 };
+
+// A normal that a ShellNormal card gives at a grid point: the row of the grid point, the shell element whose side is
+// meant (0: every shell there), and the normal in the basic system, a unit vector, or the zero vector of a card that
+// gives none.
+struct GivenShellNormal
+{
+    std::int32_t gridRow = 0;
+    std::int32_t elementId = 0;
+    base::Vec3 normal;
+};
+
+// The normals of the ShellNormal cards of the snapshot, sorted by grid point row, the cards of one grid point in
+// their order. A card whose grid point or coordinate system the model does not define gives none.
+[[nodiscard]] std::vector<GivenShellNormal> givenShellNormals(const SnapshotIndex& index);
 
 // The directors of the snapshot of `index`, built on first use and kept by the index (SnapshotIndex::computedOnce).
 [[nodiscard]] const ShellDirectors& shellDirectors(const SnapshotIndex& index);

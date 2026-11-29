@@ -28,6 +28,7 @@ struct NodeNormal
     std::size_t table = 0; // the card: its place in DIRECTOR_SHELL_CARDS
     std::size_t slot = 0;  // the node's index in the card's table (row · N + node)
     base::Vec3 normal;
+    std::int32_t elementId = 0;
 };
 
 // The place of `card` in DIRECTOR_SHELL_CARDS (their number for another card).
@@ -72,7 +73,8 @@ void collectCornerNormals(const SnapshotIndex& index, std::vector<NodeNormal>& n
             const Vector3<double>& n = built.geometry.normal[corner];
             normals.push_back({corners.value->rows[corner], tableOf(Shell::CARD),
                                static_cast<std::size_t>(row) * Shell::NODES + corner,
-                               toBasic(axes, base::Vec3{n[0], n[1], n[2]})});
+                               toBasic(axes, base::Vec3{n[0], n[1], n[2]}),
+                               batch->ids()[static_cast<std::size_t>(row)]});
         }
     }
 }
@@ -95,7 +97,8 @@ void collectNodeNormals(const SnapshotIndex& index, std::string_view card, std::
         for (std::size_t node = 0; node < Shape::NODES; ++node)
             normals.push_back({geometry.value->nodes.rows[node], tableOf(card),
                                static_cast<std::size_t>(row) * Shape::NODES + node,
-                               toBasic(geometry.value->axes, geometry.value->ownDirector[node])});
+                               toBasic(geometry.value->axes, geometry.value->ownDirector[node]),
+                               batch->ids()[static_cast<std::size_t>(row)]});
     }
 }
 
@@ -182,24 +185,114 @@ void collectNodeNormals(const SnapshotIndex& index, std::string_view card, std::
     return axes;
 }
 
-// A normal a ShellNormal card gives at a grid point, in basic: a unit vector, or the zero vector (the grid point has
-// no shared normal).
-struct GivenNormal
+// The value of the real or integer PARAM `name`, or `fallback`.
+[[nodiscard]] double parameterOr(const input::ModelSnapshot& snapshot, std::string_view name, double fallback)
 {
-    std::int32_t gridRow = 0;
+    if (!snapshot.hasTable(input::TableRole::Params))
+        return fallback;
+    const std::optional<input::ParamValue> value = snapshot.params().find(name);
+    if (!value)
+        return fallback;
+    if (value->kind == input::ParamValue::Kind::Real)
+        return value->real;
+    if (value->kind == input::ParamValue::Kind::Integer)
+        return static_cast<double>(value->integer);
+    return fallback;
+}
+
+// The angle (degrees, 0 to 90) between two unit normals whatever their senses.
+[[nodiscard]] double degreesBetween(const base::Vec3& first, const base::Vec3& second)
+{
+    return std::atan2(base::norm(base::cross(first, second)), std::abs(base::dot(first, second))) * 180.0 /
+           std::numbers::pi;
+}
+
+// A ShellNormal card that names an element, placed among the normals of its grid point: the element it names (its
+// place in the normals of the grid point) and the smooth group of that element.
+struct SidedCard
+{
+    std::size_t named = 0;
+    std::size_t group = 0;
     base::Vec3 normal;
 };
 
-// The normals of the ShellNormal cards, sorted by grid point (the last card of a grid point is kept); a card whose
-// grid point or coordinate system the model does not define gives none.
-[[nodiscard]] std::vector<GivenNormal> givenNormalsOf(const SnapshotIndex& index)
+// The cards of one grid point that name an element (`given`, in card order), placed among the own normals of the
+// grid point (`atGrid`, with their smooth groups `group`). A card whose element is none of them, or whose normal is
+// farther than SHELL_NORMAL_LARGEST_ANGLE_DEGREES from the own normal of its element, is left out and added to
+// `problems`, as is, kept, a card farther than `angleDegrees` from it.
+[[nodiscard]] std::vector<SidedCard> placeSidedCards(std::span<const NodeNormal> atGrid,
+                                                     std::span<const std::size_t> group,
+                                                     std::span<const GivenShellNormal> given, double angleDegrees,
+                                                     std::vector<ShellNormalCardProblem>& problems)
 {
-    std::vector<GivenNormal> given; // bounded by the ShellNormal cards
+    using Kind = ShellNormalCardProblem::Kind;
+    std::vector<SidedCard> placed; // bounded by the cards of one grid point
+    for (const GivenShellNormal& card : given)
+    {
+        const auto named = std::find_if(atGrid.begin(), atGrid.end(),
+                                        [&](const NodeNormal& node) { return node.elementId == card.elementId; });
+        if (named == atGrid.end())
+        {
+            problems.push_back({Kind::NoSuchShell, card.gridRow, card.elementId, 0.0});
+            continue;
+        }
+        const auto place = static_cast<std::size_t>(named - atGrid.begin());
+        // a zero vector gives the side no normal: nothing to measure
+        if (!(card.normal == base::Vec3{}))
+        {
+            const double degrees = degreesBetween(card.normal, named->normal);
+            if (degrees > SHELL_NORMAL_LARGEST_ANGLE_DEGREES)
+            {
+                problems.push_back({Kind::AgainstShell, card.gridRow, card.elementId, degrees});
+                continue;
+            }
+            if (degrees > angleDegrees)
+                problems.push_back({Kind::FarFromShell, card.gridRow, card.elementId, degrees});
+        }
+        placed.push_back({place, group[place], card.normal});
+    }
+    return placed;
+}
+
+// The card that the element at place `node` of a grid point takes among `cards`: the last one that names it; else,
+// among those that name an element of its smooth group, the one whose normal is the nearest to its own (the first of
+// equally near ones); none when no card names an element of its group.
+[[nodiscard]] const SidedCard* sidedCardOf(std::span<const SidedCard> cards, std::span<const NodeNormal> atGrid,
+                                           std::span<const std::size_t> group, std::size_t node)
+{
+    const SidedCard* taken = nullptr;
+    double nearest = -1.0;
+    for (const SidedCard& card : cards)
+    {
+        if (card.group != group[node])
+            continue;
+        if (card.named == node)
+        {
+            taken = &card;
+            nearest = 2.0; // above any cosine: a later card that names the element replaces it, no other does
+            continue;
+        }
+        const double cosine = std::abs(base::dot(card.normal, atGrid[node].normal));
+        if (cosine > nearest)
+        {
+            taken = &card;
+            nearest = cosine;
+        }
+    }
+    return taken;
+}
+
+} // namespace
+
+std::vector<GivenShellNormal> givenShellNormals(const SnapshotIndex& index)
+{
+    std::vector<GivenShellNormal> given; // bounded by the ShellNormal cards
     const base::ContractReader* table = index.snapshot().shellNormals();
     if (table == nullptr)
         return given;
     const std::span<const std::int32_t> nodeIds = table->values<std::int32_t>("nodeId");
     const bool hasFrames = table->hasColumn("frameId");
+    const bool hasElements = table->hasColumn("elementId");
     const base::FixedListView<double> vectors = table->fixedLists<double>("vector");
     const base::FixedListView<double> positions = index.snapshot().nodes().positionsInBasic();
     for (std::int64_t row = 0; row < table->rowCount(); ++row)
@@ -219,29 +312,13 @@ struct GivenNormal
         for (std::size_t k = 0; k < 3; ++k)
             normal[k] = axes(k, 0) * v[0] + axes(k, 1) * v[1] + axes(k, 2) * v[2];
         const double length = base::norm(normal);
-        given.push_back({*gridRow, length > 0.0 ? normal * (1.0 / length) : base::Vec3{}});
+        const std::int32_t elementId = hasElements ? table->values<std::int32_t>("elementId")[r] : 0;
+        given.push_back({*gridRow, elementId, length > 0.0 ? normal * (1.0 / length) : base::Vec3{}});
     }
     std::stable_sort(given.begin(), given.end(),
-                     [](const GivenNormal& a, const GivenNormal& b) { return a.gridRow < b.gridRow; });
+                     [](const GivenShellNormal& a, const GivenShellNormal& b) { return a.gridRow < b.gridRow; });
     return given;
 }
-
-// The value of the real or integer PARAM `name`, or `fallback`.
-[[nodiscard]] double parameterOr(const input::ModelSnapshot& snapshot, std::string_view name, double fallback)
-{
-    if (!snapshot.hasTable(input::TableRole::Params))
-        return fallback;
-    const std::optional<input::ParamValue> value = snapshot.params().find(name);
-    if (!value)
-        return fallback;
-    if (value->kind == input::ParamValue::Kind::Real)
-        return value->real;
-    if (value->kind == input::ParamValue::Kind::Integer)
-        return static_cast<double>(value->integer);
-    return fallback;
-}
-
-} // namespace
 
 ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
 {
@@ -255,7 +332,9 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
                 static_cast<std::size_t>(batch->rowCount()) * DIRECTOR_SHELL_CARDS[table].nodes, base::Vec3{});
     const double angle = parameterOr(snapshot, "ShellNormalAngle", DEFAULT_SHELL_NORMAL_ANGLE_DEGREES);
     const bool sharesNormals = angle > 0.0;
-    const std::vector<GivenNormal> given = givenNormalsOf(index);
+    // every card without an element is applied in its order: where two are within the angle of an element, the last
+    // one is kept
+    const std::vector<GivenShellNormal> given = givenShellNormals(index);
     const double degrees = sharesNormals ? std::min(angle, 90.0) : DEFAULT_SHELL_NORMAL_ANGLE_DEGREES;
     const double cosine = std::cos(degrees * std::numbers::pi / 180.0);
 
@@ -305,21 +384,35 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
                     slotOf(atGrid[m]) = onSideOf(atGrid[m], *shared);
             }
         }
-        // The normal a ShellNormal card gives this grid point (the last card): the elements whose own normal is
-        // within the angle of it, on either side, take it; a zero vector leaves every element its own.
+        // The normal a ShellNormal card without an element gives this grid point (the last card): the elements whose
+        // own normal is within the angle of it, on either side, take it; a zero vector leaves every element its own.
         while (nextGiven < given.size() && given[nextGiven].gridRow < atGrid.front().gridRow)
             ++nextGiven;
+        std::vector<GivenShellNormal> sided; // the cards of this grid point that name an element
         while (nextGiven < given.size() && given[nextGiven].gridRow == atGrid.front().gridRow)
         {
             const base::Vec3& normal = given[nextGiven].normal;
-            for (const NodeNormal& node : atGrid)
-            {
-                if (normal == base::Vec3{})
-                    slotOf(node) = base::Vec3{};
-                else if (std::abs(base::dot(node.normal, normal)) >= cosine)
-                    slotOf(node) = onSideOf(node, normal);
-            }
+            if (given[nextGiven].elementId != 0)
+                sided.push_back(given[nextGiven]);
+            else
+                for (const NodeNormal& node : atGrid)
+                {
+                    if (normal == base::Vec3{})
+                        slotOf(node) = base::Vec3{};
+                    else if (std::abs(base::dot(node.normal, normal)) >= cosine)
+                        slotOf(node) = onSideOf(node, normal);
+                }
             ++nextGiven;
+        }
+        // The cards that name an element, after the others: each is for the side of its element.
+        if (!sided.empty())
+        {
+            const std::vector<SidedCard> placed =
+                placeSidedCards(atGrid, group, sided, degrees, directors.m_cardProblems);
+            for (std::size_t node = 0; node < atGrid.size(); ++node)
+                if (const SidedCard* card = sidedCardOf(placed, atGrid, group, node))
+                    slotOf(atGrid[node]) =
+                        card->normal == base::Vec3{} ? base::Vec3{} : onSideOf(atGrid[node], card->normal);
         }
         first = last;
     }

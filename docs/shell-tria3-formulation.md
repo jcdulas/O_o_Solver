@@ -82,8 +82,20 @@ the eight-node and six-node elements of [shell-quad8-tria6-formulation.md](shell
 
 The rotation of a grid about its shared normal then moves nothing in any element of the group, and the two other
 rotations are bending rotations for all of them. With $\alpha_n\le0$ no normal is shared. A normal may also be given
-at a grid: the elements whose own normal there is within $\alpha_n$ of it, on either side, take it; a zero vector
-leaves every element of the grid its own normal.
+at a grid (the `ShellNormal` card), in two ways:
+
+- for the grid: the elements whose own normal there is within $\alpha_n$ of it, on either side, take it;
+- for the side of one element, where the surface folds at the grid and has one normal on each side: that element
+  takes it, and so do the other elements of its smooth group. Where the normals given at a grid name several
+  elements of one group (a fold shallower than $\alpha_n$, whose two sides are one group), each of the other
+  elements takes the given normal that is the nearest to its own. A normal farther than 45° from the own normal of
+  the element it names is refused (no element turns by a quarter of a turn: the normal is that of another grid or of
+  another coordinate system); farther than $\alpha_n$, it is taken and a warning says so. The normals given for a
+  side come after those given for the grid.
+
+A zero vector leaves the elements that would take it their own normal. Given from the geometry the mesh was made
+on, these normals are the directors of the surface itself; the mixed hybrid formulation reads the same cards as the
+normals of its surface ([specification](mixed-hybrid-formulation-spec.md), section 4.4).
 
 **Drilling.** Section 8 of the quadrilateral document with these directors:
 $r=\omega-\theta_n$, $\theta_n=\sum_iN_i(\boldsymbol\theta_i-\bar{\boldsymbol\theta})\cdot\mathbf n_i+\bar{\boldsymbol\theta}\cdot\mathbf e_3$,

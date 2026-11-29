@@ -291,9 +291,10 @@ private:
     // model, which then keeps the default degree.
     void readDegree(const SnapshotIndex& index);
     // The geometry declarations of the model (section 4.4): those of the program, with those of the deck (the
-    // SurfaceEdge, SurfaceFacet and SurfaceLine cards) added where the program does not name the same edge or the
-    // same mesh line; an empty declaration when the deck says only that it was prepared (the GeometryDeclarations
-    // parameter); none when neither gives any.
+    // SurfaceEdge, SurfaceFacet and SurfaceLine cards, and the normals of the ShellNormal cards) added where the
+    // program does not name the same edge, the same mesh line or the same grid point; an empty declaration when the
+    // deck says only that it was prepared (the GeometryDeclarations parameter); none when neither gives any (the
+    // ShellNormal cards alone are no declaration).
     void readDeclarations(const SnapshotIndex& index);
     // The problems of the model as a whole (section 4.4): no geometry declaration, or declarations that give one
     // edge side two states.
@@ -303,12 +304,24 @@ private:
     // The fold angle of the model and the declarations of the smooth and sharp edges and of the mesh lines, given to
     // the reading of the shells where they name edges of shells.
     void declareShellGeometry(const SnapshotIndex& index, ShellPartInput& input);
+    // The declared normals given to the reading of the shells, where they are at a corner of a shell.
+    void declareShellNormals(const SnapshotIndex& index, ShellPartInput& input);
+    // Whether shell `partIndex` reads a normal at grid `grid` (an index of the model): at a corner where one of its
+    // two edges has no mid-side grid point. An edge with one is the parabola through it, whatever the normals at its
+    // ends.
+    [[nodiscard]] bool readsNormalAt(std::size_t partIndex, std::size_t grid) const;
     // The same given to the reading of the skin of the solids.
     void declareSkinGeometry(const SnapshotIndex& index, SolidPartInput& input) const;
     // Marks the declarations that name edges of the solids (once the SolidPart is built).
     void markSkinDeclarationsUsed(const SnapshotIndex& index);
     // The declarations that name no edge of the shells nor of the solids, as problems of the model.
     void reportUnknownDeclarations();
+    // What became of the declared normals, as problems of the model: those at a grid point the model does not have,
+    // at a grid point where no shell has a corner (a warning), those the reading could not apply
+    // (Topology::declaredNormalProblems), and those far from the normal of their shell (a warning).
+    void reportDeclaredNormals();
+    // The part of the summary of the geometry report on the declared normals (empty when the shells take none).
+    [[nodiscard]] std::string declaredNormalSummary() const;
     // The line elements of every line card of the snapshot.
     void readLines(const SnapshotIndex& index);
     // The model's grids (every grid point an element uses, by increasing ID) and the edges of the lines.
@@ -457,6 +470,13 @@ private:
     // The fold angle of the model (radians): the model's ShellNormalAngle, which decides the state of the edges that
     // nothing declares (zero or negative: they are sharp).
     double m_foldAngle = 0.0;
+    // What became of a declared normal before the reading of the shells.
+    enum class NormalUse : char
+    {
+        UnknownGrid, // at a grid point that the model does not have
+        NoShell,     // at a grid point where no shell reads a normal (a mid-side grid point, a grid point of solids)
+        Given,       // given to the reading of the shells, or already reported
+    };
     // For each smooth edge, sharp edge and mesh line of the declarations (in their order): a surface of the model has
     // the edges it names, or it was already reported.
     struct DeclarationUse
@@ -465,6 +485,8 @@ private:
         std::vector<char> sharpEdges;
         std::vector<char> lineContinuations;
         std::vector<char> lineEnds;
+        // For each declared normal: what became of it before the reading.
+        std::vector<NormalUse> normals;
     };
     DeclarationUse m_declarationUse;
     std::vector<std::vector<std::pair<std::uint8_t, std::size_t>>> m_elementsAtGrid;

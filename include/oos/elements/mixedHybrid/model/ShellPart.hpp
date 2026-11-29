@@ -142,14 +142,16 @@ struct ShellPartInput
     std::vector<ShellPartLine> lines;
     // The declarations of the geometry (MeshReadingInput): raw edges (grid indices), raw elements (shell indices), the
     // sides of edges declared smooth and sharp (shell indices, MeshReadingInput::WHOLE_EDGE for the whole edge), the
-    // fold angle (radians) that decides the edges nothing declares (empty: they are smooth), and the mesh lines
-    // declared.
+    // fold angle (radians) that decides the edges nothing declares (empty: they are smooth), the mesh lines
+    // declared, and the normals of the surface declared at grids (by grid index, each for a shell index or
+    // MeshReadingInput::WHOLE_GRID).
     std::set<EdgeKey> rawEdges;
     std::vector<std::size_t> rawElements;
     std::map<EdgeKey, std::set<std::size_t>> smoothSides;
     std::map<EdgeKey, std::set<std::size_t>> sharpSides;
     std::optional<double> foldAngle;
     std::map<std::pair<std::size_t, std::size_t>, std::set<std::size_t>> declaredLines;
+    std::map<std::size_t, std::vector<DeclaredNormal>> declaredNormals;
     // The translations (grid index, basic component 0 to 2) held at grids: they orient the common frame of an external
     // edge in the reading of the mesh (MeshReadingInput::heldTranslations). The integrator passes those held in every
     // subcase.

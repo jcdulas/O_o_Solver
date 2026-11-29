@@ -306,7 +306,7 @@ void solveCondensedGroup(const CondensedGroupContext& context)
         // generalised mass s² (a model without entities).
         if (context.model.formulation() == nullptr)
             reportStabilisationEnergy(
-                stabilisationEnergyOf(context.model.elementSet(), dofMap, modeG),
+                stabilisationEnergyOf(context.model.elementSet(), dofMap, modeG, options.pool),
                 0.5 * solve.scales[mode] * solve.scales[mode] * solution.eigenvalues[mode],
                 base::concatenate({"mode ", std::to_string(mode + 1), " of subcase ",
                                    std::to_string(context.subcases[context.group.front()].subcase.label)}),
@@ -787,7 +787,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 // the generalised mass s² (a model without entities).
                 if (model.formulation() == nullptr)
                     reportStabilisationEnergy(
-                        stabilisationEnergyOf(model.elementSet(), dofMap, modeG),
+                        stabilisationEnergyOf(model.elementSet(), dofMap, modeG, pool),
                         0.5 * solve.scales[mode] * solve.scales[mode] * solution.eigenvalues[mode],
                         base::concatenate({"mode ", std::to_string(mode + 1), " of subcase ",
                                            std::to_string(subcases[group.front()].subcase.label)}),

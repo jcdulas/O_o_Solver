@@ -63,8 +63,10 @@ for full and streamed statics, for the mass of a real eigenvalue analysis and fo
   them to its SingularityError (`mechanisms()`), from which the caller can make a result table.
 - `common/StabilisationEnergy`: the warning `stabilisation-carries-load`. The drilling term of the ShellQuad4,
   ShellTria3, ShellQuad8 and ShellTria6 is a stabilisation (PARAM ShellDrillingStiffness), which holds next to nothing
-  of the strain energy of a sound model. After each static subcase and each mode of the full path, the sum of the
-  elements' stabilisation energies (`ElementFamily::computeStabilisationEnergies`) is compared with the strain
+  of the strain energy of a sound model. After each static subcase (on the condensed path, when every unit is
+  recovered: the check reads the displacements of every element) and each mode of the full path, the sum of the
+  elements' stabilisation energies (`ElementFamily::computeStabilisationEnergies`, computed on the pool by ranges of
+  elements and summed in element order) is compared with the strain
   energy (½ u·(p + q) of the applied loads and support forces; ½ s² λ of a mode): above 1 % the run names the
   subcase or the mode, the share and the elements that hold the most. It means that a moment about the normal of a
   shell reaches a single grid point (a bar attached at one grid point, a rigid element with its rotations on one grid
@@ -148,6 +150,9 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
   the plan (src/reduction/README.md). Its analysis model's index (`analysisModel().sharedIndex()`) goes to the static
   solution (`StaticOptions::snapshotIndex`), which takes it in place of a new one with what it computed once: the model
   of an element formulation and the kernels of its elements.
+  `dissect()` cuts the model into automatic units on the same graph (`reduction::DissectionUnits`: the subtrees of
+  the elimination tree of a nested dissection whose recovery fits a bound, the FreeBodySupport points on the
+  interface), for the caller to regroup the units by (`reduction::Regrouping`, `api::AutomaticUnits`).
 - `common/GlueUnitCheck`: the glued points whose equations join units (their face's corners in another unit), handed
   by `plan()` to the plan as interface relations; the glue of the BCONTACT every subcase selects is in the planner's
   Gm, one relation per glued point (`reduction::glueRelationKey`).
@@ -208,9 +213,13 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
   recovered; its memory plan counts the condensation only; with `condensesWithMass` and `unitModes` their M* and
   Craig-Bampton matrices) or after the interfaces (`CondensedStage::Interface`: `StaticResults::interfaces`);
   `StaticOptions::givenBoundaries` replaces the interface's solves by the caller's values. `common/PathChoice`: the
-  automatic choice of the path: a static model of at most `FULL_PATH_MAX_DOFS` (measured, provisional: 100 000) whose
-  full factorisation is estimated at most half of the budget takes the full path, a larger one the condensed path
-  (Parameter InertiaRelief = −2 excepted); the other sequences take the full path, the reason saying so.
+  automatic choice of the path (`api::CondensedUnits::Automatic`). A static analysis reads the estimated costs of
+  both paths (`common/PathCosts`, from the symbolic estimates of the plan of every unit: the full factorisation with
+  its matrices against the condensations, the interface problem and the recovery of the units an output request
+  reaches): the condensed path when the full path does not fit the budget, the path estimated faster by more than
+  `PATH_TIME_MARGIN`, and within it the size rule (`FULL_PATH_MAX_DOFS`, 100 000). Normal modes and the trim take the
+  size rule alone, buckling the condensed path only when the full factor does not fit; Parameter InertiaRelief = −2
+  keeps the full path. The reason goes to the caller (`CondensationSummary::pathChoice`).
 
 ## The condensed SOL 103 and SOL 105
 

@@ -185,6 +185,17 @@ each edge. An empty declaration (`formulationGeometry: {}`, or `Parameter;Geomet
 to the model's `ShellNormalAngle`. `model.surfaceEdges()` gives what was read at every edge (see the
 [specification](mixed-hybrid-formulation-spec.md), sections 4.4 and 10.5).
 
+When the mesh was made on a known geometry, give the solver the normal of the surface at the grid points of the
+shells: it then computes on these normals where it would read them from the mesh, which brings an irregular mesh of
+a surface that is neither a sphere nor a cylinder 10 to 50 times nearer to the results of a fine one. The normals are
+optional, grid point by grid point, of any length and sense, in the basic coordinate system; where the surface folds
+at a grid point, give one normal for each side with a shell element of that side. They must come from the geometry,
+never from the mesh.
+
+| JavaScript / WebAssembly | Python | C++20 | Model file |
+| --- | --- | --- | --- |
+| `formulationGeometry: { normals: [[12, 0, 0.6, 0.8], [15, 0, 1, 0, 301]] }` | `formulation_geometry={"normals": [(12, 0, 0.6, 0.8), (15, 0, 1, 0, 301)]}` | `DeckOptions::formulationGeometry` (`normalGrids`, `normalDirections`) | `ShellNormal;12;;0.;0.6;0.8` and `ShellNormal;15;;0.;1.;0.;301` |
+
 Set the model parameter once to let the solver choose the shell degrees.
 
 ```text

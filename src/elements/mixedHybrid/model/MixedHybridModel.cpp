@@ -472,6 +472,14 @@ void MixedHybridModel::describeSurroundings(std::span<const std::int32_t> gridRo
         for (const std::int32_t grid : line)
             mix(static_cast<double>(grid));
     mixEdges(m_declarations->lineEnds);
+    mix(static_cast<double>(m_declarations->normals.size()));
+    for (const input::SurfaceNormal& normal : m_declarations->normals)
+    {
+        mix(static_cast<double>(normal.gridId));
+        mix(static_cast<double>(normal.elementId));
+        for (const double component : normal.direction)
+            mix(component);
+    }
 }
 
 void MixedHybridModel::addElementProblem(std::string_view card, std::int64_t batchRow, base::Diagnostic problem)

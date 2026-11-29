@@ -9,7 +9,7 @@ project = "O_o_Solver"
 author = "O_o contributors"
 release = re.search(r"\bVERSION\s+([0-9.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
 version = release
-extensions = ["myst_parser", "repository_links"]
+extensions = ["myst_parser", "repository_links", "search_metadata"]
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 root_doc = "index"
 language = "en"

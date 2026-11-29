@@ -22,6 +22,11 @@ OVER_BUDGET = "memory budget exceeded"
 BUDGET = re.compile(r"the budget of ([0-9.]+) GB")
 GIB = 1024.0**3
 MIB = 1024.0**2
+# The first paragraph of the report: what a search engine shows of the page.
+OPENING = (
+    "Performance figures of O_o_Solver: the wall time and the peak memory of linear statics, normal modes and linear "
+    "buckling against the number of degrees of freedom of a model, on one thread and on several threads of one machine."
+)
 
 
 def seconds(value: float) -> str:
@@ -98,6 +103,8 @@ def report(document: dict) -> str:
 
     lines = [
         "# Solver scaling",
+        "",
+        OPENING,
         "",
         f"- Machine: {machine['cpu']}, {machine['physical_cores']} cores, {machine['logical_cores']} logical "
         f"cores, {machine['memory_bytes'] / GIB:.0f} GiB of memory, {machine['os']}.",

@@ -6,6 +6,7 @@
 #include "oos/input/contract/TableContracts.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -198,10 +199,31 @@ void normaliseLines(std::vector<LineContinuation>& continuations, std::vector<Li
     ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
 }
 
+// The declared normals: each scaled to unit length; sorted by grid point, then by element, each once.
+void normaliseNormals(std::vector<SurfaceNormal>& normals)
+{
+    for (SurfaceNormal& normal : normals)
+    {
+        const std::array<double, 3>& v = normal.direction;
+        const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        // a zero vector, a NaN or an infinite component (the comparison is false for a NaN)
+        if (!(length > 0.0) || !std::isfinite(length))
+            throw std::invalid_argument(base::concatenate(
+                {"geometry declarations: expected a vector that is not zero for the normal declared at grid point ",
+                 std::to_string(normal.gridId), ", found (", std::to_string(v[0]), ", ", std::to_string(v[1]), ", ",
+                 std::to_string(v[2]), "); give the normal of the surface there, of any length and sense"}));
+        for (double& component : normal.direction)
+            component /= length;
+    }
+    std::sort(normals.begin(), normals.end());
+    normals.erase(std::unique(normals.begin(), normals.end()), normals.end());
+}
+
 } // namespace
 
 void FormulationGeometry::normalise()
 {
+    normaliseNormals(normals);
     normaliseSides(smoothEdges, "smooth edges");
     normaliseSides(sharpEdges, "sharp edges");
     normaliseEdges(rawEdges, "raw edges");

@@ -1,5 +1,9 @@
 # Derivative coverage and reports
 
+Which design derivatives O_o_Solver computes analytically, by the direct method or the adjoint method, for linear
+statics, normal modes, buckling and static aeroelastic trim, where it falls back on numerical differences, and what
+the report of a gradient says.
+
 The native optimization API evaluates declared design variables and responses through C++. WebAssembly calls
 the same implementation. A native derivative can combine analytic element formulas, adjoint solves and numerical
 element differences; its report identifies the path used for the requested point and responses.
@@ -22,6 +26,36 @@ weighted response. An available matrix derivative alone does not provide the cor
 
 The [modal guide](modal-derivatives.md) covers mode selection, normalization and repeated roots.
 The [coupled guide](coupled-derivatives.md) gives the buckling and trim equations and their precise load restrictions.
+
+## Direct and adjoint methods
+
+The derivative of a static response r in a design variable x has an explicit part and a part through the
+displacements, which costs solves on the factor the analysis kept. With K the stiffness, b_j the pseudo-load of the
+variable x_j (the rate of the loads less that of the stiffness times the displacements) and c_i the weights of the
+response r_i on the displacements:
+
+| Method | Solves | Formula |
+| --- | --- | --- |
+| Direct | One per design variable | du/dx_j = K⁻¹ b_j, then dr_i/dx_j = ∂r_i/∂x_j + c_i du/dx_j |
+| Adjoint | One per response item read with the displacements | λ_i = K⁻¹ c_iᵀ, then dr_i/dx_j = ∂r_i/∂x_j + λ_iᵀ b_j |
+| Chained adjoint | One per response that is an equation of other responses | the adjoint of the equation, formed from the weights of its arguments |
+
+The cost of the adjoint method does not grow with the number of design variables, that of the direct method does not
+grow with the number of responses. By default the solver counts the solves of the three orders and takes the fewest;
+`gradients({ method: "adjoint" })` in JavaScript and `GradientOptions::method` in C++ ask for one of them (`automatic`,
+`direct`, `adjoint`, `chained`), and the three give the same values to round-off. A vector-Jacobian product (`vjp`)
+takes one adjoint solve per weighted sum of responses and subcase, a Jacobian-vector product (`jvp`) one direct solve
+per direction.
+
+The eigenvalue responses:
+
+- A natural frequency or an eigenvalue of normal modes needs no solve: dλ/dx = φᵀ(∂K/∂x − λ ∂M/∂x)φ with φ the
+  mass-normalised mode (Fox and Kapoor, *Rates of change of eigenvalues and eigenvectors*, AIAA Journal 6, 1968).
+- A buckling load factor: dλ/dx = λ φᵀ(∂K/∂x + λ dK_d/dx)φ with K_d the differential stiffness of the preload and φ
+  the mode normalised on the stiffness. The part of dK_d/dx that comes from the change of the preload displacements
+  is a static response of the preload subcase, solved by the direct or the adjoint method as any other.
+- A displacement, a force, a stress or a strain of a selected mode: an adjoint solve on a bordered system of that
+  mode, one factor for all the fields of the mode ([modal guide](modal-derivatives.md)).
 
 ## Bar and beam sizing
 

@@ -91,22 +91,24 @@ function scatter(i, j, salt) {
 // ShellTria3 (each cell cut along a diagonal, alternating when `alternate`), ShellQuad8 or ShellTria6 (their mid-side
 // nodes at the middle of the parameters of their corners: on the surface). `distortion` moves the inner grid points
 // in the parameter plane by up to that fraction of a cell, so that they stay on the surface, but those `keep(i, j)`
-// names (a grid point where a result is read at a known place). `reversed` turns the normal of the elements over;
+// names (a grid point where a result is read at a known place). `offset(i, j)` moves the corner grid point of column
+// i and row j by that many cells in each parameter, on the surface. `reversed` turns the normal of the elements over;
 // `rotate(i, j)` is the number of corners the element of cell (i, j) starts later from. `fields(i, j)` gives the
 // fields that follow the grid points on the element card.
 // Returns the cards, `node(i, j)` the corner grid point of column i and row j, `points` every grid point with its
 // parameters `a`, `b` and position `p`, `elements` the elements with their cell and grid points, and the maps
 // `pointOf` and `elementOf` by ID.
 function mesh({ nu, nv, position, shape = "ShellQuad4", distortion = 0, reversed = false, alternate = false,
-  keep = () => false, rotate = () => 0, fields = () => "" }) {
+  keep = () => false, rotate = () => 0, fields = () => "", offset = () => [0, 0] }) {
   const m = shape === "ShellQuad8" || shape === "ShellTria6" ? 2 : 1;
   const at = (a, b) => 1 + b * (m * nu + 1) + a;
   const node = (i, j) => at(m * i, m * j);
   // The parameters of the corner grid points, distorted inside.
   const corner = (i, j) => {
     const inner = i > 0 && i < nu && j > 0 && j < nv && !keep(i, j);
-    return [(i + (inner ? distortion * scatter(i, j, 1) : 0)) / nu,
-      (j + (inner ? distortion * scatter(i, j, 2) : 0)) / nv];
+    const [alongU, alongV] = offset(i, j);
+    return [(i + alongU + (inner ? distortion * scatter(i, j, 1) : 0)) / nu,
+      (j + alongV + (inner ? distortion * scatter(i, j, 2) : 0)) / nv];
   };
   // A grid point is a corner, or the middle of the two corners it lies between (the middle of a side, or of the
   // diagonal of a cell cut in two triangles).
@@ -1709,9 +1711,9 @@ const vesselCards = (count) => [`ShellProp;1;1;${real(VESSEL.thickness)};1;;1`,
 // A quarter of a ring of the cylinder of axis X, of length 1, between two symmetry planes across the axis (no axial
 // strain): N_hoop = p R, N_axial = nu p R, radial displacement p R^2 (1 - nu^2) / (E t), uniform. `n` elements along
 // the axis and over the 90 degrees.
-function cylinderRing({ n, shape, distortion = 0 }) {
+function cylinderRing({ n, shape, distortion = 0, offset = undefined }) {
   const R = VESSEL.radius;
-  const grid = mesh({ nu: n, nv: n, shape, distortion,
+  const grid = mesh({ nu: n, nv: n, shape, distortion, offset,
     position: (u, v) => [u, R * Math.sin(90 * RADIANS * v), R * Math.cos(90 * RADIANS * v)] });
   const model = [...grid.lines, ...smoothSurface(grid), ...vesselCards(grid.elements.length)];
   for (const p of grid.points) {
@@ -1791,6 +1793,28 @@ test("cylinder under internal pressure, 8 x 8 ShellTria3 distorted by 0.2 over 9
     "every grid point and row");
   checks.done();
 });
+
+// A triangle far from regular in a regular mesh: one grid point moved on the cylinder towards the middle of the
+// diagonal of a cell, to 1 / tan(76 degrees) of the way from it, so that the triangle of that grid point and of the
+// diagonal has an angle of 152 degrees. The mesh lines of the triangles break around it (the edge that faces another
+// is no longer the one that goes on), and the normals read from their tangents were off by 0.4 to 0.6 degree at the
+// grid points around: the radial displacement went from -1.25 to 3.38 times its value and the fibre stresses from
+// 0.77 to 1.19 on 4 x 4 cells with the grid point of column 3 and row 2 moved, from 0.70 to 1.48 and 0.94 to 1.07
+// on 8 x 8 cells with that of column 2 and row 3, without a warning. The chords of the edges are exact on a
+// cylinder, and the normals that best meet them replace those the broken lines spoiled (spec section 3.6).
+const MOVED_CELLS = 0.5 * (1 - 1 / Math.tan(76 * RADIANS));
+const MOVED_GRID_POINTS = [{ n: 4, moved: [3, 2], towards: [-1, 1] }, { n: 8, moved: [2, 3], towards: [1, -1] }];
+for (const { n, moved, towards } of MOVED_GRID_POINTS)
+  test(`cylinder under internal pressure, ${n} x ${n} ShellTria3 with a triangle of 152 degrees over 90 degrees`,
+    (t) => {
+      const checks = checksOf(t);
+      const offset = (i, j) => (i === moved[0] && j === moved[1] ? towards.map((side) => side * MOVED_CELLS) : [0, 0]);
+      const model = cylinderRing({ n, shape: "ShellTria3", offset });
+      const run = runModel(model.text, MIXED);
+      checkCylinder(checks, vesselMeasures(run, model.grid.points, "ShellTria3", cylinderRadial),
+        "every grid point and row");
+      checks.done();
+    });
 
 // An octant of the sphere between its three symmetry planes: N = p R / 2 in every direction, radial displacement
 // p R^2 (1 - nu) / (2 E t). Three blocks of warped quadrilaterals whose lines are arcs of great circles.

@@ -1,5 +1,8 @@
 # Structural benchmarks across formulations and solvers
 
+The accuracy of O_o_Solver on ten classical benchmark problems of shells, solids, vibration and buckling, in its two
+element formulations, against analytical targets and beside the results that commercial solvers publish.
+
 How much does the choice of formulation change a result on the same mesh? On the Scordelis–Lo roof with an 8 × 8 grid split into distorted triangles, the classical formulation gives a free-edge deflection of **0.260842 ft** and mixed Auto gives **0.301329 ft**, against the conventional **0.3024 ft**. The corresponding errors are **13.74%** and **0.35%**. On a pin-ended vibrating beam, the analytical first frequency is **28.75826 Hz** with section rotary inertia. With four elements, mixed Auto gives **28.75826 Hz** and Classic gives **28.76644 Hz**.
 
 The comparison covers ten physical problems, from curved-shell bending to buckling. Each of the 41 input meshes was run twice, with the default classical formulation and with `MixedHybridFormulation` in Auto. Both use the same nodes, connectivity, materials, supports and loads. The commercial results come from the linked verification manuals or the cited authors' calculations. Element type, mesh density and how the result was sampled matter when comparing the columns.

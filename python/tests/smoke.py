@@ -198,6 +198,49 @@ DesignResp1;12;VOL;Volume
             # Integrals of 1 and x² + z² on the unit tetrahedron.
             np.testing.assert_allclose(point.jvp([1.]), [1 / 6, 1 / 30, 0.], atol=1e-12)
 
+    # The geometry declarations of the mixed hybrid formulation from the program: two flat plates folded along the
+    # edge 1-2, the normal of each side of the fold given with a shell of that side.
+    folded = directory / "folded.oos"
+    folded.write_text("""[executive]
+SolutionSequence;101
+[case]
+SubcaseStart;1
+SinglePointConstrSelection;1
+StaticLoadSelection;2
+DisplacementOutput;All
+[model]
+Node;1;;0.;0.;0.
+Node;2;;1.;0.;0.
+Node;3;;1.;0.3;0.
+Node;4;;0.;0.3;0.
+Node;5;;1.;0.;0.3
+Node;6;;0.;0.;0.3
+ShellQuad4;1;1;1;2;3;4
+ShellQuad4;2;1;1;6;5;2
+ShellProp;1;1;0.01;1;;1
+IsoMat;1;7.e10;;0.3;2700.
+SinglePointConstrList;1;123456;1;4;6
+PointForceLoad;2;2;;1.;0.;0.;-1.
+""", encoding="utf-8")
+    deck = oo_model.read_model(folded)
+    normals = [(1, 0, 0, 1, 1), (1, 0, 1, 0, 2), (2, 0, 0, 2.5, 1), (2, 0, -1, 0, 2), (3, 0, 0, 1)]
+    model = oo_solver.model_from_reader(deck, formulation="MixedHybridFormulation",
+                                        formulation_geometry={"sharp_edges": [(1, 2)], "normals": normals})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", oo_solver.SolverInformation)
+        run = model.run("statics")
+    report = next(d["message"] for d in run["diagnostics"] if d["code"] == "geometry-report")
+    assert "1 sharp" in report and "5 corners of shells take the declared normal" in report, report
+    # A declaration that is not one of the lists, an item of another form and a zero normal are refused.
+    for geometry, error in [({"normal": []}, TypeError), ({"normals": [(1, 0, 1)]}, ValueError),
+                            ({"normals": [(1, 0, 0, 0)]}, ValueError), ({"raw_edges": [(1, 2, 3)]}, ValueError)]:
+        try:
+            oo_solver.model_from_reader(deck, formulation="MixedHybridFormulation", formulation_geometry=geometry)
+        except error:
+            continue
+        raise AssertionError(f"{geometry} was accepted")
+    del model, run
+
 # A strut restrains the wing tip. The trim sets the strut compression for the buckling subcase.
 wing = Path(__file__).resolve().parents[2] / "wasm/test/fixtures/trim-preloaded-wing.oos"
 trimmed = oo_solver.prepare_optimization(oo_model.read_model(wing), analysis={"aeroelastic": [1], "buckling": [2]})
@@ -253,3 +296,64 @@ del coupling
 q = modes["modal_basis"].generalized_loads(forces)
 assert len(q) == len(modes["box_motions"]) == 2
 np.testing.assert_allclose(modes["modal_basis"].generalized_loads(2 * forces), 2 * q)
+
+# The condensed path: a plate of 12 x 12 shells in one component, cut by the solver into automatic units along the
+# elimination tree of its stiffness, each within 300 kB; the units condensed give the displacements of the full path.
+divisions = 12
+grid = lambda i, j: i * (divisions + 1) + j + 1
+plate = ["[executive]", "SolutionSequence;101", "[case]", "SinglePointConstrSelection;1", "DisplacementOutput;All",
+         "SubcaseStart;1", "StaticLoadSelection;2", "[model]"]
+plate += [f"Node;{grid(i, j)};;{i / divisions:.6f};{j / divisions:.6f};0."
+          for i in range(divisions + 1) for j in range(divisions + 1)]
+plate += [f"ShellQuad4;{i * divisions + j + 1};1;{grid(i, j)};{grid(i + 1, j)};{grid(i + 1, j + 1)};{grid(i, j + 1)}"
+          for i in range(divisions) for j in range(divisions)]
+plate += ["ShellProp;1;1;0.01;1;;1", "IsoMat;1;7.e10;;0.3;2700.", "Parameter;AutoSingularityConstr;Yes"]
+plate += [f"SinglePointConstrList;1;123456;{grid(0, j)}" for j in range(divisions + 1)]
+plate += [f"PointForceLoad;2;{grid(divisions, j)};;1.;0.;0.3;1." for j in range(divisions + 1)]
+with tempfile.TemporaryDirectory() as temporary:
+    path = Path(temporary) / "plate.oos"
+    path.write_text("\n".join(plate) + "\n")
+    deck = oo_model.read_model(path)
+moved = lambda run: next(t for t in run["nodal_tables"] if t["kind"] == "displacements")["values"]
+full = oo_solver.model_from_reader(deck).run("statics")
+assert full["condensation"] is None
+model = oo_solver.model_from_reader(deck, condensation="automatic", max_unit_bytes=300_000)
+units = model.condensation_units
+assert units["unit_count"] > 1 and units["largest_unit_bytes"] <= units["max_unit_bytes"] == 300_000
+assert 0 < units["interface_dofs"] < units["dofs"]
+cache = oo_solver.condensation_cache()
+for attempt in range(2):
+    condensed = model.run("statics", condensation="all", cache=cache, memory_mode="auto")
+    assert len(condensed["condensation"]["condensed_units"]) == units["unit_count"]
+    np.testing.assert_allclose(moved(condensed), moved(full), rtol=0, atol=1e-9 * np.abs(moved(full)).max())
+# The second run took every unit from the cache, by the revision stamps the model library gave them.
+assert cache.statistics()["memory_hits"] == units["unit_count"] == cache.statistics()["misses"]
+listed = model.run("statics", condensation=condensed["condensation"]["condensed_units"][:1], memory_mode="low_memory")
+assert len(listed["condensation"]["full_units"]) == units["unit_count"] - 1
+np.testing.assert_allclose(moved(listed), moved(full), rtol=0, atol=1e-9 * np.abs(moved(full)).max())
+# The units of a model read with its components are its components: one here, which the full path solves.
+components = oo_solver.model_from_reader(deck, condensation=True)
+assert components.condensation_units is None
+assert "one unit" in components.run("statics", condensation="recommended")["condensation"]["note"]
+# A model whose factor fits the solver's bound is one unit.
+assert oo_solver.model_from_reader(deck, condensation="automatic").condensation_units["unit_count"] == 1
+for wrong in ({"condensation": "all"},):
+    with np.testing.assert_raises(ValueError):
+        oo_solver.model_from_reader(deck, **wrong)
+with np.testing.assert_raises(ValueError):
+    model.run("statics", condensation="every")
+with np.testing.assert_raises(ValueError):
+    model.run("statics", condensation="all", memory_mode="fast")
+del model, components, cache
+
+# The path left to the solver: it plans every unit, estimates both paths and says which it took and why. Every
+# displacement of this small plate is asked, so the full path is taken, with the bits of a run without condensation.
+model = oo_solver.model_from_reader(deck, condensation="automatic", max_unit_bytes=300_000)
+chosen = model.run("statics", condensation="automatic")
+assert chosen["condensation"]["path_chosen"] and chosen["condensation"]["path"] == "full"
+assert chosen["condensation"]["path_choice"].startswith("the full path: ")
+assert chosen["condensation"]["condensed_units"] == []
+np.testing.assert_array_equal(moved(chosen), moved(full))
+named = model.run("statics", condensation="all")["condensation"]
+assert not named["path_chosen"] and named["path"] == "condensed" and named["path_choice"] == ""
+del model
