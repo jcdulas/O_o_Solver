@@ -50,7 +50,7 @@ namespace oos::api
 namespace
 {
 
-constexpr const char* PROGRAM_VERSION = "0.2.9";
+constexpr const char* PROGRAM_VERSION = "0.2.10";
 
 // PARAM InertiaRelief = −2: the supports of the inertia relief chosen by the solver, which the condensed path refuses.
 constexpr std::int32_t AUTOMATIC_INERTIA_RELIEF = -2;
