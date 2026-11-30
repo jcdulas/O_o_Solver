@@ -322,6 +322,9 @@ private:
     void reportDeclaredNormals();
     // The part of the summary of the geometry report on the declared normals (empty when the shells take none).
     [[nodiscard]] std::string declaredNormalSummary() const;
+    // The grid points (indices of the model) where a shell takes a declared normal: the others read theirs from
+    // the mesh.
+    [[nodiscard]] std::set<std::size_t> gridsWithDeclaredNormal() const;
     // The line elements of every line card of the snapshot.
     void readLines(const SnapshotIndex& index);
     // The model's grids (every grid point an element uses, by increasing ID) and the edges of the lines.

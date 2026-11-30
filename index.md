@@ -28,7 +28,7 @@ More in the [questions and answers](docs/questions-and-answers.md).
 - [Large models](docs/large-models.md): the sparse direct and eigenvalue solvers, the settings that matter for size and
   the measured scaling.
 - [Comparing with another solver](docs/comparing-solvers.md): what to align before reading a difference of results or
-  of run time.
+  of run time, and what to give the solver, such as the normals of a curved surface the mesh was made on.
 - [Stresses at grid points](docs/grid-point-stresses.md): the corner rows of the shells, their stresses at the grid
   points and the discontinuity that tells where a mesh is too coarse.
 - [Composites](docs/composites.md): laminated shells, ply results and their design variables.

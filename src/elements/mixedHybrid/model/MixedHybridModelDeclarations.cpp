@@ -854,6 +854,15 @@ void MixedHybridModel::reportDeclaredNormals()
     m_problems.push_back(std::move(warning));
 }
 
+std::set<std::size_t> MixedHybridModel::gridsWithDeclaredNormal() const
+{
+    std::set<std::size_t> grids;
+    for (const auto& [corner, declared] : m_shellPart->topology().declaredNormals)
+        if (readsNormalAt(corner.first, corner.second))
+            grids.insert(corner.second);
+    return grids;
+}
+
 std::string MixedHybridModel::declaredNormalSummary() const
 {
     const Topology& topology = m_shellPart->topology();

@@ -80,7 +80,9 @@ declarations of the mixed hybrid formulation from the program, added to those of
 and `sharp_edges` (`(g1, g2)` or `(g1, g2, element)`), `raw_edges`, `raw_elements`, `line_continuations`, `line_ends`,
 and `normals`, the normal of the surface at the grid points of a mesh made on a known geometry, as `(g, nx, ny, nz)`
 or `(g, nx, ny, nz, element)` for one side of a fold. The normals are optional
-([getting started](getting-started.md), [specification](mixed-hybrid-formulation-spec.md), section 4.4).
+([getting started](getting-started.md), [specification](mixed-hybrid-formulation-spec.md), section 4.4). The
+[example](examples/declared_normals.py) computes them from the equation of a torus for a distorted mesh, and
+[curved shells](comparing-solvers.md#curved-shells-the-normals-of-the-surface) says when they change the results.
 
 `corner_results=True` adds the corner rows of the shells to the stress, strain and force tables whatever the model
 asks, `False` keeps their centre rows only ([stresses at grid points](grid-point-stresses.md)).

@@ -140,6 +140,8 @@ test("the geometry report of MixedHybridFormulation says what a fold is read as:
   assert.match(kinked[0].text, /the normals of the 2 shells along the edge between grid points 1 and 2 differ by up to (89\.9|90\.0)\d* degrees and the edge is read smooth/);
   assert.match(kinked[0].text, /declare the edge sharp \(formulationGeometry\.sharpEdges\), or raw when the fold is straight \(formulationGeometry\.rawEdges\)/);
   assert.match(kinked[0].text, /give the shells mid-side nodes, or declare the shells raw \(formulationGeometry\.rawElements/);
+  // The curve of that edge is given by its mid-side grid point: no normal is read at its ends, and none is asked.
+  assert.doesNotMatch(kinked[0].text, /give the normals of the surface/);
 });
 
 test("the SurfaceEdge, SurfaceFacet and SurfaceLine cards of a deck declare the geometry of MixedHybridFormulation, and the program wins where both name an edge", () => {
@@ -625,6 +627,60 @@ test("a declared normal of MixedHybridFormulation that names nothing of the mode
   assert.throws(make([[3, 0, 0, 0]]), /expected a vector that is not zero for the normal declared at grid point 3/);
   assert.throws(make([[3, 0, 1]]), /formulationGeometry\.normals: each item is \[g, nx, ny, nz\] or \[g, nx, ny, nz, element\]/);
   assert.throws(() => withModel(text, { normal: [] }, () => undefined), TypeError);
+});
+
+// A patch of the surface z = `height` sin x sin y over a quarter of its period, clamped on its outline under a
+// pressure, in cells x cells ShellQuad4. Returns the model file, the normals of the surface at its grid points and
+// the edges inside the patch.
+function wavePatch(cells, height) {
+  const lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All", "[model]", "ShellProp;1;1;0.01;1;;1",
+    "IsoMat;1;7.e10;;0.3;2700."];
+  const node = (i, j) => 1 + j * (cells + 1) + i;
+  const normals = [];
+  for (let j = 0; j <= cells; ++j)
+    for (let i = 0; i <= cells; ++i) {
+      const [x, y] = [0.5 * Math.PI * i / cells, 0.5 * Math.PI * j / cells];
+      lines.push(`Node;${node(i, j)};;${real(x)};${real(y)};${real(height * Math.sin(x) * Math.sin(y))}`);
+      normals.push([node(i, j), -height * Math.cos(x) * Math.sin(y), -height * Math.sin(x) * Math.cos(y), 1]);
+      if (i === 0 || i === cells || j === 0 || j === cells) lines.push(`SinglePointConstrList;1;123456;${node(i, j)}`);
+    }
+  for (let j = 0; j < cells; ++j)
+    for (let i = 0; i < cells; ++i)
+      lines.push(`ShellQuad4;${1 + j * cells + i};1;` +
+        [node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)].join(";"));
+  lines.push(`ShellPressureLoad;2;1.e5;1;Through;${cells * cells}`);
+  const inner = [];
+  for (let k = 1; k < cells; ++k)
+    for (let i = 0; i < cells; ++i) inner.push([node(i, k), node(i + 1, k)], [node(k, i), node(k, i + 1)]);
+  return { text: lines.join("\n") + "\n", normals, inner };
+}
+
+test("a run of MixedHybridFormulation says when the normals it read from the mesh disagree and could be declared", () => {
+  const notesOf = (run) => run.diagnostics.filter((d) => d.code === "normals-read-from-mesh");
+  const kinksOf = (run) => warningsOf(run).filter((d) => d.code === "geometry-kink");
+  // A doubly curved surface is not read exactly: the normals of two shells disagree along edges read smooth.
+  const { text, normals } = wavePatch(4, 0.3);
+  const fromMesh = notesOf(solve(text, {}));
+  assert.deepEqual(fromMesh.map((d) => [d.severity, d.card]), [["information", "Node"]], JSON.stringify(fromMesh));
+  assert.match(fromMesh[0].text, /those of two shells disagree along \d+ edges read smooth, by up to \d+\.\d+ degrees along the edge between grid points \d+ and \d+: /);
+  assert.match(fromMesh[0].text, /give the normal of that surface at the grid points of the shells \(formulationGeometry\.normals, or ShellNormal cards\)/);
+  assert.match(fromMesh[0].text, /never from the mesh/);
+  // With the normal of the surface at every grid point there is nothing left to say; with some of them, there is.
+  assert.deepEqual(notesOf(solve(text, { normals })), []);
+  assert.equal(notesOf(solve(text, { normals: normals.slice(0, 5) })).length, 1);
+  // A cylinder is read exactly from its mesh: nothing to declare.
+  assert.deepEqual(notesOf(solve(cylinderStrip(6).text, {})), []);
+  // A deeper surface on the same mesh, whose elements turn by more than the fold angle: its edges are declared
+  // smooth. Its kinks pass one degree, and their warnings name the normals as the first thing to give; with the
+  // normals declared the kinks left are not said to need them.
+  const deep = wavePatch(4, 1.2);
+  const kinks = kinksOf(solve(deep.text, { smoothEdges: deep.inner }));
+  assert.ok(kinks.length >= 1, "kinks of the deep surface");
+  for (const kink of kinks)
+    assert.match(kink.text, /to be read: give the normals of the surface at its grid points when the mesh was made on a known geometry \(formulationGeometry\.normals, or ShellNormal cards\), refine it, /);
+  for (const kink of kinksOf(solve(deep.text, { smoothEdges: deep.inner, normals: deep.normals })))
+    assert.doesNotMatch(kink.text, /give the normals of the surface/);
 });
 
 // ---- the ShellNormal cards with an element in the classic shells ------------------------------------------------

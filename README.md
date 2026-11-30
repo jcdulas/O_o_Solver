@@ -255,8 +255,10 @@ folds, and the declarations correct it edge by edge (`formulationGeometry`, or t
 `SurfaceLine` cards of the deck: smooth, sharp and raw edges, raw elements, mesh lines); a declaration is mandatory,
 and an empty one says that the angle decides every edge. A mesh made on a known geometry can also give the normal of
 the surface at its grid points (`formulationGeometry.normals`, or `ShellNormal` cards): optional, and an irregular
-mesh of a doubly curved surface is then computed as a regular one. `Model.surfaceEdges()` gives what was read at
-every edge. It
+mesh of a doubly curved surface is then computed as a regular one; a run whose normals read from the mesh disagree
+says so (`normals-read-from-mesh`), and
+[curved shells](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html#curved-shells-the-normals-of-the-surface)
+gives the recipe. `Model.surfaceEdges()` gives what was read at every edge. It
 takes every path: full, condensed, streamed, external units, superelements and the design derivatives.
 See [docs/mixed-hybrid-formulation-spec.md](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html).
 

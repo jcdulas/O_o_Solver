@@ -126,7 +126,7 @@ one is made by its user, and [comparing with another solver](comparing-solvers.m
 | Solid elements in thin-plate bending | [Thin-plate bending with solid elements](thin-plate-solid-bending.md) | the model files and the results are downloaded from that page |
 | The same optimization run from the three interfaces | [Optimizer API benchmark](benchmarks/optimizer-api/README.md) | its scripts are in that folder |
 
-## The mesh was made on a CAD geometry. Can the solver use it?
+## The mesh was made on a CAD geometry or from an equation. Can the solver use it?
 
 Yes, through the normals. The shells of `MixedHybridFormulation` compute on a smooth surface that the solver reads
 from the grid points; that reading is exact on planes, spheres and cylinders and approximate elsewhere, most of all
@@ -135,7 +135,11 @@ on irregular meshes. A program that has the geometry gives the normal of the sur
 solver computes on these normals. On irregular meshes of a torus and of a doubly sinusoidal surface the
 displacements are then 10 to 50 times nearer to those of a fine mesh. The normals are optional, and the classic
 shells take the same records as their directors.
-[Getting started](getting-started.md) shows the three forms, and section 4.4 of the
+A run whose normals read from the mesh disagree says so (the information `normals-read-from-mesh`).
+[Comparing with another solver](comparing-solvers.md#curved-shells-the-normals-of-the-surface) says when the normals
+change the results (distorted meshes of doubly curved surfaces) and when they do not (plates, spheres, cylinders), how
+to compute them and what to avoid, with an [example](examples/declared_normals.py);
+[getting started](getting-started.md) shows the three forms, and section 4.4 of the
 [specification](mixed-hybrid-formulation-spec.md) gives the rules and the measures.
 
 ## Which analyses, elements and interfaces does it have?

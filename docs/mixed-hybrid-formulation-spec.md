@@ -580,7 +580,9 @@ quadrilaterals with declared normals:
 | doubly sinusoidal, 16 × 16 regular quadrilaterals | 0.66e-3 | 0.02e-3 |
 
 No case is farther with the declared normals than with those read, and nothing changes on a sphere or a cylinder,
-which the reading has exactly. What stays:
+which the reading has exactly. A run whose normals read disagree along edges read smooth says that they can be
+declared (`normals-read-from-mesh`, section 10.5), and `docs/examples/declared_normals.py` is the first row of the
+table through the Python interface, with the normals computed from the equation of the torus. What stays:
 
 - the surface read does not have the declared normal exactly at a grid point: the curve of an edge shares the
   difference of its two end slopes where they are uncertain (`endSlopeBulge`), which leaves 0.6e-3 radian in
@@ -1547,6 +1549,14 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
   the skin of the solids;
 - `geometry-normal-far`: a warning that counts the declared normals farther than the fold angle from the normal of a
   shell that takes them, and names the farthest (section 4.4);
+- `normals-read-from-mesh`: an information that counts the edges read smooth, without a mid-side grid point, along
+  which the normals of two shells disagree by more than 0.01 degree while one of their grid points at least reads its
+  normal from the mesh, names the largest disagreement and says that a mesh made on a known geometry can declare its
+  normals (section 4.4). The angle parts what the reading has from what it estimates: on patches of 8 × 8 and
+  16 × 16 quadrilaterals, regular and irregular, the largest disagreement is under 0.002 degree on a plane, a sphere,
+  a cylinder and a regular torus, and from 0.07 to 5 degrees on a doubly sinusoidal surface, a helicoid and an
+  irregular torus. The same edges are named by `geometry-kink` above one degree, whose message names the declared
+  normals too;
 - `geometry-fold-by-angle`: a warning for an edge that the fold angle alone made sharp while its angle is under twice
   the fold angle, which a curved surface meshed coarsely gives as a shallow fold does; the edges above are folds and
   are only counted. The nearest to the fold angle are named first;
@@ -1649,7 +1659,10 @@ the mesh does not show. The `formulationGeometry` option of the program is check
 `wasm/test/validation/declared-normals.test.mjs` computes irregular meshes of a torus and of a doubly sinusoidal
 surface with the normals read from the mesh and with the normals of the surface written as `ShellNormal` records
 (section 4.4): within 5e-4 of a fine regular mesh at 16 × 16 cells with the declared normals, at least five times
-nearer than with those read, and no farther on regular meshes or at 8 × 8 cells.
+nearer than with those read, and no farther on regular meshes or at 8 × 8 cells. The fast suite checks the
+information `normals-read-from-mesh` (given on a doubly sinusoidal patch, not once its normals are declared, not on
+a cylinder) and what the kink warnings then name; `python/tests/smoke.py` runs `docs/examples/declared_normals.py`,
+the first of these meshes through the Python interface, and checks its two figures and what its runs say.
 
 ### 13.4 Checks of this repository
 

@@ -74,6 +74,14 @@ constexpr double SHELL_QUADRATURE_TOLERANCE = 1e-10;
 // first. Below it, a kink is the round-off of the reading of a smooth surface.
 constexpr double GEOMETRY_REPORT_ANGLE = 1.0;
 constexpr std::size_t GEOMETRY_REPORT_EDGES = 10;
+// The normals read from the mesh disagree along an edge read smooth by more than this angle (degrees) where the
+// reading does not have the surface, and the normals of the surface, declared, would be nearer to it: the run then
+// says so (reportNormalsReadFromMesh). Measured on patches of 8 x 8 and 16 x 16 quadrilaterals, regular and
+// irregular: the largest disagreement is under 0.002 degree on a plane, a sphere, a cylinder and a regular torus,
+// which the reading has exactly (the declared normals change nothing there), and from 0.07 to 5 degrees on a doubly
+// sinusoidal surface, a helicoid and an irregular torus, where the declared normals bring the displacements 3 to 40
+// times nearer to those of a fine mesh.
+constexpr double NORMALS_NOTE_ANGLE = 0.01;
 // The rounding of an edge (the angle between the normal of the surface read along it and the plane of the corners of
 // a shell of the edge) above which the report names it: a fold that the declarations do not name is rounded to about
 // half its angle; a smooth surface meshed finely enough turns by a few degrees over an element.
@@ -641,6 +649,7 @@ constexpr const char* RAW_ELEMENTS_DECLARATION = "formulationGeometry.rawElement
 constexpr const char* SHARP_EDGES_DECLARATION = "formulationGeometry.sharpEdges";
 constexpr const char* SMOOTH_EDGES_DECLARATION = "formulationGeometry.smoothEdges";
 constexpr const char* LINE_ENDS_DECLARATION = "formulationGeometry.lineEnds";
+constexpr const char* NORMALS_DECLARATION = "formulationGeometry.normals, or ShellNormal cards";
 // An edge that the fold angle alone made sharp is named when its angle is under this many times the fold angle: a
 // curved surface meshed coarsely gives such angles as a shallow fold does. Above, it is a fold and is only counted.
 constexpr double FOLD_WARNING_FACTOR = 2.0;
@@ -724,20 +733,26 @@ std::string expectedBecause(const EdgeGeometry& edge)
 
 // The message of a kink: the normals of the shells of an edge differ along it. Where the reading meant the surface
 // to be smooth, the formulation still takes the kink as a fold (spec section 3.6): the results can be far off with
-// kinks of a few degrees, so the message says what to do.
-std::string kinkMessage(const NamedEdge& named, const std::string& edgeName)
+// kinks of a few degrees, so the message says what to do. `readsNormals`: the normal of the surface is read from
+// the mesh at a grid point of the edge, where the model could declare it.
+std::string kinkMessage(const NamedEdge& named, const std::string& edgeName, bool readsNormals)
 {
     const std::string found =
         base::concatenate({"the normals of the ", std::to_string(named.edge.elements), " shells along ", edgeName,
                            " differ by up to ", std::to_string(named.degrees), " degrees"});
     if (!isReadSmooth(named.edge))
         return found + expectedBecause(named.edge);
+    const std::string declareNormals =
+        readsNormals ? base::concatenate({"give the normals of the surface at its grid points when the mesh was made "
+                                          "on a known geometry (",
+                                          NORMALS_DECLARATION, "), "})
+                     : std::string();
     return base::concatenate(
         {found, " and the edge is read smooth: the formulation takes this kink as a fold of the shells. If the "
                 "shells fold there, declare the edge sharp (",
          SHARP_EDGES_DECLARATION, "), or raw when the fold is straight (", RAW_EDGES_DECLARATION,
-         "); if the surface is smooth there, the mesh is too coarse or too distorted for its curvature to be read: "
-         "refine it, give the shells mid-side nodes, or declare the shells raw (",
+         "); if the surface is smooth there, the mesh is too coarse or too distorted for its curvature to be read: ",
+         declareNormals, "refine it, give the shells mid-side nodes, or declare the shells raw (",
          RAW_ELEMENTS_DECLARATION, ": facets that fold along their edges)"});
 }
 
@@ -808,6 +823,37 @@ void nameEdges(const std::vector<NamedEdge>& named, base::Severity severity, con
         diagnostic.message = message(named[i], edgeNameOf(gridIds, named[i].edge.grids));
         out.push_back(std::move(diagnostic));
     }
+}
+
+// One information when the normals read from the mesh disagree along edges read smooth: what was read, and what a
+// model made on a known geometry can give instead (spec section 4.4, "Declared normals"). `edges`: the edges read
+// smooth whose normals disagree by more than NORMALS_NOTE_ANGLE and are read from the mesh at one of their grid
+// points at least, the largest disagreement first. Nothing on a plane, a sphere or a cylinder, which the reading
+// has, nor where every normal is declared.
+void noteNormalsReadFromMesh(const std::vector<NamedEdge>& edges, const std::vector<std::int32_t>& gridIds,
+                             std::vector<base::Diagnostic>& out)
+{
+    if (edges.empty())
+        return;
+    const NamedEdge& largest = edges.front();
+    base::Diagnostic note;
+    note.severity = base::Severity::Information;
+    note.code = "normals-read-from-mesh";
+    note.card = "Node";
+    note.id = gridIds[largest.edge.grids.lower];
+    note.message = base::concatenate(
+        {"the normals of the surface of the shells are read from the mesh, and those of two shells disagree along ",
+         std::to_string(edges.size()), " edges read smooth, by up to ", std::to_string(largest.degrees),
+         " degrees along ", edgeNameOf(gridIds, largest.edge.grids),
+         ": the surface is not a plane, a sphere or a cylinder there, which the reading has exactly, and the "
+         "formulation takes each disagreement as a shallow fold. If the mesh was made on a known geometry, give the "
+         "normal of that surface at the grid points of the shells (",
+         NORMALS_DECLARATION,
+         "): the shells then compute on these normals, and the results of an irregular mesh come near those of a "
+         "regular one. Take each normal from the geometry (the cross product of the two partial derivatives of the "
+         "surface at the grid point, or the gradient of its equation), never from the mesh: the mean of the normals "
+         "of the elements around a grid point is farther from the surface than the normal read"});
+    out.push_back(std::move(note));
 }
 
 // The edges at grid `grid` that the reading made curved (not those a mid-side grid point gives), by increasing grids:
@@ -1045,8 +1091,15 @@ void MixedHybridModel::reportGeometry()
 
     nameEdges(foldsByAngle, base::Severity::Warning, "geometry-fold-by-angle", m_gridIds, foldByAngleMessage,
               m_problems);
-    nameEdges(kinks, base::Severity::Warning, "geometry-kink", m_gridIds, kinkMessage, m_problems);
-    nameEdges(expectedKinks, base::Severity::Information, "geometry-kink", m_gridIds, kinkMessage, m_problems);
+    const std::set<std::size_t> declaredGrids = gridsWithDeclaredNormal();
+    const auto readsNormals = [&](const EdgeGeometry& edge)
+    { return !edge.given && !(declaredGrids.contains(edge.grids.lower) && declaredGrids.contains(edge.grids.higher)); };
+    const auto kinkText = [&](const NamedEdge& named, const std::string& edgeName)
+    { return kinkMessage(named, edgeName, readsNormals(named.edge)); };
+    nameEdges(kinks, base::Severity::Warning, "geometry-kink", m_gridIds, kinkText, m_problems);
+    nameEdges(expectedKinks, base::Severity::Information, "geometry-kink", m_gridIds, kinkText, m_problems);
+    const auto readSmoothFromMesh = [&](const EdgeGeometry& edge) { return isReadSmooth(edge) && readsNormals(edge); };
+    noteNormalsReadFromMesh(edgesAbove(edges, NORMALS_NOTE_ANGLE, kinkOf, readSmoothFromMesh), m_gridIds, m_problems);
     std::vector<NamedEdge> folds;       // read smooth and rounded as an undeclared fold would be
     std::vector<NamedEdge> coarseCurves; // read smooth, rounded as a coarse smooth surface is
     for (const NamedEdge& edge : rounded)
