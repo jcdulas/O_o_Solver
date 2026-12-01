@@ -154,6 +154,10 @@ public:
     ~ModelSnapshot() = default;
 
     [[nodiscard]] const ModelVersions& versions() const noexcept { return m_versions; }
+    // A number no other snapshot built by this process has. It tells that an object kept for later was made from
+    // this snapshot and none other, where an address does not: a snapshot built after another one was released may
+    // take its address.
+    [[nodiscard]] std::uint64_t identity() const noexcept { return m_identity; }
     [[nodiscard]] const std::vector<SourceCard>& sourceCards() const noexcept { return m_sourceCards; }
     [[nodiscard]] const NodeTable& nodes() const noexcept { return m_nodes; }
     // The element formulations chosen by the program that built the snapshot, one per card at most, sorted by card
@@ -344,6 +348,7 @@ private:
     // Precondition: parts.nodes holds a value.
     explicit ModelSnapshot(Parts parts);
 
+    std::uint64_t m_identity = 0;
     ModelVersions m_versions;
     std::vector<SourceCard> m_sourceCards;
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;

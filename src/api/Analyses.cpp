@@ -850,7 +850,7 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
     // The analysis keeps the limit of that budget, which is its own (KeptPlanner::runsInBudgetOf).
     std::shared_ptr<const KeptPlanner> keptPlanner;
     if (analysis == Analysis::Statics)
-        keptPlanner = takeKeptPlanner(settings.condensation, solutions::AnalysisKind::Statics);
+        keptPlanner = takeKeptPlanner(settings.condensation, solutions::AnalysisKind::Statics, snapshot);
     const bool runsInPlannerBudget = keptPlanner != nullptr &&
                                      keptPlanner->planner.analysisModel().formulation() != nullptr &&
                                      keptPlanner->runsInBudgetOf(settings.memoryBytes);

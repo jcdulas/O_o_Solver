@@ -464,6 +464,37 @@ CHECK_CASE("bridge: automaticUnitsOf cuts a plate into units that give the full 
               });
 }
 
+CHECK_CASE("bridge: the automatic units of a released snapshot serve another snapshot of the deck")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = staticsDeck(plateCards(PLATE_DIVISIONS));
+                  oos::api::DeckOptions options;
+                  options.condensation = true;
+                  oos::api::AutomaticUnitSettings bound;
+                  bound.maxUnitBytes = PLATE_UNIT_BYTES;
+                  // The snapshot the units are made from is released with this statement: the units name their
+                  // elements, and the planner kept with them, which read that snapshot, is not used for another one.
+                  oos::api::AnalysisSettings settings;
+                  settings.condensation.unitSet =
+                      oos::api::automaticUnitsOf(deck, *oos::api::modelFromDeck(deck, options), bound);
+                  settings.condensation.units = oos::api::CondensedUnits::All;
+                  const std::int64_t unitCount = settings.condensation.unitSet->summary().unitCount;
+
+                  const auto model = oos::api::modelFromDeck(deck, options);
+                  const auto reference =
+                      displacementsOf(oos::api::runAnalysis(*model, oos::api::Analysis::Statics, {}));
+                  const auto condensed = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings);
+                  runner.expect(condensed.condensation.has_value() &&
+                                    std::int64_t(condensed.condensation->condensedUnits.size()) == unitCount,
+                                "every automatic unit condensed");
+                  const double difference = relativeDifference(reference, displacementsOf(condensed));
+                  runner.expect(difference <= CONDENSED_TOLERANCE,
+                                "condensed against full: " + std::to_string(difference));
+              });
+}
+
 CHECK_CASE("bridge: DeckOptions gives the normals of the surface to the mixed hybrid shells")
 {
     reporting(runner,

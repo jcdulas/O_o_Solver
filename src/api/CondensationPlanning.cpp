@@ -190,12 +190,17 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
 }
 
 std::shared_ptr<const KeptPlanner> takeKeptPlanner(const CondensationSettings& settings,
-                                                   solutions::AnalysisKind analysis)
+                                                   solutions::AnalysisKind analysis,
+                                                   const input::ModelSnapshot& snapshot)
 {
     const bool asksCondensation = settings.units != CondensedUnits::None;
     if (!asksCondensation || !settings.unitSet || analysis != solutions::AnalysisKind::Statics)
         return nullptr;
-    return settings.unitSet->takePlanner();
+    std::shared_ptr<const KeptPlanner> kept = settings.unitSet->takePlanner();
+    // The planner reads the snapshot it was made from, which may be gone when the units serve another one.
+    if (kept && !kept->isOf(snapshot))
+        kept.reset();
+    return kept;
 }
 
 // The diagnostics of the plan's own analysis model that the run does not report again, added to the run's.

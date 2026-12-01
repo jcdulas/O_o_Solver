@@ -79,7 +79,8 @@ public:
     [[nodiscard]] const AutomaticUnitSummary& summary() const noexcept { return m_summary; }
     // The planner the units were made with, for the first static analysis of the model to plan its condensation with
     // (the analysis model of the snapshot is then built once for both); null once taken. The caller releases it when
-    // its plan is made: no later analysis holds its memory.
+    // its plan is made: no later analysis holds its memory. The planner reads the snapshot the units were made from:
+    // the caller uses it for an analysis of that snapshot alone (KeptPlanner::isOf), and releases it otherwise.
     [[nodiscard]] std::shared_ptr<const KeptPlanner> takePlanner() const;
 
 private:

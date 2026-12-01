@@ -33,8 +33,9 @@ struct DeckOptions
     const std::shared_ptr<oor::api::Deck>& deck, const DeckOptions& options = {});
 // The automatic units of a snapshot built from `deck` with DeckOptions::condensation (AutomaticUnits.hpp): the solver
 // cuts the model along the elimination tree of its stiffness, the deck is asked what each unit holds, its boundary
-// and its revision stamp. Give the result to CondensationSettings::unitSet of the analyses of that snapshot; its
-// summary() says what the dissection found. Throws as AutomaticUnits and its unitsFrom.
+// and its revision stamp. Give the result to CondensationSettings::unitSet of the analyses of that snapshot, or of
+// another snapshot of the same deck (prepareOptimization builds its own): the units name their elements, and outlive
+// the snapshot. Its summary() says what the dissection found. Throws as AutomaticUnits and its unitsFrom.
 [[nodiscard]] std::shared_ptr<const ModelUnits> automaticUnitsOf(const std::shared_ptr<oor::api::Deck>& deck,
                                                                  const input::ModelSnapshot& snapshot,
                                                                  const AutomaticUnitSettings& settings = {});

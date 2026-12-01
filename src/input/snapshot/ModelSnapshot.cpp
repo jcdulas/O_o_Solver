@@ -3,6 +3,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/input/contract/TableContracts.hpp"
 
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -48,10 +49,18 @@ constexpr std::string_view MATERIALS_PREFIX = "materials/";
 constexpr std::string_view LOAD_CARDS_PREFIX = "loadCards/";
 constexpr std::string_view AERO_CARDS_PREFIX = "aeroCards/";
 
+// The identity of the next snapshot built (ModelSnapshot::identity): counted from 1 for the process.
+std::uint64_t nextIdentity() noexcept
+{
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+
 } // namespace
 
 ModelSnapshot::ModelSnapshot(Parts parts)
-    : m_versions(parts.versions),
+    : m_identity(nextIdentity()),
+      m_versions(parts.versions),
       m_sourceCards(std::move(parts.sourceCards)),
       m_offsetDefinition(parts.offsetDefinition),
       m_unsupportedOffsetDefinition(std::move(parts.unsupportedOffsetDefinition)),

@@ -57,11 +57,14 @@ struct PlannedCondensation
                                                      std::shared_ptr<const KeptPlanner> kept = nullptr,
                                                      bool isOptimisation = false);
 
-// The planner the automatic units of the settings were made with, taken for `analysis` (ModelUnits::takePlanner):
-// that of a static analysis that asks a condensation on those units; null for another analysis, without automatic
-// units, or once taken. Its analysis model is that of a static analysis of the snapshot of the units.
+// The planner the automatic units of the settings were made with, taken for `analysis` of `snapshot`
+// (ModelUnits::takePlanner): that of a static analysis that asks a condensation on those units; null for another
+// analysis, without automatic units, or once taken. Its analysis model is that of a static analysis of the snapshot
+// of the units: a planner made from another snapshot than `snapshot` (the units of one snapshot given to the
+// analyses of another snapshot of the same model) is released without being read, and null is given.
 [[nodiscard]] std::shared_ptr<const KeptPlanner> takeKeptPlanner(const CondensationSettings& settings,
-                                                                 solutions::AnalysisKind analysis);
+                                                                 solutions::AnalysisKind analysis,
+                                                                 const input::ModelSnapshot& snapshot);
 
 // The diagnostics of the plan's own analysis model that the run does not report again, added to the run's.
 void addPlanDiagnostics(std::vector<base::Diagnostic>& diagnostics, std::vector<base::Diagnostic>& planDiagnostics);

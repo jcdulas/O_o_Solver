@@ -284,7 +284,7 @@ void OptimizationProblem::planCondensation()
     std::shared_ptr<const elements::SnapshotIndex> unusedIndex;
     const PlannedCondensation planned =
         condensationPlanOf(snapshot, kind, planSettings, retained, budget, m_pool.get(), m_planDiagnostics,
-                           unusedIndex, takeKeptPlanner(planSettings.condensation, kind), true);
+                           unusedIndex, takeKeptPlanner(planSettings.condensation, kind, snapshot), true);
     m_settings.analysisOptions.condensation = planned.forAnalysis();
     m_settings.analysisOptions.memoryMode = asked.memoryMode;
     // The cache is kept alive by the settings, which hold its shared pointer.

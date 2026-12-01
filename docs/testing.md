@@ -100,7 +100,8 @@ The checks of the C++ bridge to the model library ([native/checks/](../native/ch
 `-DOOS_WITH_MODEL=ON -DOOS_BUILD_NATIVE_CHECKS=ON`) make their decks in memory through the model library and run
 what a C++ program calls: `modelFromDeck` and the statics of a rod against FL/(EA); `automaticUnitsOf` on a plate cut
 into several units, condensed against the full path, with the path left to the solver and the plate as one
-component; the normals of a surface given by `DeckOptions::formulationGeometry` to the mixed hybrid shells;
+component; the units of a snapshot released since, given to the analyses of another snapshot of the deck; the
+normals of a surface given by `DeckOptions::formulationGeometry` to the mixed hybrid shells;
 `prepareOptimization` with the tip displacement of the rod and its derivative; a condensation cache in a folder
 (`makeCondensationCache`), whose units a later cache reads from the files with the same displacements;
 `condensationUnitTable` on the automatic units and on the components; the condensed path of a design
