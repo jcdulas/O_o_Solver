@@ -28,7 +28,9 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   ordered by the geometric nested dissection (the FreeBodySupport points last), its symbolic factor, per supernode its
   subtree's panels, flops and working storage (Liu's stack, the panel of each front beside its children's update
   matrices); the units the maximal subtrees whose recovery (8·(panels + stack) bytes) is at most the bound, consecutive
-  siblings of one parent merged while the sum fits; each element of the components in the unit of its first
+  siblings of one parent merged while the sum fits (a caller that prefers a count of units, two a thread for
+  `api::AutomaticUnits`, has the bound lowered to the largest one of a fixed sequence that gives the count:
+  `DissectionRequest::preferredUnitCount`); each element of the components in the unit of its first
   eliminated node (an element of the interface alone in the unit with most of its nodes). The interface is the rest of
   the tree; its sizes and those of each depth are reported. The caller regroups the elements as element lists
   (through O_o_Model's group tables, so the units are cached by their elements); the fasteners
@@ -63,7 +65,10 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
 - `plan/CondensationPlan`, `plan/PlanReport`: per unit condensed or full (`PlanRequest`: all, none, a list, units kept
   full, retained points, reduction kind; `keepsFullWhereRecommended`, the automatic plan, keeps full the units whose K*
   would cost more than their interior), the one-unit rule (a model of one unit and no connection is the full path),
-  the estimates of the interface problem and of the full path; the text report of the plan.
+  the estimates of the interface problem and of the full path; the text report of the plan. The estimates of the
+  units are made on the pool, one unit a task; the plan of one unit makes none, a plan that condenses nothing makes
+  that of the full path once, and a caller that does not compare the paths leaves it out
+  (`PlanRequest::estimatesFullPath`).
 
 What the plan needs from a solution (the analysis model, the subcases' SinglePointConstr and MultiPointConstr sets, Gm, the node graph) is
 gathered by `solutions/common/CondensationPlanner`, which the caller drives (list the units, regroup them, plan).
@@ -146,7 +151,8 @@ One unit reduced exactly, with work proportional to its load basis. In the order
   assembled leg rows (the reference rows moved to the reference point, the deformation rows to the last leg slots), the
   ordering with the boundary last (the rule of `UnitCostEstimate`), the symbolic factor and the SymmetricCsc. Loads go
   `P → Tᵀ·(P̄_n + Gmᵀ·P_m) − K_fs·u_s` (`equationLoads`), solutions back by `expandSolution`. The unit's mass gives
-  `Φ_rᵀ·M·Φ_r` and `−M·Φ_r` (the inertial patterns) about the basic origin.
+  `Φ_rᵀ·M·Φ_r` and `−M·Φ_r` (the inertial patterns) about the basic origin; a model that reads neither does not
+  assemble it (`UnitModel::assemblesMass`), and its condensation has no inertial pattern.
 - `condense/StaticCondensation`: `PartialFactor` on the unit's equations; `K*`, the patterns `f*_k` by the forward
   sweep of the interior factor, the six inertial patterns; the interior factor kept in memory, released and recomputed
   from the kept equations to the same bits. `condense/ReducedUnit`: what is kept (only light data, never the interior factor): `K*` with its labels,
@@ -173,7 +179,8 @@ The pieces between the condensed units and the static solution. In the order the
   tables) is put on the unit's boundary, as `BoundaryPromotion` does for relations.
 - `condense/LocalRelations` (the linear elimination `Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm` on a local block
   pattern; `reduce` P_n += Gmᵀ·P_m, `expand` u_m = Gm·u_n) and `condense/SymmetricBlockAccess` (the 6 × 6 blocks of a
-  local pattern): shared by `UnitSystem` and the interface problem. `UnitSystem` now also decides the AutoSingularityConstr of its
+  local pattern; a caller that visits the terms pair of nodes after pair of nodes keeps a `BlockCursor`, one search
+  a pair in the place of three a term): shared by `UnitSystem` and the interface problem. `UnitSystem` now also decides the AutoSingularityConstr of its
   interior points (3 × 3 blocks of its raw stiffness, `assembly::SingularBlock`; a singular leg of an absorbed spider
   is refused) and keeps its raw boundary blocks for the interface's check and its held couplings for its SinglePointConstr forces.
 - `interface/InterfaceProblem`: one node-block system per group of subcases: its points (every model point not

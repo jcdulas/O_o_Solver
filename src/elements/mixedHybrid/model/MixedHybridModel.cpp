@@ -226,7 +226,7 @@ MixedHybridModel::MixedHybridModel(const SnapshotIndex& index, const std::set<st
     readSolids(index);
     checkDeclarations(index);
     buildGridsAndEdges(index);
-    buildShellPart(index, quarticShells);
+    buildShellPart(index, quarticShells, pool);
     buildAloneEdges(index);
     buildSolidPart(index, pool);
     reportUnknownDeclarations();
@@ -881,6 +881,13 @@ void MixedHybridModel::supportRows(EntityLayout::Kind, std::span<const HeldGridC
     base::DiagnosticSink quiet; // deriveSupports reports the directions the edges and faces do not carry
     shellSupports(basic, nullptr, &rows, quiet);
     solidSupports(basic, nullptr, &rows, quiet);
+}
+
+void MixedHybridModel::expectElementRecovery(bool isExpected) const
+{
+    // the shells; the kernels of the solids are kept between analyses in a budget of their own
+    if (m_shellPart != nullptr)
+        m_shellPart->expectRecovery(isExpected);
 }
 
 void MixedHybridModel::affineField(EntityLayout::Kind kind, const base::Mat3& gradient, const base::Vec3& translation,

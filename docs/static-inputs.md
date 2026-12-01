@@ -79,6 +79,15 @@ Two forms of a load are refused rather than applied as something else: a `FacePr
 
 The checks are in `wasm/test/cases/review-assembly.mjs`.
 
+## Parameters with an invalid value
+
+A `Parameter` whose value is not what it expects stops the run with the error `bad-param`, which names the
+parameter, what it expects and what was found: a text where a number is expected (`Parameter;CoupledMass;Yes`, an
+integer: `1` asks for the coupled mass), a number outside the range of the parameter (`WeightToMass` and
+`MaxDiagonalRatio` are positive, `InertiaRelief` is 0, -1 or -2, `PivotZeroThreshold` is between 0 and 1), a
+`WeightReferenceNode` that is no grid point of the model. The value is never replaced by the default: correct it, or
+remove the parameter to take the default.
+
 ## Stiffness pivots
 
 The factorisation of the stiffness tests each pivot, and lists every degree of freedom that fails with its grid or

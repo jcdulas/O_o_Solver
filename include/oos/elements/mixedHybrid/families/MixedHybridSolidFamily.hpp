@@ -55,6 +55,9 @@ public:
     bool massFieldDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                              const MassOptions& options, ElementMatrixBlock& block) const override;
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
+    // A solid kernel takes tens of milliseconds and megabytes: one element a task, and as many kernels alive in a
+    // wave of the assembly as it has pieces.
+    [[nodiscard]] std::size_t elementsPerAssemblyPiece() const noexcept override { return 1; }
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
     // The volume of the kernel of each solid (the sum of the weights of its rule, the Jacobian of the element in

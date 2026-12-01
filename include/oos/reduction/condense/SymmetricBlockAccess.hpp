@@ -34,6 +34,24 @@ public:
     // Sets terms (i, j) and (j, i). Throws std::logic_error when the nodes are not coupled.
     void setSymmetric(std::int64_t i, std::int64_t j, double value) const;
 
+    // The block of the last pair of nodes a caller read or wrote, for the terms it visits pair of nodes after pair of
+    // nodes (a dense matrix scattered on the DOFs of a few nodes).
+    // PERFORMANCE: read() and add() find the nodes of their two DOFs and the block of the pair for every term: three
+    // searches a term. Scattering the condensed stiffness of 23 units of shells of the mixed hybrid formulation on
+    // their interface (4.7 million terms, tens of DOFs a node) took 0.3 s so, and reading its held rows as much.
+    struct BlockCursor
+    {
+        std::int32_t rowNode = -1;    // the node whose block is stored (the larger of the pair)
+        std::int32_t columnNode = -1; // the other node
+        std::int64_t offset = -1;     // the first value of the block, -1 when the nodes are not coupled
+    };
+    // read(i, j) and add(i, j, value) for a caller that knows the nodes of its DOFs (nodeOf) and keeps a cursor: the
+    // same terms, the same sums.
+    [[nodiscard]] double read(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ,
+                              BlockCursor& cursor) const;
+    void add(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ, double value,
+             BlockCursor& cursor) const;
+
     // The node of a node-major DOF.
     [[nodiscard]] std::int32_t nodeOf(std::int64_t dof) const noexcept;
 
@@ -41,6 +59,9 @@ private:
     // The position of term (i, j) in the values, or -1 when the nodes are not coupled; isStored: whether (i, j) is the
     // stored triangle (the larger node's block, or a diagonal block).
     [[nodiscard]] std::int64_t positionOf(std::int64_t i, std::int64_t j, bool& isStored) const;
+    // The same with the nodes given and the block of the last pair remembered.
+    [[nodiscard]] std::int64_t positionOf(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ,
+                                          bool& isStored, BlockCursor& cursor) const;
     static void requireCoupled(std::int64_t position, std::int64_t i, std::int64_t j);
 
     const linalg::SparsePattern* m_pattern;

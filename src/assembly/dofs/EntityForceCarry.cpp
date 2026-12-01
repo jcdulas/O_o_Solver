@@ -60,7 +60,7 @@ EntityForceCarry::EntityForceCarry(const DofMap& dofMap) : m_dofMap(&dofMap)
 {
     if (!dofMap.hasEntities())
         return;
-    m_modes = entityRigidModes(dofMap);
+    m_modes = &keptEntityRigidModes(dofMap);
     m_entityDofCount = static_cast<std::size_t>(dofMap.gSetSize() - dofMap.firstEntityDof());
     const elements::FormulationModel* formulation = dofMap.formulation();
     const std::int32_t entityCount = dofMap.entities().count();
@@ -162,7 +162,7 @@ void EntityForceCarry::carry(std::span<const base::DofIndex> dofs, std::span<con
         }
         const auto row = static_cast<std::size_t>(dofs[k] - first);
         for (std::size_t a = 0; a < MOTIONS; ++a)
-            found->second[a] += m_modes[a * m_entityDofCount + row] * forces[k];
+            found->second[a] += (*m_modes)[a * m_entityDofCount + row] * forces[k];
     }
     for (const auto& [entity, resultant] : resultants)
         carryResultant(entity, resultant, add);
@@ -188,7 +188,7 @@ void EntityForceCarry::carry(std::span<double> forcesG) const
             forcesG[static_cast<std::size_t>(dof)] = 0.0;
             const auto row = static_cast<std::size_t>(dof - first);
             for (std::size_t a = 0; a < MOTIONS; ++a)
-                resultant[a] += m_modes[a * m_entityDofCount + row] * force;
+                resultant[a] += (*m_modes)[a * m_entityDofCount + row] * force;
             hasForce = true;
         }
         if (hasForce)
@@ -204,7 +204,7 @@ std::vector<ConstraintTerm> EntityForceCarry::termsOf(base::DofIndex entityDof) 
     std::array<double, 6> resultant{};
     const auto row = static_cast<std::size_t>(entityDof - m_dofMap->firstEntityDof());
     for (std::size_t a = 0; a < MOTIONS; ++a)
-        resultant[a] = m_modes[a * m_entityDofCount + row];
+        resultant[a] = (*m_modes)[a * m_entityDofCount + row];
     carryResultant(m_dofMap->labelOf(entityDof).row, resultant,
                    [&](base::DofIndex gridDof, double value)
                    {

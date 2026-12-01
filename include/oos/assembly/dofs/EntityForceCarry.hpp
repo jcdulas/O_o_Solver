@@ -40,7 +40,7 @@ public:
     explicit EntityForceCarry(const DofMap& dofMap);
 
     // Whether the model has entity DOFs (without them carry() does nothing).
-    [[nodiscard]] bool hasEntities() const noexcept { return !m_modes.empty(); }
+    [[nodiscard]] bool hasEntities() const noexcept { return m_modes != nullptr && !m_modes->empty(); }
 
     using Add = std::function<void(base::DofIndex gridDof, double value)>;
     // The forces `forces` on the g-DOFs `dofs` (an element's): add(gridDof, value) receives what the forces on its
@@ -56,7 +56,8 @@ private:
     // about the origin of the basic system), in their displacement systems.
     void carryResultant(std::int32_t entity, const std::array<double, 6>& resultant, const Add& add) const;
     const DofMap* m_dofMap;
-    std::vector<double> m_modes; // entityRigidModes: mode-major, the entity DOFs of each motion
+    // keptEntityRigidModes (the map's): mode-major, the entity DOFs of each motion; null without entities
+    const std::vector<double>* m_modes = nullptr;
     std::size_t m_entityDofCount = 0;
     std::vector<std::size_t> m_gridOffsets; // per entity, into m_gridRows
     std::vector<std::int32_t> m_gridRows;

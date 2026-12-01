@@ -5,6 +5,7 @@
 
 #include "CheckRunner.hpp"
 #include "ShellPartCheckSupport.hpp"
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/core/Quadrature.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/line/LineAnalysis.hpp"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <variant>
 
 namespace oos::checks
 {
@@ -280,6 +282,87 @@ CHECK_CASE("shellpart: constant bending state of a plate held by its boundary")
             }
         }
     }
+}
+
+// The part prepares and builds its shells on the pool it is given: each shell from the part alone, so that the
+// threads change nothing of it. Its map, its unknowns, its rule and its matrices are compared bit for bit with those
+// of the part built on one thread.
+CHECK_CASE("shellpart: the shells built on a thread pool are those built on one thread")
+{
+    for (const bool triangles : {false, true})
+    {
+        mh::ShellPartInput input = shellInput(cylinderPanel(), isotropicSection(7e10, 0.3, 0.01), triangles);
+        input.matrixCacheBytes = std::size_t{1} << 28; // the check of the elements keeps every shell it builds
+        const mh::ShellPart serial(input);
+        base::ThreadPool pool(4);
+        const mh::ShellPart threaded(input, &pool);
+        runner.expect(serial.usable() && threaded.usable(), "both parts are read");
+        runner.expect(serial.problems().empty() && threaded.problems().empty(), "no element is refused");
+        std::size_t differences = 0;
+        for (std::size_t ie = 0; ie < input.shells.size(); ++ie)
+        {
+            const mh::ShellElementData a = std::get<mh::ShellElementData>(serial.elementWithMatrices(ie));
+            const mh::ShellElementData b = std::get<mh::ShellElementData>(threaded.elementWithMatrices(ie));
+            runner.expect(threaded.keptElement(ie) != nullptr, "the shell built on the pool is kept");
+            if (a.dofs != b.dofs || a.signs != b.signs || a.pointsPerDirection != b.pointsPerDirection ||
+                a.mapCoefficients != b.mapCoefficients)
+                ++differences;
+            const mh::Matrix& ka = a.matrices.stiffness;
+            const mh::Matrix& kb = b.matrices.stiffness;
+            if (ka.rows() != kb.rows() || ka.columns() != kb.columns())
+            {
+                ++differences;
+                continue;
+            }
+            for (std::size_t r = 0; r < ka.rows(); ++r)
+                for (std::size_t c = 0; c < ka.columns(); ++c)
+                    if (ka(r, c) != kb(r, c))
+                        ++differences;
+        }
+        runner.expect(differences == 0, std::string(triangles ? "triangles" : "quadrilaterals") + ": " +
+                                            std::to_string(differences) + " differences");
+    }
+}
+
+// What the part keeps of an element it builds beyond its first cache (no element fits whole here): the mass of an
+// element it does not keep is built alone, the same to the bit as with the element whole, and keeps nothing; the
+// operators of the recovery are kept with the stiffness when a run expects to read them, and only by a reader of them
+// when it does not.
+CHECK_CASE("shellpart: an element beyond the cache is kept for its recovery when a run expects to read it")
+{
+    mh::ShellPartInput input = shellInput(cylinderPanel(), isotropicSection(7e10, 0.3, 0.01), true);
+    input.withMass = true;
+    input.matrixCacheBytes = 1;
+    input.recoveryCacheBytes = std::size_t{1} << 28;
+    const mh::ShellPart part(input);
+    runner.expect(part.usable() && part.problems().empty(), "the part is read");
+    const mh::ShellMatrixRequest stiffness{true, false};
+    const mh::ShellMatrixRequest mass{false, true};
+    const mh::ShellMatrixRequest recovery{false, false};
+
+    const mh::ShellElementData alone = std::get<mh::ShellElementData>(part.elementWithMatrices(0, mass));
+    runner.expect(part.keptElement(0) == nullptr, "a mass built alone keeps no element");
+    runner.expect(alone.matrices.mass.has_value() && alone.matrices.stiffness.empty(), "the mass alone");
+    const mh::ShellElementData whole =
+        std::get<mh::ShellElementData>(part.elementWithMatrices(0, mh::ShellMatrixRequest{true, true}));
+    runner.expect(whole.matrices.mass.has_value() && *alone.matrices.mass == *whole.matrices.mass,
+                  "the mass built alone is that of the element built whole");
+    const std::shared_ptr<const mh::ShellElementData> kept = part.keptElement(0);
+    runner.expect(kept != nullptr && kept->matrices.stiffness.empty() && !kept->matrices.pairing.empty(),
+                  "expected: the element built for its stiffness is kept with the operators of its recovery");
+
+    part.expectRecovery(false);
+    static_cast<void>(part.elementWithMatrices(1, stiffness));
+    static_cast<void>(part.elementWithMatrices(1, mass));
+    runner.expect(part.keptElement(1) == nullptr, "not expected: the stiffness and the mass keep nothing");
+    const mh::ShellElementData read = std::get<mh::ShellElementData>(part.elementWithMatrices(1, recovery));
+    runner.expect(part.keptElement(1) != nullptr, "not expected: a reader of the recovery keeps its element");
+    const mh::ShellElementData again = std::get<mh::ShellElementData>(part.elementWithMatrices(0, recovery));
+    runner.expect(read.matrices.pairing.rows() == again.matrices.pairing.rows(), "the operators read");
+
+    part.expectRecovery(true);
+    static_cast<void>(part.elementWithMatrices(2, stiffness));
+    runner.expect(part.keptElement(2) != nullptr, "expected again: the stiffness keeps the recovery");
 }
 
 CHECK_CASE("shellpart: rigid motions of a cylinder panel read from the mesh have no energy")

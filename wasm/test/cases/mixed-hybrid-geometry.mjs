@@ -657,12 +657,14 @@ function wavePatch(cells, height) {
 }
 
 test("a run of MixedHybridFormulation says when the normals it read from the mesh disagree and could be declared", () => {
-  const notesOf = (run) => run.diagnostics.filter((d) => d.code === "normals-read-from-mesh");
+  // the note is a warning, under another code, when the disagreement passes a tenth of a degree
+  const notesOf = (run) => run.diagnostics.filter((d) => d.code === "normals-read-from-mesh" || d.code === "mesh-coarse-for-curvature");
   const kinksOf = (run) => warningsOf(run).filter((d) => d.code === "geometry-kink");
   // A doubly curved surface is not read exactly: the normals of two shells disagree along edges read smooth.
   const { text, normals } = wavePatch(4, 0.3);
   const fromMesh = notesOf(solve(text, {}));
-  assert.deepEqual(fromMesh.map((d) => [d.severity, d.card]), [["information", "Node"]], JSON.stringify(fromMesh));
+  assert.deepEqual(fromMesh.map((d) => [d.code, d.severity, d.card]), [["mesh-coarse-for-curvature", "warning", "Node"]],
+    JSON.stringify(fromMesh));
   assert.match(fromMesh[0].text, /those of two shells disagree along \d+ edges read smooth, by up to \d+\.\d+ degrees along the edge between grid points \d+ and \d+: /);
   assert.match(fromMesh[0].text, /give the normal of that surface at the grid points of the shells \(formulationGeometry\.normals, or ShellNormal cards\)/);
   assert.match(fromMesh[0].text, /never from the mesh/);
@@ -762,4 +764,158 @@ test("a ShellNormal card with an element is checked against that element by the 
   });
   assert.match(refusal, /geometry-declaration-conflict/);
   assert.match(refusal, /expected the normal of a ShellNormal card within 45\.0+ degrees of the normal of the element it names at its grid point, found the card of grid point 1 (59\.9|60\.0)\d* degrees from the normal of element 1 there/);
+});
+
+// ---- flattened triangles ----------------------------------------------------------------------------------------
+
+// A quarter of a ring of a cylinder of radius 1 and axis x under internal pressure, between symmetry planes: the
+// radial displacement is p R² (1 − ν²) / (E t) at every grid point. `grids` gives the parameters (s along the axis,
+// t along the circle, both in [0, 1]) of the grid points 1, 2, ..., `triangles` the grid points of the ShellTria3, and
+// the fold angle of the model decides the state of every edge. `degree`: that of the shells.
+const RING = { thickness: 0.01, young: 7.0e10, poisson: 0.3, pressure: 1.0e5 };
+function pressurisedRing(grids, triangles, { length = 1, degree = 2 } = {}) {
+  const lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All", "[model]", "Parameter;GeometryDeclarations;Given",
+    `Parameter;MixedHybridDegree;${degree}`,
+    `ShellProp;1;1;${real(RING.thickness)};1;;1`, `IsoMat;1;${real(RING.young)};;${real(RING.poisson)};0.`,
+    `ShellPressureLoad;2;${real(RING.pressure)};1;Through;${triangles.length}`];
+  grids.forEach(([s, t], g) => {
+    const angle = 0.5 * Math.PI * t;
+    lines.push(`Node;${g + 1};;${real(length * s)};${real(Math.sin(angle))};${real(Math.cos(angle))}`);
+    // the two ends of the ring and its two meridian planes are symmetry planes
+    const held = `${s === 0 || s === 1 ? "156" : ""}${t === 0 ? "246" : ""}${t === 1 ? "345" : ""}`;
+    if (held) lines.push(`SinglePointConstrList;1;${[...new Set(held)].sort().join("")};${g + 1}`);
+  });
+  triangles.forEach((t, e) => lines.push(`ShellTria3;${e + 1};1;${t.join(";")}`));
+  return lines.join("\n") + "\n";
+}
+
+// The radial displacements of the grid points of a ring over the exact one: the least and the largest.
+function radialRange(run, grids) {
+  const exact = RING.pressure * (1 - RING.poisson ** 2) / (RING.young * RING.thickness);
+  const displacements = table(run, "displacements");
+  const ratios = Array.from(displacements.ids, (id, row) => {
+    const angle = 0.5 * Math.PI * grids[id - 1][1];
+    return (displacements.values[6 * row + 1] * Math.sin(angle) + displacements.values[6 * row + 2] * Math.cos(angle)) / exact;
+  });
+  return [Math.min(...ratios), Math.max(...ratios)];
+}
+
+// Rows of isosceles triangles whose long sides run along the circles: `cells` triangles over the quarter circle in
+// each of the `rows` rows along the axis, the grid points of the odd rows at the middles of those of the even rows.
+function ringInRows(cells, rows) {
+  const grids = [];
+  const rowGrids = [];
+  for (let j = 0; j <= rows; ++j) {
+    const places = j % 2 === 0 ? Array.from({ length: cells + 1 }, (_, i) => i / cells)
+      : [0, ...Array.from({ length: cells }, (_, i) => (i + 0.5) / cells), 1];
+    rowGrids.push(places.map((t) => grids.push([j / rows, t])));
+  }
+  const triangles = [];
+  for (let j = 0; j < rows; ++j) {
+    const [even, odd] = j % 2 === 0 ? [rowGrids[j], rowGrids[j + 1]] : [rowGrids[j + 1], rowGrids[j]];
+    for (let i = 0; i <= cells; ++i) {
+      // each triangle turns from the axis to the circle: its normal points out of the cylinder
+      if (j % 2 === 0) {
+        if (i < cells) triangles.push([even[i], odd[i + 1], even[i + 1]]);
+        triangles.push([even[i], odd[i], odd[i + 1]]);
+      } else {
+        triangles.push([odd[i], even[i], odd[i + 1]]);
+        if (i < cells) triangles.push([odd[i + 1], even[i], even[i + 1]]);
+      }
+    }
+  }
+  return { grids, triangles };
+}
+
+// 8 × 8 cells cut along a diagonal, the grid point (5, 4) moved to `epsilon` of its distance from the middle of the
+// diagonal it faces, that of the cell (4, 4): the triangle 73, of grid points 41, 50 and 51, has its three grid points
+// along one line of the cylinder.
+function ringWithFlattenedTriangle(epsilon) {
+  const n = 8;
+  const id = (i, j) => 1 + i * (n + 1) + j;
+  const grids = [];
+  for (let i = 0; i <= n; ++i) for (let j = 0; j <= n; ++j) grids.push([i / n, j / n]);
+  grids[id(5, 4) - 1] = [(4.5 + 0.5 * epsilon) / n, (4.5 - 0.5 * epsilon) / n];
+  const triangles = [];
+  for (let i = 0; i < n; ++i)
+    for (let j = 0; j < n; ++j)
+      triangles.push([id(i, j), id(i + 1, j), id(i + 1, j + 1)], [id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+  return { grids, triangles };
+}
+
+test("flattened triangles along the circles of a cylinder are read as the cylinder by MixedHybridFormulation", () => {
+  // 4 triangles of 162 degrees over the quarter circle in each of 8 rows over a quarter of the radius: the plane of
+  // each leans by 32 degrees from the cylinder, one way and the other by turns, 63 degrees between two neighbours
+  // against a fold angle of 20. Before these triangles took the normal of the elements around them, the mesh was
+  // read as folded along every edge.
+  const { grids, triangles } = ringInRows(4, 8);
+  const run = solve(pressurisedRing(grids, triangles, { length: 0.25, degree: 3 }), undefined);
+  const [least, largest] = radialRange(run, grids);
+  assert.ok(least > 0.999 && largest < 1.001, `radial displacement over the exact one: ${least} to ${largest}`);
+  assert.deepEqual(warningsOf(run).map((d) => d.code).filter((code) => code === "geometry-fold-by-angle"), []);
+  assert.match(reportOf(run), / 0 sharp /);
+  assert.match(reportOf(run), /; \d+ triangles are flattened \(two angles whose tangents sum to less than 0\.4\d*, as seen along the surface\): the plane of their grid points is not that of the surface, and they take the normal of the elements around them/);
+});
+
+test("one flattened triangle in a mesh of MixedHybridFormulation is computed, and refused when it has no area left", () => {
+  // a triangle of 179 degrees on the cylinder (a hundredth of the distance to the diagonal): computed. At degree 2,
+  // which keeps the case short, the thin triangles around it cost 0.8 %; the validation suite has the case at the
+  // default degree, to 1e-3.
+  const thin = ringWithFlattenedTriangle(0.01);
+  const run = solve(pressurisedRing(thin.grids, thin.triangles), undefined);
+  const [least, largest] = radialRange(run, thin.grids);
+  assert.ok(least > 0.98 && largest < 1.02, `radial displacement over the exact one: ${least} to ${largest}`);
+  assert.match(reportOf(run), /; 1 triangles are flattened/);
+  // the regular mesh has none, and its report does not speak of them
+  const regular = ringWithFlattenedTriangle(1);
+  assert.doesNotMatch(reportOf(solve(pressurisedRing(regular.grids, regular.triangles), undefined)), /flattened/);
+  // its third grid point on the curve of its long edge: nothing can be computed, and the refusal says what to do
+  const closed = ringWithFlattenedTriangle(0.0005);
+  assert.throws(() => withModel(pressurisedRing(closed.grids, closed.triangles), undefined, (model) => solver.run(model, "statics")),
+    /ShellTria3 73: .*the triangle of grid points 41, 50 and 51 is flattened until it has no area left on the surface: one of its grid points is on the curve the reading gives the opposite edge, or beyond it, and nothing can be computed on the triangle\. Move that grid point away from the edge, or remove the triangle by merging two of its grid points/s);
+});
+
+// ---- a mesh coarse for its curvature, and the normals of the surface given to it ------------------------------------
+
+// 4 × 4 cells cut along a diagonal on the quarter ring, 22.5 degrees a cell, their inner grid points moved by up to
+// 0.3 of a cell in each parameter. Returns the mesh and the normal of the cylinder at every grid point.
+function scatteredRing() {
+  const n = 4;
+  const id = (i, j) => 1 + i * (n + 1) + j;
+  // a number in [-1, 1) from the grid point, the same on every machine
+  const noise = (g, salt) => { const s = Math.sin(12.9898 * g + 37.719 * salt) * 43758.5453; return 2 * (s - Math.floor(s)) - 1; };
+  const grids = [];
+  for (let i = 0; i <= n; ++i)
+    for (let j = 0; j <= n; ++j) {
+      const isInside = i > 0 && i < n && j > 0 && j < n;
+      grids.push(isInside ? [(i + 0.3 * noise(id(i, j), 1)) / n, (j + 0.3 * noise(id(i, j), 2)) / n] : [i / n, j / n]);
+    }
+  const triangles = [];
+  for (let i = 0; i < n; ++i)
+    for (let j = 0; j < n; ++j)
+      triangles.push([id(i, j), id(i + 1, j), id(i + 1, j + 1)], [id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
+  const normals = grids.map(([, t], g) => [g + 1, 0, Math.sin(0.5 * Math.PI * t), Math.cos(0.5 * Math.PI * t)]);
+  return { grids, triangles, normals };
+}
+
+test("a mesh of MixedHybridFormulation too coarse for its curvature is a warning, and takes the normals of the surface", () => {
+  const { grids, triangles, normals } = scatteredRing();
+  const text = pressurisedRing(grids, triangles, { degree: 3 });
+  // The normals read from this mesh disagree between two shells: the cylinder is not read, and the results are far
+  // from the exact ones (the fold angle, which the cells pass, makes folds of the mesh besides).
+  const read = solve(text, undefined);
+  const coarse = warningsOf(read).filter((d) => d.code === "mesh-coarse-for-curvature");
+  assert.equal(coarse.length, 1, JSON.stringify(warningsOf(read).map((d) => d.code)));
+  assert.match(coarse[0].text, /the mesh of the shells is too coarse, or too irregular, for the curvature of the surface to be read from it, and the results may be far from those of a finer mesh/);
+  assert.match(coarse[0].text, /refine the mesh, or give the normals as said below; the normals of the surface of the shells are read from the mesh, and those of two shells disagree along \d+ edges read smooth, by up to \d+\.\d+ degrees/);
+  const [readLeast, readLargest] = radialRange(read, grids);
+  assert.ok(readLeast < 0.9 || readLargest > 1.1, `the results read are wrong: ${readLeast} to ${readLargest}`);
+  // With one normal at every grid point: no edge is sharp though the cells turn by more than the fold angle, no normal
+  // is refused, the warning is gone and the radial displacement is the exact one.
+  const declared = solve(text, { normals });
+  assert.match(reportOf(declared), / 0 sharp /);
+  assert.deepEqual(warningsOf(declared).map((d) => d.code).filter((code) => /coarse|fold-by-angle|kink/.test(code)), []);
+  const [least, largest] = radialRange(declared, grids);
+  assert.ok(least > 0.999 && largest < 1.001, `radial displacement over the exact one: ${least} to ${largest}`);
 });

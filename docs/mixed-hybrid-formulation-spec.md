@@ -126,9 +126,30 @@ locking.
 - Degrees of the shells: every shell has the degree of the model, or its own when `MixedHybridDegree` is `Auto`
   (`ShellDegreeChoice`). Auto starts at degree 3. Let h be the square root of the affine area, s the maximum normal departure,
   and t the minimum corner thickness. A cell with h > 4t and s > t/64 takes degree 4 on the exterior outline.
-  Inside the same thin curved region, relative departure above 0.20 triggers enrichment. Elsewhere the
-  distortion threshold is 0.05. A cell with s > t always takes degree 4. These dimensionless cutoffs set the initial
-  layout. The outline includes cuts along symmetry planes. Shape alone cannot bound displacement or stress error. The departure
+  A relative departure above 0.20 triggers enrichment on every cell (it was 0.05 on the cells that are not thin and
+  curved until the measures below). A cell with s > t always takes degree 4. These dimensionless cutoffs set the
+  layout, in one solve. Measured against 16 × 16 regular quadrilaterals of degree 4, on 8 × 8 cells: the row of thin
+  curved cells along the outline (30 triangles of 128) takes the error of the pinched cylinder from 3.2 % at degree 3
+  to 0.85 %, against 0.82 % with every cell at degree 4, and that of the roof of Scordelis and Lo with transverse
+  shear from 0.26 % to 0.18 %, against 0.17 %; on the pinched hemisphere (s > t) nearly every cell takes degree 4,
+  which the 0.23 % of degree 3 against 0.04 % justify. A moderate distortion predicts little: with the grid points
+  moved by 0.3 of a cell, the membrane of Cook is off by 0.068 % at degree 3 and 0.026 % at degree 4, and by 0.070 %
+  with the 35 cells of 64 that a limit of 0.10 would enrich; a clamped plate and the twisted beam are within
+  0.011 % at degree 3, where the limit of 0.05 put 52 and 58 cells of 64 at degree 4.
+  A cell with transverse shear also takes degree 4 along a side of the outline that carries an **edge layer**: a
+  side whose grid points hold no rotation in any constraint of the model (a soft support, which holds the deflection
+  alone, or a free side), when the cell is larger than the layer, which is one thickness wide (√area above 1.5
+  thicknesses for a quadrilateral, 0.6 for a triangle). A side whose two grid points hold a rotation is hard
+  supported, clamped or on a symmetry plane and has no layer; the constraints are read whatever set a subcase
+  selects, since the degrees are chosen once for the model. Measured on a square plate under pressure, softly
+  supported, against cells of degree 4 with a row one thickness wide along the sides, at a thickness of a twentieth
+  of the side: 8 × 8 quadrilaterals are off by 0.26 % at degree 3, 0.042 % at degree 4 and 0.042 % with the 28
+  cells of the outline at degree 4; 8 × 8 triangles by 0.63 %, 0.15 % and 0.15 %. On free sides the same, on errors
+  of 0.01 to 0.05 %; on the membrane of Cook, whose three free sides take the row, 8 × 8 quadrilaterals go from
+  0.051 % to 0.020 % against 0.019 % at degree 4. With hard supports every degree is exact to 1e-5 and no cell is
+  enriched. At a thickness of a hundredth of the side the row gives the result of degree 4 too, but neither
+  resolves the layer (0.39 % left on 8 × 8 quadrilaterals): the row of elements one thickness wide of section 3.6
+  remains the answer there, and `edge-layer-not-resolved` says so. The outline includes cuts along symmetry planes. Shape alone cannot bound displacement or stress error. The departure
   is the largest sampled distance between the surface and that map, over the square root of the area
   (zero for a flat parallelogram and for a flat triangle, about an eighth of the angle of an arc). One construction
   gives every configuration of degrees: an element has a degree k for its inside and the degree n_e ≤ k of each of its
@@ -145,7 +166,10 @@ locking.
   quadratic displacements stay exact on a flat element. The shells that share an edge with solids keep the degree of the model: the ties of
   section 3.4 read as many functions on the edge of the shell as on that of the solid. The lines on an edge of the
   shells take the degree of the edge. Solids and lines alone have the degree of the model.
-- In full linear statics, Auto tests the loaded solution on every edge still at degree 3.
+- With the model parameter `MixedHybridDegreeAdaptation` set to `Yes` (`No` by default), Auto also adapts the
+  degrees to the loads in full linear statics, at the price of a second solve: on a small model that costs more than
+  a uniform degree 4 (the roof of Scordelis and Lo in 32 triangles on twelve threads: 45 ms with it, 19 ms without,
+  23 ms at degree 4 and 14 ms at degree 3), so that it is asked, not assumed. It then tests the loaded solution on every edge still at degree 3.
   On each side it projects the difference between the kinematic and hybrid rotations on Legendre modes 0 through 3
   using five Gauss points and the rational edge measure. Mode 3 probes the additional quartic rotation. On a
   smooth interior edge without a stiffener it also sums the membrane work of the two sides on the added
@@ -475,6 +499,58 @@ default, the angle within which the `ClassicFormulation` shells share a normal a
 A curved surface meshed with elements that each turn by more than the fold angle is therefore read as facets, with a
 warning (`geometry-fold-by-angle`, section 10.5); a fold shallower than the angle is read smooth, and rounded.
 
+**Flattened triangles.** The plane of a triangle whose three grid points are nearly along one line of a curved surface
+is not the tangent plane. A surface of curvature κ along the longest side of the triangle, of length L, lifts the
+third grid point above that side by κ d₁ d₂ / 2 (d₁ and d₂ its distances from the two ends, along the side), against
+a height h of the triangle in the surface: the plane turns about the side by
+
+    atan(κ d₁ d₂ / (2 h)) = atan(κ L / (2 (tan α + tan β)))
+
+with α and β the angles of the triangle on that side, and by a quarter of a turn as the triangle closes. On rows of
+such triangles the planes lean one way and the other by turns, and the mesh looks folded along every edge.
+
+- A triangle is **flattened** when tan α + tan β < 0.4 (`FLATTENED_TRIANGLE_TANGENTS`): its plane then turns by more
+  than 1.25 times the angle κ L that its longest side spans. An isosceles triangle is flattened beyond 157 degrees; a
+  thin triangle with a right angle is not (tan β is large: its plane is held by its short side). The shape is that of
+  the triangle seen along the mean normal of the elements around it, since the height that the curvature gives the
+  triangle out of the tangent plane is no height in the surface.
+- A flattened triangle takes **the normal of the elements around it** wherever the reading needs the normal of an
+  element: the unit sum of the vector areas of the shells around its three grid points (the shells met by walking
+  round each grid point from the triangle, across the edges of two shells that are neither raw nor declared sharp),
+  each turned as the triangle is. The areas weigh the shells, so that a flattened triangle among sound ones takes
+  their normal, and rows of flattened triangles, where the shells around a grid point lean both ways alike, take the
+  normal of the surface.
+- That normal is used for the fold angle of the edges of the triangle, for the check of a declared normal against the
+  shell (45 degrees, "Declared normals" below), for the sides of the normals in the reading, and for the z axis of the
+  element (its x axis is the side G1-G2 less its part along that normal). The surface of the element itself is read
+  as that of any element: its edges follow their mesh lines and the normals at its grid points.
+- A quadrilateral is never flattened: the cross product of its diagonals stays the normal of its mean plane however
+  thin it is.
+
+Measured on a cylinder under internal pressure (a quarter of a ring between symmetry planes, radius over thickness
+1000, 11 degrees a triangle along the circles), with the fold angle deciding every edge: rows of triangles of 161 and
+169 degrees along the circles, whose planes lean by 17 and 32 degrees, give the exact radial displacement to four
+digits. With their own planes, at a radius over thickness of 100, the reading refused the first mesh and took the
+second as folded (-1.4 to 2.2 times the exact displacement, with one warning); rows of 173 degrees, whose planes lean
+by 51 degrees, were refused even with every edge declared smooth, the normals of two neighbours being more than a
+quarter of a turn apart. One triangle of 179 degrees in a regular mesh: exact to four digits. On the roof of
+Scordelis and Lo, rows of triangles of 160 degrees, a triangle of 179 degrees and triangles 100 times longer than
+wide give the sag of the regular meshes to four digits (`wasm/test/validation/flattened-triangles.test.mjs`); the
+`ClassicFormulation` shells give 0.25 to 1.17 times that sag on the same meshes.
+
+Limits:
+
+- A flattened triangle whose third grid point is on the curve of its longest edge, or beyond it, has no area on the
+  surface and is refused (a triangle of 179.9 degrees on a cylinder; the message says to move the grid point or to
+  merge two grid points of the triangle).
+- Beside a fold that nothing declares, the normal of a flattened triangle leans towards the other side of the fold:
+  measured on two planes at a right angle with the long side of the triangle on the fold, the fold is read at 56
+  degrees (sharp) and the two other edges of the triangle at 34 degrees (sharp too, named by
+  `geometry-fold-by-angle`). Declared edges are not affected.
+- The faces of the skin of the solids keep their own planes for the fold angle.
+- Thin elements raise the pivot ratios of the factorisation whatever the reading (section 5.8): rows of triangles of
+  173 degrees on the cylinder above, 30 times longer than wide, fail the ratio test at its default.
+
 **Declarations.** They come before the angle, edge by edge, by grid point and element IDs:
 
 | Declaration | Form | Meaning |
@@ -549,6 +625,15 @@ there for the shells that take it (not in the reference):
   the grid point that the walk around it joins across edges that are neither sharp nor raw, as the declarations and
   the fold angle make them. A normal with an element holds for the side of that shell. A normal without an element
   needs a grid point of one side.
+- **A normal without an element says that the surface does not fold at its grid point.** An edge at that grid point
+  that nothing else declares is smooth whatever the fold angle, between two shells that can both take the normal
+  (within 45 degrees of their own normals there); its state is then a declared one. A mesh coarse for its curvature
+  passes the fold angle without a fold (four elements over a quarter of a circle turn by 22.5 degrees each), and the
+  normals of the surface, which such a mesh needs most, were refused there for grid points of several sides. Measured
+  on a quarter of a cylinder under pressure, 4 × 4 cells cut in triangles and moved by 0.3 of a cell, the fold angle
+  deciding: -409 to 132 times the exact radial displacement without the normals, the exact one to four digits with
+  them. One normal at a grid point of a true fold is far from one side at least: the edges stay with the angle and
+  the normal is refused as before; a fold through a grid point is declared sharp, with one normal for each side.
 - **The corners of the shells only.** A normal at a grid point of the solids or of the line elements alone is not
   taken: the skin of the solids is read from the mesh. Nor is a normal at a mid-side grid point, or at a corner whose
   edges all have one: an edge with a mid-side grid point is the parabola through it, whatever the normals at its
@@ -1362,11 +1447,102 @@ computation changing (the default `FieldUse`).
   about 3 ms to build on 2k + 4 points, and the choice of its rule 0.1 to 0.3 ms. On 2 304 quadrilaterals the
   factorisation takes the largest share of the time. Beside the rule of each element, what keeps the cost there, none
   of which changes a bit of the results:
+  - the shells are prepared and built on the thread pool when the model is set up (their maps, their unknowns,
+    their rules, then their matrices: each from the part alone, so that the threads change nothing of them), the
+    assembly forms the costly elements in small pieces (`ElementFamily::elementsPerAssemblyPiece`: four shells, one
+    solid, where 128 classic elements make a piece), the stiffness and the mass of a kept element are read where they
+    are kept, and the reading of the surface keeps the fans it walks and gathers the grids of a fit once for a fan,
+    in hashed tables. The geometry report and the rounding of the edges are read on the pool as well, the
+    connectivity of the system forms the elements in the pieces of the assembly, and the rigid motions of a shell
+    read the tables of its edges alone. The mass of a point is formed from what the displacement and the rotation
+    are (u = Σ φ_i U_i, β = −Σ (ν · U_i) ∇φ_i + Σ γ_k v_k, section 3), not as products of their full rows: the same
+    terms, each within 1e-12 of its size (the load of a weight of 512 triangles from 34 ms to 27 ms).
+    Measured natively on twelve threads on the roof of Scordelis and Lo in triangles of degree 4, a static analysis
+    under its weight: 55 ms to 17 ms on 4 × 4 cells, 193 ms to 52 ms on 8 × 8, 620 ms to 196 ms on 16 × 16 (0.4 to
+    0.6 ms an element, against 0.03 to 0.09 ms for a `ClassicFormulation` quadrilateral); the reading of the surface
+    of 512 triangles from 124 ms to 34 ms. On one thread the same runs gain a quarter (the reading, the mass). The
+    report of the run of 16 × 16 gives 194 ms: 112 for the set-up (341 on one thread), 27 for the load of the
+    weight (99 on one thread: it goes through the mass matrix), 24 for the factorisation and 13 for the assembly;
+  - what was left on one thread, or kept the threads waiting, now runs on the pool: the reading of the surface (the
+    curves of the edges by pieces of edges, the first normals and the conditions of the agreement of the normals of
+    the triangles; its caches are tables cut into slices, each under its own lock, and the reading is the same to
+    the last bit whatever the threads), the surfaces of the elements, the rigid motions of the shells (built with
+    the part where it has a pool; the six rigid motions on the unknowns of the entities are formed once for a run
+    and kept with its map of the unknowns), and the matrices of an element are stored in blocks that each thread of the pool keeps and takes again
+    (`base::RecycledBlocks`: an element allocates 33 blocks of 16 KB to 64 KB, for which the heap of the system
+    takes one lock; with the heap alone the load of a weight took longer on twelve threads than on six). Measured
+    natively on the same roof in 4 608 triangles of degree 4 (i5-12400F, six cores and twelve threads, on which a
+    loop that only computes runs 5.1 times faster on six threads and 7.2 times on twelve):
+
+    | Threads | 1 | 2 | 4 | 6 | 12 |
+    |---|---|---|---|---|---|
+    | Before | 4.75 s | 3.09 s | 2.32 s | 2.08 s | 2.16 s |
+    | Now, a first run | 4.59 s | 2.69 s | 1.74 s | 1.48 s | 1.25 s |
+    | Now, run again in the process | 4.49 s | 2.55 s | 1.64 s | 1.40 s | 1.18 s |
+
+    3.2 times faster on six threads and 3.8 times on twelve (2.3 and 2.2 before); 512 triangles take 175 ms on six
+    threads and 147 ms on twelve (215 and 192 before), and the runs above on twelve threads 15 ms on 4 × 4 cells,
+    43 ms on 8 × 8 and 152 ms on 16 × 16 (0.3 to 0.5 ms an element; 0.18 ms at degree 3 and 0.11 ms at degree 2 on
+    16 × 16, against 0.06 ms for a `ClassicFormulation` quadrilateral on that mesh). On six threads the builds of the elements run 4.0 to 4.6
+    times faster than on one, the reading 3.0 times, the load of the weight 3.2 times, the factorisation 2.5 times.
+    (The run of the table writes the displacements alone: it does not keep the operators of the stress recovery,
+    next item; a run that asks the stresses takes 1.59 s and 1.36 s on six and twelve threads before their
+    recovery.) What stays on one thread, about a quarter of the run on six threads (0.4 s, in pieces of 10 to
+    70 ms): the memory the run gives back when it ends (the stored stiffness matrices, the elements kept: giving
+    it back on the pool was measured slower than on one thread, 115 ms against 87 ms), the derivation of the
+    supports, the cards and the description of the shells, the components the supports determine in the results, the product of
+    the stiffness by one vector, the inertial loads, and the symbolic part of the factorisation;
+  - the large blocks of the run (its factors, fronts, matrices and result arrays) are kept when they are released
+    and handed to the next request of their size, in this analysis and in the next of the process
+    (`base::KeptBlocks`, [memory kept between analyses](large-models.md#memory-kept-between-analyses)): on six
+    threads the subtrees of the factorisation had every thread at work, each 2.4 times slower than on one thread
+    with fresh blocks, 1.3 times with kept ones. Measured in alternation on the run of the table repeated in one
+    process: 6 % faster on six and twelve threads with the blocks kept (1.51 s to 1.42 s, 1.34 s to 1.26 s), its
+    factorisation 15 % and its recovery 20 %; a first run of a process 2 to 3 %;
   - an element is built once: the part keeps it whole while 128 MB last, then with the operators of its stress
     recovery alone (about 0.2 MB a quadrilateral, up to 1 GB), so that the recovery, the thermal loads and the
-    geometric stiffness read it; a use that needs neither the stiffness nor the mass builds it without them. The
+    geometric stiffness read it; a use that needs neither the stiffness nor the mass builds it without them, and
+    the mass of an element the part does not keep is built alone (it reads the map and the section of the
+    element, none of its other matrices). A static analysis on the full path that asks no result of the elements
+    (no stress, strain, force, strain energy, grid point force nor stress at the grid points) and keeps nothing
+    for a later one does not keep those operators beyond the first 128 MB: nothing would read them, and memory
+    written for the first time is what the threads do worst (on the reference PC, blocks of 1 MB allocated,
+    written and released run 2.6 times faster on six threads than on one, where a loop that only computes runs
+    5.1 times faster). For 4 608 triangles of degree 4 that is 920 MB less to write and to give back: measured in
+    alternation, 1.59 s to 1.49 s on six threads and 1.36 s to 1.25 s on twelve, the same displacements to the
+    last bit. A reader that comes after all (an output asked later on the same model) builds its element and
+    keeps it then. The
     kernels of the solids are kept the same way, within 3 GB and a quarter of the memory the run has left, their
     bytes reserved in its memory budget (a quarter of them with their stiffness, the others without it);
+  - the condensed path (section 5.11) builds an element once too. The connectivity of a model whose stiffness
+    matrices nothing keeps reads the unknowns of its elements without building them
+    (`ElementFamily::appendStiffnessDofs`); the load vectors of the elements are kept while the
+    units are condensed (the weight of a shell is formed once for the model, where each unit formed it again); the
+    cost estimates of the units and the elements of a unit are computed on the pool; the interface and the couplings
+    of the enforced unknowns read their blocks with a cursor (`SymmetricBlockAccess::BlockCursor`) in the place of
+    three searches a term. The model of the formulation is built once for the cut, the plan and the analysis: the
+    first static analysis takes the planner the units were made with, its index and its memory budget
+    (`api::KeptPlanner`). A complete static run without inertia relief nor cache assembles no mass for its units
+    (`reduction::UnitModel::assemblesMass`), the plan makes the symbolic analyses its caller reads alone, and on
+    several threads the solver cuts two units a thread where the model allows (`api::automaticUnitBytes`). Measured
+    natively on a stiffened cylindrical panel (a skin, 7 frames and 14 stringers glued to it, 2 532 quadrilaterals of
+    degree 4, 230 602 unknowns, its weight, the displacements of every grid point; the reference PC of the table
+    above):
+
+    | Path | 12 threads, before | 12 threads, now | 1 thread, before | 1 thread, now |
+    |---|---|---|---|---|
+    | Condensed, 23 units (40 MB a unit) | 6.6 s | 2.3 s | 21.4 s | 7.9 s |
+    | Condensed, the units of the solver | 11.4 s (2 units) | 2.3 s (27 units) | – | 7.3 s (one unit: the full path) |
+    | Full path | 1.7 s | 1.7 s | 6.6 s | 6.6 s |
+
+    The largest difference between the displacements of the condensed path and those of the full path, relative to
+    the largest displacement, is 2e-8 (1.8e-8 with 27 units, 1.1e-8 with 23). The full path stays the fastest on
+    shells glued to one another, whose interfaces are wide, and it is the path of an analysis that asks no
+    condensation; the condensed path is for the model whose factor does not fit the memory, the results asked on a
+    part of it and the reanalysis ([condensation](condensation.md)). What its time holds on twelve threads with 27
+    units: the cut 0.45 s (the model of the formulation 0.3 s of it), the plan 0.1 s, the condensation of the units
+    1.2 s (the builds of the elements for the most part), the interface problem 0.4 s, and 0.2 s to give back the
+    model when the run ends;
   - what an element reads at its points whatever the field is formed once for the element (the membrane functionals,
     section 3.1), products are formed on the columns that are not zero and on one triangle where they are symmetric;
   - the functions of a reference point (a corner rotation, the geometry report, an edge support) read the weight and
@@ -1543,12 +1719,19 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 **The diagnostics** of a run (`geometry_report` of the reference, extended):
 
 - `geometry-report`: a summary for the shells (the edges, how many raw, how many sharp and how many of these by the
-  fold angle alone, the largest kink, rounding and turn of the outline, the number of corners of shells that take a
+  fold angle alone, the largest kink, rounding and turn of the outline, the number of flattened triangles, section
+  4.4, the number of corners of shells that take a
   declared normal and how far the farthest is from the normal of its shell, the number of shells on each quadrature
   rule, section 6, and, with `MixedHybridDegree` `Auto`, the number of shells of each degree, section 3.1) and one for
   the skin of the solids;
 - `geometry-normal-far`: a warning that counts the declared normals farther than the fold angle from the normal of a
   shell that takes them, and names the farthest (section 4.4);
+- `mesh-coarse-for-curvature`: the warning that takes the place of the information below when the largest
+  disagreement of the normals read passes 0.1 degree: the mesh is too coarse, or too irregular, for its curvature to
+  be read from it. Measured on a quarter of a cylinder under internal pressure (radius over thickness 100) whose
+  grid points are moved by 0.3 of a cell, with every edge declared smooth: no disagreement on the six meshes of
+  4 × 4 to 16 × 16 cells that give the exact radial displacement, 0.24 and 0.28 degree on the two that give 0.84 to
+  1.27 and 0.58 to 1.41 times that displacement. The answer is a finer mesh, or the normals of the surface;
 - `normals-read-from-mesh`: an information that counts the edges read smooth, without a mid-side grid point, along
   which the normals of two shells disagree by more than 0.01 degree while one of their grid points at least reads its
   normal from the mesh, names the largest disagreement and says that a mesh made on a known geometry can declare its
@@ -1585,6 +1768,8 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | PointsPressureLoad on a face of a shell or a solid of the formulation goes through the pressure facet (section 7), of the sign of the order of its grid points | The consistent load of the element instead of forces at the grid points. |
 | The state of an edge (smooth, sharp, raw) is decided by the model's `ShellNormalAngle` where nothing declares it; a sharp edge of shells keeps its own line; edges can be declared smooth, sharp for one side of a junction, and mesh lines continued or ended (section 4.4) | The owner's decisions of 20 November 2026 (section 15): the reference has raw edges and elements and the sharp edges of the skin alone, every other edge being smooth; its reading rounds every fold that is not declared and takes the outline round the corners its rules do not see. The preprocessor decides and declares; the solver keeps one default. |
 | A side of an edge that no element faces across (a sharp edge, a side of a junction) is a boundary of that side for the continuation of its line where it has triangles | The reference has this rule on the outline only; a sharp edge between triangles would have no line. |
+| A flattened triangle (tan α + tan β < 0.4 on its longest side, seen along the surface) takes the normal of the elements around it for the fold angle, the sides of the normals and the axes of the element (section 4.4) | The reference has the plane of every element; on a curved surface the plane of a flattened triangle is up to a quarter of a turn from the tangent plane, and the mesh was refused or read as folded. |
+| A quadric fitted at a grid point takes no weight when its grid points do not determine its slopes (the ridge times the variance of a slope in the scaled normal equations above 1e-6) | In the reference the ridge picks one of the quadrics through the grid points and the regression calls its normal certain: next to a corner of the outline of a mesh along the lines of a cylinder it is 0.2 to 5 degrees off, and took the whole weight as soon as a thin triangle nearby made the mesh lines uncertain. |
 | Fasteners, welds and glued contacts read the shells and solids of the formulation at their point over every DOF of the element (section 5.10), the point placed by the shape functions of the card; a fastener or a weld reads the shells over the footprint of its cross-section | The reference has no such elements. |
 | Temperatures of a solid: nodal temperature changes interpolated at the physical points of the kernel. Corner data alone use the linear element. Mid-side temperatures use the quadratic nodal map, with missing edge data interpolated from the corners; an expansion that differs between directions is refused under a temperature load | The kernel of the reference takes one expansion coefficient and a temperature field of the position. |
 | A pressure along a direction on a solid face is taken when it is the same at every corner of the face | The kernel's traction field is uniform there. |
@@ -1655,6 +1840,12 @@ by `SurfaceEdge`, `SurfaceFacet` and `SurfaceLine` records, or by `Parameter;Geo
 is nothing to declare; the program only chooses the formulation. A curved surface without fold declares every inner
 edge smooth, a fold its edges raw or sharp, a skin of solids its sharp and smooth edges, an outline its corners that
 the mesh does not show. The `formulationGeometry` option of the program is checked by the fast suite.
+
+`wasm/test/validation/flattened-triangles.test.mjs` computes the roof of Scordelis and Lo and a cylinder under
+pressure on rows of triangles of 160 degrees, on one triangle of 179 degrees, and on triangles 100 times longer than
+wide inside the mesh and on its outline, with the edges declared smooth and with the fold angle deciding: the sag and
+the radial displacement of the regular meshes to 1e-3 (section 4.4, "Flattened triangles"). The reading of these
+meshes is checked by `checks/mixedHybrid/FlattenedTriangleChecks.cpp`.
 
 `wasm/test/validation/declared-normals.test.mjs` computes irregular meshes of a torus and of a doubly sinusoidal
 surface with the normals read from the mesh and with the normals of the surface written as `ShellNormal` records

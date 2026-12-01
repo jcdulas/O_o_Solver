@@ -73,7 +73,8 @@ folders in that order, which is the order in which the pieces depend on one anot
   the map that reports its reaction at the grid points. Handed to RigidElimination first.
 - `dofs/EntityForceCarry`: the forces on the entity DOFs carried to the grid points of their entities with their
   resultant force and moment (the set of least norm), for the grid point force balance; a derived support takes its
-  own map.
+  own map. The six rigid motions on the entity DOFs it reads are formed once for a DOF map and kept with it
+  (`keptEntityRigidModes`).
 - `constraints/RigidElimination`: Gm, u_m = Gm·u_n, from all of them, chains resolved in dependency order (a cycle and a
   DOF dependent twice are diagnostics); `expandToG`, `reduceToN` (loads by virtual work) and `computeMpcForces`
   (MPCFORCES: q_m = (K·u − P)_m, q_n = −Gmᵀ·q_m).
@@ -94,11 +95,13 @@ folders in that order, which is the order in which the pieces depend on one anot
   columns O_o_Model gives do not cover the springs, Bushing and Bar2. The stiffness matrices it computes are kept for
   the assembly of Kgg in an `assemble/ElementMatrixStore` within a share of the budget (on a 1 M DOF plate model,
   setup and assembly went from 1.57 s to 1.2 s), dropped beyond it (the assembly then computes them again). The
-  solutions that assemble Kgg right after the pass ask for the store: statics and normal modes.
+  solutions that assemble Kgg right after the pass ask for the store: statics and normal modes. Where no store keeps
+  the stiffness (the planner of a condensation), a family that lists the DOFs of its elements without their matrices
+  is asked for them alone (`ElementFamily::appendStiffnessDofs`: the shells of the mixed hybrid formulation).
 - `assemble/StiffnessAssembler`, `assemble/MassAssembler`: Kgg and Mgg through linalg's `SparseAssembler`
   (ElementDof → NodeDof); the mass lumped or coupled (Parameter CoupledMass), times Parameter WeightToMass once assembled, with the
   non-structural mass of an NonStructMass set (`assemble/NonStructuralMassShares`: NonStructMass and NonStructMass1 per unit length or area;
-  NonStructMassLumped and NonStructMassLumped1 refused). `assemble/ParamLookup` reads the PARAMs with the bad-param rule.
+  NonStructMassLumped and NonStructMassLumped1 refused). `assemble/ParamLookup` reads the PARAMs: a value that is not what a PARAM expects stops the run (`bad-param`).
 - `constraints/MsetCouplings`: the node couplings the m-set elimination adds (each element group touching a
   dependent point, extended with the points of its Gm rows; each dependent point with its Gm points), so that Kgg
   and Knn share one pattern. `constraints/MsetElimination`: Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm on the

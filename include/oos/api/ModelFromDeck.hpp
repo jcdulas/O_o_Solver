@@ -15,14 +15,16 @@ namespace oos::api
 {
 struct DeckOptions
 {
-    std::string elementFormulation; // Empty uses the deck's selection.
+    // The members have initialisers so that a caller may name some of them only ({.condensation = true}) without a
+    // warning of the compiler about the others.
+    std::string elementFormulation{}; // Empty uses the deck's selection.
     bool condensation = false;      // Include the component and interface tables.
     // The geometry declarations of the program for MixedHybridFormulation (ModelInput::FormulationGeometryLists: the
     // smooth, sharp and raw edges, the mesh lines, and the normals of the surface where the program knows them), added
     // to those of the cards of the deck; where both name the same edge, mesh line or grid point, these win. Empty:
     // the cards of the deck alone. Lists that are all empty say that the model was prepared, as the model parameter
     // GeometryDeclarations does.
-    std::optional<ModelInput::FormulationGeometryLists> formulationGeometry;
+    std::optional<ModelInput::FormulationGeometryLists> formulationGeometry{};
 };
 
 // Build an independent analysis snapshot. Arrow release callbacks retain the exported columns;

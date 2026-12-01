@@ -9,8 +9,10 @@
 #include "oos/elements/mixedHybrid/geometry/Surface.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <numbers>
 #include <stdexcept>
@@ -348,4 +350,42 @@ CHECK_CASE("declared normals: the declarations are scaled, sorted and checked")
         isRefused = true;
     }
     runner.expect(isRefused, "a zero normal is refused");
+}
+
+// One normal declared for a whole grid says that the surface does not fold there. On a mesh coarse for its curvature
+// (four elements over a quarter of a circle turn by 22.5 degrees each, more than the fold angle) the angle alone
+// makes every edge along the axis sharp, and a normal for the whole grid was then refused for a grid of several
+// sides: the normals of the surface could not be given to the very meshes that need them most.
+CHECK_CASE("declared normals: a normal for a whole grid makes smooth the edges the angle alone would fold")
+{
+    constexpr std::size_t N = 4;
+    const auto cylinder = [](double s, double t)
+    { return Vector3{s, std::sin(0.5 * PI * t), std::cos(0.5 * PI * t)}; };
+    const auto cylinderNormal = [](const Vector3& x) { return mh::unit3(Vector3{0.0, x[1], x[2]}); };
+    mh::MeshReadingInput mesh = geo::cellMesh(N, N, cylinder, CellPattern::Quadrilaterals);
+    mesh.foldAngle = FOLD_ANGLE;
+    const auto sharpCount = [](const mh::Topology& topology)
+    {
+        return std::count_if(topology.states.begin(), topology.states.end(),
+                             [](const mh::EdgeReading& e) { return e.state == mh::EdgeState::Sharp; });
+    };
+    // without normals: the N - 1 lines of edges along the axis between two rows of elements are sharp by the angle
+    const mh::Topology byAngle = mh::Topology::fromMesh(mesh);
+    runner.expect(sharpCount(byAngle) == static_cast<std::ptrdiff_t>(N * (N - 1)), "the angle folds the coarse mesh");
+    // with the normal of the cylinder at every grid: no fold, no refusal, every corner takes its normal
+    const ReadMesh declared = read(withNormals(mesh, cylinderNormal));
+    runner.expect(sharpCount(declared.topology) == 0, "no edge is sharp");
+    runner.expect(declared.topology.declaredNormalProblems.empty(), "no normal is refused");
+    runner.expect(declared.topology.declaredNormals.size() == 4 * N * N, "every corner takes its normal");
+    for (std::size_t e = 0; e < declared.topology.edges.size(); ++e)
+        if (declared.topology.edgeElements[e].size() == 2)
+            runner.expect(declared.topology.states[e].origin == mh::EdgeStateOrigin::Declared,
+                          "the edges between two elements are smooth by declaration");
+    runner.expectNear(normalError(declared, cylinderNormal).atGrids, 0.0, 1e-12, "the normals of the cylinder");
+    // a normal at one grid only: the edges at that grid are smooth, the others stay with the angle
+    mh::MeshReadingInput one = mesh;
+    one.declaredNormals[2 * (N + 1) + 2].push_back({WHOLE_GRID, cylinderNormal(mesh.grids[2 * (N + 1) + 2])});
+    const mh::Topology partly = mh::Topology::fromMesh(one);
+    runner.expect(partly.declaredNormalProblems.empty(), "the normal of one grid is taken");
+    runner.expect(sharpCount(partly) == static_cast<std::ptrdiff_t>(N * (N - 1) - 2), "two edges less are sharp");
 }

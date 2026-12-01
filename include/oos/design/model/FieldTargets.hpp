@@ -16,6 +16,16 @@
 #include <string>
 #include <vector>
 
+namespace oos::reduction
+{
+class UnitSet;
+}
+
+namespace oos::reduction
+{
+class UnitSet;
+}
+
 namespace oos::design
 {
 
@@ -107,13 +117,17 @@ public:
     // DesignNodeMove whose grid point the snapshot does not have or whose move is refused.
     // `sections`: the section library of a designed BarShapeProp or BeamShapeProp (null: none; a design point that
     // needs it throws).
+    // `units`: the units of condensation the relations and the moved grid points are counted on, those the plan of
+    // the condensed path is made on (the automatic units of the model); null: the components of the snapshot. Read
+    // here, not kept.
     FieldTargets(const DesignModel& model, const input::ModelSnapshot& snapshot,
-                 std::shared_ptr<const SectionLibrary> sections = nullptr);
+                 std::shared_ptr<const SectionLibrary> sections = nullptr, const reduction::UnitSet* units = nullptr);
 
     // One per relation of the model, in order.
     [[nodiscard]] const std::vector<FieldTarget>& targets() const noexcept { return m_targets; }
     [[nodiscard]] const FieldTarget& operator[](std::size_t relation) const { return m_targets[relation]; }
-    // The component IDs of the snapshot's units, in the order of connectedComponents.
+    // The IDs of the units: those of the unit set given, increasing, else the component IDs of the snapshot in the
+    // order of connectedComponents.
     [[nodiscard]] const std::vector<std::int64_t>& unitIds() const noexcept { return m_unitIds; }
 
     // One per shape basis of the model (ShapeRelations::bases() order).

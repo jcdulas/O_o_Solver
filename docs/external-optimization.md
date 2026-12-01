@@ -73,6 +73,8 @@ The [derivative coverage guide](derivatives.md) explains how to distinguish anal
 The [modal derivative guide](modal-derivatives.md) describes field selection, normalisation and the bordered systems
 used by the C++ first- and second-order calculations.
 The [coupled derivative guide](coupled-derivatives.md) describes analytic buckling and trim products and their limits.
+The `condensation` setting of a problem runs its analyses on the
+[condensed path](condensation.md#a-design-on-the-condensed-path).
 When an explicit condensation plan places a driven unit inside a condensed part, native SOL 144 gradients run that
 trim on the full structural path. This can increase memory use. Applied trim loads also require the full path.
 `derivatives: "numerical"` enables full analysis gradients for a native design point when its native linearization is

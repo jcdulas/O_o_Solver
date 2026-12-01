@@ -382,10 +382,29 @@ void MixedHybridShellFamily::computeStiffness(const ElementBatchView& view, Elem
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const MixedShell& shell = requiredShell(model, view, row);
-        const ShellElementData element = shellElementOf(model, shell, WITH_STIFFNESS);
         const LocalMap map = shellMapOf(view, model, shell);
+        // PERFORMANCE: the stiffness of an element the part keeps is read where it is kept. Asking the element
+        // (shellElementOf) copies its matrices and forms the tables of its points again, which the assembly does not
+        // read: a third of the time of the assembly of the stiffness on the roof of Scordelis and Lo.
+        const std::shared_ptr<const ShellElementData> kept = model.shellPart()->keptElement(shell.partIndex);
+        if (kept && !kept->matrices.stiffness.empty())
+        {
+            block.append(row, map.dofs, congruent(kept->matrices.stiffness, map));
+            continue;
+        }
+        const ShellElementData element = shellElementOf(model, shell, WITH_STIFFNESS);
         block.append(row, map.dofs, congruent(element.matrices.stiffness, map));
     }
+}
+
+bool MixedHybridShellFamily::appendStiffnessDofs(const ElementBatchView& view, ElementRange range,
+                                                 ElementMatrixBlock& block) const
+{
+    // the DOFs of the map of each shell, which computeStiffness appends with the matrix carried to them
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    for (std::int64_t row = range.first; row < range.last; ++row)
+        block.appendDofs(row, shellMapOf(view, model, requiredShell(model, view, row)).dofs);
+    return true;
 }
 
 FieldUse MixedHybridShellFamily::designFieldUse(const DesignedField& field) const
@@ -431,15 +450,27 @@ void MixedHybridShellFamily::computeMass(const ElementBatchView& view, ElementRa
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const MixedShell& shell = requiredShell(model, view, row);
-        const ShellElementData element = shellElementOf(model, shell, WITH_MASS);
-        if (!element.matrices.mass)
-            throw std::logic_error("MixedHybridShellFamily: the ShellPart was built without the masses");
         const double added = options.addedNonStructuralMass.empty()
                                  ? 0.0
                                  : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-        Matrix mass = *element.matrices.mass;
-        if (added != 0.0)
-            mass += addedMassOf(*model.shellPart(), element, added);
+        // PERFORMANCE: the mass of an element the part keeps with it is read where it is kept (a second use of the
+        // mass: shellElementOf copies the matrices and forms the tables of the points again). The added mass is
+        // integrated on these tables: it takes the element whole.
+        const std::shared_ptr<const ShellElementData> kept = model.shellPart()->keptElement(shell.partIndex);
+        Matrix mass;
+        if (kept && kept->matrices.mass.has_value() && added == 0.0)
+        {
+            mass = *kept->matrices.mass;
+        }
+        else
+        {
+            const ShellElementData element = shellElementOf(model, shell, WITH_MASS);
+            if (!element.matrices.mass)
+                throw std::logic_error("MixedHybridShellFamily: the ShellPart was built without the masses");
+            mass = *element.matrices.mass;
+            if (added != 0.0)
+                mass += addedMassOf(*model.shellPart(), element, added);
+        }
         const LocalMap map = shellMapOf(view, model, shell);
         block.append(row, map.dofs, congruent(mass, map));
     }

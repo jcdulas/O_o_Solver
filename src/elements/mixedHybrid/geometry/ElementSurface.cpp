@@ -1,6 +1,7 @@
 #include "oos/elements/mixedHybrid/geometry/ElementSurface.hpp"
 
 #include "oos/base/errors/InternalError.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/mixedHybrid/core/PolynomialBases.hpp"
 #include "oos/elements/mixedHybrid/core/Quadrature.hpp"
 
@@ -18,6 +19,8 @@ namespace
 constexpr double SAME_SURFACE_TOLERANCE = 1e-12;
 // The points per direction of that comparison.
 constexpr std::size_t SAME_SURFACE_POINTS = 7;
+// The edges one task of the geometry report reads (tens of microseconds each).
+constexpr std::size_t REPORT_PIECE_EDGES = 16;
 // Below this relative determinant the two end tangents of an edge are parallel: a straight edge.
 constexpr double PARALLEL_END_TANGENTS = 1e-14;
 
@@ -97,7 +100,9 @@ ElementSurface elementSurface(const MeshReadingInput& input, const Topology& top
                 patch.fitInteriorRational();
             out.patch = patch;
         }
-        const ElementAxes axes = elementAxesTriangle(x);
+        // a flattened triangle: the axes of the normal the topology gives it, not of the plane of its grids
+        const ElementAxes axes = topology.isFlattened[element] ? elementAxesTriangle(x, topology.normals[element])
+                                                               : elementAxesTriangle(x);
         out.axes = {axes.axes[0], axes.axes[1]};
         out.side = axes.side;
         return out;
@@ -296,11 +301,14 @@ std::vector<DegenerateCorner> degenerateCorners(const MeshReadingInput& input, c
 }
 
 std::vector<EdgeGeometry> geometryReport(const MeshReadingInput& input, const Topology& topology,
-                                         std::span<const double> tau, const EdgeSurfaceEvaluator& point)
+                                         std::span<const double> tau, const EdgeSurfaceEvaluator& point,
+                                         base::ThreadPool* pool)
 {
-    std::vector<EdgeGeometry> out;
-    out.reserve(topology.edges.size());
-    for (std::size_t e = 0; e < topology.edges.size(); ++e)
+    // PERFORMANCE: an edge is read from the mesh and from the two surfaces along it, whatever the others are: the
+    // edges are read on the pool. The report was a tenth of the time of a static analysis of 512 triangles once
+    // the elements were built on the pool.
+    std::vector<EdgeGeometry> out(topology.edges.size());
+    const auto readEdge = [&](std::size_t e)
     {
         const EdgeKey edge = topology.edges[e];
         const std::vector<std::size_t>& owners = topology.edgeElements[e];
@@ -340,8 +348,14 @@ std::vector<EdgeGeometry> geometryReport(const MeshReadingInput& input, const To
         report.angle = topology.states[e].angle;
         report.kink = kink;
         report.outlineTurn = outlineTurn(input, topology, e);
-        out.push_back(report);
-    }
+        out[e] = report;
+    };
+    base::parallelFor(pool, out.size(), REPORT_PIECE_EDGES,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t e = first; e < last; ++e)
+                              readEdge(e);
+                      });
     return out;
 }
 

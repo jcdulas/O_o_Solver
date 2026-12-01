@@ -5,7 +5,8 @@ import warnings
 from oo_model import card_columns
 
 from ._native import (AeroModalBasis, AeroStaticPreload, AeroTransfer, CondensationCache, DesignPoint, Model,
-                      OptimizationProblem, _Builder, condensation_cache)
+                      OptimizationProblem, _Builder, _run_superelements, condensation_cache, element_formulations,
+                      kept_memory, release_kept_memory, set_kept_memory_limit, version)
 
 
 
@@ -124,8 +125,9 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
     ``condensation`` says what the units of a condensed analysis are, and takes the component tables of the model:
     ``True`` or ``"components"`` for the components of the model, ``"automatic"`` for the units the solver makes from
     the structure of the stiffness matrix, each within ``max_unit_bytes`` (0: a share of ``memory_bytes``, or of the
-    memory the machine has left, for each of the ``threads``). ``Model.run(..., condensation="recommended")`` then
-    says which units are condensed."""
+    memory the machine has left, for each of the ``threads``, lowered on several threads until the model gives two
+    units a thread). ``Model.run(..., condensation="recommended")`` then says which units are condensed; a run
+    without ``condensation`` takes the full path."""
     units = _unit_kind(condensation)
     builder = _Builder()
     if formulation is not None:
@@ -225,19 +227,52 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
     return model
 
 
-def prepare_optimization(deck, *, analysis="statics", formulation=None, formulation_geometry=None, threads=None):
+def run_superelements(residual, parts, analysis="statics", *, threads=None, subcases=(), memory_bytes=0):
+    """Run ``statics`` or ``modes`` on the residual structure with the superelements upstream of it.
+
+    ``residual`` is the model of the residual structure; each of ``parts`` is a dict of ``id`` (the superelement),
+    ``model`` (its own model, read with the Case Control of the residual structure) and ``boundary``, the pairs
+    ``(point of the part, point of the residual structure)``. Each part is reduced on its boundary, the residual
+    structure solved with them, each part recovered. Gives ``superelements`` (``id``, ``nodal_tables``,
+    ``element_tables``, ``eigenvalues``; the residual structure, 0, first) and ``diagnostics``."""
+    given = [(part["id"], part["model"], list(part["boundary"])) for part in parts]
+    return _announce(_run_superelements(residual, given, analysis, threads, list(subcases), memory_bytes))
+
+
+def prepare_optimization(deck, *, analysis="statics", formulation=None, formulation_geometry=None, threads=None,
+                         memory_bytes=0, condensation=None, units="components", max_unit_bytes=0, full_units=(),
+                         retained_nodes=(), mode_count=0, memory_mode="speed", cache=None, cache_model_tag=""):
     """Prepare a C++ design problem. Select an analysis name or a map of names to subcase IDs.
 
     ``formulation_geometry`` is that of ``model_from_reader``. ``threads=None`` runs the evaluations on every core of
-    the machine; the results do not depend on it."""
+    the machine; the results do not depend on it. ``memory_bytes`` bounds the memory of an evaluation (0: what the
+    machine has left).
+
+    ``condensation`` runs the analyses of every design point on the condensed path: ``"automatic"`` (the solver
+    chooses between the full path and the condensed path) and ``"recommended"`` keep full the units a design variable
+    drives, so that a design point changes the interface problem only; ``"all"`` or a list of unit IDs condense what
+    they say. ``units`` says what the units are, as ``model_from_reader``'s ``condensation``: ``"components"`` (the
+    default) or ``"automatic"``, the units the solver cuts from the structure of the stiffness matrix, each within
+    ``max_unit_bytes``. ``full_units``, ``retained_nodes``, ``mode_count``,
+    ``memory_mode``, ``cache`` and ``cache_model_tag`` are those of ``Model.run``: with a
+    ``cache=oo_solver.condensation_cache()``, the units the design does not drive are condensed at the first point and
+    read from the cache afterwards. ``problem.condensation`` says what the plan decided."""
     deck.validate_design()
-    model = model_from_reader(deck, formulation=formulation, formulation_geometry=formulation_geometry)
-    return model._optimization({name: deck.query(name) for name in _DESIGN_TABLES}, analysis, threads)
+    is_condensed = condensation is not None and condensation != "none"
+    model = model_from_reader(deck, formulation=formulation, formulation_geometry=formulation_geometry,
+                              condensation=units if is_condensed else None, max_unit_bytes=max_unit_bytes,
+                              memory_bytes=memory_bytes, threads=threads)
+    problem = model._optimization({name: deck.query(name) for name in _DESIGN_TABLES}, analysis, threads, memory_bytes,
+                                  condensation, list(full_units), list(retained_nodes), mode_count, memory_mode, cache,
+                                  cache_model_tag)
+    _announce(problem.condensation or {})
+    return problem
 
 
 optimization_from_reader = prepare_optimization
 
 
 __all__ = ["AeroModalBasis", "AeroStaticPreload", "AeroTransfer", "CondensationCache", "DesignPoint", "Model",
-           "OptimizationProblem", "SolverInformation", "SolverWarning", "condensation_cache", "model_from_reader",
-           "optimization_from_reader", "prepare_optimization"]
+           "OptimizationProblem", "SolverInformation", "SolverWarning", "condensation_cache", "element_formulations",
+           "kept_memory", "model_from_reader", "optimization_from_reader", "prepare_optimization",
+           "release_kept_memory", "run_superelements", "set_kept_memory_limit", "version"]

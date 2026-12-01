@@ -62,18 +62,32 @@ lists the transverse shear stiffness of each laminate property and the shear fac
 
 `memory_bytes` bounds the memory of a run (0, the default: what the machine has left); a run that would need more stops
 with a message. `streamed=True` solves a static analysis without a factor of the whole
-model, region by region, for a model whose factor would not fit ([large models](large-models.md)).
+model, region by region, for a model whose factor would not fit ([large models](large-models.md)). Between the
+analyses of a process the solver keeps the large blocks it released, within 1 GB, for the next analysis to take them
+again: `oo_solver.kept_memory()` says what it holds, `set_kept_memory_limit(bytes)` bounds it (0 keeps nothing) and
+`release_kept_memory()` gives it back ([memory kept between analyses](large-models.md#memory-kept-between-analyses)).
 
 `condensation` solves a model by parts ([large models by condensation](condensation.md)). The model says what its
 units are: `model_from_reader(deck, condensation="automatic")` lets the solver cut it from the structure of its
-stiffness matrix (`max_unit_bytes` bounds a unit; `model.condensation_units` says what it found), and
+stiffness matrix (`max_unit_bytes` bounds a unit, and without it the solver sizes the units by the memory and by the
+`threads`, two units a thread where the model allows; `model.condensation_units` says what it found), and
 `condensation=True` takes the components of the model. A run says which units it condenses:
 `model.run("statics", condensation="automatic")` leaves the solver the choice between the full path and the condensed
 path, `"recommended"`, `"all"` or a list of unit IDs name the units, with `full_units`, `retained_nodes`, `mode_count`
 (the modes a unit keeps in `modes` and `buckling`), `memory_mode` (`"speed"`, `"auto"` or `"low_memory"`, with the
 same results) and `cache=oo_solver.condensation_cache()`, which keeps the units between runs. The result's
 `condensation` entry gives the units condensed and kept full, the size of the interface, the `path` taken and, when
-the solver chose it, why (`path_choice`).
+the solver chose it, why (`path_choice`). `model.condensation_unit_table()` lists the elements and the boundary grid
+points of every unit (`unit_ids`, `element_counts`, `boundary_counts`, then one row per element in `element_units`
+and `element_ids`, and one per boundary point in `boundary_units` and `boundary_node_ids`), to name units in
+`condensation` or `full_units`.
+
+`oo_solver.condensation_cache(folder="condensation-cache")` keeps the units in files as well: a cache opened later
+on the same folder, by another run of the script or by another process, reads from it the units that did not
+change. `max_bytes`, `recovery_max_bytes` and `max_age_seconds` bound the folder (by default a fifth of the free
+space of the disk, half of it for the Craig-Bampton modes, and 30 days without use). A cache gives `statistics()`
+(hits in memory and on disk, misses and their causes), `info()` (what it holds), `clear(kind=, used_before=,
+model_tag=)`, `verify()` (the files that do not read back) and `folder`.
 
 `model_from_reader(deck, formulation="MixedHybridFormulation", formulation_geometry={...})` gives the geometry
 declarations of the mixed hybrid formulation from the program, added to those of the cards of the deck: `smooth_edges`
@@ -106,9 +120,27 @@ warnings.simplefilter("ignore", oo_solver.SolverInformation)   # or oo_solver.So
 ```
 
 The analysis names are `statics`, `modes`, `buckling` and `aeroelastic`. Result groups
-include `nodal_tables`, `element_tables`, `grid_point_forces`, `eigenvalues` and
+include `nodal_tables`, `element_tables`, `grid_point_forces`, `eigenvalues`, `envelopes` and
 `diagnostics`. Trim runs also expose pressures, box forces, box moments and trim variables.
-Further specialised outputs and settings are described by the WebAssembly API.
+
+A static run takes `envelopes=[("displacements", "t3", "absMax"), ...]`: for each table kind and quantity, the
+extreme over the load cases (`"max"`, `"min"` or `"absMax"`) and the subcase that gives it, row by row, in the
+`envelopes` of the result; `keeps_case_tables=False` leaves out the per-case tables of these kinds. It takes
+`external_units=[{"zone": {"id", "elements", "boundary"}, "labels", "stiffness", "mass"}]` too: a zone of elements
+replaced by the matrices of a local model condensed onto the contour of the zone, one row and column per label
+`(grid, component)`, each boundary point a grid ID or `(grid, "123456")`.
+
+Before a run, `model.check_support("statics")` lists what the solver takes of the model (`supported`), what it
+refuses (`refusals`: a run would stop on them) and what it will not use (`ignored`); `model.surface_edges()` gives
+what the mixed hybrid formulation read at every edge of the surface (its two grid points, its state, where the state
+comes from and the angles measured); `model.table_names()` the tables the model was read with.
+`oo_solver.element_formulations()` lists every element card with its formulations, the default first, and
+`oo_solver.version()` the name and version of the solver.
+
+`oo_solver.run_superelements(residual, [{"id": 1, "model": part, "boundary": [(part_point, residual_point), ...]}],
+"statics")` runs statics or normal modes on a residual structure with superelements upstream of it: each part is a
+model of its own, reduced on its boundary and recovered. The result gives the tables of each superelement, the
+residual structure (0) first.
 
 ## External optimization
 
@@ -117,6 +149,13 @@ The C++ examples use [single_block_product.hpp](examples/single_block_product.hp
 
 The optimizer owns the proposed points. Each evaluation retains its native solution
 for subsequent derivative calls.
+
+The analyses of a design take the [condensed path](condensation.md#a-design-on-the-condensed-path) with the
+`condensation` setting of a run: `optimizationFromReader(api, deck, {}, { condensation: "recommended" })`,
+`prepare_optimization(deck, condensation="recommended", cache=cache)` or `OptimizationSettings::condensation`. The
+units are the components of the model, or the units the solver cuts (`units="automatic"`, or a model read with
+`condensation: "automatic"`); those a design variable drives stay full under `"recommended"` and `"automatic"`, and
+with a cache the others are condensed at the first design point only.
 
 **JavaScript / WebAssembly**
 

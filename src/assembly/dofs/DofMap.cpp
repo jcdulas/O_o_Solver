@@ -237,6 +237,12 @@ DofMap::NodeDofs DofMap::dofsOfNode(std::int32_t node) const noexcept
     return {entityDof(row, before), left < nodeDofs ? left : nodeDofs};
 }
 
+const std::vector<double>& DofMap::keptEntityRigidModes(const std::function<std::vector<double>()>& build) const
+{
+    std::call_once(m_kept->areModesBuilt, [&] { m_kept->entityRigidModes = build(); });
+    return m_kept->entityRigidModes;
+}
+
 void DofMap::addAffineEntityField(const base::Mat3& gradient, const base::Vec3& translation,
                                   std::span<double> valuesG) const
 {

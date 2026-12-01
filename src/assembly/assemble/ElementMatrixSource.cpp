@@ -15,6 +15,20 @@ ElementMatrixSource::ElementMatrixSource(const ElementSet& set, std::vector<std:
         m_firstElement.push_back(m_firstElement.back() + static_cast<std::size_t>(m_set->batches()[b].view.rowCount()));
 }
 
+linalg::AssemblyOptions ElementMatrixSource::sized(linalg::AssemblyOptions options) const
+{
+    options.elementsPerPiece = std::min(options.elementsPerPiece, pieceLimit());
+    return options;
+}
+
+std::size_t ElementMatrixSource::pieceLimit() const
+{
+    std::size_t limit = elements::ElementFamily::NO_PIECE_LIMIT;
+    for (const std::size_t b : m_batchIndices)
+        limit = std::min(limit, m_set->batches()[b].family->elementsPerAssemblyPiece());
+    return limit;
+}
+
 void ElementMatrixSource::compute(
     std::size_t begin, std::size_t end, elements::ElementMatrixBlock& block,
     const std::function<void(std::size_t, const elements::ElementMatrixBlock&)>& visit) const

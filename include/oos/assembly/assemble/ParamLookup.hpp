@@ -13,8 +13,8 @@ namespace oos::assembly
 // The PARAM values the assembly and the solution sequences read, by their neutral names ("WeightToMass"), with the rule
 // of every reader: a Case Control PARAM
 // of the subcase overrides the Bulk Data one (ParamTable::find); `params` may be null (a snapshot without the table:
-// the format's defaults apply); a value of the wrong kind is reported as a Warning "bad-param" naming what was
-// expected, and nothing is returned, so that the caller keeps the default.
+// the format's defaults apply); a value that is not what the PARAM expects stops the run (refuseParam): a default
+// taken in the place of a value the user wrote would give results the user did not ask for.
 
 // A real PARAM (an integer value is accepted and converted, so that "PARAM,WeightToMass,1" is read as 1.0 for
 // WeightToMass).
@@ -26,8 +26,14 @@ namespace oos::assembly
                                                            std::optional<std::int32_t> subcase,
                                                            base::DiagnosticSink& sink);
 
-// The Warning "bad-param" of a PARAM whose value is not what `expected` says; the message names the PARAM as the deck
-// writes it (ParamTable::label; the neutral name when `params` is null).
-[[nodiscard]] base::Diagnostic badParamDiagnostic(const std::string& name, const std::string& expected);
+// Stops the run on a PARAM whose value is not what `expected` says ("an integer", "a positive real number"): reports
+// the Error "bad-param" to `sink`, for the callers that keep the diagnostics of a run that failed, and throws
+// base::SolverError with the same message. `found` says what was given ("the text \"Yes\"", "-1"); empty when the
+// caller does not have it.
+[[noreturn]] void refuseParam(base::DiagnosticSink& sink, const std::string& name, const std::string& expected,
+                              const std::string& found = {});
+
+// What a PARAM value is, for the message of refuseParam: "the text \"Yes\"", "the integer 3", "the real number 0.5".
+[[nodiscard]] std::string describeParamValue(const input::ParamValue& value);
 
 } // namespace oos::assembly

@@ -63,7 +63,13 @@ public:
     explicit MemoryBudget(std::uint64_t limitBytes) : m_limit(limitBytes) {}
     MemoryBudget(const MemoryBudget&) = delete;
     MemoryBudget& operator=(const MemoryBudget&) = delete;
-    ~MemoryBudget() = default;
+    ~MemoryBudget();
+
+    // Makes the large blocks the solver keeps between analyses (KeptBlocks.hpp) give way to this budget: as soon as
+    // its reservations and the kept blocks together would pass its limit, the kept blocks are released and none is
+    // kept until the budget ends. For the budget of a run, whose limit is the memory the run may use (the kept
+    // blocks are counted as free in it); not for a budget that is full by design.
+    void yieldKeptBlocks() noexcept;
 
     // Reserves `bytes` for `label` ("factor of unit 12"); throws MemoryBudgetError when it does not fit. A label may
     // hold several reservations; the refusal adds them up.
@@ -89,6 +95,8 @@ private:
     mutable std::mutex m_mutex;
     std::uint64_t m_used = 0;
     std::uint64_t m_peak = 0;
+    bool m_yieldsKeptBlocks = false;      // yieldKeptBlocks
+    bool m_hasSuspendedKeptBlocks = false; // the kept blocks were released for this budget, until it ends
     std::map<std::string, std::uint64_t> m_byLabel;
 };
 

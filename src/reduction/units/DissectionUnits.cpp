@@ -17,6 +17,11 @@ namespace
 
 constexpr std::int32_t NO_UNIT = -1;
 constexpr std::uint64_t VALUE_BYTES = sizeof(double);
+// The ratio of two consecutive bounds tried for a preferred count of units (DissectionRequest): a sixth less each
+// time, four bounds to halve one. A count of units changes by steps (a subtree and its sibling become admissible
+// together); halving the bound instead gave 40 units of 18 MB where 24 were preferred and 37 MB gave 23.
+constexpr std::uint64_t BOUND_STEP_NUMERATOR = 5;
+constexpr std::uint64_t BOUND_STEP_DENOMINATOR = 6;
 
 void requireSize(const char* what, std::size_t found, std::size_t expected)
 {
@@ -121,64 +126,98 @@ DissectionUnits::DissectionUnits(const DissectionInputs& inputs, const Dissectio
     const std::int32_t supernodeCount = symbolic.supernodeCount();
     const auto count = static_cast<std::size_t>(supernodeCount);
     const SubtreeSizes sizes = sizeSubtrees(symbolic, budget);
-    const auto isAdmissible = [&](std::int32_t s)
+
+    // The units of a bound: the maximal admissible subtrees, in postorder, then consecutive siblings merged while
+    // their sum is admissible.
+    const auto unitsOf = [&](std::uint64_t maxUnitBytes)
     {
-        // The trailing supernode (the FreeBodySupport points) is the interface's whatever its size.
-        return !symbolic.isTrailing(s) && recoveryBytesOf(sizes, static_cast<std::size_t>(s)) <= request.maxUnitBytes;
+        const auto isAdmissible = [&](std::int32_t s)
+        {
+            // The trailing supernode (the FreeBodySupport points) is the interface's whatever its size.
+            return !symbolic.isTrailing(s) && recoveryBytesOf(sizes, static_cast<std::size_t>(s)) <= maxUnitBytes;
+        };
+        std::int32_t s = supernodeCount - 1;
+        std::vector<std::int32_t> roots; // the unit roots, from the last supernode down: bounded by the supernodes
+        while (s >= 0)
+        {
+            const std::int32_t parent = symbolic.supernodes().parent(s);
+            if (isAdmissible(s) && (parent == linalg::Supernodes::ROOT || !isAdmissible(parent)))
+            {
+                roots.push_back(s);
+                s = sizes.first[static_cast<std::size_t>(s)] - 1;
+                continue;
+            }
+            --s;
+        }
+        std::reverse(roots.begin(), roots.end());
+        std::vector<DissectionUnit> units; // bounded by the supernodes
+        for (std::size_t k = 0; k < roots.size();)
+        {
+            const std::int32_t root = roots[k];
+            DissectionUnit unit;
+            unit.firstSupernode = sizes.first[static_cast<std::size_t>(root)];
+            unit.lastSupernode = root;
+            const std::int32_t parent = symbolic.supernodes().parent(root);
+            std::uint64_t bytes = recoveryBytesOf(sizes, static_cast<std::size_t>(root));
+            std::size_t next = k + 1;
+            // A sibling whose subtree starts right after this one's (the next child of the same parent in postorder).
+            while (next < roots.size() && symbolic.supernodes().parent(roots[next]) == parent &&
+                   sizes.first[static_cast<std::size_t>(roots[next])] == unit.lastSupernode + 1 &&
+                   bytes + recoveryBytesOf(sizes, static_cast<std::size_t>(roots[next])) <= maxUnitBytes)
+            {
+                bytes += recoveryBytesOf(sizes, static_cast<std::size_t>(roots[next]));
+                unit.lastSupernode = roots[next];
+                ++next;
+            }
+            for (std::size_t member = k; member < next; ++member)
+            {
+                const auto at = static_cast<std::size_t>(roots[member]);
+                unit.interiorDofCount += sizes.dofs[at];
+                unit.boundaryDofCount += symbolic.rowCount(roots[member]);
+                unit.factorValueCount += sizes.panels[at];
+                unit.flopCount += sizes.flops[at];
+                unit.stackPeakValues = std::max(unit.stackPeakValues, sizes.stackPeak[at]);
+            }
+            unit.recoveryBytes = bytes;
+            units.push_back(std::move(unit));
+            k = next;
+        }
+        return units;
     };
 
-    // The maximal admissible subtrees, in postorder, then consecutive siblings merged while their sum is admissible.
+    // The bound: the caller's, or, for a preferred count of units it does not give, the largest bound of a sequence
+    // that gives the count: the recovery of the largest tree, then each bound BOUND_STEP_NUMERATOR /
+    // BOUND_STEP_DENOMINATOR of the one before, down to the least bound. The sequence starts from the size of the
+    // model, so that the units of a model do not follow the memory the machine happens to have left (the caller's
+    // bound only leaves out the bounds above it). A model that does not give the count at the least bound keeps the
+    // caller's bound: it is too small for that many units.
+    m_unitBytes = request.maxUnitBytes;
+    m_units = unitsOf(m_unitBytes);
+    if (request.preferredUnitCount > 0 && static_cast<std::int64_t>(m_units.size()) < request.preferredUnitCount)
+    {
+        std::uint64_t bound = 0; // the recovery of the largest tree
+        for (std::size_t t = 0; t < count; ++t)
+            if (!symbolic.isTrailing(static_cast<std::int32_t>(t)))
+                bound = std::max(bound, recoveryBytesOf(sizes, t));
+        const std::uint64_t leastBound = std::max<std::uint64_t>(BOUND_STEP_DENOMINATOR, request.minUnitBytes);
+        for (; bound >= leastBound; bound = bound / BOUND_STEP_DENOMINATOR * BOUND_STEP_NUMERATOR)
+        {
+            if (bound >= request.maxUnitBytes)
+                continue;
+            std::vector<DissectionUnit> smaller = unitsOf(bound);
+            if (static_cast<std::int64_t>(smaller.size()) < request.preferredUnitCount)
+                continue;
+            m_unitBytes = bound;
+            m_units = std::move(smaller);
+            break;
+        }
+    }
     base::BudgetedBuffer<std::int32_t> unitOf(budget, count, "dissection: unit of each supernode");
     for (std::size_t s = 0; s < count; ++s)
         unitOf[s] = NO_UNIT;
-    std::int32_t s = supernodeCount - 1;
-    std::vector<std::int32_t> roots; // the unit roots, found from the last supernode down: bounded by the supernodes
-    while (s >= 0)
-    {
-        const std::int32_t parent = symbolic.supernodes().parent(s);
-        if (isAdmissible(s) && (parent == linalg::Supernodes::ROOT || !isAdmissible(parent)))
-        {
-            roots.push_back(s);
-            s = sizes.first[static_cast<std::size_t>(s)] - 1;
-            continue;
-        }
-        --s;
-    }
-    std::reverse(roots.begin(), roots.end());
-    for (std::size_t k = 0; k < roots.size();)
-    {
-        const std::int32_t root = roots[k];
-        DissectionUnit unit;
-        unit.firstSupernode = sizes.first[static_cast<std::size_t>(root)];
-        unit.lastSupernode = root;
-        const std::int32_t parent = symbolic.supernodes().parent(root);
-        std::uint64_t bytes = recoveryBytesOf(sizes, static_cast<std::size_t>(root));
-        std::size_t next = k + 1;
-        // A sibling whose subtree starts right after this one's (the next child of the same parent in postorder).
-        while (next < roots.size() && symbolic.supernodes().parent(roots[next]) == parent &&
-               sizes.first[static_cast<std::size_t>(roots[next])] == unit.lastSupernode + 1 &&
-               bytes + recoveryBytesOf(sizes, static_cast<std::size_t>(roots[next])) <= request.maxUnitBytes)
-        {
-            bytes += recoveryBytesOf(sizes, static_cast<std::size_t>(roots[next]));
-            unit.lastSupernode = roots[next];
-            ++next;
-        }
-        for (std::size_t member = k; member < next; ++member)
-        {
-            const auto at = static_cast<std::size_t>(roots[member]);
-            unit.interiorDofCount += sizes.dofs[at];
-            unit.boundaryDofCount += symbolic.rowCount(roots[member]);
-            unit.factorValueCount += sizes.panels[at];
-            unit.flopCount += sizes.flops[at];
-            unit.stackPeakValues = std::max(unit.stackPeakValues, sizes.stackPeak[at]);
-        }
-        unit.recoveryBytes = bytes;
-        const auto index = static_cast<std::int32_t>(m_units.size());
-        for (std::int32_t member = unit.firstSupernode; member <= unit.lastSupernode; ++member)
-            unitOf[static_cast<std::size_t>(member)] = index;
-        m_units.push_back(std::move(unit));
-        k = next;
-    }
+    for (std::size_t index = 0; index < m_units.size(); ++index)
+        for (std::int32_t member = m_units[index].firstSupernode; member <= m_units[index].lastSupernode; ++member)
+            unitOf[static_cast<std::size_t>(member)] = static_cast<std::int32_t>(index);
 
     // The interface and the depths.
     base::BudgetedBuffer<std::int32_t> depth(budget, count, "dissection: depths");

@@ -658,8 +658,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 if (const std::optional<std::int32_t> row = model.index().points().findGrid(weightReferenceNode))
                     referencePoint = dofMap.positionInBasic(*row);
                 else
-                    sink.report(
-                        assembly::badParamDiagnostic("WeightReferenceNode", "-1, 0 or a grid point of the model"));
+                    assembly::refuseParam(sink, "WeightReferenceNode", "-1, 0 or a grid point of the model");
             }
             const double weightToMass =
                 assembly::findRealParam(params, "WeightToMass", first.subcase.label, sink).value_or(1.0);

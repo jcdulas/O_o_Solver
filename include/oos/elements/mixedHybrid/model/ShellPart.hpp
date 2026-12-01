@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/core/Matrix.hpp"
 #include "oos/elements/mixedHybrid/geometry/ElementSurface.hpp"
 #include "oos/elements/mixedHybrid/geometry/MeshTopology.hpp"
@@ -23,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -156,6 +158,10 @@ struct ShellPartInput
     // edge in the reading of the mesh (MeshReadingInput::heldTranslations). The integrator passes those held in every
     // subcase.
     std::set<std::pair<std::size_t, int>> heldTranslations;
+    // The grids (by index) where a single-point constraint of the model holds a rotation, in any set: the degrees of
+    // the shells are chosen once for the model (ShellDegreeChoice::layerTriangleSize). A side of the outline whose two
+    // grids are among them is hard supported, clamped or on a symmetry plane, and carries no edge layer.
+    std::set<std::size_t> gridsWithHeldRotation;
     // The grids of every line element of the formulation (on the shell edges or alone): their rotations are the Λ of
     // the lines, held as the supports state them (only the note on the rotations held elsewhere reads it).
     std::set<std::size_t> lineGrids;
@@ -458,7 +464,9 @@ public:
     // a shell of coincident corners, a line not on an edge of the shells, an element refused) are reported by
     // problems(), never thrown. When a corner or index problem prevents the reading of the mesh, the part is not
     // usable() and holds nothing else.
-    explicit ShellPart(ShellPartInput input);
+    // `pool`: the threads the shells are built on when the part checks them (ShellPartInput::checkElements); null: on
+    // the calling thread. The constructor alone uses it.
+    explicit ShellPart(ShellPartInput input, base::ThreadPool* pool = nullptr);
 
     [[nodiscard]] bool usable() const { return m_usable; }
     [[nodiscard]] const std::vector<ShellPartProblem>& problems() const { return m_problems; }
@@ -504,6 +512,16 @@ public:
     // alone, as the recovery of a case without temperatures, with no copy. Null when the part does not keep the
     // element (not built yet, or no room: ShellPartInput::recoveryCacheBytes).
     [[nodiscard]] std::shared_ptr<const ShellElementData> keptElement(std::size_t shell) const;
+    // Whether the run expects to read the operators of the stress recovery (true when the part is built). When it
+    // does not, an element built for its stiffness or its mass beyond ShellPartInput::matrixCacheBytes is not kept
+    // for them; an element built by a reader of those operators is kept as before, so that a run that reads them
+    // after all pays one build for each element and no more.
+    // PERFORMANCE: an element kept for its recovery is 0.2 MB written when its stiffness is built and given back
+    // when the part ends: 920 MB for 4 608 triangles of degree 4, which a static analysis that writes the
+    // displacements alone never read. Writing fresh memory is what the threads do worst (measured on the reference
+    // PC: blocks of 1 MB allocated, written and released run 2.6 times faster on six threads than on one, where a
+    // loop that only computes runs 5.1 times faster).
+    void expectRecovery(bool isExpected) const noexcept;
     // Why the formulation refuses shell `shell`: a section without bending stiffness (without membrane stiffness for a
     // membrane-only section) or a thickness that is not positive (a singular section), a normal that turns by 90° or
     // more from that of its corners at a point of the element (an element that turns too much), a map that is not
@@ -807,7 +825,7 @@ public:
     // between the normals of two shells along it (the isoparametric surfaces of the elements at the points of the
     // edge rule).
     // Reference: tdnns/analysis.rs::Analysis::geometry_report
-    [[nodiscard]] std::vector<EdgeGeometry> geometryReport() const;
+    [[nodiscard]] std::vector<EdgeGeometry> geometryReport(base::ThreadPool* pool = nullptr) const;
 
 private:
     // Where a line takes its kinematics.
@@ -827,14 +845,14 @@ private:
     // part.
     bool checkDegrees();
     // The surface read for every shell.
-    [[nodiscard]] std::vector<ElementSurface> readSurfaces() const;
+    [[nodiscard]] std::vector<ElementSurface> readSurfaces(base::ThreadPool* pool) const;
     // The degree of every shell (m_degrees): given, chosen from its surface, or that of the part.
     void chooseDegrees(std::span<const ElementSurface> surfaces);
     // The corners, the edges and the degrees of every shell and of every edge (what its reference element is built
     // with), and the interior projections of their reference elements.
     void describeShells();
     // The geometry of every shell (edge moments, map, section, axes) on its surface, and its numbering.
-    void buildShells(std::span<const ElementSurface> surfaces);
+    void buildShells(std::span<const ElementSurface> surfaces, base::ThreadPool* pool);
     // The entities and their unknowns (describeShells done); then their positions on the surfaces of the shells.
     void buildEntities();
     void placeEntities(std::span<const ElementSurface> surfaces);
@@ -846,12 +864,15 @@ private:
     // `points` points per direction, which the part does not keep: they are formed from the weight of the element in
     // a few tens of microseconds.
     [[nodiscard]] ShellElementData withTables(ShellElementData data, std::size_t points) const;
+    // Shell `shell` with the tables of its edges alone, on its largest rule (element(shell) without the tables of its
+    // points): what its rigid motions read.
+    [[nodiscard]] ShellElementData elementOnEdges(std::size_t shell) const;
     // The rule of every shell (m_ownPoints), once their maps and sections are known.
-    void chooseRules();
+    void chooseRules(base::ThreadPool* pool);
     // The edges of the lines.
     void placeLines();
     // The refusals of the shells and lines (ShellPartInput::checkElements).
-    void checkElements();
+    void checkElements(base::ThreadPool* pool);
     // The local edge of shell `shell` that is edge `edge` of the topology.
     [[nodiscard]] std::size_t localEdgeOf(std::size_t shell, std::size_t edge) const;
     // A force and a couple per length (basic) at a point of an edge, given its chord fraction from the first grid
@@ -886,6 +907,12 @@ private:
         std::vector<RigidField> shells;
     };
     [[nodiscard]] const std::vector<RigidField>& rigidFields() const;
+    // Builds them now, on `pool` (null: on the calling thread), unless they are built already.
+    // PERFORMANCE: every analysis asks for them when it derives its supports, on one thread: a part built with a
+    // pool of several threads builds them on it at once (the derivation of the supports of 4 608 triangles went
+    // from 231 ms to 74 ms on six threads); a part built on one thread keeps them for the first affine field, as
+    // some uses never ask.
+    void buildRigidFields(base::ThreadPool* pool) const;
 
     // The element `kept` (keptElement) with the tables of its points and its mass, built alone (buildShellMass).
     [[nodiscard]] ShellElementData withMassAdded(const ShellElementData& kept, std::size_t shell) const;
@@ -900,6 +927,7 @@ private:
         std::vector<std::shared_ptr<const ShellElementData>> elements;
         std::vector<std::size_t> entryBytes;
         std::size_t bytes = 0;
+        std::atomic<bool> isRecoveryExpected{true}; // expectRecovery
     };
 
     ShellPartInput m_input;

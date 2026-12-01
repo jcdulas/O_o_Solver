@@ -31,6 +31,42 @@ std::int64_t SymmetricBlockAccess::positionOf(std::int64_t i, std::int64_t j, bo
            static_cast<std::int64_t>(m_pattern->nodeDofCount(rowNode)) * columnComponent;
 }
 
+std::int64_t SymmetricBlockAccess::positionOf(std::int64_t i, std::int32_t nodeOfI, std::int64_t j,
+                                              std::int32_t nodeOfJ, bool& isStored, BlockCursor& cursor) const
+{
+    isStored = nodeOfI >= nodeOfJ;
+    const std::int32_t rowNode = isStored ? nodeOfI : nodeOfJ;
+    const std::int32_t columnNode = isStored ? nodeOfJ : nodeOfI;
+    if (cursor.rowNode != rowNode || cursor.columnNode != columnNode)
+    {
+        const std::int64_t block = m_pattern->findBlock(rowNode, columnNode);
+        cursor = {rowNode, columnNode, block < 0 ? -1 : m_pattern->blockValueOffset(block)};
+    }
+    if (cursor.offset < 0)
+        return -1;
+    const std::int64_t rowComponent = (isStored ? i : j) - m_firstDof[static_cast<std::size_t>(rowNode)];
+    const std::int64_t columnComponent = (isStored ? j : i) - m_firstDof[static_cast<std::size_t>(columnNode)];
+    return cursor.offset + rowComponent + static_cast<std::int64_t>(m_pattern->nodeDofCount(rowNode)) * columnComponent;
+}
+
+double SymmetricBlockAccess::read(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ,
+                                  BlockCursor& cursor) const
+{
+    bool isStored = false;
+    const std::int64_t position = positionOf(i, nodeOfI, j, nodeOfJ, isStored, cursor);
+    return position < 0 ? 0.0 : m_values[static_cast<std::size_t>(position)];
+}
+
+void SymmetricBlockAccess::add(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ,
+                               double value, BlockCursor& cursor) const
+{
+    bool isStored = false;
+    const std::int64_t position = positionOf(i, nodeOfI, j, nodeOfJ, isStored, cursor);
+    requireCoupled(position, i, j);
+    if (isStored)
+        m_values[static_cast<std::size_t>(position)] += value;
+}
+
 void SymmetricBlockAccess::requireCoupled(std::int64_t position, std::int64_t i, std::int64_t j)
 {
     if (position < 0)

@@ -13,8 +13,12 @@
 #include "oos/linalg/sparse/ContributionBlock.hpp"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace oos::assembly
 {
@@ -78,6 +82,14 @@ public:
     // positions (rigid-body modes, inertial loads) call it after filling the grid rows (spec section 5.7).
     void addAffineEntityField(const base::Mat3& gradient, const base::Vec3& translation,
                               std::span<double> valuesG) const;
+    // The six rigid motions on the entity DOFs, formed by `build` at the first call and kept with the map
+    // (assembly::keptEntityRigidModes gives them; the map only keeps them, as it does not know how they are formed).
+    // PERFORMANCE: every carry of forces to the grid points reads them (EntityForceCarry: the supports of each
+    // constraint set, the outputs of the run, the grid point forces), and each formed them again, six fields over
+    // every element: 20 ms each time on 4 608 shells of the mixed hybrid formulation, on one thread.
+    // Thread-safety: built once under a flag; the map may be shared by the threads.
+    [[nodiscard]] const std::vector<double>& keptEntityRigidModes(
+        const std::function<std::vector<double>()>& build) const;
     // The nodes of the node-block pattern: the grid points, the scalar points, then the nodes of the entities.
     [[nodiscard]] std::int32_t nodeCount() const noexcept
     {
@@ -183,9 +195,16 @@ public:
     [[nodiscard]] const input::PointIndex& points() const noexcept { return *m_points; }
 
 private:
+    struct KeptValues
+    {
+        std::once_flag areModesBuilt;
+        std::vector<double> entityRigidModes;
+    };
+
     const input::NodeTable* m_nodes;
     const input::PointIndex* m_points;
     const elements::FormulationModel* m_formulation;
+    std::shared_ptr<KeptValues> m_kept = std::make_shared<KeptValues>();
     elements::EntityLayout::Kind m_layoutKind;
     const elements::EntityLayout* m_entities;
     std::int32_t m_gridCount = 0;

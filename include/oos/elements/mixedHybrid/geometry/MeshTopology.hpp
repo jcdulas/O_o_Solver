@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/geometry/Surface.hpp"
 
 #include <array>
@@ -28,7 +29,9 @@ namespace oos::elements::mixedHybrid
 // - raw: the surface folds along it and the edge is straight; an element whose edges are all raw is a facet.
 // The state is declared (smoothSides, sharpSides, rawEdges, rawElements) or, where nothing declares it, decided by
 // one angle (foldAngle): the edge is sharp when the normals of its two elements differ by more than that angle at one
-// of its grids. Without an angle every edge that nothing declares is smooth. The reading holds no other criterion:
+// of its grids (a flattened triangle, whose plane is not that of the surface, counts there with the normal of the
+// elements around it: Topology::normals). Without an angle every edge that nothing declares is smooth. The reading
+// holds no other criterion:
 // which mesh line goes on into which is declared too where its own rules are not wanted (declaredLines). Not in the
 // reference, which has the raw edges and elements alone.
 //
@@ -133,7 +136,9 @@ struct MeshReadingInput
     // lines and from the fit there. A normal named for a shell holds for its sheet at the grid: the shells it reaches
     // around the grid across edges that are neither sharp nor raw. A normal named for the whole grid needs a grid of
     // one sheet. What cannot be applied is listed by the topology (Topology::declaredNormalProblems). Empty: every
-    // normal is read from the mesh. Not in the reference.
+    // normal is read from the mesh. A normal named for the whole grid also says that the surface does not fold at
+    // that grid: an edge of the grid that nothing else declares is smooth whatever the fold angle, between two shells
+    // that can both take the normal (within DECLARED_NORMAL_LARGEST_ANGLE of their own there). Not in the reference.
     std::map<std::size_t, std::vector<DeclaredNormal>> declaredNormals;
     // The grids of the boundary of the mesh through which the boundary line goes on, when that is known (the others
     // are corners): set on the skin of the solids, where the sharp edges say it. Empty: the rule of the shells, by
@@ -221,6 +226,26 @@ struct EdgeReading
 [[nodiscard]] double cornerAngle(std::span<const Vector3> grids, const ShellCorners& first, const ShellCorners& second,
                                  std::size_t grid, std::size_t other);
 
+// A triangle is flattened when tan α + tan β is under this limit, α and β being its angles on its longest side (an
+// isosceles triangle of more than 157 degrees; a thin triangle with a right angle is not one). The plane of three
+// grids of a curved surface leaves the tangent plane as the triangle flattens: a surface of curvature κ along the
+// longest side, of length L, lifts the third grid by κ d_α d_β / 2 above that side (d_α, d_β its distances from the
+// two ends along the side), against a height h of the triangle in the surface, so that its plane turns about that
+// side by
+//   atan(κ d_α d_β / (2 h)) = atan(κ L / (2 (tan α + tan β))),
+// that is by more than 1.25 times the angle κ L the side spans under the limit, and by a quarter of a turn as the
+// triangle closes. Such a plane says nothing of the surface: the triangle takes the normal of the elements around it
+// (Topology::normals).
+inline constexpr double FLATTENED_TRIANGLE_TANGENTS = 0.4;
+
+// Whether shell `shell` is a flattened triangle (FLATTENED_TRIANGLE_TANGENTS), its shape being that of its grids seen
+// along `normal`, the mean normal of the elements around it: the height that the curvature of the surface gives the
+// triangle out of the tangent plane is no height in the surface (a triangle whose three grids are on one circle of a
+// cylinder has a plane, and no area on the cylinder). A quadrilateral is none: the cross product of its diagonals
+// stays the normal of its mean plane however thin it is.
+[[nodiscard]] bool isFlattenedTriangle(std::span<const Vector3> grids, const ShellCorners& shell,
+                                       const Vector3& normal);
+
 // The declared raw edges and the edges of the raw elements that nothing declares smooth or sharp.
 // Reference: src/model.rs::Model::set_raw, Model::raw_element.
 [[nodiscard]] std::set<EdgeKey> rawEdgeSet(const MeshReadingInput& input);
@@ -243,8 +268,14 @@ struct Topology
     // that is not across its axis is an arc of an ellipse, the image of the arc of a circle whose half angle is that
     // one, and a conic keeps its weight in such a map. On a sphere and on a plane the two weights are the same.
     std::vector<double> weights;
-    // The unit normal of each shell: the cross product of the diagonals (of two sides on a triangle).
+    // The unit normal of each shell: the cross product of the diagonals (of two sides on a triangle). A flattened
+    // triangle (isFlattened) takes the mean normal of the shells around its three grids instead, each weighed by its
+    // area and turned as the triangle is: the sum of the vector areas of the shells met by walking round each grid
+    // from the triangle, across the edges of two shells that are neither raw nor declared sharp. Its own plane where
+    // that sum vanishes. Not in the reference, which has the plane of every element.
     std::vector<Vector3> normals;
+    // Whether each shell is a flattened triangle (isFlattenedTriangle).
+    std::vector<bool> isFlattened;
     // The raw edges (rawEdgeSet of the input).
     std::set<EdgeKey> rawEdges;
     // The state of each edge (resolved from the declarations and the angle of the input).
@@ -258,9 +289,10 @@ struct Topology
     std::map<std::pair<std::size_t, std::size_t>, DeclaredNormalReading> declaredNormals;
     std::vector<DeclaredNormalProblem> declaredNormalProblems;
 
-    // The shared edges of the mesh, their common frames and their curves.
+    // The shared edges of the mesh, their common frames and their curves. `pool`: the curves of the edges are read on
+    // it (null: on the calling thread); the topology is the same to the last bit whatever the threads.
     // Reference: src/model.rs::Topology::new.
-    [[nodiscard]] static Topology fromMesh(const MeshReadingInput& input);
+    [[nodiscard]] static Topology fromMesh(const MeshReadingInput& input, base::ThreadPool* pool = nullptr);
 
     // Reference: src/model.rs::Topology::is_external.
     [[nodiscard]] bool isExternal(std::size_t edge) const { return edgeElements[edge].size() == 1; }
@@ -290,5 +322,10 @@ struct ElementAxes
 // at every point, and the stress space of total degree is unchanged by a constant rotation).
 // Reference: src/model.rs::element_axes_tri.
 [[nodiscard]] ElementAxes elementAxesTriangle(const std::array<Vector3, 3>& corners);
+
+// The element axes of a flattened triangle (Topology::isFlattened): z_e along `normal`, the normal the topology gives
+// it (Topology::normals), and x_e along its side G1-G2 less its part along z_e. The plane of its grids is not that of
+// the surface, and the frames of the element must be carried from a normal the surface stays near.
+[[nodiscard]] ElementAxes elementAxesTriangle(const std::array<Vector3, 3>& corners, const Vector3& normal);
 
 } // namespace oos::elements::mixedHybrid

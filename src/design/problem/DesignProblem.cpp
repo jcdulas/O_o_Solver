@@ -75,10 +75,10 @@ DesignProblem::DesignProblem(std::shared_ptr<const input::ModelSnapshot> snapsho
 
 DesignProblem::DesignProblem(std::shared_ptr<const input::ModelSnapshot> snapshot, DesignModelParts parts,
                              ResponseParts responses, ConstraintParts constraints,
-                             std::shared_ptr<const SectionLibrary> sections)
+                             std::shared_ptr<const SectionLibrary> sections, const reduction::UnitSet* units)
     : m_snapshot(std::move(snapshot)),
       m_model(std::move(parts)),
-      m_targets(m_model, requireSnapshot(m_snapshot), std::move(sections)),
+      m_targets(m_model, requireSnapshot(m_snapshot), std::move(sections), units),
       m_responses(std::move(responses), m_model, *m_snapshot),
       m_constraints(std::move(constraints), m_responses)
 {

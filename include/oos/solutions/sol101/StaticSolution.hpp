@@ -143,6 +143,9 @@ struct StaticOptions
     // it computed once (the model of an element formulation and its kernels) instead of computing it again; null: a
     // new index (AnalysisModelOptions::index).
     std::shared_ptr<const elements::SnapshotIndex> snapshotIndex;
+    // Whether snapshotIndex was made for this run alone (the layout of the degrees chosen for it): nothing but this
+    // run and its results reads what its model keeps, as with an index of its own.
+    bool isIndexOfThisRun = false;
     // With a plan: whether the condensed units a design point drives (a non-empty design stamp, designStamps) are
     // recovered whatever the outputs ask (their pseudo-loads read the displacements of their elements), and
     // condensed units recovered beside those the outputs ask for (their IDs, as a DesignProblem asks for them).

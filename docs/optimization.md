@@ -291,10 +291,14 @@ retained evaluations. Numerical work uses the pool; JS callbacks stay on the cal
 
 The default is statics. `settings.analyses` can select `statics`, `modes`, `buckling` and `aeroelastic` subcases;
 an absent kind is disabled, an empty array selects all of that kind. A design problem solves its eigenvalue problems
-on the whole model with the Lanczos solver in memory, which its derivatives are exact for: the `condensation`,
-`eigenSolver` and `streamed` settings of `run` are not settings of a problem, and an unknown key is refused with the
-list of those it has (`derivatives`, `threads`, `memoryBytes`, `maximumOutputBytes`, `blockItems`, `deckOutputs`,
-`analyses`). Responses, eigenvalue sensitivities and supported
+with the Lanczos solver in memory, which its derivatives are exact for: the `eigenSolver` and `streamed` settings of
+`run` are not settings of a problem, and an unknown key is refused with the list of those it has (`derivatives`,
+`threads`, `memoryBytes`, `maximumOutputBytes`, `blockItems`, `deckOutputs`, `analyses`, `condensation`).
+`condensation` is that of `run`: the analyses of every design point take the
+[condensed path](condensation.md#a-design-on-the-condensed-path) on the units of the model (its components, or its
+automatic units), the units a design
+variable drives kept full under `"recommended"` and `"automatic"`, and with a `cache` the other units are condensed
+at the first point only; `problem.info.condensation` says what the plan decided. Responses, eigenvalue sensitivities and supported
 model features follow the native [design module](../src/design/README.md). The WebAssembly facade does not add a
 missing physical formulation. For eigenvalue responses with `tracksMode: true`, pass the previous point's
 `values().trackedModes` as the second argument of `problem.evaluate(x, modeReferences)`. Returned mode shapes,

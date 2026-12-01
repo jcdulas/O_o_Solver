@@ -251,7 +251,7 @@ compared = example["compare"]()
 (read_error, read_said), (surface_error, surface_said) = (compared[name] for name in
                                                           ("normals read from the mesh", "normals of the surface"))
 np.testing.assert_allclose([read_error, surface_error], [9.63e-3, 2.74e-4], rtol=0.02)
-assert read_said == ["geometry-kink", "normals-read-from-mesh"] and surface_said == [], (read_said, surface_said)
+assert read_said == ["geometry-kink", "mesh-coarse-for-curvature"] and surface_said == [], (read_said, surface_said)
 
 # A strut restrains the wing tip. The trim sets the strut compression for the buckling subcase.
 wing = Path(__file__).resolve().parents[2] / "wasm/test/fixtures/trim-preloaded-wing.oos"
@@ -369,3 +369,229 @@ np.testing.assert_array_equal(moved(chosen), moved(full))
 named = model.run("statics", condensation="all")["condensation"]
 assert not named["path_chosen"] and named["path"] == "condensed" and named["path_choice"] == ""
 del model
+
+# ----------------------------------------------------------------------------------------------------------------------
+# What the WebAssembly interface offers is offered here too: the version, the formulations, what the solver refuses of a
+# model, the edges it read, the units of condensation, envelopes, external units, superelements, a cache in a folder
+# and the condensed path of a design.
+assert oo_solver.version().startswith("O_o_Solver ")
+formulations = {entry["card"]: entry["formulations"] for entry in oo_solver.element_formulations()}
+assert formulations["ShellQuad4"] == ["ClassicFormulation", "MixedHybridFormulation"]
+
+# Three plates of 3 x 3 shells side by side, their facing edges joined by springs, the first held and the last loaded.
+# The middle plate has its own property, whose thickness is a design variable.
+PLATES, CELLS = 3, 3
+plate_node = lambda plate, i, j: plate * 1000 + i * (CELLS + 1) + j + 1
+springs = [(5000 + 5 * (plate * (CELLS + 1) + j) + c, plate_node(plate, CELLS, j), plate_node(plate + 1, 0, j), c)
+           for plate in range(PLATES - 1) for j in range(CELLS + 1) for c in range(1, 6)]
+tip, inside = plate_node(PLATES - 1, CELLS, 0), plate_node(1, 1, 1)
+plates = ["[executive]", "SolutionSequence;101", "[case]", "SinglePointConstrSelection;1", "DisplacementOutput;All",
+          "SubcaseStart;1", "StaticLoadSelection;2", "SubcaseStart;2", "StaticLoadSelection;3", "[model]"]
+plates += [f"Node;{plate_node(plate, i, j)};;{plate + i / CELLS:.6f};{j / CELLS:.6f};0."
+           for plate in range(PLATES) for i in range(CELLS + 1) for j in range(CELLS + 1)]
+plates += [f"ShellQuad4;{plate * CELLS * CELLS + i * CELLS + j + 1};{plate + 1};{plate_node(plate, i, j)};"
+           f"{plate_node(plate, i + 1, j)};{plate_node(plate, i + 1, j + 1)};{plate_node(plate, i, j + 1)}"
+           for plate in range(PLATES) for i in range(CELLS) for j in range(CELLS)]
+plates += [f"ShellProp;{plate + 1};1;0.1;1;;1" for plate in range(PLATES)]
+plates += ["IsoMat;1;1000.;;0.3;1.", "Parameter;AutoSingularityConstr;Yes"]
+plates += [f"SpringDofInline;{spring};1000.;{a};{c};{b};{c}" for spring, a, b, c in springs]
+plates += [f"SinglePointConstrList;1;123456;{plate_node(0, 0, j)}" for j in range(CELLS + 1)]
+plates += [f"PointForceLoad;2;{plate_node(PLATES - 1, CELLS, j)};;1.;0.;0.;1." for j in range(CELLS + 1)]
+plates += [f"PointForceLoad;3;{plate_node(PLATES - 1, CELLS, j)};;-2.;0.;0.;1." for j in range(1)]
+plates += ["DesignVar;1;THICK;0.1;0.02;1.", "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.",
+           f"DesignResp1;10;TIP;Displacement;;;3;;{tip}", f"DesignResp1;11;INSIDE;Displacement;;;3;;{inside}"]
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary)
+    (directory / "plates.oos").write_text("\n".join(plates) + "\n")
+    deck = oo_model.read_model(directory / "plates.oos")
+    warnings.simplefilter("ignore", oo_solver.SolverWarning)
+    model = oo_solver.model_from_reader(deck, condensation=True)
+    full = model.run("statics")
+    moved = lambda run, subcase=1: next(t for t in run["nodal_tables"]
+                                        if t["kind"] == "displacements" and t["subcase"] == subcase)["values"]
+    scale = np.abs(moved(full)).max()
+
+    # What the solver takes of the model, the tables it was read with, and the edges a formulation read from the mesh.
+    check = model.check_support("statics")
+    assert check["is_complete"] and check["refusals"] == []
+    assert any(card.startswith("ShellQuad4") for card in check["supported"])
+    assert {d["card"] for d in check["ignored"]} >= {"DesignVar", "DesignResp1"}
+    assert "nodes" in model.table_names() and "connectedComponents" in model.table_names()
+    assert len(model.surface_edges()["grid1"]) == 0
+    mixed = oo_solver.model_from_reader(deck, formulation="MixedHybridFormulation", formulation_geometry={})
+    edges = mixed.surface_edges()
+    assert len(edges["grid1"]) == PLATES * 2 * CELLS * (CELLS + 1) == len(edges["state"]) == len(edges["kink"])
+    assert set(edges["state"]) == {"Smooth"} and set(edges["origin"]) == {"Angle", "Outline"}
+    with np.testing.assert_raises(ValueError):
+        model.check_support("thermal")
+    del mixed
+
+    # The units of the model: its three plates, each with the points the springs use.
+    table = model.condensation_unit_table()
+    np.testing.assert_array_equal(table["unit_ids"], [1, 2, 3])
+    np.testing.assert_array_equal(table["element_counts"], [CELLS * CELLS] * PLATES)
+    np.testing.assert_array_equal(table["boundary_counts"], [CELLS + 1, 2 * (CELLS + 1), CELLS + 1])
+    np.testing.assert_array_equal(table["element_ids"], np.arange(1, PLATES * CELLS * CELLS + 1))
+    np.testing.assert_array_equal(table["element_units"], np.repeat([1, 2, 3], CELLS * CELLS))
+    assert (set(table["boundary_node_ids"][table["boundary_units"] == 1])
+            == {plate_node(0, CELLS, j) for j in range(CELLS + 1)})
+    kept = model.run("statics", condensation="all", full_units=[int(table["unit_ids"][1])])
+    assert kept["condensation"]["full_units"] == [2] and kept["condensation"]["condensed_units"] == [1, 3]
+    with np.testing.assert_raises(RuntimeError):
+        oo_solver.model_from_reader(deck).condensation_unit_table()
+
+    # Envelopes over the two load cases: per grid point the extreme and the subcase that gives it.
+    run = model.run("statics", envelopes=[("displacements", "t3", "absMax"),
+                                          {"kind": "displacements", "quantity": "magnitude", "mode": "max"}])
+    signed, magnitude = run["envelopes"]
+    assert (signed["quantity"], signed["mode"], magnitude["quantity"]) == ("t3", "absMax", "magnitude")
+    both = np.stack([moved(run, 1)[:, 2], moved(run, 2)[:, 2]])
+    largest = np.abs(both).argmax(axis=0)
+    np.testing.assert_allclose(signed["values"], both[largest, np.arange(both.shape[1])], rtol=1e-12)
+    np.testing.assert_array_equal(signed["cases"][np.abs(signed["values"]) > 1e-9 * scale],
+                                  (largest + 1)[np.abs(signed["values"]) > 1e-9 * scale])
+    only = model.run("statics", envelopes=[("displacements", "t3", "absMax")], keeps_case_tables=False)
+    assert len(only["envelopes"]) == 1 and not any(t["kind"] == "displacements" for t in only["nodal_tables"])
+    with np.testing.assert_raises(ValueError):
+        model.run("statics", envelopes=[("displacements", "t3")])
+    del run, only
+
+    # An external unit: the springs replaced by their own stiffness on their grid points give the same displacements.
+    labels = sorted({(grid, c) for _, a, b, c in springs for grid in (a, b)})
+    row = {label: k for k, label in enumerate(labels)}
+    stiffness = np.zeros((len(labels), len(labels)))
+    for _, a, b, c in springs:
+        p, q = row[(a, c)], row[(b, c)]
+        stiffness[[p, q], [p, q]] += 1000.
+        stiffness[[p, q], [q, p]] -= 1000.
+    unit = {"zone": {"id": 1, "name": "springs", "elements": [spring for spring, *_ in springs],
+                     "boundary": [(grid, "12345") for grid in sorted({grid for grid, _ in labels})]},
+            "labels": labels, "stiffness": stiffness}
+    external = model.run("statics", external_units=[unit])
+    np.testing.assert_allclose(moved(external), moved(full), rtol=0, atol=1e-9 * scale)
+    with np.testing.assert_raises(ValueError):
+        model.run("statics", external_units=[{**unit, "stiffness": stiffness[:, :-1]}])
+    del external
+
+    # A condensation cache in a folder: a cache made later on the same folder, as another run of the program makes it,
+    # reads the units from the files, with the same bits.
+    folder = directory / "cache"
+    cache = oo_solver.condensation_cache(folder=folder)
+    assert cache.folder == folder
+    first = model.run("statics", condensation="all", cache=cache)
+    info = cache.info()
+    assert (info["reduction_entries"], info["unit_count"], info["folder"]) == (3, 3, folder)
+    assert 0 < info["reduction_bytes"] <= info["max_bytes"] and len(info["oldest"]) == 3
+    del cache
+    cache = oo_solver.condensation_cache(folder=str(folder), memory_bytes=1 << 20)
+    second = model.run("statics", condensation="all", cache=cache)
+    statistics = cache.statistics()
+    assert (statistics["disk_hits"], statistics["misses"], statistics["stores"]) == (3, 0, 0)
+    assert statistics["bytes_read"] > 0
+    np.testing.assert_array_equal(moved(second), moved(first))
+    assert cache.verify() == [] and cache.clear(model_tag="another model")["removed_entries"] == 0
+    assert cache.clear()["removed_entries"] == 3 and cache.info()["reduction_entries"] == 0
+    assert oo_solver.condensation_cache().folder is None
+    with np.testing.assert_raises(ValueError):
+        cache.clear(kind="modes")
+    with np.testing.assert_raises(RuntimeError):
+        oo_solver.condensation_cache(folder=folder, max_bytes=10, recovery_max_bytes=20)
+    del cache, first, second, kept
+
+    # A design on the condensed path: the responses and the gradients of the full path. "recommended" keeps full the
+    # plate the variable drives, so the two others are condensed at the first point and read from the cache afterwards,
+    # by a later problem too when the cache has a folder.
+    reference = oo_solver.prepare_optimization(deck)
+    assert reference.condensation is None
+    x = np.array(reference.initial_values) * 1.3
+    point = reference.evaluate(x)
+    values = {key: value.copy() for key, value in point.responses.items()}
+    rates = {key: value.copy() for key, value in point.gradients()["responses"].items()}
+    del point
+    for asked, condensed_units in (("recommended", [1, 3]), ("all", [1, 2, 3])):
+        cache = oo_solver.condensation_cache(folder=directory / f"design-{asked}")
+        problem = oo_solver.prepare_optimization(deck, condensation=asked, cache=cache)
+        summary = problem.condensation
+        assert summary["condensed_units"] == condensed_units and summary["path"] == "condensed"
+        assert summary["diagnostics"] == []
+        point = problem.evaluate(x)
+        gradients = point.gradients()["responses"]
+        for key in values:
+            np.testing.assert_allclose(point.responses[key], values[key], rtol=1e-9)
+            np.testing.assert_allclose(gradients[key], rates[key], rtol=1e-7)
+        del point, gradients
+        problem.evaluate(x * 1.1)
+        statistics = cache.statistics()
+        # The driven plate, condensed with "all", is condensed again at the second point: its stamp changed.
+        assert (statistics["misses"], statistics["memory_hits"]) == ((2, 2) if asked == "recommended" else (4, 2))
+        del problem, cache
+        later = oo_solver.condensation_cache(folder=directory / f"design-{asked}")
+        oo_solver.prepare_optimization(deck, condensation=asked, cache=later).evaluate(x)
+        assert later.statistics()["disk_hits"] == len(condensed_units) and later.statistics()["misses"] == 0
+        del later
+    # The same design on the units the solver cuts along the elimination tree: those that hold an element of the
+    # designed plate stay full.
+    cache = oo_solver.condensation_cache()
+    problem = oo_solver.prepare_optimization(deck, condensation="recommended", units="automatic",
+                                             max_unit_bytes=40_000, cache=cache)
+    summary = problem.condensation
+    assert summary["condensed_units"] and summary["full_units"] and summary["path"] == "condensed"
+    point = problem.evaluate(x)
+    gradients = point.gradients()["responses"]
+    for key in values:
+        np.testing.assert_allclose(point.responses[key], values[key], rtol=1e-9)
+        np.testing.assert_allclose(gradients[key], rates[key], rtol=1e-7)
+    problem.evaluate(x * 1.1)
+    assert cache.statistics()["memory_hits"] == cache.statistics()["misses"] == len(summary["condensed_units"])
+    del problem, point, gradients, cache
+    chosen = oo_solver.prepare_optimization(deck, condensation="automatic")
+    assert chosen.condensation["path_chosen"] and chosen.condensation["path"] == "full"
+    np.testing.assert_array_equal(chosen.evaluate(x).responses[10], values[10])
+    with np.testing.assert_raises(ValueError):
+        oo_solver.prepare_optimization(deck, condensation="every")
+    del reference, chosen, model
+
+    # Superelements: a rod of two elements, the second one a superelement upstream of the first. Each part gives the
+    # displacements of the whole rod, u = P L / (E A) per element.
+    head = ("[executive]\nSolutionSequence;101\n[case]\nDisplacementOutput;All\nSubcaseStart;1\n"
+            "SinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nRodProp;1;1;2.\nIsoMat;1;1000.;;0.3;1.\n")
+    texts = {
+        "residual": "Node;1;;0.;0.;0.\nNode;2;;3.;0.;0.\nRod2;1;1;1;2\nSinglePointConstrList;1;123456;1\n"
+                    "SinglePointConstrList;1;23456;2\nPointForceLoad;2;2;;0.;1.;0.;0.\n",
+        "part": "Node;2;;3.;0.;0.\nNode;3;;6.;0.;0.\nRod2;2;1;2;3\nSinglePointConstrList;1;23456;3\n"
+                "PointForceLoad;2;3;;10.;1.;0.;0.\n",
+    }
+    parts = {}
+    for name, text in texts.items():
+        (directory / f"{name}.oos").write_text(head + text)
+        parts[name] = oo_solver.model_from_reader(oo_model.read_model(directory / f"{name}.oos"))
+    run = oo_solver.run_superelements(parts["residual"], [{"id": 1, "model": parts["part"], "boundary": [(2, 2)]}])
+    assert [entry["id"] for entry in run["superelements"]] == [0, 1]
+    for entry, expected in zip(run["superelements"], ([0., 0.015], [0.015, 0.03])):
+        np.testing.assert_allclose(moved(entry)[:, 0], expected, rtol=1e-12, atol=1e-15)
+    with np.testing.assert_raises(ValueError):
+        oo_solver.run_superelements(parts["residual"], [{"id": 1, "model": parts["part"], "boundary": [(2,)]}])
+    del parts, run
+
+# The large blocks the solver keeps between two analyses of a process (oo_solver.kept_memory): a limit that can be
+# changed, an explicit release, and the same results whether blocks are kept or not.
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary)
+    archive = Path(__file__).resolve().parents[2] / "docs/benchmarks/structural-comparison-inputs.zip"
+    with zipfile.ZipFile(archive) as inputs:
+        vm50 = directory / "vm50.oos"
+        vm50.write_bytes(inputs.read(next(n for n in inputs.namelist() if n.endswith("frequency-8.oos"))))
+    model = oo_solver.model_from_reader(oo_model.read_model(vm50), formulation="MixedHybridFormulation")
+    start = oo_solver.kept_memory()
+    assert start["limit_bytes"] == 1 << 30 and 0 <= start["bytes"] <= start["limit_bytes"]
+    roots = [model.run("modes")["eigenvalues"][0]["rows"]["eigenvalue"].copy() for _ in range(2)]
+    oo_solver.release_kept_memory()
+    assert oo_solver.kept_memory()["bytes"] == 0
+    oo_solver.set_kept_memory_limit(0)
+    assert oo_solver.kept_memory() == {"bytes": 0, "limit_bytes": 0}
+    roots.append(model.run("modes")["eigenvalues"][0]["rows"]["eigenvalue"].copy())
+    assert oo_solver.kept_memory()["bytes"] == 0
+    np.testing.assert_array_equal(roots[0], roots[1])
+    np.testing.assert_array_equal(roots[0], roots[2])
+    oo_solver.set_kept_memory_limit(start["limit_bytes"])
+    del model

@@ -41,7 +41,7 @@ void DifferentialStiffnessAssembler::assemble(std::span<const double> displaceme
         [&preload](std::size_t, const AssemblyBatch& batch, elements::ElementRange range,
                    elements::ElementMatrixBlock& block)
         { batch.family->computeDifferentialStiffness(batch.view, range, preload, block); });
-    linalg::SparseAssembler(m_options).assemble(
+    linalg::SparseAssembler(source.sized(m_options)).assemble(
         source.elementCount(), [&source](std::size_t begin, std::size_t end, linalg::ContributionBlock& block)
         { source.writeContributions(begin, end, block); }, target, pool, cancellation);
 }

@@ -113,7 +113,7 @@ ReferenceJet rationalJet(const ReferenceJet& n, const ReferenceJet& w)
 ElementJets elementJets(const ShellReferenceElement& re, const Polynomial2& weight)
 {
     const std::size_t n1 = re.h1Count;
-    ElementJets jets;
+    ElementJets jets = edgeJets(re, weight);
     jets.volume.reserve(re.points.size() * n1);
     for (std::size_t q = 0; q < re.points.size(); ++q)
     {
@@ -121,6 +121,13 @@ ElementJets elementJets(const ShellReferenceElement& re, const Polynomial2& weig
         for (std::size_t i = 0; i < n1; ++i)
             jets.volume.push_back(rationalJet(re.h1[q * n1 + i], wj));
     }
+    return jets;
+}
+
+ElementJets edgeJets(const ShellReferenceElement& re, const Polynomial2& weight)
+{
+    const std::size_t n1 = re.h1Count;
+    ElementJets jets;
     jets.edge.resize(re.cornerCount);
     jets.edgeWeight.resize(re.cornerCount);
     for (std::size_t k = 0; k < re.cornerCount; ++k)

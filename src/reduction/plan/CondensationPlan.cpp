@@ -2,6 +2,7 @@
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/reduction/absorption/SpiderAbsorption.hpp"
 #include "oos/reduction/plan/BoundaryPromotion.hpp"
 
@@ -342,7 +343,6 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
         for (const BoundaryNode& node : unit.boundary)
             if (node.has(BoundaryReason::Retained))
                 unit.retainedNodes.push_back(node.nodeId);
-        const std::vector<BoundaryNode>& boundary = unit.boundary;
         unit.absorbedNodes = absorbed.absorbedNodeIds;
         unit.absorbedClusterCount = static_cast<std::int64_t>(absorbed.absorbedClusters.size());
 
@@ -365,11 +365,33 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
         unit.reduction = request.reduction;
         unit.modeCount = request.reduction == ReductionKind::CraigBampton ? request.modeCount : 0;
 
-        std::vector<base::EntityId> boundaryIds;
-        boundaryIds.reserve(boundary.size());
-        for (const BoundaryNode& node : boundary)
-            boundaryIds.push_back(node.nodeId);
-        unit.cost = UnitCostEstimate::estimate(graph, unit.nodeIds, boundaryIds, interfaceRelations, budget, pool);
+        m_units.push_back(std::move(unit));
+    }
+
+    // The cost of each unit, then what it decides, in the order of the units.
+    // PERFORMANCE: the estimates are made on the pool, one unit a task: each orders the equations of its unit (the
+    // symbolic analysis of its interior), whatever the other units are. One after the other they were 0.13 s of the
+    // plan of 23 units of 2 532 shells of the mixed hybrid formulation, on one thread whatever the pool.
+    // The plan of one unit with no connection is the full path whatever it costs: its estimates, each a symbolic
+    // analysis of the whole model that nothing reads, are not made (0.45 s of the 0.5 s of the plan of 2 532 shells
+    // of the mixed hybrid formulation in one unit, six threads).
+    if (!isSingleUnit)
+        base::parallelFor(pool, m_units.size(), 1,
+                          [&](std::size_t begin, std::size_t end)
+                          {
+                              for (std::size_t index = begin; index < end; ++index)
+                              {
+                                  UnitPlan& unit = m_units[index];
+                                  std::vector<base::EntityId> boundaryIds;
+                                  boundaryIds.reserve(unit.boundary.size());
+                                  for (const BoundaryNode& node : unit.boundary)
+                                      boundaryIds.push_back(node.nodeId);
+                                  unit.cost = UnitCostEstimate::estimate(graph, unit.nodeIds, boundaryIds,
+                                                                         interfaceRelations, budget, nullptr);
+                              }
+                          });
+    for (UnitPlan& unit : m_units)
+    {
         if (request.keepsFullWhereRecommended && unit.cost.isKeptFullRecommended)
             unit.decision = UnitDecision::Full;
         // A unit whose every DOF is held or dependent has nothing to condense (UnitSystem refuses it): kept full.
@@ -379,7 +401,6 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
             m_note = base::concatenate({m_note, m_note.empty() ? "" : "; ", "unit ", std::to_string(unit.unitId),
                                         " is kept full: every DOF of it is held or dependent, nothing to condense"});
         }
-        m_units.push_back(std::move(unit));
     }
 
     for (const std::size_t c : absorption.remainingClusters())
@@ -408,6 +429,8 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
     }
     std::sort(m_connections.movedUnits.begin(), m_connections.movedUnits.end());
 
+    if (isSingleUnit)
+        return;
     // The interface problem with these decisions, and the full path (every unit full).
     std::vector<std::vector<base::EntityId>> boundaryIds(m_units.size());
     std::vector<InterfacePart> parts(m_units.size());
@@ -420,6 +443,21 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
     }
     const std::span<const base::EntityId> connectionNodes = m_connections.connectionNodeIds;
     m_interface = InterfaceEstimate::estimate(graph, parts, connectionNodes, interfaceRelations, budget, pool, true);
+    // PERFORMANCE: a plan that condenses no unit has the full path as its interface problem: the same estimate,
+    // without the figures of the streamed solve, made once (0.15 s of the plan of 2 532 shells of the mixed hybrid
+    // formulation in one unit, six threads).
+    if (isFullPath())
+    {
+        m_fullPath = m_interface;
+        m_fullPath.streamedSolve = {};
+        m_fullPath.regionCosts.clear();
+        return;
+    }
+    // PERFORMANCE: the estimate of the full path is the symbolic analysis of the whole model, read by a caller that
+    // chooses between the paths alone (0.1 s of the 0.2 s of the plan of 27 units of 2 532 shells of the mixed
+    // hybrid formulation, twelve threads).
+    if (!request.estimatesFullPath)
+        return;
     for (InterfacePart& part : parts)
         part.isCondensed = false;
     m_fullPath = InterfaceEstimate::estimate(graph, parts, connectionNodes, interfaceRelations, budget, pool);

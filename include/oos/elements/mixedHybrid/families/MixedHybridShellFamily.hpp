@@ -45,9 +45,15 @@ public:
 
     void check(const ElementBatchView& view, base::DiagnosticSink& sink) const override;
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
+    bool appendStiffnessDofs(const ElementBatchView& view, ElementRange range,
+                             ElementMatrixBlock& block) const override;
     [[nodiscard]] FieldUse designFieldUse(const DesignedField& field) const override;
     bool stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                                  ElementMatrixBlock& block) const override;
+    // PERFORMANCE: the mass of a shell is integrated when it is asked (0.3 ms an element of degree 4, against a few
+    // microseconds for a classic shell): in pieces of 128 elements the mass of a gravity load of 128 triangles was
+    // formed on one thread of twelve, 38 ms of a static run of 120 ms.
+    [[nodiscard]] std::size_t elementsPerAssemblyPiece() const noexcept override { return 4; }
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
     // ∫ t μ0 dA on the rule of the element: the thickness of the section over the surface of the element (μ0 the area

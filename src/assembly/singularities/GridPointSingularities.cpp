@@ -29,8 +29,7 @@ std::optional<bool> yesNo(const input::ParamTable* params, const std::string& na
         return std::nullopt;
     if (value->kind == input::ParamValue::Kind::Text && (value->text == "Yes" || value->text == "No"))
         return value->text == "Yes";
-    sink.report(badParamDiagnostic(name, "Yes or No"));
-    return std::nullopt;
+    refuseParam(sink, name, "Yes or No", describeParamValue(*value));
 }
 
 // The smallest mantissa that "%.2f" prints as 10.00: the exponent then goes up by one ("9.995E-03" is "1.00E-02").
@@ -74,7 +73,7 @@ SingularityOptions SingularityOptions::fromParams(const input::ParamTable* param
             if (isNumber && pivotZeroThreshold > 0.0 && pivotZeroThreshold < 1.0)
                 options.pivotZeroThreshold = pivotZeroThreshold;
             else
-                sink.report(badParamDiagnostic("PivotZeroThreshold", "a real number between 0 and 1"));
+                refuseParam(sink, "PivotZeroThreshold", "a real number between 0 and 1", describeParamValue(*value));
         }
     }
     return options;

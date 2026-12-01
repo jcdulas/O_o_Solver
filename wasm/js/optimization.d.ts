@@ -1,4 +1,4 @@
-import type { AnalysisResult } from "./index.js";
+import type { AnalysisResult, CondensationSettings, CondensationSummary, Diagnostic } from "./index.js";
 export type Numbers = number[] | Float64Array;
 export interface DesignVariable {
   id: number; label?: string; initialValue: number; lower: number; upper: number; moveLimit?: number;
@@ -68,6 +68,11 @@ export interface OptimizationSettings {
   threads?: number; memoryBytes?: number; maximumOutputBytes?: number; blockItems?: number; deckOutputs?: boolean;
   // Missing kind: disabled. Empty array: all subcases of that kind. Default: statics only.
   analyses?: { statics?: number[]; modes?: number[]; buckling?: number[]; aeroelastic?: number[] };
+  // The condensed path of the analyses of every design point, on the units of the model (its components, read with
+  // { condensation: true }, or its automatic units): "automatic" and "recommended" keep full the units a design
+  // variable drives; "all" or a list condense what they say. With a cache, the units the design does not drive are
+  // condensed once.
+  condensation?: CondensationSettings;
 }
 export interface OptimizationMetadata {
   variables: (DesignVariable & { label: string; moveLimit: number | null; scale: number })[];
@@ -75,6 +80,8 @@ export interface OptimizationMetadata {
   relations: { id: number; targetCard: string; targetId: number; field: string; fieldItem: number;
     lower: number | null; upper: number | null }[];
   objectiveResponseId: number | null; objectiveSense: "min" | "max"; objectiveSubcase: number;
+  // What the plan of the condensed path decided, with the warnings of its planning; null on the full path.
+  condensation: (CondensationSummary & { diagnostics: Diagnostic[] }) | null;
 }
 export interface SparseGradient { columns: Float64Array; values: Float64Array }
 export interface DesignPoint {

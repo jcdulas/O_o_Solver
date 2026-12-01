@@ -22,7 +22,7 @@ void StiffnessAssembler::assemble(linalg::BlockSparseMatrix& target, base::Threa
         *m_set, m_set->batchesWith(elements::Facet::Stiffness), *m_dofMap,
         [](std::size_t, const AssemblyBatch& batch, elements::ElementRange range, elements::ElementMatrixBlock& block)
         { batch.family->computeStiffness(batch.view, range, block); });
-    linalg::SparseAssembler(m_options).assemble(
+    linalg::SparseAssembler(source.sized(m_options)).assemble(
         source.elementCount(), [&source](std::size_t begin, std::size_t end, linalg::ContributionBlock& block)
         { source.writeContributions(begin, end, block); }, target, pool, cancellation);
 }

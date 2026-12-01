@@ -336,6 +336,59 @@ CHECK_CASE("shell: the mass built alone has the bits of the mass built with the 
     }
 }
 
+// The mass is formed from the structure of u and β (addPointMass). It is compared here with the definition,
+//   M = Σ_q w_q j_q (I0 uᵀu + I1 (uᵀβ + βᵀu) + I2 βᵀβ),
+// formed as products of the full rows of u and β at every point (pointKinematics): the two differ by the rounding of
+// the sums alone. The elements of the list include curved ones and one with an offset, whose first moment I1 does
+// not vanish.
+CHECK_CASE("shell: the mass is that of the products of the rows of the displacement and of the rotation")
+{
+    bool hasCoupling = false;
+    for (const NamedElement& named : allElements(DEGREE, true))
+    {
+        const TestElement& e = named.element;
+        const mh::Matrix& mass = *e.data.matrices.mass;
+        const mh::ShellElementDefinition def = e.data.definition();
+        mh::Matrix expected(mass.rows(), mass.columns());
+        // the sum of the sizes of the terms of each entry: what its rounding is measured against
+        mh::Matrix size(mass.rows(), mass.columns());
+        for (std::size_t q = 0; q < e.re->points.size(); ++q)
+        {
+            const mh::PointGeometry g = mh::volumeGeometry(def, e.re->h1Count, q);
+            const mh::SectionPoint sp =
+                mh::sectionAtGeometry(e.data.section, e.data.offset, e.re->points[q][0], e.re->points[q][1], g);
+            hasCoupling = hasCoupling || sp.mass[1] != 0.0;
+            const auto [uu, bb] = mh::pointKinematics(*e.re, def, q, g, mass.rows());
+            const double w = e.re->weights[q] * g.j;
+            for (std::size_t i = 0; i < mass.rows(); ++i)
+                for (std::size_t j = 0; j < mass.columns(); ++j)
+                    for (std::size_t r = 0; r < 3; ++r)
+                    {
+                        const std::array<double, 4> terms{sp.mass[0] * uu(r, i) * uu(r, j), sp.mass[1] * uu(r, i) * bb(r, j),
+                                                          sp.mass[1] * bb(r, i) * uu(r, j),
+                                                          sp.mass[2] * bb(r, i) * bb(r, j)};
+                        for (const double term : terms)
+                        {
+                            expected(i, j) += w * term;
+                            size(i, j) += std::fabs(w * term);
+                        }
+                    }
+        }
+        // Entry by entry, against the sizes of the terms of that entry: the rotary terms are 1e-7 of the translational
+        // ones on a thin shell, and a comparison with the largest entry of the matrix would not see them.
+        double difference = 0.0;
+        for (std::size_t i = 0; i < mass.rows(); ++i)
+            for (std::size_t j = 0; j < mass.columns(); ++j)
+                if (size(i, j) > 0.0)
+                    difference = std::fmax(difference, std::fabs(mass(i, j) - expected(i, j)) / size(i, j));
+                else
+                    runner.expect(mass(i, j) == 0.0, named.name + ": an entry without a term is zero");
+        runner.expect(difference <= 1e-12, named.name + ": difference of an entry over its terms " +
+                                               std::to_string(difference * 1e15) + "e-15");
+    }
+    runner.expect(hasCoupling, "an element of the list has a first moment of its mass");
+}
+
 CHECK_CASE("shell: the bases kept at the centre and the corners are the values of their polynomials")
 {
     for (const std::size_t cornerCount : {std::size_t{3}, std::size_t{4}})

@@ -1,5 +1,7 @@
 #include "AdaptiveShellStatics.hpp"
 
+#include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/SolverError.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
 #include "oos/elements/mixedHybrid/families/MixedHybridShellFamily.hpp"
 #include "oos/elements/mixedHybrid/model/MixedHybridModel.hpp"
@@ -101,14 +103,35 @@ void markLoadedShells(const assembly::ElementSet& elements, const elements::Noda
             interiorMarks.insert(part.input().shells[shell].elementId);
 }
 
+// Whether the model asks the automatic degree to adapt the degrees to the loads, which costs a second solve
+// (MIXED_HYBRID_DEGREE_ADAPTATION_PARAMETER: Yes or No; No when it is not given). Throws base::SolverError on another
+// value.
+bool adaptsDegreesToLoads(const input::ModelSnapshot& snapshot)
+{
+    if (!snapshot.hasTable(input::TableRole::Params))
+        return false;
+    const std::optional<input::ParamValue> value = snapshot.params().find(mh::MIXED_HYBRID_DEGREE_ADAPTATION_PARAMETER);
+    if (!value)
+        return false;
+    const bool isText = value->kind == input::ParamValue::Kind::Text;
+    if (isText && (value->text == "Yes" || value->text == "No"))
+        return value->text == "Yes";
+    throw base::SolverError(base::concatenate(
+        {"Parameter ", mh::MIXED_HYBRID_DEGREE_ADAPTATION_PARAMETER, ": expected Yes or No",
+         isText ? base::concatenate({", found the text \"", std::string(value->text), "\""}) : ", found a number",
+         "; correct the value or remove the parameter to take its default, No"}));
+}
+
 // Construct the model only in a new index. Its DOF numbering and its matrices
 // then belong to this solve, including when two analyses share the snapshot.
 const mh::MixedHybridModel& installLayout(solutions::StaticOptions& options, const input::ModelSnapshot& snapshot,
                                           const std::set<std::int32_t>* quarticShells, base::MemoryBudget& budget)
 {
     options.snapshotIndex = std::make_shared<elements::SnapshotIndex>(snapshot, budget);
+    options.isIndexOfThisRun = true;
     return options.snapshotIndex->computedOnce<mh::MixedHybridModel>(
-        [&] { return mh::MixedHybridModel(*options.snapshotIndex, quarticShells); });
+        // on the pool of the run, as the model of a uniform degree is built (the shells are most of the set-up)
+        [&] { return mh::MixedHybridModel(*options.snapshotIndex, quarticShells, options.pool); });
 }
 } // namespace
 
@@ -141,7 +164,12 @@ solutions::StaticResults runStaticSolution(const input::ModelSnapshot& snapshot,
     }
     auto quartic = pilot;
     std::set<std::int32_t> interiorMarks;
-    if (pilot.size() < shells.size())
+    // The first solve is observed, and the model solved again with the shells it marks, when the model asks for it
+    // alone: on a small model the second solve costs more than a uniform degree 4 (the roof of Scordelis and Lo in
+    // 32 triangles on twelve threads: 45 ms with it, 19 ms without, 23 ms at degree 4 and 14 ms at degree 3, whose sag
+    // is within 3e-5 already).
+    const bool adapts = adaptsDegreesToLoads(snapshot);
+    if (adapts && pilot.size() < shells.size())
         options.observeDisplacements = [&](const auto& set, const auto& field, bool testInterior)
         { markLoadedShells(set, field, testInterior, *part, quartic, interiorMarks, budget); };
     auto result = solutions::StaticSolution(snapshot, options).run(budget);
@@ -160,6 +188,8 @@ solutions::StaticResults runStaticSolution(const input::ModelSnapshot& snapshot,
     }
     if (finalIndex) *finalIndex = options.snapshotIndex;
     selected.emplace(quartic.begin(), quartic.end());
+    if (!adapts)
+        return result;
     base::Diagnostic info;
     info.code = "mixed-hybrid-shell-adaptation";
     info.severity = base::Severity::Information;

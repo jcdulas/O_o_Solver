@@ -29,12 +29,16 @@ public:
     // Appends the matrix of the element of row `elementRow` of the batch. Precondition: values.size() is
     // dofs.size()². Throws std::invalid_argument otherwise.
     void append(std::int64_t elementRow, std::span<const ElementDof> dofs, std::span<const double> values);
+    // Appends the DOFs of the matrix of the element of row `elementRow` without its values (matrix() of it is
+    // empty): for a reader of the DOFs alone (ElementFamily::appendStiffnessDofs).
+    void appendDofs(std::int64_t elementRow, std::span<const ElementDof> dofs);
 
     [[nodiscard]] std::size_t size() const noexcept { return m_elementRows.size(); }
     [[nodiscard]] bool empty() const noexcept { return m_elementRows.empty(); }
     [[nodiscard]] std::int64_t elementRow(std::size_t i) const { return m_elementRows[i]; }
     [[nodiscard]] std::span<const ElementDof> dofs(std::size_t i) const;
-    // The n × n matrix of element i, row-major: term (r, c) at r·n + c, n = dofs(i).size().
+    // The n × n matrix of element i, row-major: term (r, c) at r·n + c, n = dofs(i).size(); empty for an element
+    // appended by its DOFs alone.
     [[nodiscard]] std::span<const double> matrix(std::size_t i) const;
 
 private:

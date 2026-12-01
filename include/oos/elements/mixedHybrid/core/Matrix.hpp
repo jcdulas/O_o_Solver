@@ -1,5 +1,7 @@
 #pragma once
 
+#include "oos/base/memory/RecycledBlocks.hpp"
+
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -14,6 +16,10 @@ namespace oos::elements::mixedHybrid
 //
 // Storage is row-major, term (i, j) at i·columns + j. Every product sums its terms in a fixed order (the summation
 // index increasing), so that a result has the same bits on every run and every thread count.
+//
+// PERFORMANCE: the values are stored in recycled blocks (base::RecycledAllocator): an element forms tens of these
+// matrices, of tens of kilobytes each, and the tasks of a thread pool take again the blocks they have just released
+// in the place of asking the heap of the system, whose lock on blocks of that size kept the threads waiting.
 //
 // Thread-safety: a plain value type; the free functions are pure.
 
@@ -74,7 +80,7 @@ public:
 private:
     std::size_t m_rows = 0;
     std::size_t m_columns = 0;
-    std::vector<double> m_values;
+    std::vector<double, base::RecycledAllocator<double>> m_values;
 };
 
 // A·B.

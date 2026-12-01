@@ -1,6 +1,7 @@
 #include "oos/elements/mixedHybrid/model/ShellPart.hpp"
 
 #include "oos/base/errors/InternalError.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellGeometry.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
@@ -41,9 +42,15 @@ std::size_t interiorCount(const std::vector<FunctionKind>& kinds)
         std::count_if(kinds.begin(), kinds.end(), [](const FunctionKind& kind) { return kind.isInterior(); }));
 }
 
+// The shells one task of the check builds: an element takes a fraction of a millisecond to a few milliseconds, far
+// more than the hand-over of a task.
+constexpr std::size_t CHECK_PIECE_SHELLS = 4;
+// The shells or the edges one task prepares (their map, their unknowns, their rule): tens of microseconds each.
+constexpr std::size_t PREPARED_PIECE = 16;
+
 } // namespace
 
-ShellPart::ShellPart(ShellPartInput input) : m_input(std::move(input))
+ShellPart::ShellPart(ShellPartInput input, base::ThreadPool* pool) : m_input(std::move(input))
 {
     if (m_input.degree < 2)
     {
@@ -89,20 +96,22 @@ ShellPart::ShellPart(ShellPartInput input) : m_input(std::move(input))
     m_reading.declaredLines = m_input.declaredLines;
     m_reading.declaredNormals = m_input.declaredNormals;
     m_reading.heldTranslations = m_input.heldTranslations;
-    m_topology = Topology::fromMesh(m_reading);
+    m_topology = Topology::fromMesh(m_reading, pool);
     applyMidsideGrids();
-    const std::vector<ElementSurface> surfaces = readSurfaces();
+    const std::vector<ElementSurface> surfaces = readSurfaces(pool);
     chooseDegrees(surfaces);
     describeShells();
     buildEntities();
-    buildShells(surfaces);
+    buildShells(surfaces, pool);
     // meshReading() and the geometry report expose the input coordinates.
     for (std::size_t i = 0; i < m_input.grids.size(); ++i)
         m_reading.grids[i] = m_input.grids[i].position;
     placeLines();
     m_usable = true;
     if (m_input.checkElements)
-        checkElements();
+        checkElements(pool);
+    if (pool != nullptr && pool->threadCount() > 1 && m_problems.empty())
+        buildRigidFields(pool);
 }
 
 void ShellPart::addProblem(ShellPartProblem::Subject subject, std::size_t index, std::string message,
@@ -296,20 +305,26 @@ const ShellReferenceElement& ShellPart::referenceElement(const ShellElementData&
     return shellReferenceElement(element.cornerCount, element.degree, points, element.edgeDegrees);
 }
 
-void ShellPart::chooseRules()
+void ShellPart::chooseRules(base::ThreadPool* pool)
 {
     m_ownPoints.resize(m_shells.size());
-    for (std::size_t ie = 0; ie < m_shells.size(); ++ie)
+    const auto chooseRule = [&](std::size_t ie)
     {
         const std::size_t largest = largestPoints(m_shells[ie].degree);
         m_ownPoints[ie] = largest;
         if (!(m_input.quadratureTolerance > 0.0))
-            continue;
+            return;
         const ShellRuleChoice choice{std::min(m_input.minimumPointsPerDirection, largest), largest,
                                      m_input.quadratureTolerance};
         m_ownPoints[ie] = chooseShellPoints(m_shells[ie].cornerCount, m_shells[ie].degree, m_shells[ie].definition(),
                                             choice, m_shells[ie].edgeDegrees);
-    }
+    };
+    base::parallelFor(pool, m_shells.size(), PREPARED_PIECE,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t ie = first; ie < last; ++ie)
+                              chooseRule(ie);
+                      });
 }
 
 const InteriorProjection& ShellPart::projectionOf(const ShellElementData& element) const
@@ -332,12 +347,16 @@ std::size_t ShellPart::localEdgeOf(std::size_t shell, std::size_t edge) const
     throw base::InternalError("shell part: the element does not have the edge");
 }
 
-std::vector<ElementSurface> ShellPart::readSurfaces() const
+std::vector<ElementSurface> ShellPart::readSurfaces(base::ThreadPool* pool) const
 {
-    std::vector<ElementSurface> surfaces;
-    surfaces.reserve(m_input.shells.size());
-    for (std::size_t ie = 0; ie < m_input.shells.size(); ++ie)
-        surfaces.push_back(elementSurface(m_reading, m_topology, ie));
+    // each surface from the mesh and its topology alone: the threads change nothing of them
+    std::vector<ElementSurface> surfaces(m_input.shells.size());
+    base::parallelFor(pool, surfaces.size(), PREPARED_PIECE,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t ie = begin; ie < end; ++ie)
+                              surfaces[ie] = elementSurface(m_reading, m_topology, ie);
+                      });
     return surfaces;
 }
 
@@ -358,10 +377,25 @@ void ShellPart::chooseDegrees(std::span<const ElementSurface> surfaces)
             if (shell.gridThicknesses)
                 thickness = *std::min_element(shell.gridThicknesses->begin(), shell.gridThicknesses->begin() + nv);
             bool onBoundary = false;
+            bool onLayerSide = false;
             for (std::size_t k = 0; k < nv; ++k)
-                onBoundary |=
-                    m_topology.isExternal(m_topology.indexOf(shell.corners.at(k), shell.corners.at((k + 1) % nv)));
-            const std::size_t degree = chooseShellDegree(departure, thickness, *m_input.degreeChoice, onBoundary);
+            {
+                const std::size_t a = shell.corners.at(k);
+                const std::size_t b = shell.corners.at((k + 1) % nv);
+                if (!m_topology.isExternal(m_topology.indexOf(a, b)))
+                    continue;
+                onBoundary = true;
+                // a side of the outline one of whose grids holds no rotation, on a shell with transverse shear
+                const bool holdsRotation =
+                    m_input.gridsWithHeldRotation.contains(a) && m_input.gridsWithHeldRotation.contains(b);
+                onLayerSide |= !shell.kirchhoff && !holdsRotation;
+            }
+            // a cell about as small as the layer resolves it by itself
+            const double layerSize = nv == 3 ? m_input.degreeChoice->layerTriangleSize
+                                             : m_input.degreeChoice->layerQuadrilateralSize;
+            onLayerSide = onLayerSide && departure.size > layerSize * thickness;
+            const std::size_t degree =
+                chooseShellDegree(departure, thickness, *m_input.degreeChoice, onBoundary, onLayerSide);
             m_degrees[ie] = std::min(degree, m_input.degree);
         }
     }
@@ -403,7 +437,7 @@ void ShellPart::describeShells()
     }
 }
 
-void ShellPart::buildShells(std::span<const ElementSurface> surfaces)
+void ShellPart::buildShells(std::span<const ElementSurface> surfaces, base::ThreadPool* pool)
 {
     const std::size_t ne = m_input.shells.size();
     const std::size_t nedge = m_topology.edges.size();
@@ -417,8 +451,11 @@ void ShellPart::buildShells(std::span<const ElementSurface> surfaces)
     weights.reserve(ne);
     for (std::size_t ie = 0; ie < ne; ++ie)
         weights.push_back(weightPolynomial(surfaces[ie].patch));
+    // PERFORMANCE: the edges, then the shells, are prepared on the pool: each writes its own entry from the surfaces
+    // read, so that the order plays no part. With the choice of the rules below they took a third of the set-up of
+    // a model once its elements were built on the pool (checkElements).
     std::vector<std::vector<SpaceVector>> edgeGeometry(nedge);
-    for (std::size_t e = 0; e < nedge; ++e)
+    const auto readEdge = [&](std::size_t e)
     {
         const std::size_t ie = m_topology.edgeElements[e].front();
         const ShellCorners& corners = m_input.shells[ie].corners;
@@ -426,10 +463,16 @@ void ShellPart::buildShells(std::span<const ElementSurface> surfaces)
         const bool forward = corners.at(kk) < corners.at(kk + 1);
         edgeGeometry[e] =
             edgeMapMoments(corners.count, m_edgeDegrees[e], kk, forward, surfaceOf(surfaces[ie].patch), weights[ie]);
-    }
+    };
+    base::parallelFor(pool, nedge, PREPARED_PIECE,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t e = first; e < last; ++e)
+                              readEdge(e);
+                      });
 
     // ---- the shells
-    for (std::size_t ie = 0; ie < ne; ++ie)
+    const auto prepareShell = [&](std::size_t ie)
     {
         const ShellPartShell& shell = m_input.shells[ie];
         const std::size_t nv = shell.corners.count;
@@ -524,9 +567,15 @@ void ShellPart::buildShells(std::span<const ElementSurface> surfaces)
         for (std::size_t kk = 0; kk < nv; ++kk)
             for (std::size_t l = 0; l < re.rotationCount(kk); ++l)
                 el.dofs[shellRotationUnknown(re, kk, l)] = edgeBase(el.edges[kk]) + edgeRotationDof(el.edges[kk], l);
-    }
+    };
+    base::parallelFor(pool, ne, PREPARED_PIECE,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t ie = first; ie < last; ++ie)
+                              prepareShell(ie);
+                      });
     placeEntities(surfaces);
-    chooseRules();
+    chooseRules(pool);
 }
 
 // The numbering: six per grid, then per edge the moments of the displacement trace (3 (k − 1), k the degree of the
@@ -577,10 +626,22 @@ void ShellPart::placeEntities(std::span<const ElementSurface> surfaces)
     }
 }
 
-void ShellPart::checkElements()
+void ShellPart::checkElements(base::ThreadPool* pool)
 {
-    for (std::size_t ie = 0; ie < m_input.shells.size(); ++ie)
-        if (std::optional<std::string> refusal = elementRefusal(ie))
+    // PERFORMANCE: the shells are built on the pool. The check builds every element the part has room to keep, and
+    // was most of a static run: on the roof of Scordelis and Lo in 512 triangles of degree 4 the model was set up in
+    // 0.44 s of a run of 0.56 s on twelve threads that the assembly and the factorisation alone used. An element is
+    // built from the part alone (elementRefusal is const and the kept elements are behind a lock), so that the
+    // order of the builds plays no part in the matrices; the refusals are listed in the order of the shells.
+    std::vector<std::optional<std::string>> refusals(m_input.shells.size());
+    base::parallelFor(pool, refusals.size(), CHECK_PIECE_SHELLS,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t ie = first; ie < last; ++ie)
+                              refusals[ie] = elementRefusal(ie);
+                      });
+    for (std::size_t ie = 0; ie < refusals.size(); ++ie)
+        if (std::optional<std::string>& refusal = refusals[ie])
         {
             // every refusal of an element but that of its section is one of its geometry
             const bool isGeometry = !refusal->starts_with(SINGULAR_SECTION);
@@ -609,6 +670,16 @@ ShellElementData ShellPart::withTables(ShellElementData data, std::size_t points
 ShellElementData ShellPart::element(std::size_t shell) const
 {
     return withTables(m_shells[shell], largestPoints(m_shells[shell].degree));
+}
+
+ShellElementData ShellPart::elementOnEdges(std::size_t shell) const
+{
+    ShellElementData data = m_shells[shell];
+    data.pointsPerDirection = largestPoints(data.degree);
+    ElementJets jets = edgeJets(referenceElement(data), data.weight);
+    data.edgeJets = std::move(jets.edge);
+    data.edgeWeights = std::move(jets.edgeWeight);
+    return data;
 }
 
 std::variant<ShellElementData, std::string> ShellPart::build(std::size_t shell, bool withMatrices,
@@ -710,10 +781,20 @@ std::variant<ShellElementData, std::string> ShellPart::elementWithMatrices(std::
     const std::shared_ptr<const ShellElementData> held = keptElement(shell);
     if (held && holds(held->matrices, asked))
         return withTables(*held, m_ownPoints[shell]);
+    const bool isMassAlone = asked.mass && !asked.stiffness;
+    if (isMassAlone && !held)
+    {
+        // PERFORMANCE: the mass reads the map and the section of the element, none of its other matrices: an element
+        // the part does not keep is not built whole for it (its stiffness and the operators of its recovery took
+        // twice the time of its mass; every element beyond the cache of a large model went through it). It is not
+        // kept: it has none of the operators a kept element is read for.
+        ShellElementData element = m_shells[shell];
+        element.pointsPerDirection = m_ownPoints[shell];
+        return withMassAdded(element, shell);
+    }
     // PERFORMANCE: the mass of an element the part keeps is built alone. An eigenvalue analysis asks the stiffness of
     // every element, then the mass: building the element again for it formed its recovery operators a second time.
     // Measured on the eigenvalue analysis of 1 024 quadrilaterals: the masses from 3.4 s to 1.5 s.
-    const bool isMassAlone = held && asked.mass && !asked.stiffness;
     std::variant<ShellElementData, std::string> built =
         isMassAlone ? std::variant<ShellElementData, std::string>(withMassAdded(*held, shell))
                     : build(shell, true, asked);
@@ -754,7 +835,11 @@ std::variant<ShellElementData, std::string> ShellPart::elementWithMatrices(std::
     }
     if (kept)
         return built; // what is kept of it stays
-    // No room for the whole element: the operators of the recovery alone.
+    // No room for the whole element: the operators of the recovery alone, when the run expects to read them or this
+    // build was asked by one of their readers (neither the stiffness nor the mass).
+    const bool isAskedForRecovery = !asked.stiffness && !asked.mass;
+    if (!isAskedForRecovery && !m_cache->isRecoveryExpected.load(std::memory_order_relaxed))
+        return built;
     element.matrices.stiffness = Matrix();
     element.matrices.mass.reset();
     const std::size_t recoveryBytes = bytesOf(element.matrices);
@@ -765,6 +850,11 @@ std::variant<ShellElementData, std::string> ShellPart::elementWithMatrices(std::
         m_cache->bytes = others + recoveryBytes;
     }
     return built;
+}
+
+void ShellPart::expectRecovery(bool isExpected) const noexcept
+{
+    m_cache->isRecoveryExpected.store(isExpected, std::memory_order_relaxed);
 }
 
 std::shared_ptr<const ShellElementData> ShellPart::keptElement(std::size_t shell) const
@@ -835,7 +925,7 @@ ShellPartUnknown ShellPart::describe(std::size_t unknown) const
     return {ShellPartUnknown::Kind::EntityDof, entity, unknown - m_entities[entity].firstUnknown};
 }
 
-std::vector<EdgeGeometry> ShellPart::geometryReport() const
+std::vector<EdgeGeometry> ShellPart::geometryReport(base::ThreadPool* pool) const
 {
     if (m_input.shells.empty())
         return {};
@@ -852,7 +942,7 @@ std::vector<EdgeGeometry> ShellPart::geometryReport() const
         const PointGeometry geometry = geometryAt(re, data.definition(), uv[0], uv[1]);
         return EdgeSurfacePoint{geometry.x, geometry.nu};
     };
-    std::vector<EdgeGeometry> report = mixedHybrid::geometryReport(m_reading, m_topology, tau, point);
+    std::vector<EdgeGeometry> report = mixedHybrid::geometryReport(m_reading, m_topology, tau, point, pool);
     // the edges whose curve a mid-side grid gives (applyMidsideGrids): the report follows the edges of the topology
     for (const ShellPartShell& shell : m_input.shells)
         for (std::size_t k = 0; k < shell.corners.count; ++k)

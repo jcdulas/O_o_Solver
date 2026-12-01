@@ -271,6 +271,8 @@ AnalysisModel::AnalysisModel(const input::ModelSnapshot& snapshot, AnalysisKind 
     }
     if (options.checkBeforeConnectivity)
         options.checkBeforeConnectivity(*m_elementSet, *m_dofMap);
+    if (m_formulation != nullptr)
+        m_formulation->expectElementRecovery(!options.expectsElementRecovery || options.expectsElementRecovery());
     assembly::ElementMatrixStore* store = nullptr;
     if (options.keptStiffnessBudgetFraction > 0.0)
     {

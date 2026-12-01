@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/api/Analyses.hpp"
 #include "oos/api/Threading.hpp"
 #include "oos/design/external/VectorJacobianProducts.hpp"
 #include "oos/design/sensitivity/GradientStream.hpp"
@@ -34,6 +35,17 @@ struct OptimizationSettings
     design::DesignAnalyses analyses;
     solutions::StaticOptions analysisOptions;
     bool deckOutputs = false;
+    // The condensed path of the analyses of the design (none: the full path; CondensationSettings of Analyses.hpp).
+    // The plan is made once, when the problem is built, on the units of the model (its components, or the automatic
+    // units of `condensation.unitSet`, on which the design variables are then counted), and serves every design point:
+    // - Automatic (the solver chooses the path, by the size of the model and of its factor) and Recommended keep full
+    //   the units a design variable drives, so that a design point changes the interface problem only: with a cache
+    //   (`condensation.cache`), every other unit is condensed at the first point and read from the cache afterwards;
+    // - All and Listed condense what they say: a driven unit given to the condensed path is condensed again at each
+    //   design point.
+    // The gradients are those of the full path (statics: to round-off; the eigenvalue analyses reduce their units by
+    // Craig-Bampton, with approximate roots). OptimizationProblem::condensation() says what the plan decided.
+    CondensationSettings condensation;
 };
 
 // Suggested scale only. Optimizers receive all values and derivatives in physical units.
@@ -80,16 +92,25 @@ public:
                         OptimizationSettings settings, std::map<std::string, base::ImportedTable> nativeTables);
     [[nodiscard]] const design::DesignProblem& problem() const noexcept { return m_problem; }
     [[nodiscard]] const OptimizationSettings& settings() const noexcept { return m_settings; }
+    // What the plan of the condensed path decided (nothing when OptimizationSettings::condensation asked for none),
+    // and the warnings of its planning that the analyses of the design points do not report.
+    [[nodiscard]] const std::optional<CondensationSummary>& condensation() const noexcept { return m_condensation; }
+    [[nodiscard]] const std::vector<base::Diagnostic>& planDiagnostics() const noexcept { return m_planDiagnostics; }
     [[nodiscard]] design::CallableRegistry callables() const;
     [[nodiscard]] std::vector<design::SuppliedField> supplied(std::span<const double> x) const;
     [[nodiscard]] std::shared_ptr<OptimizationEvaluation> evaluate(std::vector<double> x,
                                                                    const design::ModeReferences& references = {});
 
 private:
+    // Plans the condensed path of the settings and gives it to the options of every analysis.
+    void planCondensation();
+
     OptimizationInput m_input;
     OptimizationSettings m_settings;
     std::shared_ptr<base::ThreadPool> m_pool;
     design::DesignProblem m_problem;
+    std::optional<CondensationSummary> m_condensation;
+    std::vector<base::Diagnostic> m_planDiagnostics;
 };
 
 // One retained point. Budget precedes the evaluation and linearisation so it outlives their reservations.

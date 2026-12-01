@@ -1,6 +1,7 @@
 #include "oos/base/memory/MemoryBudget.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/memory/KeptBlocks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -88,7 +89,25 @@ MemoryReservation MemoryBudget::reserve(std::uint64_t bytes, const std::string& 
     m_byLabel[ownLabel] += bytes;
     m_used += bytes;
     m_peak = std::max(m_peak, m_used);
+    // The kept blocks give way: what is reserved here and what they hold must fit the limit together.
+    if (m_yieldsKeptBlocks && !m_hasSuspendedKeptBlocks && keptBlocksBytes() > m_limit - m_used)
+    {
+        m_hasSuspendedKeptBlocks = true;
+        suspendKeptBlocks();
+    }
     return MemoryReservation(this, bytes, std::move(ownLabel));
+}
+
+MemoryBudget::~MemoryBudget()
+{
+    if (m_hasSuspendedKeptBlocks)
+        resumeKeptBlocks();
+}
+
+void MemoryBudget::yieldKeptBlocks() noexcept
+{
+    const std::lock_guard lock(m_mutex);
+    m_yieldsKeptBlocks = true;
 }
 
 bool MemoryBudget::fits(std::uint64_t bytes) const

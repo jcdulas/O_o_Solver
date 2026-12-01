@@ -86,13 +86,31 @@ Four more suites of the fast suite state their values by hand:
 | [Laminated shells](../wasm/test/cases/composites.mjs) | The coupling of a symmetric stack whose ply heights are not exact in binary, the transverse shear of a stack of equal plies, the failure indices and strength ratios of the four criteria, the warning of a failure theory without strengths, the transverse shear of an `AnisoMat2D` ply in each formulation |
 | [Eigenvalue solvers](../wasm/test/cases/eigen-solvers.mjs) | The roots of normal modes and buckling by the Lanczos solver with its factor in scratch files and by multilevel substructuring against the Lanczos solver in memory, the solver named in the report, the refusals of the setting |
 | [Stresses at grid points](../wasm/test/cases/grid-point-stresses.mjs) | The stresses of the six shell cards at their grid points in both formulations against a uniform stress on a tilted, distorted patch (the axes of the rows of each family) and against the hoop stress of a ring, the sectors at a junction, a property change, a fold and a declared sharp edge, the sets of the requests, the corner rows by formulation, describer and run setting, the note of the run, the paths that give no such table |
-| [Eigenvalue derivatives](../wasm/test/cases/eigen-derivatives.mjs) | The gradient of a repeated root of normal modes and of a repeated buckling factor (the split roots along the increasing variable, the preload included, by every method) against closed forms and one-sided differences of the analysis, the gradients of the roots and load factors of a laminated plate along its ply thicknesses under both conventions of the transverse shear in both formulations, the refusal of a condensation or another eigenvalue solver by a design problem |
+| [Eigenvalue derivatives](../wasm/test/cases/eigen-derivatives.mjs) | The gradient of a repeated root of normal modes and of a repeated buckling factor (the split roots along the increasing variable, the preload included, by every method) against closed forms and one-sided differences of the analysis, the gradients of the roots and load factors of a laminated plate along its ply thicknesses under both conventions of the transverse shear in both formulations, the refusal of another eigenvalue solver or of the streamed path by a design problem |
 
 The native checks (`checks/`, built with `-DOOS_BUILD_NATIVE_CHECKS=ON`) cover what the package does not reach from
 JavaScript: the block Lanczos solver at the edges of its request, the pivot test and the out-of-core solve of the
 factor, the order of the tasks of the factorisation (the postorder against the parallel order, the same bits), the
-files and locks of the condensation cache, the supports of the mixed hybrid shells, the transverse shear modulus of a
-ply and the footprint weights of a fastener.
+files and locks of the condensation cache, the bound of the automatic units for a preferred count of units, the
+supports of the mixed hybrid shells, the reading of their surfaces on a thread pool against one thread (the same
+bits), what a shell part keeps of its elements, the working blocks the threads of a pool keep and the large blocks
+kept between analyses, the transverse shear modulus of a ply and the footprint weights of a fastener.
+
+The checks of the C++ bridge to the model library ([native/checks/](../native/checks/BridgeChecks.cpp), built with
+`-DOOS_WITH_MODEL=ON -DOOS_BUILD_NATIVE_CHECKS=ON`) make their decks in memory through the model library and run
+what a C++ program calls: `modelFromDeck` and the statics of a rod against FL/(EA); `automaticUnitsOf` on a plate cut
+into several units, condensed against the full path, with the path left to the solver and the plate as one
+component; the normals of a surface given by `DeckOptions::formulationGeometry` to the mixed hybrid shells;
+`prepareOptimization` with the tip displacement of the rod and its derivative; a condensation cache in a folder
+(`makeCondensationCache`), whose units a later cache reads from the files with the same displacements;
+`condensationUnitTable` on the automatic units and on the components; the condensed path of a design
+(`OptimizationSettings::condensation`) on three plates joined by springs, the designed plate kept full, with the
+response and the gradient of the full path on the components and on automatic units. The build also compiles the
+[C++ example](examples/memory_plate.cpp) of the guides. Install the model library without its file adapters
+(`cmake -S ../O_o_Model -B build/model -DOOR_FORMATS= -DOOR_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/build/model-sdk"`,
+then build and `cmake --install build/model`), configure the solver with `-DCMAKE_PREFIX_PATH="$PWD/build/model-sdk"`,
+and run `oos_bridge_checks` and `oos_memory_plate_example`. The `Native` workflow does this in a second job, against the
+main branch of the model library.
 
 ## Validation of the mixed hybrid formulation
 

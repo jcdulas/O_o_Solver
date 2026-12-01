@@ -29,7 +29,7 @@ struct MassAssemblyOptions
     double weightToMass = DEFAULT_WEIGHT_TO_MASS;
 
     // The options of a subcase from the PARAM table (a Case Control PARAM overrides the Bulk Data one); `params` may be
-    // null (the defaults). A value of the wrong kind is reported ("bad-param") and the default kept.
+    // null (the defaults). A value of the wrong kind, or a factor that is not positive, stops the run (refuseParam).
     [[nodiscard]] static MassAssemblyOptions fromParams(const input::ParamTable* params,
                                                         std::optional<std::int32_t> subcase,
                                                         base::DiagnosticSink& sink);

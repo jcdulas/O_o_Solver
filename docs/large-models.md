@@ -14,7 +14,9 @@ model to round-off. This takes the place of distributing one factorisation over 
 [large models by condensation](condensation.md) explains the method, what it costs and how to ask for it.
 
 The rest of this page is about the full path, which solves a model whose factor fits the memory faster, and each
-unit of a condensed model: its solvers, its measured scaling, and what it does when one factor does not fit.
+unit of a condensed model: its solvers, its measured scaling, and what it does when one factor does not fit. The full
+path is the path of an analysis by default; the condensed path is taken when the settings of an analysis ask for it
+(`condensation`).
 
 ## What the solver does
 
@@ -53,7 +55,37 @@ The algorithms and their sources are described in the [linear algebra guide](../
 An analysis run from Python or C++ uses every core of the machine unless `threads` asks for another count, and gives
 the same results on any count. The default WebAssembly package runs on its calling thread; the shared-memory package
 (`O_o_Solver-wasm-threads.zip` in each [release](https://github.com/jcdulas/O_o_Solver/releases)) runs on several
-([threading guide](threading.md)).
+([threading guide](threading.md), which also says what runs on the threads and how far a run scales with them).
+
+(kept-memory)=
+
+## Memory kept between analyses
+
+Asking the system for fresh memory is what a run does worst on several threads: a large block freed goes back to the
+system, and a new one comes back as pages that the first write maps one by one (on the reference computer, blocks of
+1 MB allocated, written and released run 2.6 times faster on six threads than on one, where a loop that only computes
+runs 5.1 times faster). The solver therefore keeps the large blocks it releases (its factors, fronts, matrices and
+result arrays, of 64 kB and more) and hands them to the next request of the same size: within an analysis, and from
+one analysis to the next in the same process (a design loop, a session in Python, an application that runs a model
+again). Measured on a static analysis of 4 608 shells of the mixed hybrid formulation run again and again: 6 % on six
+and twelve threads, the factorisation 15 %. The first analysis of a process gains 2 to 3 %: most of its blocks are
+new whatever is done.
+
+The blocks kept take at most 1 GB, the last released first to stay, and never the memory an analysis needs: they
+count as free in the memory an analysis gives itself, and are all released as soon as it comes near that memory (a
+model that fills the machine runs as if nothing were kept). The memory of the process is higher by what is kept:
+measured on a plate and on an assembly of `ShellQuad4` of 95 000 to 970 000 degrees of freedom, the peak of the
+process is 0.3 to 0.8 GiB above that of a run that keeps nothing, for a first analysis less than 1 % faster. An application
+that runs one analysis in a process and counts its memory sets the limit to 0. An application decides with three
+calls:
+
+| | Python | C++ |
+|---|---|---|
+| What is kept now, and the limit | `oo_solver.kept_memory()` | `oos::api::keptMemory()` |
+| Another limit (0: keep nothing) | `oo_solver.set_kept_memory_limit(bytes)` | `oos::api::setKeptMemoryLimit(bytes)` |
+| Give everything back to the system | `oo_solver.release_kept_memory()` | `oos::api::releaseKeptMemory()` |
+
+Nothing is kept in WebAssembly, whose memory never goes back to the system.
 
 ## Measured scaling
 
@@ -162,6 +194,30 @@ and can keep them in a condensation cache, so that the units a run finds there u
 4) and costs much more per element; it reaches a given accuracy with many fewer elements, which is where it pays.
 `Parameter;MixedHybridDegree;Auto` lowers the degree of the regular elements. Compare the two at the same accuracy,
 not on the same mesh ([comparing with another solver](comparing-solvers.md)).
+
+Measured natively on twelve threads on the roof of Scordelis and Lo under its weight (a static analysis, the time of
+the run and the sag of the free edge against the converged value):
+
+| Shells | Mesh | Time | Error of the sag |
+|---|---|---|---|
+| `ClassicFormulation` quadrilaterals | 8 × 8 | 5 ms | 1.6 % |
+| | 16 × 16 | 14 ms | 0.5 % |
+| | 32 × 32 | 37 ms | 0.18 % |
+| | 128 × 128 | 396 ms | 0.04 % |
+| `MixedHybridFormulation` triangles, degree 2 | 4 × 4 | 7 ms | 1.6 % |
+| | 8 × 8 | 15 ms | 0.1 % |
+| degree 3 | 4 × 4 | 11 ms | 0.003 % |
+| degree 4 (the default) | 4 × 4 | 15 ms | under 0.001 % |
+| degree `Auto` | 4 × 4 | 13 ms | 0.005 % |
+| | 8 × 8 | 30 ms | under 0.001 % |
+
+An element of the mixed formulation costs 0.1 ms at degree 2, 0.2 ms at degree 3 and 0.3 ms at degree 4 on a mesh of
+512 triangles, against 0.06 ms for a classic quadrilateral on a mesh of that size and 0.02 ms on a large one (2 to 5
+times, and 4 to 13 times), and a mesh of 4 × 4 cells does what 128 × 128 classic ones do not reach. `Parameter;MixedHybridDegree;3` is the cheapest
+way to an accuracy of 1e-4 on such a shell. The degree `Auto` starts at degree 3 and puts at degree 4 the cells whose
+shape asks for it (the thin curved cells along the outline, the cells with transverse shear along the sides that
+hold no rotation, the strongly distorted ones, those whose curvature exceeds their thickness), in one solve; `Parameter;MixedHybridDegreeAdaptation;Yes` adds a second solve that
+enriches the cells the first one loads most.
 
 ## Reading the report of a run
 

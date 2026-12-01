@@ -1,3 +1,4 @@
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/mixedHybrid/core/PolynomialBases.hpp"
 #include "oos/elements/mixedHybrid/geometry/EdgeSupport.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
@@ -14,6 +15,8 @@ namespace oos::elements::mixedHybrid
 namespace
 {
 
+// The shells one task of the rigid fields reads (tens of microseconds each).
+constexpr std::size_t RIGID_FIELD_PIECE_SHELLS = 8;
 // A unit direction is in the span of the held axes when it leaves that span by less than this angle (radians). The
 // directions tested come from the coordinates of the grid points (the tangent, the conormal and the normal of an
 // edge), so the tolerance is that of the coordinates, not the round-off of the arithmetic: coordinates written with
@@ -750,35 +753,51 @@ std::array<std::vector<ShellPartTerm>, 3> ShellPart::meanRotationRows(std::size_
 
 std::array<Vector, 6> ShellPart::rigidMotionsOf(std::size_t shell) const
 {
-    const ShellElementData el = element(shell);
+    // PERFORMANCE: the rigid motions read the element along its edges and through the weight of its map: the tables
+    // of its points (144 points on the largest rule) were formed for nothing, for every shell of a model whose
+    // forces are carried to the grid points (4 % of a static analysis of 512 triangles on one thread).
+    const ShellElementData el = elementOnEdges(shell);
     return rigidMotionUnknowns(referenceElement(el), el.definition(), projectionOf(el));
+}
+
+void ShellPart::buildRigidFields(base::ThreadPool* pool) const
+{
+    const auto fieldOf = [this](std::size_t ie)
+    {
+        const ShellReferenceElement& re = referenceElement(m_shells[ie]);
+        const std::size_t n1 = re.h1Count;
+        const auto firstEdgeRotation = static_cast<std::ptrdiff_t>(3 * n1 + re.hcurlCount);
+        const auto edgeRotations = static_cast<std::ptrdiff_t>(re.rotationUnknownCount());
+        const std::array<Vector, 6> rigid = rigidMotionsOf(ie);
+        RigidField field;
+        field.constants.resize(n1);
+        for (std::size_t i = 0; i < n1; ++i)
+            field.constants[i] = rigid[0][3 * i];
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            const auto first = rigid[3 + axis].begin() + firstEdgeRotation;
+            field.edgeRotations[axis].assign(first, first + edgeRotations);
+        }
+        return field;
+    };
+    const auto build = [&]
+    {
+        // each shell from the part alone: the threads change nothing of the fields
+        std::vector<RigidField> fields(m_shells.size());
+        base::parallelFor(pool, m_shells.size(), RIGID_FIELD_PIECE_SHELLS,
+                          [&](std::size_t begin, std::size_t end)
+                          {
+                              for (std::size_t ie = begin; ie < end; ++ie)
+                                  fields[ie] = fieldOf(ie);
+                          });
+        m_rigidFields->shells = std::move(fields);
+    };
+    std::call_once(m_rigidFields->built, build);
 }
 
 const std::vector<ShellPart::RigidField>& ShellPart::rigidFields() const
 {
-    const auto build = [this]
-    {
-        std::vector<RigidField> fields(m_shells.size());
-        for (std::size_t ie = 0; ie < m_shells.size(); ++ie)
-        {
-            const ShellReferenceElement& re = referenceElement(m_shells[ie]);
-            const std::size_t n1 = re.h1Count;
-            const auto firstEdgeRotation = static_cast<std::ptrdiff_t>(3 * n1 + re.hcurlCount);
-            const auto edgeRotations = static_cast<std::ptrdiff_t>(re.rotationUnknownCount());
-            const std::array<Vector, 6> rigid = rigidMotionsOf(ie);
-            RigidField& field = fields[ie];
-            field.constants.resize(n1);
-            for (std::size_t i = 0; i < n1; ++i)
-                field.constants[i] = rigid[0][3 * i];
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                const auto first = rigid[3 + axis].begin() + firstEdgeRotation;
-                field.edgeRotations[axis].assign(first, first + edgeRotations);
-            }
-        }
-        m_rigidFields->shells = std::move(fields);
-    };
-    std::call_once(m_rigidFields->built, build);
+    buildRigidFields(nullptr);
     return m_rigidFields->shells;
 }
 

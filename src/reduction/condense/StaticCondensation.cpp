@@ -30,6 +30,26 @@ linalg::DenseMatrix copyOf(const linalg::DenseMatrix& matrix, base::MemoryBudget
     return copy;
 }
 
+// The count of inertial patterns of a unit: six with its mass, none for a unit assembled without it
+// (UnitModel::assemblesMass).
+std::size_t inertialPatternCountOf(const UnitSystem& unit) noexcept
+{
+    return unit.hasInertialLoads() ? INERTIAL_PATTERN_COUNT : 0;
+}
+
+// The inertial patterns of the unit condensed by the forward sweep of its factor (none without its mass).
+linalg::DenseMatrix condensedInertialOf(const UnitSystem& unit, const linalg::PartialFactor& factor,
+                                        const linalg::DenseKernels& kernels, const linalg::FactorOptions& options,
+                                        base::MemoryBudget& budget)
+{
+    if (!unit.hasInertialLoads())
+        return linalg::DenseMatrix(budget, static_cast<std::size_t>(unit.boundaryDofCount()), 0, "condensed loads");
+    linalg::DenseMatrix inertial(budget, static_cast<std::size_t>(unit.equationCount()), INERTIAL_PATTERN_COUNT,
+                                 "unit inertial loads");
+    unit.equationLoads(unit.inertialLoads().view(), {}, inertial.view(), budget);
+    return factor.condenseLoads(inertial.view(), kernels, budget, options.cancellation);
+}
+
 } // namespace
 
 StaticCondensation::StaticCondensation(std::shared_ptr<const UnitSystem> system, const UnitPatterns& patterns,
@@ -49,20 +69,17 @@ StaticCondensation::StaticCondensation(std::shared_ptr<const UnitSystem> system,
     const auto equations = static_cast<std::size_t>(unit.equationCount());
     const std::size_t patternCount = patterns.loads.columns;
 
-    // The loads of the equations: the patterns, then the six inertial patterns −M·Φ_r.
+    // The loads of the equations: the patterns, then the six inertial patterns −M·Φ_r of a unit with its mass.
     linalg::DenseMatrix loads(budget, equations, patternCount, "unit pattern loads");
     if (patternCount > 0)
         unit.equationLoads(patterns.loads, patterns.enforced, loads.view(), budget);
-    linalg::DenseMatrix inertial(budget, equations, INERTIAL_PATTERN_COUNT, "unit inertial loads");
-    unit.equationLoads(unit.inertialLoads().view(), {}, inertial.view(), budget);
 
     m_factor = linalg::PartialFactor::factorise(unit.symbolic(), unit.matrix(), kernels, m_options, budget);
     linalg::DenseMatrix condensed =
         patternCount > 0
             ? m_factor.condenseLoads(loads.view(), kernels, budget, m_options.cancellation)
             : linalg::DenseMatrix(budget, static_cast<std::size_t>(unit.boundaryDofCount()), 0, "condensed loads");
-    linalg::DenseMatrix condensedInertial =
-        m_factor.condenseLoads(inertial.view(), kernels, budget, m_options.cancellation);
+    linalg::DenseMatrix condensedInertial = condensedInertialOf(unit, m_factor, kernels, m_options, budget);
 
     base::BudgetedBuffer<UnitDofLabel> labels(budget, unit.boundaryLabels().size(), "reduced unit labels");
     for (std::size_t k = 0; k < labels.size(); ++k)
@@ -94,22 +111,25 @@ StaticCondensation::StaticCondensation(std::shared_ptr<const UnitSystem> system,
     const auto boundary = static_cast<std::size_t>(unit.boundaryDofCount());
     const std::size_t patternCount = patterns.loads.columns;
 
-    // The loads of the patterns, then the six inertial patterns −M·Φ_r, on the equations, swept forward in place while
-    // the interior is factorised (each column has the bits it has alone: the first constructor's condenseLoads).
-    linalg::DenseMatrix loads(budget, equations, patternCount + INERTIAL_PATTERN_COUNT, "unit pattern loads");
+    // The loads of the patterns, then the six inertial patterns −M·Φ_r of a unit with its mass, on the equations,
+    // swept forward in place while the interior is factorised (each column has the bits it has alone: the first
+    // constructor's condenseLoads).
+    const std::size_t inertialCount = inertialPatternCountOf(unit);
+    linalg::DenseMatrix loads(budget, equations, patternCount + inertialCount, "unit pattern loads");
     const linalg::DenseMatrixView all = loads.view();
     if (patternCount > 0)
         unit.equationLoads(patterns.loads, patterns.enforced, all.block(0, 0, equations, patternCount), budget);
-    unit.equationLoads(unit.inertialLoads().view(), {}, all.block(0, patternCount, equations, INERTIAL_PATTERN_COUNT),
-                       budget);
+    if (inertialCount > 0)
+        unit.equationLoads(unit.inertialLoads().view(), {}, all.block(0, patternCount, equations, inertialCount),
+                           budget);
     linalg::PartialCondensation condensation =
         linalg::PartialFactor::condenseWithoutFactor(unit.symbolic(), unit.matrix(), all, kernels, m_options, budget);
 
     linalg::DenseMatrix condensed(budget, boundary, patternCount, "condensed loads");
     for (std::size_t j = 0; j < patternCount; ++j)
         std::copy_n(&loads(interior, j), boundary, &condensed(0, j));
-    linalg::DenseMatrix condensedInertial(budget, boundary, INERTIAL_PATTERN_COUNT, "condensed loads");
-    for (std::size_t j = 0; j < INERTIAL_PATTERN_COUNT; ++j)
+    linalg::DenseMatrix condensedInertial(budget, boundary, inertialCount, "condensed loads");
+    for (std::size_t j = 0; j < inertialCount; ++j)
         std::copy_n(&loads(interior, patternCount + j), boundary, &condensedInertial(0, j));
     // The pattern work G = yᵀ·D⁻¹·y with y = L⁻¹·f_o, the expressions of patternWork(): z = D⁻¹·y as FactorSolve's
     // diagonal sweep writes it (x / d, without −0), then the sums over the interior rows in increasing order.
@@ -166,14 +186,11 @@ StaticCondensation::StaticCondensation(std::shared_ptr<const UnitSystem> system,
     linalg::DenseMatrix loads(budget, equations, patternCount, "unit pattern loads");
     if (patternCount > 0)
         unit.equationLoads(patterns.loads, patterns.enforced, loads.view(), budget);
-    linalg::DenseMatrix inertial(budget, equations, INERTIAL_PATTERN_COUNT, "unit inertial loads");
-    unit.equationLoads(unit.inertialLoads().view(), {}, inertial.view(), budget);
     linalg::DenseMatrix condensed =
         patternCount > 0
             ? m_factor.condenseLoads(loads.view(), kernels, budget, m_options.cancellation)
             : linalg::DenseMatrix(budget, static_cast<std::size_t>(unit.boundaryDofCount()), 0, "condensed loads");
-    linalg::DenseMatrix condensedInertial =
-        m_factor.condenseLoads(inertial.view(), kernels, budget, m_options.cancellation);
+    linalg::DenseMatrix condensedInertial = condensedInertialOf(unit, m_factor, kernels, m_options, budget);
 
     base::BudgetedBuffer<UnitDofLabel> labels(budget, unit.boundaryLabels().size(), "reduced unit labels");
     for (std::size_t k = 0; k < labels.size(); ++k)

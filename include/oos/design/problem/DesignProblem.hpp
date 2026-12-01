@@ -93,8 +93,11 @@ public:
                   ConstraintParts constraints);
     // With the section library of the designed BarShapeProp and BeamShapeProp (O_o_Model's formulas, which the caller
     // gives; FieldTargets).
+    // `units`: the units of condensation of the model when they are not its components (its automatic units, on which
+    // the plan of the condensed path is made); read by the constructor, not kept (FieldTargets).
     DesignProblem(std::shared_ptr<const input::ModelSnapshot> snapshot, DesignModelParts parts, ResponseParts responses,
-                  ConstraintParts constraints, std::shared_ptr<const SectionLibrary> sections);
+                  ConstraintParts constraints, std::shared_ptr<const SectionLibrary> sections,
+                  const reduction::UnitSet* units = nullptr);
 
     [[nodiscard]] const input::ModelSnapshot& snapshot() const noexcept { return *m_snapshot; }
     [[nodiscard]] const std::shared_ptr<const input::ModelSnapshot>& sharedSnapshot() const noexcept

@@ -5,10 +5,12 @@
 //                                    .build() -> Model
 //   elementFormulations()            -> [{ card, formulations }], the card its neutral type ("ShellQuad4"), the default
 //                                       formulation of each card first
-//   Model                            .tableNames() .checkSupport(analysis) .surfaceEdges()
+//   Model                            .tableNames() .checkSupport(analysis) .surfaceEdges() .condensationUnits()
+//                                    .condensationUnitTable()
 //   runAnalysis(model, analysis, settings) -> { nodalTables, elementTables, gridPointForces, eigenvalues, diagnostics,
 //                                               condensation }
-//   condensationCache(memoryBytes)   -> CondensationCache .statistics(), for settings.condensation.cache
+//   condensationCache(settings)      -> CondensationCache .statistics() .info() .clear(filter) .verify() .folder(),
+//                                       for settings.condensation.cache
 //   runSuperelements(residual, parts, analysis, settings) -> { superelements, diagnostics }
 //
 // The names are those of oos::api, the neutral names of O_o_Model (card types, table kinds, columns), passed through
@@ -31,7 +33,9 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -595,22 +599,71 @@ void applyAutomaticUnits(const api::AutomaticUnits& units, Model& model, const v
         });
 }
 
-// condensationCache(memoryBytes): a condensation cache in memory (0: its default size).
-std::shared_ptr<reduction::CondensationCache> condensationCache(double memoryBytes)
+// model.condensationUnitTable(): what the units of condensation of the model are made of (its automatic units, or its
+// components): { unitIds, elementCounts, boundaryCounts, elementUnits, elementIds, boundaryUnits, boundaryNodeIds },
+// the first three one value per unit, the others one row per element and per boundary grid point of a unit.
+val condensationUnitTable(const Model& model)
 {
     return guarded(
         [&]
         {
-            if (!std::isfinite(memoryBytes) || memoryBytes < 0)
-                throw std::invalid_argument("condensationCache: memoryBytes must be a number of bytes from 0");
-            return api::makeCondensationCache(static_cast<std::uint64_t>(memoryBytes));
+            const api::CondensationUnitTable table =
+                api::condensationUnitTable(*model.snapshot, model.automaticUnits.get());
+            // Unit IDs and counts as numbers: a BigInt64Array would force BigInt arithmetic on the caller.
+            const auto numbers = [](const std::vector<std::int64_t>& values)
+            {
+                const std::vector<double> converted(values.begin(), values.end());
+                return typedArray("Float64Array", converted.data(), converted.size());
+            };
+            val result = val::object();
+            result.set("unitIds", numbers(table.unitIds));
+            result.set("elementCounts", numbers(table.elementCounts));
+            result.set("boundaryCounts", numbers(table.boundaryCounts));
+            result.set("elementUnits", numbers(table.elementUnits));
+            result.set("elementIds", typedArray("Int32Array", table.elementIds.data(), table.elementIds.size()));
+            result.set("boundaryUnits", numbers(table.boundaryUnits));
+            result.set("boundaryNodeIds",
+                       typedArray("Int32Array", table.boundaryNodeIds.data(), table.boundaryNodeIds.size()));
+            return result;
         });
 }
 
-// cache.statistics(): { memoryHits, diskHits, misses, stores, refusedStores, evictions, missCauses: { cause: count } }.
-val cacheStatistics(const reduction::CondensationCache& cache)
+// A count of bytes or of seconds of the settings of a cache: a number from 0, or left out (0).
+std::uint64_t cacheCountOf(const val& settings, const char* name)
 {
-    const reduction::CacheStatistics statistics = cache.statistics();
+    const val given = settings.isUndefined() || settings.isNull() ? val::undefined() : settings[name];
+    if (given.isUndefined() || given.isNull())
+        return 0;
+    const double count = given.as<double>();
+    if (!std::isfinite(count) || count < 0)
+        throw std::invalid_argument(std::string("condensationCache: ") + name + " must be a number from 0");
+    return static_cast<std::uint64_t>(count);
+}
+
+// condensationCache(settings): a condensation cache; settings is { memoryBytes?, folder?, maxBytes?,
+// recoveryMaxBytes?, maxAgeSeconds? } (api::CondensationCacheSettings). Without a folder the cache lives in memory;
+// with one its entries are files of the module's file system too.
+std::shared_ptr<reduction::CondensationCache> condensationCache(const val& settings)
+{
+    return guarded(
+        [&]
+        {
+            api::CondensationCacheSettings chosen;
+            chosen.memoryBytes = cacheCountOf(settings, "memoryBytes");
+            chosen.maxBytes = cacheCountOf(settings, "maxBytes");
+            chosen.recoveryMaxBytes = cacheCountOf(settings, "recoveryMaxBytes");
+            chosen.maxAgeSeconds = static_cast<std::int64_t>(cacheCountOf(settings, "maxAgeSeconds"));
+            if (!settings.isUndefined() && !settings.isNull())
+                if (const val folder = settings["folder"]; !folder.isUndefined() && !folder.isNull())
+                    chosen.folder = std::filesystem::path(folder.as<std::string>());
+            return api::makeCondensationCache(chosen);
+        });
+}
+
+// { memoryHits, diskHits, misses, stores, refusedStores, evictions, refusedFiles, bytesRead, bytesWritten,
+// missCauses: { cause: count } }.
+val cacheStatisticsObject(const reduction::CacheStatistics& statistics)
+{
     val result = val::object();
     result.set("memoryHits", static_cast<double>(statistics.memoryHits));
     result.set("diskHits", static_cast<double>(statistics.diskHits));
@@ -618,11 +671,118 @@ val cacheStatistics(const reduction::CondensationCache& cache)
     result.set("stores", static_cast<double>(statistics.stores));
     result.set("refusedStores", static_cast<double>(statistics.refusedStores));
     result.set("evictions", static_cast<double>(statistics.evictions));
+    result.set("refusedFiles", static_cast<double>(statistics.refusedFiles));
+    result.set("bytesRead", static_cast<double>(statistics.bytesRead));
+    result.set("bytesWritten", static_cast<double>(statistics.bytesWritten));
     val causes = val::object();
     for (const auto& [cause, count] : statistics.missCauses)
         causes.set(cause, static_cast<double>(count));
     result.set("missCauses", causes);
     return result;
+}
+
+// cache.statistics(): what the cache did since it was made.
+val cacheStatistics(const reduction::CondensationCache& cache)
+{
+    return guarded([&] { return cacheStatisticsObject(cache.statistics()); });
+}
+
+// cache.folder(): the folder of the cache, or null for a cache in memory.
+val cacheFolder(const reduction::CondensationCache& cache)
+{
+    return cache.folder() ? val(cache.folder()->string()) : val::null();
+}
+
+// cache.info(): what the cache holds: { folder, maxBytes, recoveryMaxBytes, maxAgeSeconds, reductionBytes,
+// recoveryBytes, reductionEntries, recoveryEntries, unitCount, memoryBytes, memoryEntries, oldest: [{ fileName, kind,
+// unitId, modelTag, bytes, lastUsed }], statistics }.
+val cacheInfo(const reduction::CondensationCache& cache)
+{
+    return guarded(
+        [&]
+        {
+            const reduction::CacheInfo info = cache.info();
+            val oldest = val::array();
+            for (const reduction::CacheEntrySummary& entry : info.oldest)
+            {
+                val item = val::object();
+                item.set("fileName", entry.fileName);
+                item.set("kind", std::string(reduction::cacheEntryKindName(entry.kind)));
+                item.set("unitId", static_cast<double>(entry.unitId));
+                item.set("modelTag", entry.modelTag);
+                item.set("bytes", static_cast<double>(entry.bytes));
+                item.set("lastUsed", static_cast<double>(entry.lastUsed));
+                oldest.call<void>("push", item);
+            }
+            val result = val::object();
+            result.set("folder", info.folder ? val(info.folder->string()) : val::null());
+            result.set("maxBytes", static_cast<double>(info.limits.totalBytes));
+            result.set("recoveryMaxBytes", static_cast<double>(info.limits.recoveryBytes));
+            result.set("maxAgeSeconds", static_cast<double>(info.limits.maxAge.count()));
+            result.set("reductionBytes", static_cast<double>(info.reductionBytes));
+            result.set("recoveryBytes", static_cast<double>(info.recoveryBytes));
+            result.set("reductionEntries", static_cast<double>(info.reductionEntries));
+            result.set("recoveryEntries", static_cast<double>(info.recoveryEntries));
+            result.set("unitCount", static_cast<double>(info.unitCount));
+            result.set("memoryBytes", static_cast<double>(info.memoryBytes));
+            result.set("memoryEntries", static_cast<double>(info.memoryEntries));
+            result.set("oldest", oldest);
+            result.set("statistics", cacheStatisticsObject(info.statistics));
+            return result;
+        });
+}
+
+// cache.clear(filter): removes the entries the filter selects, { kind?: "reduction" | "recovery_data",
+// usedBefore?: seconds since the epoch, modelTag?: string } (every entry without one), but those a running analysis
+// uses. Gives { removedEntries, removedBytes, keptInUse }.
+val cacheClear(reduction::CondensationCache& cache, const val& given)
+{
+    return guarded(
+        [&]
+        {
+            reduction::CacheClearFilter filter;
+            if (!given.isUndefined() && !given.isNull())
+            {
+                if (const val kind = given["kind"]; !kind.isUndefined() && !kind.isNull())
+                {
+                    const std::string name = kind.as<std::string>();
+                    if (name == "reduction")
+                        filter.kind = reduction::CacheEntryKind::Reduction;
+                    else if (name == "recovery_data")
+                        filter.kind = reduction::CacheEntryKind::RecoveryData;
+                    else
+                        throw std::invalid_argument("cache.clear: kind must be \"reduction\" or \"recovery_data\"");
+                }
+                if (const val before = given["usedBefore"]; !before.isUndefined() && !before.isNull())
+                    filter.usedBefore = static_cast<std::int64_t>(before.as<double>());
+                if (const val tag = given["modelTag"]; !tag.isUndefined() && !tag.isNull())
+                    filter.modelTag = tag.as<std::string>();
+            }
+            const reduction::CacheClearResult cleared = cache.clear(filter);
+            val result = val::object();
+            result.set("removedEntries", static_cast<double>(cleared.removedEntries));
+            result.set("removedBytes", static_cast<double>(cleared.removedBytes));
+            result.set("keptInUse", static_cast<double>(cleared.keptInUse));
+            return result;
+        });
+}
+
+// cache.verify(): the files of the folder that do not read back, [{ fileName, refusal }], none removed.
+val cacheVerify(const reduction::CondensationCache& cache)
+{
+    return guarded(
+        [&]
+        {
+            val problems = val::array();
+            for (const reduction::CacheFileProblem& problem : cache.verify())
+            {
+                val item = val::object();
+                item.set("fileName", problem.fileName);
+                item.set("refusal", problem.refusal);
+                problems.call<void>("push", item);
+            }
+            return problems;
+        });
 }
 
 // settings.externalUnits: [{ zone: { id, name?, elements: number[], boundary: [{ grid, components? }] },
@@ -785,24 +945,8 @@ val analysisObject(const api::AnalysisOutput& output)
     result.set("aeroelastic", output.aeroelastic ? wasm::trimResultsObject(*output.aeroelastic) : val::null());
     result.set("diagnostics", diagnosticArray(output.diagnostics));
     result.set("report", runReportObject(output.report));
-    if (output.condensation)
-    {
-        val condensation = val::object();
-        condensation.set("condensedUnits", numberArray(output.condensation->condensedUnits));
-        condensation.set("fullUnits", numberArray(output.condensation->fullUnits));
-        condensation.set("interfaceDofs", static_cast<double>(output.condensation->interfaceDofs));
-        condensation.set("note", output.condensation->note);
-        condensation.set("unitByUnit", output.condensation->isUnitByUnit);
-        // "automatic": the path the solver chose and why; null and "" when the caller named the units.
-        condensation.set("path", output.condensation->isCondensedPath ? "condensed" : "full");
-        condensation.set("pathChosen", output.condensation->isPathChosen);
-        condensation.set("pathChoice", output.condensation->pathChoice);
-        result.set("condensation", condensation);
-    }
-    else
-    {
-        result.set("condensation", val::null());
-    }
+    result.set("condensation",
+               output.condensation ? wasm::condensationSummaryObject(*output.condensation) : val::null());
     return result;
 }
 
@@ -864,9 +1008,7 @@ val runAnalysis(Model& model, const std::string& analysis, const val& settings)
                     chosen.subcases = emscripten::convertJSArrayToNumberVector<std::int32_t>(subcases);
                 if (const val bytes = settings["memoryBytes"]; !bytes.isUndefined() && !bytes.isNull())
                     chosen.memoryBytes = static_cast<std::uint64_t>(bytes.as<double>());
-                chosen.condensation = condensationSettingsOf(settings["condensation"]);
-                // The units of the model: its automatic units when it was read with them, else its components.
-                chosen.condensation.unitSet = model.automaticUnits;
+                chosen.condensation = wasm::condensationSettings(settings["condensation"], model);
                 if (const val streamed = settings["streamed"]; !streamed.isUndefined() && !streamed.isNull())
                     chosen.isStreamed = streamed.as<bool>();
                 if (const val corners = settings["cornerResults"]; !corners.isUndefined() && !corners.isNull())
@@ -981,6 +1123,33 @@ std::string version()
 
 namespace oos::wasm
 {
+api::CondensationSettings condensationSettings(const val& given, const Model& model)
+{
+    api::CondensationSettings settings = condensationSettingsOf(given);
+    settings.unitSet = model.automaticUnits;
+    return settings;
+}
+
+val condensationSummaryObject(const api::CondensationSummary& summary)
+{
+    val condensation = val::object();
+    condensation.set("condensedUnits", numberArray(summary.condensedUnits));
+    condensation.set("fullUnits", numberArray(summary.fullUnits));
+    condensation.set("interfaceDofs", static_cast<double>(summary.interfaceDofs));
+    condensation.set("note", summary.note);
+    condensation.set("unitByUnit", summary.isUnitByUnit);
+    // "automatic": the path the solver chose and why; "" when the caller named the units.
+    condensation.set("path", summary.isCondensedPath ? "condensed" : "full");
+    condensation.set("pathChosen", summary.isPathChosen);
+    condensation.set("pathChoice", summary.pathChoice);
+    return condensation;
+}
+
+val diagnosticsObject(const std::vector<base::Diagnostic>& diagnostics)
+{
+    return diagnosticArray(diagnostics);
+}
+
 val optimizationResults(api::OptimizationEvaluation& point)
 {
     return guarded(
@@ -1094,6 +1263,7 @@ EMSCRIPTEN_BINDINGS(oos_solver)
         .function("aeroTransfer", &aeroTransfer)
         .function("tableNames", &modelTableNames)
         .function("condensationUnits", &condensationUnits)
+        .function("condensationUnitTable", &condensationUnitTable)
         .function("checkSupport", &checkSupport)
         .function("surfaceEdges", &surfaceEdges);
 
@@ -1108,6 +1278,10 @@ EMSCRIPTEN_BINDINGS(oos_solver)
 
     class_<reduction::CondensationCache>("CondensationCache")
         .smart_ptr<std::shared_ptr<reduction::CondensationCache>>("CondensationCachePointer")
-        .function("statistics", &cacheStatistics);
+        .function("statistics", &cacheStatistics)
+        .function("folder", &cacheFolder)
+        .function("info", &cacheInfo)
+        .function("clear", &cacheClear)
+        .function("verify", &cacheVerify);
     function("condensationCache", &condensationCache);
 }

@@ -1,11 +1,13 @@
 #include "oos/base/threading/ThreadPool.hpp"
 
+#include "oos/base/memory/RecycledBlocks.hpp"
 #include "oos/base/platform/SubnormalModeScope.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <stop_token>
 
 namespace oos::base
@@ -55,6 +57,15 @@ void ThreadPool::runBatch(std::size_t count, const std::function<void(std::size_
     batch->task = &task;
     batch->count = count;
     batch->subnormals = subnormalModeOfThisThread();
+    // The caller keeps the working blocks its tasks release for the time of its batch (RecycledBlocks.hpp), unless
+    // it keeps them already: a worker, or a task that pushes a batch of its own.
+    std::optional<RecycledBlocks> blocks;
+    std::optional<RecycledBlocksScope> blocksScope;
+    if (!keepsRecycledBlocks())
+    {
+        blocks.emplace();
+        blocksScope.emplace(*blocks);
+    }
 
     std::unique_lock lock(m_mutex);
     batch->sequence = m_nextSequence++;
@@ -124,11 +135,19 @@ void ThreadPool::runTask(Batch& batch, std::size_t index)
 
 void ThreadPool::workerLoop(std::stop_token stopToken)
 {
+    // A worker keeps the working blocks its tasks release and takes them again (RecycledBlocks.hpp) while it has
+    // tasks to run; before it waits it gives them back to the heap: a pool at rest keeps no memory.
+    RecycledBlocks blocks;
+    const RecycledBlocksScope blocksScope(blocks);
     std::unique_lock lock(m_mutex);
     while (!stopToken.stop_requested())
     {
-        if (!runOneTask(lock, 0))
-            m_workAvailable.wait(lock, stopToken, [this] { return !m_batches.empty(); });
+        if (runOneTask(lock, 0))
+            continue;
+        lock.unlock();
+        blocks.releaseAll();
+        lock.lock();
+        m_workAvailable.wait(lock, stopToken, [this] { return !m_batches.empty(); });
     }
 }
 

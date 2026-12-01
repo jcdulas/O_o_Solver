@@ -134,6 +134,14 @@ public:
     // The stresses of the shells at their grid points; clearGridPointStresses() for a recovery that does not see
     // every shell around a grid point (a unit of the condensed path, a window of the streamed path).
     [[nodiscard]] const GridPointStressRequests& gridPointStresses() const noexcept { return m_gridPointStresses; }
+    // Whether the subcase asks for a result read from the elements: their stresses, strains, forces, strain energies,
+    // the grid point forces, the stresses of the shells at their grid points.
+    [[nodiscard]] bool asksElementResults() const noexcept
+    {
+        return of(OutputKind::Stress).isRequested || of(OutputKind::Strain).isRequested ||
+               of(OutputKind::Force).isRequested || of(OutputKind::StrainEnergy).isRequested ||
+               of(OutputKind::GridPointForces).isRequested || m_gridPointStresses.isRequested();
+    }
     void clearGridPointStresses() { m_gridPointStresses = {}; }
 
 private:

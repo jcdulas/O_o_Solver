@@ -1009,11 +1009,16 @@ void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudge
         const KstarStructure structure = modalDofCount(u) == 0 && inputs.second == InterfaceSecondMatrix::None
                                              ? kstarStructureOf(stiffness, rowPoints)
                                              : KstarStructure{};
+        // the node of each row once, and the block of a pair of nodes once for its terms (BlockCursor)
+        std::vector<std::int32_t> nodes(locals.size()); // bounded by the unit's boundary
+        for (std::size_t i = 0; i < locals.size(); ++i)
+            nodes[i] = access.nodeOf(locals[i]);
+        SymmetricBlockAccess::BlockCursor cursor;
         for (std::size_t j = 0; j < locals.size(); ++j)
             for (std::size_t i = 0; i < locals.size(); ++i)
                 if (structure.isDense || structure.coupled(static_cast<std::size_t>(structure.pointOfRow[i]),
                                                            static_cast<std::size_t>(structure.pointOfRow[j])))
-                    access.add(locals[i], locals[j], stiffness(i, j));
+                    access.add(locals[i], nodes[i], locals[j], nodes[j], stiffness(i, j), cursor);
         // 3. Its modal stiffness K_qq on its modal coordinates (K_aq is zero: ModalReduction).
         const auto modes = static_cast<std::size_t>(modalDofCount(u));
         if (modes == 0)
@@ -1489,6 +1494,7 @@ void InterfaceProblem::keepHeldRows(base::MemoryBudget& budget)
     const SymmetricBlockAccess access(*m_pattern, m_firstDof.span(), m_stiffness->values());
     // The DOFs of a point and of its neighbours that are not dependent (the dependent ones' terms are stale).
     std::vector<std::int64_t> coupled; // bounded by a point's degree
+    SymmetricBlockAccess::BlockCursor cursor;
     const auto gather = [&](std::int64_t dof)
     {
         coupled.clear();
@@ -1497,7 +1503,8 @@ void InterfaceProblem::keepHeldRows(base::MemoryBudget& budget)
         {
             for (auto local = m_firstDof[static_cast<std::size_t>(p)];
                  local < m_firstDof[static_cast<std::size_t>(p) + 1]; ++local)
-                if (m_role[static_cast<std::size_t>(local)] != DEPENDENT && access.read(dof, local) != 0.0)
+                if (m_role[static_cast<std::size_t>(local)] != DEPENDENT &&
+                    access.read(dof, point, local, p, cursor) != 0.0)
                     coupled.push_back(local);
         };
         bool isOwnAdded = false;

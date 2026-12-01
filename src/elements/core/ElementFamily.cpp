@@ -81,6 +81,12 @@ void ElementFamily::computeStiffness(const ElementBatchView& /*view*/, ElementRa
     refuseFacet("stiffness");
 }
 
+bool ElementFamily::appendStiffnessDofs(const ElementBatchView& /*view*/, ElementRange /*range*/,
+                                        ElementMatrixBlock& /*block*/) const
+{
+    return false;
+}
+
 void ElementFamily::computeMass(const ElementBatchView& /*view*/, ElementRange /*range*/,
                                 const MassOptions& /*options*/, ElementMatrixBlock& /*block*/) const
 {

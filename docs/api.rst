@@ -190,19 +190,42 @@ External studies and workers
 Python
 ------
 
-Import ``model_from_reader(deck, *, formulation=None)`` and
-``prepare_optimization(deck, *, analysis="statics", formulation=None, threads=None)`` from ``oo_solver``.
+Import ``model_from_reader(deck, *, formulation=None, formulation_geometry=None, condensation=None,
+max_unit_bytes=0, memory_bytes=0, threads=None)`` and ``prepare_optimization(deck, *, analysis="statics",
+formulation=None, formulation_geometry=None, threads=None, memory_bytes=0, condensation=None, units="components",
+max_unit_bytes=0, full_units=(), retained_nodes=(), mode_count=0, memory_mode="speed", cache=None,
+cache_model_tag="")`` from ``oo_solver``.
 ``threads=None`` runs on every core of the machine, with the results of one thread.
 
 * ``Model.run(analysis="statics", *, threads=None, subcases=[], memory_bytes=0, streamed=False,
-  eigen_solver="lanczos", scratch_dir=None, cutoff_factor=0.0)`` returns a
+  eigen_solver="lanczos", scratch_dir=None, cutoff_factor=0.0, corner_results=None, condensation=None,
+  full_units=[], retained_nodes=[], mode_count=0, memory_mode="speed", cache=None, cache_model_tag="",
+  external_units=None, envelopes=None, keeps_case_tables=True)`` returns a
   dictionary with read-only NumPy result arrays and a ``report`` of what the run cost (threads, kernel family,
   degrees of freedom, factorisations, wall time per stage, peak budgeted memory, eigenvalue solver). Analyses are
-  ``statics``, ``modes``, ``buckling`` and ``aeroelastic``; ``streamed`` applies to ``statics``; ``eigen_solver``
+  ``statics``, ``modes``, ``buckling`` and ``aeroelastic``; ``streamed``, ``external_units``, ``envelopes`` and
+  ``keeps_case_tables`` apply to ``statics``; ``eigen_solver``
   (``lanczos``, ``substructuring`` or ``out_of_core``), ``scratch_dir`` and ``cutoff_factor`` to ``modes`` and
   ``buckling``. The ``report`` also lists the transverse shear stiffness and factor of each laminate property
   (``laminate_shear``). The warnings and information of the run are shown through the ``warnings`` module
   (``oo_solver.SolverWarning``, ``oo_solver.SolverInformation``) and stay in ``diagnostics``.
+* ``Model.check_support(analysis="statics")`` lists what the solver takes, refuses and ignores of the model without
+  running it; ``Model.surface_edges()`` what the mixed hybrid formulation read at every edge of its surfaces;
+  ``Model.table_names()`` the tables the model was read with; ``Model.condensation_units`` and
+  ``Model.condensation_unit_table()`` the units of condensation and what each is made of.
+* ``condensation_cache(memory_bytes=0, *, folder=None, max_bytes=0, recovery_max_bytes=0, max_age_seconds=0)``
+  makes a condensation cache, in memory or in a folder; a ``CondensationCache`` gives ``statistics()``, ``info()``,
+  ``clear(kind=None, used_before=None, model_tag=None)``, ``verify()`` and ``folder``
+  (:doc:`large models by condensation <condensation>`).
+* ``run_superelements(residual, parts, analysis="statics", *, threads=None, subcases=(), memory_bytes=0)`` runs
+  ``statics`` or ``modes`` on a residual structure with superelements upstream of it.
+* ``element_formulations()`` lists every element card with its formulations; ``version()`` gives the name and
+  version of the solver.
+* ``kept_memory()`` gives the ``bytes`` and the ``limit_bytes`` of the large working blocks the solver keeps between
+  two analyses of a process, ``set_kept_memory_limit(bytes)`` changes the limit (1 GB at start; 0 keeps none) and
+  ``release_kept_memory()`` gives them back to the system (:ref:`memory kept between analyses <kept-memory>`).
+* ``OptimizationProblem.condensation`` says what the plan of the condensed path of a design decided (``None`` on
+  the full path).
 * ``OptimizationProblem.variables`` and ``initial_values`` give the independent variables in vector order.
   ``problem.evaluate(x)`` returns a retained ``DesignPoint``.
 * ``point.objective``, ``point.constraints`` and ``point.responses`` describe that evaluation.
@@ -283,5 +306,12 @@ Threading.hpp
 ~~~~~~~~~~~~~
 
 .. literalinclude:: ../include/oos/api/Threading.hpp
+   :language: cpp
+   :linenos:
+
+Memory.hpp
+~~~~~~~~~~
+
+.. literalinclude:: ../include/oos/api/Memory.hpp
    :language: cpp
    :linenos:

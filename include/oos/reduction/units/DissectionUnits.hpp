@@ -38,9 +38,18 @@ struct DissectionInputs
 // The bound of a unit: the bytes of its recovery, the partial factorisation made again for it (its interior
 // factor, the working storage of its fronts and its K*, at 8 bytes a value), estimated on the subtree of the
 // dissection it comes from.
+//
+// A caller that prefers a count of units (one that runs them side by side on its threads) gives it with the least
+// bound it accepts. When maxUnitBytes gives fewer units, the bound taken is the largest one, below maxUnitBytes and
+// at least minUnitBytes, of a sequence that starts at the recovery of the largest tree and loses a sixth at each
+// step, that gives the count; a model that does not give it at the least bound keeps maxUnitBytes
+// (DissectionUnits::unitBytes says which bound was taken). The units stay those of a bound: the maximal subtrees it
+// admits.
 struct DissectionRequest
 {
     std::uint64_t maxUnitBytes = 0;
+    std::int64_t preferredUnitCount = 0; // 0: the bound is maxUnitBytes
+    std::uint64_t minUnitBytes = 0;      // read with preferredUnitCount
 };
 
 // One unit of the dissection: a subtree of the elimination tree of the model, or a few consecutive sibling subtrees
@@ -114,6 +123,8 @@ public:
                     base::ThreadPool* pool = nullptr);
 
     [[nodiscard]] const std::vector<DissectionUnit>& units() const noexcept { return m_units; }
+    // The bound the units were made with: DissectionRequest::maxUnitBytes, or the lower one its preferred count took.
+    [[nodiscard]] std::uint64_t unitBytes() const noexcept { return m_unitBytes; }
     [[nodiscard]] const DissectionInterface& interface() const noexcept { return m_interface; }
     [[nodiscard]] const std::vector<DissectionLevel>& levels() const noexcept { return m_levels; }
     // The whole tree: its DOFs, panels and flops (the full path's factorisation in this order).
@@ -127,6 +138,7 @@ public:
 
 private:
     std::vector<DissectionUnit> m_units; // bounded by the model's elements
+    std::uint64_t m_unitBytes = 0;
     DissectionInterface m_interface;
     std::vector<DissectionLevel> m_levels; // bounded by the depth of the tree
     std::int64_t m_dofCount = 0;

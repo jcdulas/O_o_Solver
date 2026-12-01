@@ -89,6 +89,8 @@ enum class InertiaReliefMode : std::int8_t
 // DOFs × 6, column-major: translations along the basic axes, then rotations about them through the basic origin; each
 // the formulation's field of the motion, DofMap::addAffineEntityField); empty without entities.
 [[nodiscard]] std::vector<double> entityRigidModes(const DofMap& dofMap);
+// The same, formed once for the map and kept with it (DofMap::keptEntityRigidModes): valid while the map lives.
+[[nodiscard]] const std::vector<double>& keptEntityRigidModes(const DofMap& dofMap);
 
 // u ← u + Φ·a on every grid point of the g set (`valuesG`, one value per g-set DOF): the rigid-body motion of
 // amplitudes `amplitudes` (translations along the basic axes, rotations about them through the basic origin; Φ the

@@ -343,8 +343,21 @@ public:
     // check() on the rows of `range` only, for a family that isCheckedByRow(). Throws std::logic_error otherwise.
     virtual void checkRows(const ElementBatchView& view, ElementRange range, base::DiagnosticSink& sink) const;
 
+    // The most elements of the family that one task of an assembly forms (the range of a computeStiffness or
+    // computeMass call): without a limit by default. A family whose matrices are costly gives a small number, so that
+    // a batch of a few hundred elements is formed on several threads; the result does not depend on it.
+    [[nodiscard]] virtual std::size_t elementsPerAssemblyPiece() const noexcept { return NO_PIECE_LIMIT; }
+    static constexpr std::size_t NO_PIECE_LIMIT = static_cast<std::size_t>(-1);
+
     // Appends the stiffness matrix of each element of the range to `block`.
     virtual void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const;
+    // Appends the DOFs computeStiffness gives each element of the range, in their order, without the matrices
+    // (ElementMatrixBlock::appendDofs), and returns true; or appends nothing and returns false, for a family whose
+    // DOFs are known from its matrices alone (the default: the caller then computes the stiffness).
+    // PERFORMANCE: the pass that reads which nodes the elements couple (assembly::ElementConnectivity) needs no
+    // value, and a matrix of the mixed hybrid formulation takes a third of a millisecond to form: the plans of a
+    // condensation formed every one of them twice before the units formed them for good.
+    virtual bool appendStiffnessDofs(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const;
     // Appends the mass matrix of each element of the range to `block` (an element without mass appends nothing).
     virtual void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                              ElementMatrixBlock& block) const;

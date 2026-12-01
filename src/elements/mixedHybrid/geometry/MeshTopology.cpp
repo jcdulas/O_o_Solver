@@ -2,6 +2,7 @@
 
 #include "SurfaceReconstruction.hpp"
 #include "oos/base/errors/InternalError.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,8 @@ namespace oos::elements::mixedHybrid
 namespace
 {
 
+// The edges one task of the reading of the curves reads (tens of microseconds each).
+constexpr std::size_t READING_PIECE_EDGES = 16;
 // Below this component the edge is at a right angle to a held axis.
 constexpr double HELD_AXIS_TOLERANCE = 1e-8;
 // The angle (radians) by which the normals of two shells may pass the fold angle and the edge still be smooth: the
@@ -162,6 +165,99 @@ bool runsFrom(const ShellCorners& shell, std::size_t a, std::size_t b)
     return shell.at(cornerIndex(shell, a) + 1) == b;
 }
 
+// Twice the vector area of a shell: the cross product of two sides of a triangle, of the two diagonals of a
+// quadrilateral (its length is twice the area of the mean plane, its direction that of shellNormal).
+Vector3 twiceVectorArea(std::span<const Vector3> grids, const ShellCorners& shell)
+{
+    const auto x = [&](std::size_t k) { return grids[shell.grids[k]]; };
+    return shell.count == 3 ? cross3(sub3(x(1), x(0)), sub3(x(2), x(0))) : cross3(sub3(x(2), x(0)), sub3(x(3), x(1)));
+}
+
+// A shell met by walking round a grid from another one, and its sense against that one: +1 when both turn the same
+// way round the surface, −1 when its grids are numbered the other way.
+struct ShellAround
+{
+    std::size_t shell = 0;
+    double sense = 1.0;
+};
+
+// The shells around grid `grid` on the side of shell `start`, `start` first: those met by walking round the grid
+// both ways from it, from a shell to the other shell of an edge at the grid. The walk stops at an edge that is not of
+// two shells (the outline, a junction), that is raw, or that is declared sharp. Two shells that run along their
+// common edge in opposite senses turn the same way (cornerAngle).
+std::vector<ShellAround> shellsAround(const MeshReadingInput& input, const Topology& topology, std::size_t start,
+                                      std::size_t grid)
+{
+    std::vector<ShellAround> around{{start, 1.0}};
+    const auto isMet = [&](std::size_t shell)
+    { return std::any_of(around.begin(), around.end(), [&](const ShellAround& s) { return s.shell == shell; }); };
+    const ShellCorners& first = input.shells[start];
+    const std::size_t corner = cornerIndex(first, grid);
+    for (const std::size_t firstFar : {first.at(corner + 1), first.at(corner + first.count - 1)})
+    {
+        std::size_t current = start;
+        std::size_t far = firstFar;
+        double sense = 1.0;
+        while (true)
+        {
+            const EdgeKey edge = EdgeKey::of(grid, far);
+            const std::vector<std::size_t>& owners = topology.edgeElements[topology.indexOf(grid, far)];
+            if (owners.size() != 2 || topology.rawEdges.contains(edge) || input.sharpSides.contains(edge))
+                break;
+            const std::size_t next = owners[0] == current ? owners[1] : owners[0];
+            if (isMet(next))
+                break; // round the grid
+            const ShellCorners& from = input.shells[current];
+            const ShellCorners& to = input.shells[next];
+            if (runsFrom(from, grid, far) == runsFrom(to, grid, far))
+                sense = -sense;
+            around.push_back({next, sense});
+            // on through the other edge of that shell at the grid
+            const std::size_t k = cornerIndex(to, grid);
+            far = to.at(k + 1) == far ? to.at(k + to.count - 1) : to.at(k + 1);
+            current = next;
+        }
+    }
+    return around;
+}
+
+// The normal of a flattened triangle (Topology::normals): the unit sum of the vector areas of the shells around its
+// three grids, each turned as the triangle is. A shell counts once for each grid it shares with the triangle, the
+// triangle itself three times: on rows of flattened triangles, whose planes lean one way and the other by turns,
+// the shells around a grid lean both ways alike and the sum is along the normal of the surface. `own` where the sum
+// vanishes.
+Vector3 normalAround(const MeshReadingInput& input, const Topology& topology, std::size_t triangle, const Vector3& own)
+{
+    Vector3 sum{};
+    for (const std::size_t grid : input.shells[triangle].view())
+        for (const ShellAround& met : shellsAround(input, topology, triangle, grid))
+            sum = add3(sum, scl3(twiceVectorArea(input.grids, input.shells[met.shell]), met.sense));
+    const double length = norm3(sum);
+    return length > 0.0 ? scl3(sum, 1.0 / length) : own;
+}
+
+// The unit normal of shell `shell` of the topology at its grid `grid`, as the angles of the reading take it:
+// cornerNormal, or the normal of the elements around a flattened triangle (Topology::normals).
+Vector3 readingCornerNormal(const MeshReadingInput& input, const Topology& topology, std::size_t shell,
+                            std::size_t grid)
+{
+    if (topology.isFlattened[shell])
+        return topology.normals[shell];
+    return cornerNormal(input.grids, input.shells[shell], grid, topology.normals[shell]);
+}
+
+// The angle (radians, 0 to π) between the surfaces of two shells of the topology at grid `grid` of their common edge
+// `grid` − `other`: cornerAngle with the normals of readingCornerNormal.
+double readingCornerAngle(const MeshReadingInput& input, const Topology& topology, std::size_t first,
+                          std::size_t second, std::size_t grid, std::size_t other)
+{
+    const Vector3 n1 = readingCornerNormal(input, topology, first, grid);
+    const Vector3 n2 = readingCornerNormal(input, topology, second, grid);
+    // two shells that run along the edge in the same sense turn opposite ways about it
+    const bool sameSense = runsFrom(input.shells[first], grid, other) == runsFrom(input.shells[second], grid, other);
+    return std::acos(std::clamp((sameSense ? -1.0 : 1.0) * dot3(n1, n2), -1.0, 1.0));
+}
+
 // The unit direction into a shell, normal to its edge a − d: from a to the centroid of its grids, less its part along
 // the edge.
 // Reference: src/model.rs::Reconstruction::across.
@@ -225,6 +321,45 @@ bool namesSide(const std::map<EdgeKey, std::set<std::size_t>>& sides, const Edge
            found->second.contains(second);
 }
 
+// The normal declared at grid `grid` for the whole grid (the surface has one tangent plane there), or null.
+const Vector3* normalOfWholeGrid(const MeshReadingInput& input, std::size_t grid)
+{
+    const auto found = input.declaredNormals.find(grid);
+    if (found == input.declaredNormals.end())
+        return nullptr;
+    for (const DeclaredNormal& normal : found->second)
+        if (normal.shell == MeshReadingInput::WHOLE_GRID)
+            return &normal.normal;
+    return nullptr;
+}
+
+// Whether the normals declared for whole grids say that the surface does not fold between shells `first` and
+// `second` along `edge`: one of the two grids of the edge at least has such a normal, and at each grid that has one
+// both shells can take it (within DECLARED_NORMAL_LARGEST_ANGLE of their normals there). One normal given at a grid
+// of a true fold is far from one side at least: the edge is then left to the angle, and the normal is refused for a
+// grid of several sides as before.
+bool isSmoothByDeclaredNormals(const MeshReadingInput& input, const Topology& topology, std::size_t first,
+                               std::size_t second, const EdgeKey& edge)
+{
+    bool hasNormal = false;
+    for (const std::size_t grid : {edge.lower, edge.higher})
+    {
+        const Vector3* declared = normalOfWholeGrid(input, grid);
+        if (declared == nullptr)
+            continue;
+        hasNormal = true;
+        for (const std::size_t shell : {first, second})
+        {
+            const Vector3 own = readingCornerNormal(input, topology, shell, grid);
+            // the angle of the two directions whatever their senses
+            const double angle = std::atan2(norm3(cross3(own, *declared)), std::abs(dot3(own, *declared)));
+            if (angle > DECLARED_NORMAL_LARGEST_ANGLE)
+                return false;
+        }
+    }
+    return hasNormal;
+}
+
 // What decided the pairs of shells of one edge.
 struct PairReasons
 {
@@ -245,10 +380,9 @@ std::pair<EdgeReading, std::map<std::size_t, std::size_t>> readEdgeState(const M
     PairReasons reasons;
     for (const auto& [i, j] : facingPairs(input, shells, edge))
     {
-        const ShellCorners& first = input.shells[shells[i]];
-        const ShellCorners& second = input.shells[shells[j]];
-        const double angle = std::fmax(cornerAngle(input.grids, first, second, edge.lower, edge.higher),
-                                       cornerAngle(input.grids, first, second, edge.higher, edge.lower));
+        const double angle =
+            std::fmax(readingCornerAngle(input, topology, shells[i], shells[j], edge.lower, edge.higher),
+                      readingCornerAngle(input, topology, shells[i], shells[j], edge.higher, edge.lower));
         reading.angle = std::fmax(reading.angle, angle);
         bool isSmooth = true;
         if (isRaw)
@@ -262,6 +396,14 @@ std::pair<EdgeReading, std::map<std::size_t, std::size_t>> readEdgeState(const M
         }
         else if (namesSide(input.smoothSides, edge, shells[i], shells[j]))
         {
+            reasons.isDeclared = true;
+        }
+        else if (isSmoothByDeclaredNormals(input, topology, shells[i], shells[j], edge))
+        {
+            // One normal declared for a whole grid says that the surface does not fold there: it comes before the
+            // angle, which a mesh coarse for its curvature passes without a fold (4 elements over a quarter of a
+            // circle turn by 22.5 degrees each), and the normal would otherwise be refused for a grid of several
+            // sides. A fold through such a grid is declared: a sharp edge, and one normal for each of its sides.
             reasons.isDeclared = true;
         }
         else if (input.foldAngle)
@@ -405,7 +547,7 @@ void resolveDeclaredNormals(const MeshReadingInput& input, Topology& topology)
             const auto normal = normalOfSheet.find(sheet[i]);
             if (normal == normalOfSheet.end())
                 continue;
-            const Vector3 own = cornerNormal(input.grids, input.shells[shells[i]], grid, topology.normals[shells[i]]);
+            const Vector3 own = readingCornerNormal(input, topology, shells[i], grid);
             const double angle = angleOfDirections(own, normal->second);
             if (angle > DECLARED_NORMAL_LARGEST_ANGLE)
             {
@@ -440,6 +582,39 @@ std::set<EdgeKey> rawEdgeSet(const MeshReadingInput& input)
     return raw;
 }
 
+bool isFlattenedTriangle(std::span<const Vector3> grids, const ShellCorners& shell, const Vector3& normal)
+{
+    if (shell.count != 3)
+        return false;
+    // the sides of the triangle as seen along the normal: from grid k to the next, less their part along it
+    const auto side = [&](std::size_t k)
+    {
+        const Vector3 d = sub3(grids[shell.at(k + 1)], grids[shell.at(k)]);
+        return sub3(d, scl3(normal, dot3(d, normal)));
+    };
+    // the longest side a − b and the grid p that faces it
+    std::size_t longest = 0;
+    double longestSquared = -1.0;
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        const Vector3 d = side(k);
+        if (dot3(d, d) > longestSquared)
+        {
+            longest = k;
+            longestSquared = dot3(d, d);
+        }
+    }
+    const Vector3 ab = side(longest);
+    const Vector3 bp = side(longest + 1);
+    const Vector3 ap = add3(ab, bp);
+    // With L the length of a − b, h the height of p on it, d_α and d_β the distances of the foot of p from a and b
+    // (both positive: the foot is inside the longest edge): tan α + tan β = h / d_α + h / d_β = h L / (d_α d_β), with
+    // h L = |ab × ap| and d_α d_β = (ap · ab)(pb · ab) / L².
+    const double twiceArea = norm3(cross3(ab, ap));
+    const double feet = dot3(ap, ab) * -dot3(bp, ab);
+    return twiceArea * longestSquared < FLATTENED_TRIANGLE_TANGENTS * feet;
+}
+
 Vector3 cornerNormal(std::span<const Vector3> grids, const ShellCorners& shell, std::size_t grid,
                      const Vector3& fallback)
 {
@@ -468,7 +643,7 @@ std::size_t Topology::indexOf(std::size_t a, std::size_t b) const
     return it->second;
 }
 
-Topology Topology::fromMesh(const MeshReadingInput& input)
+Topology Topology::fromMesh(const MeshReadingInput& input, base::ThreadPool* pool)
 {
     Topology topology;
     topology.rawEdges = rawEdgeSet(input);
@@ -486,6 +661,20 @@ Topology Topology::fromMesh(const MeshReadingInput& input)
     // the edges of the line elements that no shell has: straight, read from nothing
     for (const LineGrids& line : input.lines)
         static_cast<void>(addEdge(topology, EdgeKey::of(line.grids[0], line.grids[1])));
+    // A flattened triangle takes the normal of the shells around it. The normals are replaced together, each from
+    // the planes of the shells: the order of the shells plays no part.
+    topology.isFlattened.resize(input.shells.size(), false);
+    std::vector<Vector3> normals = topology.normals;
+    for (std::size_t ie = 0; ie < input.shells.size(); ++ie)
+    {
+        if (input.shells[ie].count != 3)
+            continue;
+        const Vector3 around = normalAround(input, topology, ie, topology.normals[ie]);
+        topology.isFlattened[ie] = isFlattenedTriangle(input.grids, input.shells[ie], around);
+        if (topology.isFlattened[ie])
+            normals[ie] = around;
+    }
+    topology.normals = std::move(normals);
     topology.frames = edgeFrames(input, topology);
     const std::size_t edgeCount = topology.edges.size();
     topology.states.reserve(edgeCount);
@@ -497,11 +686,28 @@ Topology Topology::fromMesh(const MeshReadingInput& input)
         topology.partners.push_back(std::move(partners));
     }
     resolveDeclaredNormals(input, topology);
-    detail::SurfaceReconstruction reading(input, topology);
+    // PERFORMANCE: the curves of the edges are read on the pool, by pieces of edges that follow each other in the
+    // order of their grids (neighbours on the mesh: the threads seldom ask for the same quantity at the same time).
+    // The reading was the largest part of the set-up left on one thread (a fifth of it on six threads, 4 608
+    // triangles: 242 ms, 96 ms on the pool). On a mesh with triangles the edges are read one after the other until
+    // the normals of the triangles have been made to agree, which the first edge that asks for one starts, as on
+    // one thread.
+    detail::SurfaceReconstruction reading(input, topology, pool);
     std::vector<Vector3> bulges(edgeCount, Vector3{});
-    for (std::size_t e = 0; e < edgeCount; ++e)
+    const auto readEdge = [&](std::size_t e)
+    {
         if (!topology.edgeElements[e].empty())
             bulges[e] = reading.bulge(topology.edges[e].lower, topology.edges[e].higher);
+    };
+    std::size_t firstShared = 0;
+    while (firstShared < edgeCount && !reading.isShareable())
+        readEdge(firstShared++);
+    base::parallelFor(pool, edgeCount - firstShared, READING_PIECE_EDGES,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t e = firstShared + begin; e < firstShared + end; ++e)
+                              readEdge(e);
+                      });
     std::vector<double> weights(edgeCount, std::numeric_limits<double>::quiet_NaN());
     for (std::size_t e = 0; e < edgeCount; ++e)
     {
@@ -511,6 +717,7 @@ Topology Topology::fromMesh(const MeshReadingInput& input)
         if (na != nullptr && nb != nullptr)
             weights[e] = std::sqrt(std::fmax(0.5 * (1.0 + dot3(*na, *nb)), 0.0));
     }
+    reading.releaseCaches();
     topology.bulges = std::move(bulges);
     topology.weights = std::move(weights);
     return topology;
@@ -550,6 +757,13 @@ ElementAxes elementAxesTriangle(const std::array<Vector3, 3>& x)
     const Vector3 k = unit3(cross3(sub3(x[1], x[0]), sub3(x[2], x[0])));
     const Vector3 i = unit3(sub3(x[1], x[0]));
     return {{i, cross3(k, i), k}, i};
+}
+
+ElementAxes elementAxesTriangle(const std::array<Vector3, 3>& x, const Vector3& normal)
+{
+    const Vector3 side = sub3(x[1], x[0]);
+    const Vector3 i = unit3(sub3(side, scl3(normal, dot3(side, normal))));
+    return {{i, cross3(normal, i), normal}, i};
 }
 
 } // namespace oos::elements::mixedHybrid

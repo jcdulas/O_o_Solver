@@ -73,6 +73,10 @@ endif()
 
 if(OOS_BUILD_NATIVE_CHECKS AND NOT EMSCRIPTEN)
     add_subdirectory(checks)
+    if(OOS_WITH_MODEL)
+        # The checks of the bridge make their decks with the model library: a program of their own.
+        add_subdirectory(native/checks)
+    endif()
 endif()
 
 if(OOS_BUILD_WASM)

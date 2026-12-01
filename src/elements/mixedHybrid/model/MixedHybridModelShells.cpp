@@ -3,6 +3,7 @@
 // (the rotations of their grid points, the supports read along their edges, the affine fields on their unknowns).
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/core/ElementBatchView.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
@@ -82,6 +83,13 @@ constexpr std::size_t GEOMETRY_REPORT_EDGES = 10;
 // sinusoidal surface, a helicoid and an irregular torus, where the declared normals bring the displacements 3 to 40
 // times nearer to those of a fine mesh.
 constexpr double NORMALS_NOTE_ANGLE = 0.01;
+// Above this disagreement (degrees) of the normals read from the mesh along an edge read smooth, the note is the
+// warning `mesh-coarse-for-curvature`: the mesh is too coarse, or too irregular, for its curvature to be read from
+// it. Measured on a quarter of a cylinder under internal pressure (radius over thickness 100) whose grid points
+// are moved by 0.3 of a cell: no disagreement (under NORMALS_NOTE_ANGLE) on the six meshes of 4 x 4 to 16 x 16
+// cells that give the exact radial displacement, 0.24 and 0.28 degree on the two that give 0.84 to 1.27 and 0.58
+// to 1.41 times that displacement.
+constexpr double COARSE_FOR_CURVATURE_ANGLE = 0.1;
 // The rounding of an edge (the angle between the normal of the surface read along it and the plane of the corners of
 // a shell of the edge) above which the report names it: a fold that the declarations do not name is rounded to about
 // half its angle; a smooth surface meshed finely enough turns by a few degrees over an element.
@@ -98,6 +106,8 @@ constexpr double ROUNDING_WARNING_ANGLE = 30.0;
 constexpr double OUTLINE_ROUNDING_REPORT_ANGLE = 30.0;
 // The points of each edge where the rounding is read: τ = i / (ROUNDING_POINTS − 1).
 constexpr std::size_t ROUNDING_POINTS = 5;
+// The shells one task of the rounding report reads.
+constexpr std::size_t ROUNDING_PIECE_SHELLS = 16;
 
 base::Diagnostic shellProblem(std::string_view card, std::int32_t elementId, std::string field, std::string message)
 {
@@ -311,7 +321,48 @@ std::set<EdgeKey> MixedHybridModel::shellEdgesOnSolids() const
     return edges;
 }
 
-void MixedHybridModel::buildShellPart(const SnapshotIndex& index, const std::set<std::int32_t>* quarticShells)
+namespace
+{
+
+// Whether a component code of a constraint (digits 1 to 6) names a rotation.
+bool namesRotation(std::string_view components)
+{
+    return components.find_first_of("456") != std::string_view::npos;
+}
+
+// The grids of the part (by index in `grids`) where a constraint of the model holds a rotation: the permanent
+// constraints of the grid points and the single-point constraints of every set. The degrees of the shells are chosen
+// once for the model, whatever set a subcase selects (ShellPartInput::gridsWithHeldRotation).
+std::set<std::size_t> gridsWithHeldRotation(const input::ModelSnapshot& snapshot,
+                                            const std::vector<ShellPartGrid>& grids)
+{
+    std::map<std::int32_t, std::size_t> indexOfId;
+    for (std::size_t g = 0; g < grids.size(); ++g)
+        indexOfId.emplace(grids[g].id, g);
+    std::set<std::size_t> held;
+    const input::NodeTable& nodes = snapshot.nodes();
+    const std::span<const std::int32_t> ids = nodes.ids();
+    const std::span<const std::int32_t> permanent = nodes.permanentConstraints();
+    for (std::size_t row = 0; row < ids.size(); ++row)
+        if (const auto found = indexOfId.find(ids[row]);
+            found != indexOfId.end() && namesRotation(std::to_string(permanent[row])))
+            held.insert(found->second);
+    if (!snapshot.hasTable(input::TableRole::Spc))
+        return held;
+    const input::ConstraintTable& constraints = snapshot.constraints();
+    const std::span<const std::int32_t> nodeIds = constraints.spcNodeIds();
+    const base::Utf8View components = constraints.spcComponents();
+    for (std::int64_t row = 0; row < constraints.spcRowCount(); ++row)
+        if (const auto found = indexOfId.find(nodeIds[static_cast<std::size_t>(row)]);
+            found != indexOfId.end() && namesRotation(components[row]))
+            held.insert(found->second);
+    return held;
+}
+
+} // namespace
+
+void MixedHybridModel::buildShellPart(const SnapshotIndex& index, const std::set<std::int32_t>* quarticShells,
+                                      base::ThreadPool* pool)
 {
     if (m_shells.empty())
         return;
@@ -339,6 +390,8 @@ void MixedHybridModel::buildShellPart(const SnapshotIndex& index, const std::set
         const std::span<const double> xyz = positions[row];
         input.grids.push_back({{xyz[0], xyz[1], xyz[2]}, ids[static_cast<std::size_t>(row)]});
     }
+    if (m_choosesShellDegrees)
+        input.gridsWithHeldRotation = gridsWithHeldRotation(snapshot, input.grids);
     for (MixedShell& shell : m_shells)
     {
         std::array<std::size_t, 4> corners{};
@@ -435,7 +488,7 @@ void MixedHybridModel::buildShellPart(const SnapshotIndex& index, const std::set
     }
     declareShellGeometry(index, input);
 
-    m_shellPart = std::make_unique<ShellPart>(std::move(input));
+    m_shellPart = std::make_unique<ShellPart>(std::move(input), pool);
     for (const ShellPartProblem& problem : m_shellPart->problems())
     {
         switch (problem.subject)
@@ -497,7 +550,7 @@ void MixedHybridModel::buildShellPart(const SnapshotIndex& index, const std::set
         m_modalLayout.add(static_cast<int>(entity.dofCount), position, name);
     }
 
-    reportGeometry();
+    reportGeometry(pool);
 
     // The mid-side grids that only the edge of their shell carries: their translations follow the edge.
     std::set<std::int32_t> cornerGrids;
@@ -825,7 +878,8 @@ void nameEdges(const std::vector<NamedEdge>& named, base::Severity severity, con
     }
 }
 
-// One information when the normals read from the mesh disagree along edges read smooth: what was read, and what a
+// One information (a warning above COARSE_FOR_CURVATURE_ANGLE) when the normals read from the mesh disagree along
+// edges read smooth: what was read, and what a
 // model made on a known geometry can give instead (spec section 4.4, "Declared normals"). `edges`: the edges read
 // smooth whose normals disagree by more than NORMALS_NOTE_ANGLE and are read from the mesh at one of their grid
 // points at least, the largest disagreement first. Nothing on a plane, a sphere or a cylinder, which the reading
@@ -837,12 +891,19 @@ void noteNormalsReadFromMesh(const std::vector<NamedEdge>& edges, const std::vec
         return;
     const NamedEdge& largest = edges.front();
     base::Diagnostic note;
-    note.severity = base::Severity::Information;
-    note.code = "normals-read-from-mesh";
+    // a disagreement that large is that of a mesh too coarse or too irregular for its curvature: a warning
+    const bool isCoarse = largest.degrees > COARSE_FOR_CURVATURE_ANGLE;
+    note.severity = isCoarse ? base::Severity::Warning : base::Severity::Information;
+    note.code = isCoarse ? "mesh-coarse-for-curvature" : "normals-read-from-mesh";
     note.card = "Node";
     note.id = gridIds[largest.edge.grids.lower];
     note.message = base::concatenate(
-        {"the normals of the surface of the shells are read from the mesh, and those of two shells disagree along ",
+        {isCoarse ? "the mesh of the shells is too coarse, or too irregular, for the curvature of the surface to be "
+                    "read from it, and the results may be far from those of a finer mesh (errors of 16 to 40 % were "
+                    "measured on a thin cylinder under pressure with a disagreement of a quarter of a degree): refine "
+                    "the mesh, or give the normals as said below; "
+                  : "",
+         "the normals of the surface of the shells are read from the mesh, and those of two shells disagree along ",
          std::to_string(edges.size()), " edges read smooth, by up to ", std::to_string(largest.degrees),
          " degrees along ", edgeNameOf(gridIds, largest.edge.grids),
          ": the surface is not a plane, a sphere or a cylinder there, which the reading has exactly, and the "
@@ -895,8 +956,22 @@ std::string closedCornerMessage(const std::vector<std::int32_t>& gridIds, const 
     return message;
 }
 
+// The refusal of a flattened triangle (Topology::isFlattened) whose edge curves leave no angle at a corner: its
+// third grid point is on the curve of its longest edge to within what the reading knows of that curve, or beyond it.
+// Nothing is to be declared there: the triangle has no area on the surface.
+std::string flattenedTriangleMessage(const std::vector<std::int32_t>& gridIds, const ShellCorners& shell)
+{
+    return base::concatenate(
+        {"the triangle of grid points ", std::to_string(gridIds[shell.at(0)]), ", ",
+         std::to_string(gridIds[shell.at(1)]), " and ", std::to_string(gridIds[shell.at(2)]),
+         " is flattened until it has no area left on the surface: one of its grid points is on the curve the "
+         "reading gives the opposite edge, or beyond it, and nothing can be computed on the triangle. Move that "
+         "grid point away from the edge, or remove the triangle by merging two of its grid points"});
+}
+
 // The refusals of the shells of `part` that have a closed corner, as (shell of the part, message), in the order of
-// the shells. `edges` is the report of the part.
+// the shells. `edges` is the report of the part. A flattened triangle is refused once, whatever the number of its
+// closed corners.
 std::vector<std::pair<std::size_t, std::string>> closedCornerRefusals(const ShellPart& part,
                                                                       const std::vector<EdgeGeometry>& edges,
                                                                       const std::vector<std::int32_t>& gridIds)
@@ -906,6 +981,12 @@ std::vector<std::pair<std::size_t, std::string>> closedCornerRefusals(const Shel
     for (const DegenerateCorner& corner : degenerateCorners(reading, part.topology()))
     {
         const ShellCorners& shell = reading.shells[corner.element];
+        if (part.topology().isFlattened[corner.element])
+        {
+            if (out.empty() || out.back().first != corner.element)
+                out.emplace_back(corner.element, flattenedTriangleMessage(gridIds, shell));
+            continue;
+        }
         out.emplace_back(corner.element,
                          closedCornerMessage(gridIds, shell, corner.corner,
                                              edgesReadCurvedAt(part.topology(), edges, shell.at(corner.corner))));
@@ -941,36 +1022,52 @@ std::string summaryMessage(const std::vector<std::int32_t>& gridIds, std::size_t
 
 } // namespace
 
-std::map<EdgeKey, double> MixedHybridModel::edgeRoundings() const
+std::map<EdgeKey, double> MixedHybridModel::edgeRoundings(base::ThreadPool* pool) const
 {
     // The largest angle, along each edge, between the normal of the surface read and the normal of the plane of the
-    // corners of each shell of the edge (the z axis of its element axes).
-    std::map<EdgeKey, double> roundings;
-    for (const MixedShell& shell : m_shells)
+    // corners of each shell of the edge (the z axis of its element axes). The angles of a shell along its edges are
+    // read on the pool, a shell from its own map alone; the largest of each edge is then taken in the order of the
+    // shells.
+    std::vector<std::array<double, 4>> ofShell(m_shells.size(), std::array<double, 4>{});
+    const auto readShell = [&](std::size_t s)
     {
+        const MixedShell& shell = m_shells[s];
         const ShellElementData& element = m_shellPart->elementAtPoints(shell.partIndex);
         const ShellReferenceElement& reference = m_shellPart->referenceElement(element);
         const ShellElementDefinition definition = element.definition();
         const SpaceVector z = unit3(cross3(element.axes[0], element.axes[1]));
+        for (std::size_t k = 0; k < shell.cornerCount; ++k)
+            for (std::size_t i = 0; i < ROUNDING_POINTS; ++i)
+            {
+                const double tau = static_cast<double>(i) / static_cast<double>(ROUNDING_POINTS - 1);
+                const ReferencePoint point = referenceEdgePointAndDirection(shell.cornerCount, k, tau).first;
+                const SpaceVector& normal = geometryAt(reference, definition, point[0], point[1]).nu;
+                ofShell[s][k] = std::max(ofShell[s][k], std::acos(std::clamp(dot3(normal, z), -1.0, 1.0)));
+            }
+    };
+    base::parallelFor(pool, m_shells.size(), ROUNDING_PIECE_SHELLS,
+                      [&](std::size_t first, std::size_t last)
+                      {
+                          for (std::size_t s = first; s < last; ++s)
+                              readShell(s);
+                      });
+    std::map<EdgeKey, double> roundings;
+    for (std::size_t s = 0; s < m_shells.size(); ++s)
+    {
+        const MixedShell& shell = m_shells[s];
         for (std::size_t k = 0; k < shell.cornerCount; ++k)
         {
             const EdgeKey key =
                 EdgeKey::of(static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[k])),
                             static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[(k + 1) % shell.cornerCount])));
             double& largest = roundings[key];
-            for (std::size_t i = 0; i < ROUNDING_POINTS; ++i)
-            {
-                const double tau = static_cast<double>(i) / static_cast<double>(ROUNDING_POINTS - 1);
-                const ReferencePoint point = referenceEdgePointAndDirection(shell.cornerCount, k, tau).first;
-                const SpaceVector& normal = geometryAt(reference, definition, point[0], point[1]).nu;
-                largest = std::max(largest, std::acos(std::clamp(dot3(normal, z), -1.0, 1.0)));
-            }
+            largest = std::max(largest, ofShell[s][k]);
         }
     }
     return roundings;
 }
 
-void MixedHybridModel::reportGeometry()
+void MixedHybridModel::reportGeometry(base::ThreadPool* pool)
 {
     // What the reading of the mesh made of the surface of the shells (spec section 10.5):
     // - the edges declared raw, and the sharp ones; among these, the edges that the fold angle alone made sharp with
@@ -984,8 +1081,8 @@ void MixedHybridModel::reportGeometry()
     // - the edges of the outline that it bent in the surface (a corner of the outline that no raw edge declares is
     //   rounded, which the normals do not show on a flat plate: a warning);
     // - the corners of the shells that it closed (the shell is refused: an error of the element).
-    const std::vector<EdgeGeometry> edges = m_shellPart->geometryReport();
-    const std::map<EdgeKey, double> roundings = edgeRoundings();
+    const std::vector<EdgeGeometry> edges = m_shellPart->geometryReport(pool);
+    const std::map<EdgeKey, double> roundings = edgeRoundings(pool);
     const auto kinkOf = [](const EdgeGeometry& edge) { return edge.kink; };
     const auto roundingOf = [&](const EdgeGeometry& edge)
     {
@@ -1063,6 +1160,16 @@ void MixedHybridModel::reportGeometry()
             {"; ", std::to_string(foldsByAngle.size()), " edges are sharp by the fold angle alone with an angle under ",
              std::to_string(FOLD_WARNING_FACTOR * foldDegrees), " degrees (a shallow fold, or a mesh coarse for its "
                                                                  "curvature)"});
+    // The flattened triangles: their planes are not those of the surface (Topology::isFlattened).
+    const std::vector<bool>& isFlattened = m_shellPart->topology().isFlattened;
+    const auto flattenedCount = static_cast<std::size_t>(std::count(isFlattened.begin(), isFlattened.end(), true));
+    if (flattenedCount > 0)
+        summary.message += base::concatenate(
+            {"; ", std::to_string(flattenedCount),
+             " triangles are flattened (two angles whose tangents sum to less than ",
+             std::to_string(FLATTENED_TRIANGLE_TANGENTS),
+             ", as seen along the surface): the plane of their grid points is not that of the surface, and they "
+             "take the normal of the elements around them where the reading needs one"});
     summary.message += declaredNormalSummary();
     // The rules the matrices of the shells are integrated on, chosen from the shape of each
     // (SHELL_QUADRATURE_TOLERANCE).

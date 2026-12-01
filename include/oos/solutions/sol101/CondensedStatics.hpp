@@ -461,6 +461,10 @@ public:
         assembly::LoadBasisTolerance tolerance = assembly::LoadBasisTolerance::Roundoff;
         // Whether some constraint set has inertia relief: the units then condense their six inertial patterns.
         bool hasInertiaRelief = false;
+        // Whether the units assemble no mass (reduction::UnitModel::assemblesMass): for an analysis whose caller reads
+        // neither their rigid-body mass nor their inertial loads (prepareLoadGroup and addInertialLoads read them).
+        // Not followed with inertia relief, Craig-Bampton or a cache, whose entries serve every analysis.
+        bool skipsUnitMass = false;
         // The condensation cache (null: every unit condensed, nothing stored), the name of the model in the entries it
         // stores, and the design stamps of the units a design point drives (the others' stamp is empty).
         reduction::CondensationCache* cache = nullptr;

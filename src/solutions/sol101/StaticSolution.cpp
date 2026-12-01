@@ -147,7 +147,7 @@ linalg::PivotPolicy pivotPolicyOf(const input::ParamTable* params, std::optional
         if (*ratio > 0.0)
             policy.maxRatio = *ratio;
         else
-            sink.report(assembly::badParamDiagnostic("MaxDiagonalRatio", "a positive real number"));
+            assembly::refuseParam(sink, "MaxDiagonalRatio", "a positive real number");
     }
     if (const std::optional<std::int32_t> bailout =
             assembly::findIntegerParam(params, "SingularityBailOut", subcase, sink))
@@ -166,7 +166,7 @@ assembly::InertiaReliefMode reliefModeOf(const input::ParamTable* params, std::o
         return assembly::InertiaReliefMode::OnSupports;
     if (*value == -2)
         return assembly::InertiaReliefMode::Automatic;
-    sink.report(assembly::badParamDiagnostic("InertiaRelief", "0, -1 or -2"));
+    assembly::refuseParam(sink, "InertiaRelief", "0, -1 or -2");
     return assembly::InertiaReliefMode::None;
 }
 
@@ -1333,6 +1333,22 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             return externalPath->replacedElements();
         };
     }
+    // PERFORMANCE: a run on the full path that writes no result of the elements and keeps nothing for a later one
+    // does not have the element formulation keep what their recovery reads (ShellPart::expectRecovery: 920 MB
+    // written, then given back, for 4 608 shells of degree 4). Every other run keeps it, as before.
+    modelOptions.expectsElementRecovery = [&]
+    {
+        const auto asks = [](const output::OutputPlan& plan) { return plan.asksElementResults(); };
+        const bool isPlainRun = !m_options.keepsSystems && !m_options.keepsLoadBasis &&
+                                m_options.condensation == nullptr &&
+                                (m_options.snapshotIndex == nullptr || m_options.isIndexOfThisRun) &&
+                                !m_options.observeDisplacements && !m_options.isStreamed &&
+                                m_options.externalUnits.empty() &&
+                                m_options.sectionLoads.isEmpty() && m_options.zones.isEmpty() &&
+                                m_options.envelopes.empty() && m_options.analysis == AnalysisKind::Statics;
+        return !isPlainRun || std::any_of(plans.begin(), plans.end(), asks) ||
+               std::any_of(recoveryPlans.begin(), recoveryPlans.end(), asks);
+    };
     AnalysisModel model(snapshot, m_options.analysis, budget, pool, cancellation, sink, modelOptions);
     results.timings.parts += model.timings();
     if (progress != nullptr)
@@ -1473,7 +1489,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         if (const std::optional<std::int32_t> row = index.points().findGrid(weightReferenceNode))
             referencePoint = dofMap.positionInBasic(*row);
         else
-            sink.report(assembly::badParamDiagnostic("WeightReferenceNode", "-1, 0 or a grid point of the model"));
+            assembly::refuseParam(sink, "WeightReferenceNode", "-1, 0 or a grid point of the model");
     }
 
     // 3. The constraint sets of the solved subcases (SPC, MPC, BCONTACT, FreeBodySupport and PARAM InertiaRelief), and
@@ -1707,6 +1723,11 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             condensedInputs.elementsToRecover.clear();
             condensedInputs.resultBytes = 0;
         }
+        // A complete static run that hands nothing over reads no mass of a unit (CondensedStatics::Inputs).
+        condensedInputs.skipsUnitMass =
+            m_options.analysis == AnalysisKind::Statics && m_options.condensedStage == CondensedStage::Complete &&
+            !m_options.keepsSystems && !m_options.keepsLoadBasis && m_options.structures == nullptr &&
+            m_options.keptFactors == nullptr;
         condensed = std::make_unique<CondensedStatics>(condensedInputs, budget, sink);
         if (results.loadBasis)
         {

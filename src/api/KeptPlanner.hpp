@@ -17,18 +17,33 @@ namespace oos::api
 // plans its condensation with it in place of building the analysis model of the snapshot a second time
 // (ModelUnits::takePlanner, condensationPlanOf).
 //
-// Thread-safety: the planner is immutable once built. Ownership: owns the budget and the sink the planner borrows, and
-// shares the pool; borrows the snapshot, which the caller keeps alive.
+// The budget is shared: the model of an element formulation (elements::FormulationModel) reserves in it what it keeps
+// of its elements, and lives on in the analysis that takes the planner. That analysis therefore runs in this budget
+// (runsInBudgetOf), which then outlives the planner.
+//
+// Thread-safety: the planner is immutable once built. Ownership: owns the sink the planner borrows, and shares the
+// pool and the budget; borrows the snapshot, which the caller keeps alive.
 struct KeptPlanner
 {
     KeptPlanner(const input::ModelSnapshot& snapshot, std::uint64_t memoryBytes,
                 std::shared_ptr<base::ThreadPool> threads)
-        : pool(std::move(threads)), budget(memoryBytes), planner(snapshot, budget, pool.get(), sink)
+        : pool(std::move(threads)),
+          budget(std::make_shared<base::MemoryBudget>(memoryBytes)),
+          planner(snapshot, *budget, pool.get(), sink)
     {
+        // the limit counts the kept blocks of the solver as free (availableRunBytes): they give way to this budget
+        budget->yieldKeptBlocks();
+    }
+
+    // Whether an analysis given `memoryBytes` (AnalysisSettings::memoryBytes, 0: what the system has left) may run in
+    // the budget of this planner: it names no memory, or the memory the planner was given.
+    [[nodiscard]] bool runsInBudgetOf(std::uint64_t memoryBytes) const noexcept
+    {
+        return memoryBytes == 0 || memoryBytes == budget->limit();
     }
 
     std::shared_ptr<base::ThreadPool> pool;
-    base::MemoryBudget budget;
+    std::shared_ptr<base::MemoryBudget> budget;
     base::DiagnosticSink sink;
     solutions::CondensationPlanner planner; // after the three it borrows
 };

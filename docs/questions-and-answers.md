@@ -31,9 +31,11 @@ on another machine.
 
 By condensation, on one machine, and without MPI: this is the strategy of the project for size, not a missing
 feature. The solver cuts the model into units from the structure of its stiffness matrix (the subtrees of the
-elimination tree of a nested dissection that fit a memory bound), condenses them onto their boundaries several at a
-time on the threads of the machine, solves a small interface problem that joins them, and recovers the interior of a
-unit only where results are asked ([large models by condensation](condensation.md)):
+elimination tree of a nested dissection that fit a memory bound, two units a thread where the model allows),
+condenses them onto their boundaries several at a time on the threads of the machine, solves a small interface
+problem that joins them, and recovers the interior of a unit only where results are asked
+([large models by condensation](condensation.md)). An analysis takes this path when its settings ask for it
+(`condensation`); without them it takes the full path, one factorisation of the whole model:
 
 - a model in one piece is cut as readily as an assembly; the components of the model can be the units instead;
 - no factor of the whole model is made: the memory in use is that of the units being condensed and of the interface;
@@ -45,8 +47,8 @@ unit only where results are asked ([large models by condensation](condensation.m
 
 It pays when the factor of the whole model does not fit the memory and when results are asked on a part of the
 model: on an assembly of a million degrees of freedom with 36 load cases and the displacements of one panel asked,
-the condensed path takes the time of the full path (12.3 s for 11.8 s) and a third less memory (3.8 GiB for
-5.7 GiB). With results asked everywhere on a model whose factor fits the memory, the full path is 1.5 to 2.3 times
+the condensed path takes the time of the full path (11.5 s for 12.3 s) and a quarter less memory (4.6 GiB for
+6.3 GiB). With results asked everywhere on a model whose factor fits the memory, the full path is 1.1 to 1.7 times
 faster. `condensation: "automatic"` leaves the choice to the solver, which says what it took and why
 ([what it costs](condensation.md#what-it-costs-and-where-it-pays),
 [condensation benchmark](benchmarks/condensation/results.md)).

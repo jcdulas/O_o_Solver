@@ -6,6 +6,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
+#include "RunMemory.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
 #include "oos/input/contract/GroupContracts.hpp"
 #include "oos/reduction/units/DissectionUnits.hpp"
@@ -36,7 +37,7 @@ std::uint64_t memoryOf(const AutomaticUnitSettings& settings)
 {
     if (settings.memoryBytes > 0)
         return settings.memoryBytes;
-    const std::uint64_t available = base::MemoryInfo::query().availableBytes;
+    const std::uint64_t available = availableRunBytes();
     return available > 0 ? available : base::MemoryBudget::UNLIMITED;
 }
 
@@ -58,8 +59,16 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
     std::shared_ptr<base::ThreadPool> pool = acquireThreadPool(settings.threads);
     const std::uint64_t memoryBytes = memoryOf(settings);
     const std::size_t threadCount = pool ? pool->threadCount() : 1;
-    m_summary.maxUnitBytes =
+    reduction::DissectionRequest request;
+    request.maxUnitBytes =
         settings.maxUnitBytes > 0 ? settings.maxUnitBytes : automaticUnitBytes(memoryBytes, threadCount);
+    // The solver's own bound follows the threads too (automaticUnitBytes).
+    if (settings.maxUnitBytes == 0 && threadCount > 1)
+    {
+        request.preferredUnitCount = AUTOMATIC_UNITS_PER_THREAD * static_cast<std::int64_t>(threadCount);
+        request.minUnitBytes = MIN_AUTOMATIC_UNIT_BYTES;
+    }
+    m_summary.maxUnitBytes = request.maxUnitBytes;
 
     // The planner is kept for the first static analysis of the model (KeptPlanner): its analysis model is the costly
     // part of the making of the units.
@@ -67,7 +76,7 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
     m_planner = kept;
     const solutions::CondensationPlanner& planner = kept->planner;
     const reduction::UnitSet components = reduction::UnitSet::fromComponents(snapshot.units());
-    const reduction::DissectionUnits dissection = planner.dissect(components, m_summary.maxUnitBytes);
+    const reduction::DissectionUnits dissection = planner.dissect(components, request);
     // What the dissection reserved is given back with it; the planner keeps its own arrays.
     if (dissection.units().empty())
         throw base::SolverError(base::concatenate(
@@ -82,6 +91,7 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
         lists.push_back(unit.elementIds);
         m_summary.largestUnitBytes = std::max(m_summary.largestUnitBytes, unit.recoveryBytes);
     }
+    m_summary.maxUnitBytes = dissection.unitBytes();
     m_summary.unitCount = static_cast<std::int64_t>(lists.size());
     m_summary.dofCount = dissection.dofCount();
     m_summary.interfaceDofs = dissection.interface().dofCount;

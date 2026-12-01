@@ -1,0 +1,666 @@
+// The native bridge between a deck of the model library and the solver (native/ModelFromDeck.cpp, built with
+// OOS_WITH_MODEL): modelFromDeck, automaticUnitsOf, DeckOptions::formulationGeometry and prepareOptimization, with
+// what a C++ program gives them of the condensed path (a cache in a folder, the table of the units, the condensation
+// of a design), each on a small deck made in memory. The other checks need no reader; these need the model library,
+// so they are a program of their own (oos_bridge_checks). The expected values are closed forms (a rod) or the full
+// path of the same model.
+
+#include "CheckRunner.hpp"
+#include "oor/api/CardEdits.hpp"
+#include "oor/api/ControlEdits.hpp"
+#include "oos/api/Analyses.hpp"
+#include "oos/api/ModelFromDeck.hpp"
+#include "oos/base/errors/SolverError.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <numeric>
+#include <set>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace
+{
+
+using oos::checks::CheckRunner;
+using Deck = std::shared_ptr<oor::api::Deck>;
+using Field = oor::model::FieldValue;
+using Cards = std::vector<oor::api::CardInput>;
+
+Field integer(std::int64_t value)
+{
+    return {Field::Kind::Integer, value, 0.0, {}};
+}
+
+Field real(double value)
+{
+    return {Field::Kind::Real, 0, value, {}};
+}
+
+Field text(std::string value)
+{
+    return {Field::Kind::Text, 0, 0.0, std::move(value)};
+}
+
+// The rod of the guides (docs/getting-started.md): length 3, area 2, Young's modulus 1000, a force of 10 at its free
+// end. Its axial displacement is FL/(EA) = 0.015, and its derivative with the area is -FL/(EA^2) = -0.0075.
+constexpr double ROD_DISPLACEMENT = 0.015;
+constexpr double ROD_DISPLACEMENT_RATE = -0.0075;
+constexpr std::int32_t ROD_FREE_NODE = 2;
+constexpr std::int32_t ROD_RESPONSE = 10;
+
+// The bound of an automatic unit of the plate: small enough to cut 12 x 12 shells into several units.
+constexpr std::uint64_t PLATE_UNIT_BYTES = 300'000;
+constexpr int PLATE_DIVISIONS = 12;
+// The condensed path gives the full path to round-off: a relative difference of the displacements.
+constexpr double CONDENSED_TOLERANCE = 1.0e-9;
+
+// Three plates of 3 x 3 shells side by side, their facing edges joined by springs: three components. The thickness of
+// the middle one is the design variable, and the deflection of a corner of the last one the response.
+constexpr int PLATE_COUNT = 3;
+constexpr int PLATE_CELLS = 3;
+constexpr std::int64_t DESIGNED_PLATE = 2; // the ID of its component, and of its property
+constexpr std::int32_t DEFLECTION_RESPONSE = 10;
+constexpr double SPRING_STIFFNESS = 1000.0;
+// The design point of the comparison, as a factor of the initial thickness: away from the point the deck is read at.
+constexpr double DESIGN_FACTOR = 1.3;
+// The condensed path of a design against its full path: a relative difference of the response and of its gradient.
+constexpr double DESIGN_TOLERANCE = 1.0e-8;
+// The bound of an automatic unit of the three plates: small enough to cut their 27 shells into several units.
+constexpr std::uint64_t JOINED_PLATES_UNIT_BYTES = 40'000;
+
+// The doubly sinusoidal patch: a surface the reading of the mesh does not have exactly, so that the normals of two
+// shells disagree along its edges unless the normals of the surface are given.
+constexpr int WAVE_CELLS = 4;
+constexpr double WAVE_HEIGHT = 0.3;
+// The least relative change of the displacements that says the normals given reached the shells.
+constexpr double NORMALS_LEAST_CHANGE = 1.0e-3;
+
+// A card without a comment, in the form its fields select.
+oor::api::CardInput card(std::string type, std::vector<Field> fields)
+{
+    return {std::move(type), std::move(fields), {}, {}};
+}
+
+// A deck of linear statics with one subcase: the constraints of set 1, the loads of set 2, every displacement.
+Deck staticsDeck(const Cards& cards)
+{
+    Deck deck = oor::api::Deck::createModel();
+    oor::api::setSolution(*deck, "LinearStatics");
+    const std::vector<oor::api::ControlRecord> controls = {{"SinglePointConstrSelection", {"1"}, {}},
+                                                           {"DisplacementOutput", {"All"}, {}},
+                                                           {"SubcaseStart", {"1"}, {}},
+                                                           {"StaticLoadSelection", {"2"}, {}}};
+    oor::api::setCaseControl(*deck, controls);
+    oor::api::insertCards(*deck, cards);
+    deck->applyDefaults();
+    return deck;
+}
+
+Cards rodCards()
+{
+    return {{"Node", {integer(1), {}, real(0), real(0), real(0)}, {}, {}},
+            {"Node", {integer(2), {}, real(3), real(0), real(0)}, {}, {}},
+            {"Rod2", {integer(1), integer(1), integer(1), integer(2)}, {}, {}},
+            {"RodProp", {integer(1), integer(1), real(2)}, {}, {}},
+            {"IsoMat", {integer(1), real(1000), {}, real(0.3), real(1)}, {}, {}},
+            {"SinglePointConstrList", {integer(1), integer(123456), integer(1)}, {}, {}},
+            {"SinglePointConstrList", {integer(1), integer(23456), integer(2)}, {}, {}},
+            {"PointForceLoad", {integer(2), integer(2), integer(0), real(10), real(1), real(0), real(0)}, {}, {}}};
+}
+
+// The area of the rod as a design variable, and its tip displacement as a response.
+Cards rodDesignCards()
+{
+    return {{"DesignVar", {integer(1), text("AREA"), real(2), real(0.5), real(5)}, {}, {}},
+            {"DesignPropRelation1",
+             {integer(1), text("RodProp"), integer(1), text("area"), {}, {}, {}, integer(1), real(1)},
+             {},
+             {}},
+            {"DesignResp1",
+             {integer(ROD_RESPONSE), text("TIP"), text("Displacement"), {}, {}, integer(1), {}, integer(ROD_FREE_NODE)},
+             {},
+             {}}};
+}
+
+// A square plate of divisions x divisions ShellQuad4 in one component, clamped along one side and loaded along the
+// opposite one in its plane and across it.
+Cards plateCards(int divisions)
+{
+    const auto node = [&](int i, int j) { return integer(i * (divisions + 1) + j + 1); };
+    Cards cards = {{"ShellProp", {integer(1), integer(1), real(0.01), integer(1), {}, integer(1)}, {}, {}},
+                   {"IsoMat", {integer(1), real(7.0e10), {}, real(0.3), real(2700)}, {}, {}}};
+    for (int i = 0; i <= divisions; ++i)
+        for (int j = 0; j <= divisions; ++j)
+            cards.push_back({"Node",
+                             {node(i, j), {}, real(double(i) / divisions), real(double(j) / divisions), real(0)},
+                             {},
+                             {}});
+    for (int i = 0; i < divisions; ++i)
+        for (int j = 0; j < divisions; ++j)
+            cards.push_back({"ShellQuad4",
+                             {integer(i * divisions + j + 1), integer(1), node(i, j), node(i + 1, j),
+                              node(i + 1, j + 1), node(i, j + 1)},
+                             {},
+                             {}});
+    for (int j = 0; j <= divisions; ++j)
+    {
+        cards.push_back({"SinglePointConstrList", {integer(1), integer(123456), node(0, j)}, {}, {}});
+        cards.push_back({"PointForceLoad",
+                         {integer(2), node(divisions, j), {}, real(1), real(0), real(0.3), real(1)},
+                         {},
+                         {}});
+    }
+    return cards;
+}
+
+// The grid point (i, j) of plate `plate` (from 0) of the three plates.
+std::int32_t plateNode(int plate, int i, int j)
+{
+    return plate * 1000 + i * (PLATE_CELLS + 1) + j + 1;
+}
+
+// The three plates: plate p has the property p + 1 and its elements make the component p + 1; the first is clamped
+// along its free side, the last loaded across its plane along its free side. The springs join the five components
+// 1 to 5 of each pair of facing grid points (the drilling rotation of a flat plate carries nothing).
+Cards joinedPlatesCards()
+{
+    Cards cards = {card("IsoMat", {integer(1), real(1000), {}, real(0.3), real(1)}),
+                   card("Parameter", {text("AutoSingularityConstr"), text("Yes")})};
+    std::int64_t spring = 5000;
+    for (int plate = 0; plate < PLATE_COUNT; ++plate)
+    {
+        cards.push_back(card("ShellProp", {integer(plate + 1), integer(1), real(0.1), integer(1), {}, integer(1)}));
+        for (int i = 0; i <= PLATE_CELLS; ++i)
+            for (int j = 0; j <= PLATE_CELLS; ++j)
+                cards.push_back(card("Node", {integer(plateNode(plate, i, j)), {},
+                                              real(plate + double(i) / PLATE_CELLS), real(double(j) / PLATE_CELLS),
+                                              real(0)}));
+        for (int i = 0; i < PLATE_CELLS; ++i)
+            for (int j = 0; j < PLATE_CELLS; ++j)
+                cards.push_back(card("ShellQuad4",
+                                     {integer(plate * PLATE_CELLS * PLATE_CELLS + i * PLATE_CELLS + j + 1),
+                                      integer(plate + 1), integer(plateNode(plate, i, j)),
+                                      integer(plateNode(plate, i + 1, j)), integer(plateNode(plate, i + 1, j + 1)),
+                                      integer(plateNode(plate, i, j + 1))}));
+        if (plate + 1 < PLATE_COUNT)
+            for (int j = 0; j <= PLATE_CELLS; ++j)
+                for (int component = 1; component <= 5; ++component)
+                    cards.push_back(card("SpringDofInline",
+                                         {integer(spring++), real(SPRING_STIFFNESS),
+                                          integer(plateNode(plate, PLATE_CELLS, j)), integer(component),
+                                          integer(plateNode(plate + 1, 0, j)), integer(component)}));
+    }
+    for (int j = 0; j <= PLATE_CELLS; ++j)
+    {
+        cards.push_back(card("SinglePointConstrList", {integer(1), integer(123456), integer(plateNode(0, 0, j))}));
+        cards.push_back(card("PointForceLoad", {integer(2), integer(plateNode(PLATE_COUNT - 1, PLATE_CELLS, j)), {},
+                                                real(1), real(0), real(0), real(1)}));
+    }
+    return cards;
+}
+
+// The thickness of the middle plate as a design variable, and the deflection of a corner of the last plate.
+Cards joinedPlatesDesignCards()
+{
+    return {card("DesignVar", {integer(1), text("THICK"), real(0.1), real(0.02), real(1)}),
+            card("DesignPropRelation1", {integer(1), text("ShellProp"), integer(DESIGNED_PLATE), text("thickness"),
+                                         {}, {}, {}, integer(1), real(1)}),
+            card("DesignResp1", {integer(DEFLECTION_RESPONSE), text("TIP"), text("Displacement"), {}, {}, integer(3),
+                                 {}, integer(plateNode(PLATE_COUNT - 1, PLATE_CELLS, 0))})};
+}
+
+// The patch z = h sin(x) sin(y) over a quarter period each way, clamped on its outline under a pressure, with the
+// normal of the surface at each grid point: the gradient of z - h sin(x) sin(y), as (grid point, element 0) pairs and
+// three components per normal (ModelInput::FormulationGeometryLists).
+struct WavePatch
+{
+    Cards cards;
+    std::vector<std::int32_t> normalGrids;
+    std::vector<double> normalDirections;
+};
+
+WavePatch wavePatch(int cells, double height)
+{
+    const auto id = [&](int i, int j) { return 1 + j * (cells + 1) + i; };
+    WavePatch patch;
+    patch.cards = {{"ShellProp", {integer(1), integer(1), real(0.01), integer(1), {}, integer(1)}, {}, {}},
+                   {"IsoMat", {integer(1), real(7.0e10), {}, real(0.3), real(2700)}, {}, {}}};
+    for (int j = 0; j <= cells; ++j)
+        for (int i = 0; i <= cells; ++i)
+        {
+            const double x = 0.5 * std::numbers::pi * i / cells;
+            const double y = 0.5 * std::numbers::pi * j / cells;
+            patch.cards.push_back(
+                {"Node", {integer(id(i, j)), {}, real(x), real(y), real(height * std::sin(x) * std::sin(y))}, {}, {}});
+            patch.normalGrids.insert(patch.normalGrids.end(), {id(i, j), 0});
+            patch.normalDirections.insert(patch.normalDirections.end(),
+                                          {-height * std::cos(x) * std::sin(y), -height * std::sin(x) * std::cos(y),
+                                           1.0});
+            if (i == 0 || i == cells || j == 0 || j == cells)
+                patch.cards.push_back(
+                    {"SinglePointConstrList", {integer(1), integer(123456), integer(id(i, j))}, {}, {}});
+        }
+    for (int j = 0; j < cells; ++j)
+        for (int i = 0; i < cells; ++i)
+            patch.cards.push_back({"ShellQuad4",
+                                   {integer(1 + j * cells + i), integer(1), integer(id(i, j)), integer(id(i + 1, j)),
+                                    integer(id(i + 1, j + 1)), integer(id(i, j + 1))},
+                                   {},
+                                   {}});
+    patch.cards.push_back(
+        {"ShellPressureLoad", {integer(2), real(1.0e5), integer(1), text("Through"), integer(cells * cells)}, {}, {}});
+    return patch;
+}
+
+// The displacements of a run by grid point: its six components.
+std::map<std::int32_t, std::vector<double>> displacementsOf(const oos::api::AnalysisOutput& run)
+{
+    std::map<std::int32_t, std::vector<double>> moved;
+    for (const auto& table : run.tables.nodalTables)
+        if (table.kind == "displacements")
+            for (std::size_t row = 0; row < table.rowCount(); ++row)
+                moved[table.ids[row]].assign(table.values.data() + 6 * row, table.values.data() + 6 * row + 6);
+    return moved;
+}
+
+// The largest difference between two sets of displacements over the largest displacement of the first; infinite when
+// they are not on the same grid points.
+double relativeDifference(const std::map<std::int32_t, std::vector<double>>& reference,
+                          const std::map<std::int32_t, std::vector<double>>& other)
+{
+    if (reference.empty() || reference.size() != other.size())
+        return INFINITY;
+    double largest = 0.0;
+    double difference = 0.0;
+    for (const auto& [grid, values] : reference)
+    {
+        const auto found = other.find(grid);
+        if (found == other.end())
+            return INFINITY;
+        for (std::size_t c = 0; c < values.size(); ++c)
+        {
+            largest = std::max(largest, std::fabs(values[c]));
+            difference = std::max(difference, std::fabs(values[c] - found->second[c]));
+        }
+    }
+    return largest > 0.0 ? difference / largest : INFINITY;
+}
+
+// How many diagnostics of a run have a code that begins with `prefix`.
+std::size_t countOf(const oos::api::AnalysisOutput& run, const std::string& prefix)
+{
+    return static_cast<std::size_t>(
+        std::count_if(run.diagnostics.begin(), run.diagnostics.end(),
+                      [&](const oos::base::Diagnostic& diagnostic) { return diagnostic.code.starts_with(prefix); }));
+}
+
+// The plate cut into automatic units: its deck, its snapshot read with the component tables, and the units.
+struct CutPlate
+{
+    Deck deck;
+    std::shared_ptr<const oos::input::ModelSnapshot> model;
+    std::shared_ptr<const oos::api::ModelUnits> units;
+};
+
+CutPlate cutPlate()
+{
+    CutPlate plate;
+    plate.deck = staticsDeck(plateCards(PLATE_DIVISIONS));
+    oos::api::DeckOptions options;
+    options.condensation = true;
+    plate.model = oos::api::modelFromDeck(plate.deck, options);
+    oos::api::AutomaticUnitSettings bound;
+    bound.maxUnitBytes = PLATE_UNIT_BYTES;
+    plate.units = oos::api::automaticUnitsOf(plate.deck, *plate.model, bound);
+    return plate;
+}
+
+// A folder of the temporary one that no other run of the checks uses, removed when the object goes.
+class ScratchFolder
+{
+public:
+    explicit ScratchFolder(const std::string& name)
+        : m_path(std::filesystem::temp_directory_path() /
+                 (name + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+    {
+        std::filesystem::remove_all(m_path);
+    }
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+    ~ScratchFolder()
+    {
+        std::error_code ignored; // a folder that cannot be removed does not fail the checks
+        std::filesystem::remove_all(m_path, ignored);
+    }
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
+
+private:
+    std::filesystem::path m_path;
+};
+
+// The value of the deflection response at a design point, and its derivative with the thickness.
+struct DesignValues
+{
+    double response = 0.0;
+    double gradient = 0.0;
+};
+
+DesignValues designValuesOf(oos::api::OptimizationProblem& problem)
+{
+    std::vector<double> x = problem.problem().initialValues();
+    for (double& value : x)
+        value *= DESIGN_FACTOR;
+    const auto point = problem.evaluate(x);
+    oos::design::GradientOptions wanted;
+    wanted.responseIds = {DEFLECTION_RESPONSE};
+    return {point->evaluation().responses.at(0).values.at(0), point->gradients(wanted).responses.at(0).values.at(0)};
+}
+
+// Records a failure when the values of a design on the condensed path are not those of its full path.
+void expectDesignValues(CheckRunner& runner, const DesignValues& found, const DesignValues& expected,
+                        const std::string& what)
+{
+    runner.expect(std::fabs(found.response - expected.response) <= DESIGN_TOLERANCE * std::fabs(expected.response),
+                  what + ", the response: " + std::to_string(found.response) + " against " +
+                      std::to_string(expected.response));
+    runner.expect(std::fabs(found.gradient - expected.gradient) <= DESIGN_TOLERANCE * std::fabs(expected.gradient),
+                  what + ", its gradient: " + std::to_string(found.gradient) + " against " +
+                      std::to_string(expected.gradient));
+}
+
+// Runs a check and reports what it throws as a failure, so that the checks after it still run.
+void reporting(CheckRunner& runner, const std::function<void()>& check)
+{
+    try
+    {
+        check();
+    }
+    catch (const std::exception& error)
+    {
+        runner.expect(false, std::string("threw: ") + error.what());
+    }
+}
+
+} // namespace
+
+CHECK_CASE("bridge: modelFromDeck gives the statics of a rod made in memory")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = staticsDeck(rodCards());
+                  runner.expect(deck->checkReferences().empty(), "the references of the rod's deck");
+                  const auto model = oos::api::modelFromDeck(deck);
+                  const auto run = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, {});
+                  const auto moved = displacementsOf(run);
+                  runner.expect(moved.size() == 2, "the displacements of both grid points");
+                  runner.expect(!run.condensation.has_value(), "no condensation summary on the full path");
+                  if (moved.contains(ROD_FREE_NODE))
+                      runner.expectNear(moved.at(ROD_FREE_NODE)[0], ROD_DISPLACEMENT, 1.0e-12, "FL/(EA)");
+              });
+}
+
+CHECK_CASE("bridge: automaticUnitsOf cuts a plate into units that give the full path")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = staticsDeck(plateCards(PLATE_DIVISIONS));
+                  const auto reference =
+                      displacementsOf(oos::api::runAnalysis(*oos::api::modelFromDeck(deck),
+                                                            oos::api::Analysis::Statics, {}));
+
+                  oos::api::DeckOptions options;
+                  options.condensation = true;
+                  const auto model = oos::api::modelFromDeck(deck, options);
+                  oos::api::AutomaticUnitSettings bound;
+                  bound.maxUnitBytes = PLATE_UNIT_BYTES;
+                  const auto units = oos::api::automaticUnitsOf(deck, *model, bound);
+                  const oos::api::AutomaticUnitSummary& found = units->summary();
+                  runner.expect(found.unitCount > 1, "several units, found " + std::to_string(found.unitCount));
+                  runner.expect(found.maxUnitBytes == PLATE_UNIT_BYTES && found.largestUnitBytes <= PLATE_UNIT_BYTES,
+                                "every unit within the bound");
+                  runner.expect(found.interfaceDofs > 0 && found.interfaceDofs < found.dofCount,
+                                "an interface smaller than the model");
+
+                  // Every unit condensed: the displacements of the full path, and a unit per group in the summary.
+                  oos::api::AnalysisSettings settings;
+                  settings.condensation.unitSet = units;
+                  settings.condensation.units = oos::api::CondensedUnits::All;
+                  const auto condensed = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings);
+                  runner.expect(condensed.condensation.has_value() &&
+                                    std::int64_t(condensed.condensation->condensedUnits.size()) == found.unitCount,
+                                "every automatic unit condensed");
+                  const double difference = relativeDifference(reference, displacementsOf(condensed));
+                  runner.expect(difference <= CONDENSED_TOLERANCE,
+                                "condensed against full: " + std::to_string(difference));
+
+                  // The path left to the solver: it says which it took and why, with the same displacements.
+                  settings.condensation.units = oos::api::CondensedUnits::Automatic;
+                  const auto chosen = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings);
+                  runner.expect(chosen.condensation.has_value() && chosen.condensation->isPathChosen &&
+                                    !chosen.condensation->pathChoice.empty(),
+                                "the path chosen by the solver, with its reason");
+                  runner.expect(relativeDifference(reference, displacementsOf(chosen)) <= CONDENSED_TOLERANCE,
+                                "the chosen path against full");
+
+                  // Without automatic units the units are the components of the deck: one here, so the full path.
+                  oos::api::AnalysisSettings components;
+                  components.condensation.units = oos::api::CondensedUnits::Recommended;
+                  const auto whole = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, components);
+                  runner.expect(whole.condensation.has_value() &&
+                                    whole.condensation->note.find("one unit") != std::string::npos,
+                                "the plate as one component takes the full path");
+              });
+}
+
+CHECK_CASE("bridge: DeckOptions gives the normals of the surface to the mixed hybrid shells")
+{
+    reporting(runner,
+              [&]
+              {
+                  const WavePatch patch = wavePatch(WAVE_CELLS, WAVE_HEIGHT);
+                  const Deck deck = staticsDeck(patch.cards);
+                  const auto runWith = [&](const oos::api::ModelInput::FormulationGeometryLists& geometry)
+                  {
+                      oos::api::DeckOptions options;
+                      options.elementFormulation = "MixedHybridFormulation";
+                      options.formulationGeometry = geometry;
+                      return oos::api::runAnalysis(*oos::api::modelFromDeck(deck, options),
+                                                   oos::api::Analysis::Statics, {});
+                  };
+                  // Empty lists say that the model was prepared: the normals are read from the mesh, and the run
+                  // says that those of the shells disagree along edges of this surface: by more than a tenth of a
+                  // degree on this coarse mesh, which is the warning in the place of the information.
+                  const auto read = runWith({});
+                  runner.expect(countOf(read, "mesh-coarse-for-curvature") == 1 &&
+                                    countOf(read, "normals-read-from-mesh") == 0,
+                                "the note on the normals read");
+
+                  oos::api::ModelInput::FormulationGeometryLists declared;
+                  declared.normalGrids = patch.normalGrids;
+                  declared.normalDirections = patch.normalDirections;
+                  const auto given = runWith(declared);
+                  runner.expect(countOf(given, "normals-read-from-mesh") == 0 &&
+                                    countOf(given, "mesh-coarse-for-curvature") == 0,
+                                "no note once the normals are given");
+                  runner.expect(countOf(given, "geometry-declaration") == 0 && countOf(given, "geometry-normal") == 0,
+                                "the normals of the surface accepted as they are");
+                  // The normals change the geometry the shells compute on, hence the displacements: by 0.44 of the
+                  // largest one on this coarse mesh, the figure the Python interface gives for the same patch.
+                  const double change = relativeDifference(displacementsOf(read), displacementsOf(given));
+                  runner.expect(std::isfinite(change) && change > NORMALS_LEAST_CHANGE,
+                                "the displacements moved by " + std::to_string(change));
+              });
+}
+
+CHECK_CASE("bridge: prepareOptimization gives the tip displacement of the rod and its derivative")
+{
+    reporting(runner,
+              [&]
+              {
+                  Cards cards = rodCards();
+                  const Cards design = rodDesignCards();
+                  cards.insert(cards.end(), design.begin(), design.end());
+                  const Deck deck = staticsDeck(cards);
+                  const auto problem = oos::api::prepareOptimization(deck);
+                  const std::vector<double> start = problem->problem().initialValues();
+                  runner.expect(start.size() == 1, "one design variable");
+                  const auto point = problem->evaluate(start);
+                  runner.expectNear(point->evaluation().responses.at(0).values.at(0), ROD_DISPLACEMENT, 1.0e-12,
+                                    "the tip displacement");
+                  oos::design::GradientOptions wanted;
+                  wanted.responseIds = {ROD_RESPONSE};
+                  const auto gradient = point->gradients(wanted);
+                  runner.expectNear(gradient.responses.at(0).values.at(0), ROD_DISPLACEMENT_RATE, 1.0e-12,
+                                    "its derivative with the area");
+              });
+}
+
+CHECK_CASE("bridge: a condensation cache in a folder gives its units to a later cache")
+{
+    reporting(runner,
+              [&]
+              {
+                  const CutPlate plate = cutPlate();
+                  const std::int64_t unitCount = plate.units->summary().unitCount;
+                  const ScratchFolder folder("oos-bridge-cache");
+                  // Each run has a cache of its own on the folder, as two runs of a program have.
+                  const auto runWithNewCache = [&](oos::reduction::CacheStatistics& statistics)
+                  {
+                      oos::api::CondensationCacheSettings cacheSettings;
+                      cacheSettings.folder = folder.path();
+                      oos::api::AnalysisSettings settings;
+                      settings.condensation.unitSet = plate.units;
+                      settings.condensation.units = oos::api::CondensedUnits::All;
+                      settings.condensation.cache = oos::api::makeCondensationCache(cacheSettings);
+                      const auto run = oos::api::runAnalysis(*plate.model, oos::api::Analysis::Statics, settings);
+                      statistics = settings.condensation.cache->statistics();
+                      return displacementsOf(run);
+                  };
+                  oos::reduction::CacheStatistics first;
+                  oos::reduction::CacheStatistics second;
+                  const auto stored = runWithNewCache(first);
+                  const auto read = runWithNewCache(second);
+                  runner.expect(first.stores == unitCount && first.diskHits == 0 && first.misses == unitCount,
+                                "the first run condenses and stores every unit: " + std::to_string(first.stores) +
+                                    " stores, " + std::to_string(first.misses) + " misses");
+                  runner.expect(second.diskHits == unitCount && second.misses == 0 && second.stores == 0,
+                                "the second run reads every unit from the folder: " +
+                                    std::to_string(second.diskHits) + " disk hits, " +
+                                    std::to_string(second.misses) + " misses");
+                  runner.expect(relativeDifference(stored, read) == 0.0, "the same displacements from the files");
+              });
+}
+
+CHECK_CASE("bridge: condensationUnitTable lists the elements and the boundary of every unit")
+{
+    reporting(runner,
+              [&]
+              {
+                  const CutPlate plate = cutPlate();
+                  const std::int64_t elementCount = PLATE_DIVISIONS * PLATE_DIVISIONS;
+                  const auto total = [](const std::vector<std::int64_t>& counts)
+                  { return std::accumulate(counts.begin(), counts.end(), std::int64_t{0}); };
+
+                  const oos::api::CondensationUnitTable cut =
+                      oos::api::condensationUnitTable(*plate.model, plate.units.get());
+                  const std::size_t unitCount = static_cast<std::size_t>(plate.units->summary().unitCount);
+                  runner.expect(cut.unitIds.size() == unitCount && cut.elementCounts.size() == unitCount &&
+                                    cut.boundaryCounts.size() == unitCount,
+                                "one row per automatic unit");
+                  runner.expect(std::set<std::int64_t>(cut.unitIds.begin(), cut.unitIds.end()).size() == unitCount,
+                                "each unit once");
+                  runner.expect(total(cut.elementCounts) == elementCount &&
+                                    std::int64_t(cut.elementIds.size()) == elementCount &&
+                                    cut.elementUnits.size() == cut.elementIds.size(),
+                                "the element rows add up to the counts of the units");
+                  runner.expect(std::set<std::int32_t>(cut.elementIds.begin(), cut.elementIds.end()).size() ==
+                                    cut.elementIds.size(),
+                                "no element in two units");
+                  // The rows of a unit are as many as its count says.
+                  bool countsAgree = true;
+                  for (std::size_t u = 0; u < cut.unitIds.size() && u < cut.elementCounts.size(); ++u)
+                      countsAgree = countsAgree && std::count(cut.elementUnits.begin(), cut.elementUnits.end(),
+                                                              cut.unitIds[u]) == cut.elementCounts[u];
+                  runner.expect(countsAgree, "the element rows of each unit");
+                  runner.expect(total(cut.boundaryCounts) == std::int64_t(cut.boundaryNodeIds.size()) &&
+                                    cut.boundaryUnits.size() == cut.boundaryNodeIds.size() &&
+                                    !cut.boundaryNodeIds.empty(),
+                                "the boundary rows add up to the counts of the units");
+
+                  // Without units given, the components of the deck: the plate in one piece.
+                  const oos::api::CondensationUnitTable whole = oos::api::condensationUnitTable(*plate.model);
+                  runner.expect(whole.unitIds.size() == 1 && whole.elementCounts.size() == 1 &&
+                                    whole.elementCounts[0] == elementCount,
+                                "the plate as one component");
+
+                  // A snapshot read without its component tables has no unit to list.
+                  bool isRefused = false;
+                  try
+                  {
+                      (void)oos::api::condensationUnitTable(*oos::api::modelFromDeck(plate.deck));
+                  }
+                  catch (const oos::base::SolverError&)
+                  {
+                      isRefused = true;
+                  }
+                  runner.expect(isRefused, "a snapshot without component tables is refused");
+              });
+}
+
+CHECK_CASE("bridge: prepareOptimization condenses the components a design does not drive")
+{
+    reporting(runner,
+              [&]
+              {
+                  Cards cards = joinedPlatesCards();
+                  const Cards design = joinedPlatesDesignCards();
+                  cards.insert(cards.end(), design.begin(), design.end());
+                  const Deck deck = staticsDeck(cards);
+                  runner.expect(deck->checkReferences().empty(), "the references of the plates' deck");
+
+                  const auto reference = oos::api::prepareOptimization(deck);
+                  runner.expect(!reference->condensation().has_value(), "no condensation unless asked");
+                  const DesignValues expected = designValuesOf(*reference);
+
+                  oos::api::DeckOptions withComponents;
+                  withComponents.condensation = true;
+                  oos::api::OptimizationSettings settings;
+                  settings.condensation.units = oos::api::CondensedUnits::Recommended;
+                  const auto problem = oos::api::prepareOptimization(deck, settings, withComponents);
+                  const auto& summary = problem->condensation();
+                  runner.expect(summary.has_value(), "what the plan decided");
+                  if (summary.has_value())
+                  {
+                      runner.expect(summary->fullUnits == std::vector<std::int64_t>{DESIGNED_PLATE},
+                                    "the designed plate kept full");
+                      runner.expect(summary->condensedUnits == std::vector<std::int64_t>({1, 3}),
+                                    "the two other plates condensed");
+                  }
+                  runner.expect(expected.response != 0.0 && expected.gradient != 0.0, "a response that moves");
+                  expectDesignValues(runner, designValuesOf(*problem), expected, "on the components");
+
+                  // The same design on the units the solver cuts: those that hold an element of the designed plate
+                  // stay full, the others are condensed.
+                  oos::api::AutomaticUnitSettings bound;
+                  bound.maxUnitBytes = JOINED_PLATES_UNIT_BYTES;
+                  settings.condensation.unitSet =
+                      oos::api::automaticUnitsOf(deck, *oos::api::modelFromDeck(deck, withComponents), bound);
+                  const auto cut = oos::api::prepareOptimization(deck, settings, withComponents);
+                  runner.expect(cut->condensation().has_value() && !cut->condensation()->condensedUnits.empty() &&
+                                    !cut->condensation()->fullUnits.empty(),
+                                "automatic units condensed and kept full");
+                  expectDesignValues(runner, designValuesOf(*cut), expected, "on the automatic units");
+              });
+}

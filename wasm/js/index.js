@@ -152,10 +152,11 @@ const EIGEN_SOLVER_KEYS = ["solver", "scratchFolder", "cutoffFactor"];
 const CONDENSATION_KEYS = ["units", "fullUnits", "retainedNodes", "modeCount", "memoryMode", "cache",
   "cacheModelTag"];
 const SUPERELEMENT_SETTING_KEYS = ["subcases", "memoryBytes", "threads"];
-// The settings of a design problem. Its analyses run on the full path with the Lanczos solver in memory: a
-// condensation or another eigenvalue solver, which run takes, is refused here and not left out in silence.
+// The settings of a design problem. Its eigenvalue analyses run with the Lanczos solver in memory: another eigenvalue
+// solver, which run takes, is refused here and not left out in silence.
 const OPTIMIZATION_SETTING_KEYS = ["derivatives", "threads", "memoryBytes", "maximumOutputBytes", "blockItems",
-  "deckOutputs", "analyses"];
+  "deckOutputs", "analyses", "condensation"];
+const CACHE_OPTION_KEYS = ["memoryBytes", "folder", "maxBytes", "recoveryMaxBytes", "maxAgeSeconds"];
 
 // modelFromReader's condensation option: undefined or false (no component table), true or "components" (the units
 // are the components of the reader), "automatic" or { units: "automatic", maxUnitBytes?, memoryBytes?, threads? } (the
@@ -512,15 +513,29 @@ export class OosSolver {
     }
   }
 
+  // settings.condensation runs the analyses of every design point on the condensed path, on the units of the model
+  // (read with { condensation: true } for its components, or "automatic" for the units the solver cuts): "automatic"
+  // (the solver chooses between the full path and the condensed path) and "recommended" keep full the units a design
+  // variable drives, so that a design point changes the interface problem only; "all" or a list of unit IDs condense
+  // what they say. It takes the object form
+  // of the condensation of run too (fullUnits, retainedNodes, modeCount, memoryMode, cache, cacheModelTag): with a
+  // cache, the units the design does not drive are condensed at the first point and read from the cache afterwards.
+  // problem.info.condensation says what the plan decided (null on the full path).
   createOptimization(model, declarations = {}, settings = {}) {
     requireKnownKeys(settings, OPTIMIZATION_SETTING_KEYS, "optimization settings");
+    requireKnownKeys(settings?.condensation, CONDENSATION_KEYS, "optimization settings.condensation");
     const handle = this.core.createOptimization(model, declarations, { threads: this.defaultThreads, ...settings });
     // The wrapper reads the metadata of the problem: the handle is released when that fails, nobody else holds it.
-    try { return new OptimizationProblem(handle); }
-    catch (error) { handle.delete(); throw error; }
+    try {
+      const problem = new OptimizationProblem(handle);
+      this.announceDiagnostics(problem.info.condensation);
+      return problem;
+    } catch (error) { handle.delete(); throw error; }
   }
 
-  // `modelOptions`: the options of modelFromReader (elementFormulation, formulationGeometry...).
+  // `modelOptions`: the options of modelFromReader (elementFormulation, formulationGeometry...). With
+  // settings.condensation the model is read with its component tables; modelOptions.condensation: "automatic" makes
+  // its units the automatic ones.
   prepareOptimization(oor, deck, declarations = {}, settings = {}, modelOptions = {}) {
     return this.optimizationFromReader(oor, deck, declarations, settings, modelOptions);
   }
@@ -529,7 +544,10 @@ export class OosSolver {
     if (design.problems.length || design.notApplied.length)
       throw new Error("the reader cannot export this design: " +
         [...design.problems, ...design.notApplied.map(p => `${p.card} ${p.id}: ${p.reason}`)].join("; "));
-    const model = this.modelFromReader(oor, deck, modelOptions);
+    const isCondensed = settings?.condensation !== undefined && settings.condensation !== null &&
+      settings.condensation !== "none";
+    const model = this.modelFromReader(oor, deck,
+      isCondensed && modelOptions.condensation === undefined ? { ...modelOptions, condensation: true } : modelOptions);
     try {
       return this.createOptimization(model, {
         ...declarations, tables: { ...oor.optimizationTables(deck), ...declarations.tables },
@@ -584,11 +602,16 @@ export class OosSolver {
       this.core.runSuperelements(residual, parts, analysis, { threads: this.defaultThreads, ...settings }));
   }
 
-  // A condensation cache that lives in memory, shared by the analyses given it (settings.condensation.cache): a unit
-  // found in it is not condensed again, with the same results to the bit. memoryBytes: its size (default 512 MiB).
-  // .statistics() gives { memoryHits, diskHits, misses, stores, refusedStores, evictions, missCauses }; .delete()
-  // releases it.
+  // A condensation cache shared by the analyses given it (settings.condensation.cache): a unit found in it is not
+  // condensed again, with the same results to the bit. options: { memoryBytes?: the size of its entries in memory
+  // (default 512 MiB), folder?: a folder of the file system of the module where its entries are files too, maxBytes?,
+  // recoveryMaxBytes?, maxAgeSeconds?: the limits of that folder }. The file system of the module lives in memory
+  // unless the application mounts another one (solver.core.FS): a folder outlives the cache object, not the module.
+  // .statistics() gives { memoryHits, diskHits, misses, stores, refusedStores, evictions, refusedFiles, bytesRead,
+  // bytesWritten, missCauses }; .info() what it holds; .clear(filter?) removes entries; .verify() lists the files that
+  // do not read back; .folder() its folder or null; .delete() releases it.
   condensationCache(options = {}) {
-    return this.core.condensationCache(options.memoryBytes ?? 0);
+    requireKnownKeys(options, CACHE_OPTION_KEYS, "condensationCache options");
+    return this.core.condensationCache(options ?? {});
   }
 }

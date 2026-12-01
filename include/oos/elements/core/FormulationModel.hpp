@@ -88,6 +88,11 @@ class FormulationModel
 public:
     virtual ~FormulationModel() = default;
 
+    // Whether the analysis that uses the model expects to read the results of its elements (their stresses, strains,
+    // forces, energies): a model may then keep, when it builds an element, what their recovery reads. A hint for the
+    // cost alone: the results are the same either way. Nothing by default.
+    virtual void expectElementRecovery(bool isExpected) const { static_cast<void>(isExpected); }
+
     // Every edge of the surfaces the formulation read, the shells first, each surface by increasing grid point IDs.
     // None by default.
     [[nodiscard]] virtual std::vector<SurfaceEdgeReading> surfaceEdges() const { return {}; }

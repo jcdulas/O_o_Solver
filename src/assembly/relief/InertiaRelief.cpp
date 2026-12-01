@@ -417,6 +417,11 @@ std::vector<double> entityRigidModes(const DofMap& dofMap)
     return modes;
 }
 
+const std::vector<double>& keptEntityRigidModes(const DofMap& dofMap)
+{
+    return dofMap.keptEntityRigidModes([&] { return entityRigidModes(dofMap); });
+}
+
 void addRigidMotion(const DofMap& dofMap, const std::array<double, RigidBodyModes::MODE_COUNT>& amplitudes,
                     std::span<double> valuesG, std::span<const std::uint8_t> isHeld,
                     std::span<const double> entityModes)

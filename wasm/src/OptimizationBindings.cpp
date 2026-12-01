@@ -463,6 +463,8 @@ std::shared_ptr<api::OptimizationProblem> createOptimization(const std::shared_p
             chosen.maximumOutputBytes = countOf(get(settings, "maximumOutputBytes"), chosen.maximumOutputBytes);
             chosen.blockItems = countOf(get(settings, "blockItems"), chosen.blockItems);
             chosen.deckOutputs = option<bool>(settings, "deckOutputs", false);
+            // The condensed path of the analyses of every design point (api::OptimizationSettings::condensation).
+            chosen.condensation = wasm::condensationSettings(get(settings, "condensation"), *model);
             const auto derivatives = option<std::string>(settings, "derivatives", "native");
             if (derivatives != "native" && derivatives != "numerical")
                 throw std::invalid_argument("derivatives must be native or numerical");
@@ -508,6 +510,17 @@ val metadata(api::OptimizationProblem& owner)
                                                  owner.problem().model().independentIndices().end())));
             result.set("initialValues", array(owner.problem().initialValues()));
             result.set("maximumOutputBytes", double(owner.settings().maximumOutputBytes));
+            // What the plan of the condensed path decided, with the warnings of its planning; null on the full path.
+            if (owner.condensation())
+            {
+                val condensation = wasm::condensationSummaryObject(*owner.condensation());
+                condensation.set("diagnostics", wasm::diagnosticsObject(owner.planDiagnostics()));
+                result.set("condensation", condensation);
+            }
+            else
+            {
+                result.set("condensation", val::null());
+            }
             auto relations = val::array();
             for (const auto& relation : owner.problem().model().relations().all())
             {

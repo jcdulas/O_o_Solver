@@ -22,28 +22,129 @@
 // weight from it. The lines of the mesh still say in which direction each edge leaves the grid.
 //
 // The reading caches what it computes (tangents, normals, fits) as it goes: every quantity is a function of the mesh
-// alone, so the order of the queries does not change the results. Thread-safety: none (one reading on one thread).
-// Ownership: borrows the input and the topology, which must outlive it.
+// alone, so the order of the queries does not change the results, nor the thread that makes them.
+// Thread-safety: with a pool of several threads, bulge() may be called from several threads at once as soon as
+// isShareable() is true (the caches are then filled under the locks of their slices, SlicedCache below); until then,
+// and without such a pool, one thread. sectionNormal() is read once the bulges are.
+// Ownership: borrows the input, the topology and the pool, which must outlive it.
 //
 // Reference: src/model.rs::Reconstruction.
 
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/geometry/MeshTopology.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace oos::elements::mixedHybrid::detail
 {
 
+// A cache that several threads may fill: a hashed table cut into slices, each with its own lock. The lock of a slice
+// is held for a look-up or an insertion alone, never while a value is computed: two threads may compute the value of
+// one key at the same time, the first one kept, which is the value of the other too when the values are functions of
+// their keys alone. A value kept never moves nor changes: its address may be held. Without sharing (share(false),
+// the state of a new cache) no lock is taken: one thread.
+//
+// PERFORMANCE: the lock is a flag that a waiting thread tests in a loop (a look-up lasts tens of nanoseconds, far
+// less than putting a thread to sleep), and the slices keep the threads apart: with 64 of them twelve threads seldom
+// meet.
+template <typename Key, typename Value, typename Hash> class SlicedCache
+{
+public:
+    // Whether several threads use the cache from now on. Called while one thread alone uses it.
+    void share(bool isShared) noexcept { m_isShared = isShared; }
+
+    // The value kept for `key`, or null.
+    [[nodiscard]] const Value* find(const Key& key) const
+    {
+        const Slice& slice = sliceOf(key);
+        const Lock lock(slice.busy, m_isShared);
+        const auto found = slice.values.find(key);
+        return found == slice.values.end() ? nullptr : &found->second;
+    }
+
+    // Gives back the values of slice `slice` (below SLICES), while no thread uses the cache.
+    void releaseSlice(std::size_t slice) { std::unordered_map<Key, Value, Hash>().swap(m_slices[slice].values); }
+
+    static constexpr std::size_t SLICE_BITS = 6;
+    static constexpr std::size_t SLICES = std::size_t{1} << SLICE_BITS;
+
+    // Keeps `value` for `key` unless the key has a value already, and returns the value kept.
+    const Value& keep(const Key& key, Value value)
+    {
+        Slice& slice = sliceOf(key);
+        const Lock lock(slice.busy, m_isShared);
+        return slice.values.try_emplace(key, std::move(value)).first->second;
+    }
+
+private:
+    struct Slice
+    {
+        mutable std::atomic_flag busy;
+        std::unordered_map<Key, Value, Hash> values;
+    };
+    // Holds the flag of a slice from its construction to its destruction, when the cache is shared.
+    class Lock
+    {
+    public:
+        Lock(std::atomic_flag& busy, bool isShared) noexcept : m_busy(isShared ? &busy : nullptr)
+        {
+            if (m_busy == nullptr)
+                return;
+            while (m_busy->test_and_set(std::memory_order_acquire))
+                while (m_busy->test(std::memory_order_relaxed))
+                {
+                }
+        }
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+        ~Lock()
+        {
+            if (m_busy != nullptr)
+                m_busy->clear(std::memory_order_release);
+        }
+
+    private:
+        std::atomic_flag* m_busy;
+    };
+
+    // The slice of a key: the high bits of its hash once mixed, where the table of the slice uses the low ones.
+    [[nodiscard]] std::size_t sliceIndex(const Key& key) const noexcept
+    {
+        constexpr std::size_t MIX = 0x9E3779B97F4A7C15ULL;
+        return (Hash{}(key) * MIX) >> (64 - SLICE_BITS);
+    }
+    [[nodiscard]] Slice& sliceOf(const Key& key) noexcept { return m_slices[sliceIndex(key)]; }
+    [[nodiscard]] const Slice& sliceOf(const Key& key) const noexcept { return m_slices[sliceIndex(key)]; }
+
+    std::array<Slice, SLICES> m_slices;
+    bool m_isShared = false;
+};
+
 class SurfaceReconstruction
 {
 public:
-    SurfaceReconstruction(const MeshReadingInput& input, const Topology& topology);
+    // `pool`: the threads the reading may use (null: the calling thread alone). With several threads the caches are
+    // shared from the start, and the agreement of the normals of the triangles runs its loops on the pool.
+    SurfaceReconstruction(const MeshReadingInput& input, const Topology& topology, base::ThreadPool* pool = nullptr);
+
+    // Whether bulge() may now be called from several threads at once: the mesh has no triangle, or the normals of its
+    // triangles have been made to agree (relaxTriangleNormals, which the first query of the normal of a triangle
+    // runs, on the thread that makes it). Until then the edges are read one after the other.
+    [[nodiscard]] bool isShareable() const noexcept { return m_relaxed || !m_hasTriangles; }
+
+    // Gives back the caches on the pool, once the reading is over (nothing may be asked afterwards).
+    // PERFORMANCE: millions of small values, given back one after the other when the reading ended: 18 ms on one
+    // thread for 4 608 triangles.
+    void releaseCaches();
 
     // The bulge of the curve of edge a − b: half the offset of the control point of its conic from the middle of the
     // chord. The conic is tangent to the mesh line at both grids and lies in the plane of the sum of the parts of the
@@ -58,6 +159,41 @@ public:
 private:
     // An ordered pair of grids (a, b): the edge a → b seen from a. Or (element, grid).
     using GridPair = std::pair<std::size_t, std::size_t>;
+    // PERFORMANCE: the caches of the reading are hashed tables. Every quantity is asked many times (a fit asks the
+    // tangents, the fans and the turns of three rings of elements), and nothing reads a cache in order. Measured on
+    // 512 triangles of a cylinder: the reading from 40 ms to 34 ms.
+    struct GridPairHash
+    {
+        [[nodiscard]] std::size_t operator()(const GridPair& key) const noexcept
+        {
+            // a multiplicative mix of the two indices (Fibonacci hashing), as EdgeKeyHash
+            constexpr std::size_t MIX = 0x9E3779B97F4A7C15ULL;
+            return std::hash<std::size_t>{}(key.first * MIX ^ key.second);
+        }
+    };
+    struct GridTripleHash
+    {
+        [[nodiscard]] std::size_t operator()(const std::tuple<std::size_t, std::size_t, std::size_t>& key) const noexcept
+        {
+            constexpr std::size_t MIX = 0x9E3779B97F4A7C15ULL;
+            return std::hash<std::size_t>{}((std::get<0>(key) * MIX ^ std::get<1>(key)) * MIX ^ std::get<2>(key));
+        }
+    };
+    // The key of the grids of a fit: (grid, whether the element is a triangle, the elements of its fan in order).
+    using FitKey = std::tuple<std::size_t, bool, std::vector<std::size_t>>;
+    struct FitKeyHash
+    {
+        [[nodiscard]] std::size_t operator()(const FitKey& key) const noexcept
+        {
+            constexpr std::size_t MIX = 0x9E3779B97F4A7C15ULL;
+            std::size_t hash = std::get<0>(key) * MIX ^ static_cast<std::size_t>(std::get<1>(key));
+            for (const std::size_t element : std::get<2>(key))
+                hash = hash * MIX ^ element;
+            return hash;
+        }
+    };
+    template <typename Value> using ByGridPair = SlicedCache<GridPair, Value, GridPairHash>;
+
     // An element at one of its grids, with the far grid of its other edge there.
     using RingStep = std::pair<std::size_t, std::size_t>;
 
@@ -162,7 +298,8 @@ private:
     [[nodiscard]] Continuation continuation(std::size_t a, std::size_t b);
     [[nodiscard]] Vector3 lineTangent(std::size_t a, std::size_t b);
     [[nodiscard]] double tangentUncertaintySquared(std::size_t a, std::size_t b) const;
-    [[nodiscard]] std::vector<std::size_t> fan(std::size_t e, std::size_t g);
+    [[nodiscard]] const std::vector<std::size_t>& fan(std::size_t e, std::size_t g);
+    [[nodiscard]] std::vector<std::size_t> fanAt(std::size_t e, std::size_t g) const;
     [[nodiscard]] std::optional<FanNormal> fanNormal(std::size_t e, std::size_t a, std::size_t level);
     [[nodiscard]] std::optional<FanNormal> fanNormalAt(std::size_t e, std::size_t a, std::size_t level);
     [[nodiscard]] Vector3 facetNormal(std::size_t e, std::size_t a, std::size_t b);
@@ -186,6 +323,14 @@ private:
     [[nodiscard]] std::optional<QuadricFit> fit(std::size_t e, std::size_t g);
     [[nodiscard]] bool reversesTurn(std::size_t a, std::size_t b);
     [[nodiscard]] std::optional<QuadricFit> fitAt(std::size_t e, std::size_t g);
+    // The grids a fit is made on (the rings around its grid), and whether the mesh lines are irregular there.
+    struct FitGrids
+    {
+        std::set<std::size_t> nodes;
+        bool irregular = false;
+    };
+    [[nodiscard]] const FitGrids& fitGrids(std::size_t e, std::size_t g);
+    [[nodiscard]] FitGrids fitGridsAt(std::size_t e, std::size_t g);
     [[nodiscard]] Vector3 normalFromMesh(std::size_t e, std::size_t a);
     [[nodiscard]] const Vector3* declaredNormal(std::size_t e, std::size_t a) const;
     [[nodiscard]] Vector3 normal(std::size_t e, std::size_t a);
@@ -195,33 +340,40 @@ private:
 
     const MeshReadingInput& m_input;
     const Topology& m_topology;
+    base::ThreadPool* m_pool = nullptr;
+    bool m_hasTriangles = false;
     // The edges (with elements) at each grid, in edge order.
     std::map<std::size_t, std::vector<std::size_t>> m_nodeEdges;
     // The continuations of each edge a → b at a (candidates; the reference computes them on each query).
-    std::map<GridPair, std::map<std::size_t, bool>> m_candidates;
-    std::map<GridPair, Continuation> m_continuation;
+    ByGridPair<std::map<std::size_t, bool>> m_candidates;
+    ByGridPair<Continuation> m_continuation;
     // The tangent at a of the curve of edge a → b.
-    std::map<GridPair, Vector3> m_tangent;
+    ByGridPair<Vector3> m_tangent;
     // The tangent at a of the mesh line of edge a → b, before the local fit.
-    std::map<GridPair, Vector3> m_lineTangent;
+    ByGridPair<Vector3> m_lineTangent;
     // The spread of the tangents of the lines that continue edge a → b at a.
-    std::map<GridPair, double> m_branch;
+    ByGridPair<double> m_branch;
     // The uncertainty of the line tangent: how much it was corrected for the variation of the curvature, how far its
     // circle is from the neighbouring ones, how much the lines differ where the line branches (zero on a circle, of
     // the order of the kinks on a line that zigzags).
-    std::map<GridPair, double> m_tangentUncertainty;
+    ByGridPair<double> m_tangentUncertainty;
     // (element, grid) → the quadric fitted on the neighbourhood of the grid.
-    std::map<GridPair, std::optional<QuadricFit>> m_fits;
-    std::map<EdgeKey, bool> m_reversesTurn;
+    ByGridPair<std::optional<QuadricFit>> m_fits;
+    SlicedCache<EdgeKey, bool, EdgeKeyHash> m_reversesTurn;
     // The variance of the tangent of the curve of edge a → b at a (a squared angle).
-    std::map<GridPair, double> m_tangentVariance;
+    ByGridPair<double> m_tangentVariance;
     // The normal at a of the edge a − b that is a plane section of the surface.
-    std::map<GridPair, Vector3> m_section;
+    ByGridPair<Vector3> m_section;
+    // (grid, whether the element is a triangle, the elements of its fan there in order) → the grids of the fit.
+    SlicedCache<FitKey, FitGrids, FitKeyHash> m_fitGrids;
+    // (element, grid) → fan.
+    ByGridPair<std::vector<std::size_t>> m_fans;
     // (element, grid, level) → fanNormal.
-    std::map<std::tuple<std::size_t, std::size_t, std::size_t>, std::optional<FanNormal>> m_fanNormals;
+    SlicedCache<std::tuple<std::size_t, std::size_t, std::size_t>, std::optional<FanNormal>, GridTripleHash>
+        m_fanNormals;
     // (triangle, grid) → the normal of its fan once relaxed, where the relaxation moved it (relaxTriangleNormals,
-    // run at the first query of a triangle normal).
-    std::map<GridPair, FanNormal> m_relaxedNormals;
+    // run at the first query of a triangle normal, on one thread: written there alone, read by all afterwards).
+    std::unordered_map<GridPair, FanNormal, GridPairHash> m_relaxedNormals;
     bool m_relaxed = false;
 };
 

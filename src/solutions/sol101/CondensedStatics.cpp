@@ -59,6 +59,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -71,6 +72,9 @@ namespace
 using assembly::LoadFamily;
 
 constexpr std::size_t RIGID_BODY_MODE_COUNT = 6;
+// The bytes of the load vectors made on the whole g set that are kept while the units are condensed
+// (CondensedStatics::Loads::denseVectors): a few tens of vectors of a model of a million DOFs.
+constexpr std::uint64_t DENSE_VECTORS_KEPT_BYTES = std::uint64_t{512} << 20;
 // The cases recovered together: their vectors (the interface's displacements, loads, right-hand sides, residuals,
 // solutions, reactions, applied and all loads: INTERFACE_BATCH_VECTORS; each unit's loads and applied loads:
 // UNIT_BATCH_VECTORS; a recovered unit's solution, loads and K·u on its equations, RECOVERED_EQUATION_VECTORS, and its
@@ -498,12 +502,30 @@ struct CondensedStatics::Loads
     // (made by StaticLoadCases::familyVector, or not cleared yet).
     std::vector<base::DofIndex> touched; // bounded by the loads of one vector
     bool isDense = true;
+    // PERFORMANCE: the vectors made on the whole g set (a weight, a pressure, a temperature: StaticLoadCases::
+    // familyVector, a pass over every element of the model) are kept while the units are condensed, within
+    // DENSE_VECTORS_KEPT_BYTES of the budget: every unit asks for the vectors of its patterns, which are the same
+    // vectors of the model from one unit to the next, and each was made again for each unit. Measured on a
+    // stiffened panel of 2 532 shells of the mixed hybrid formulation in 23 units under its weight: the vector was
+    // made 25 times, 0.6 s on one thread of a condensation of 2.2 s on twelve.
+    struct DenseVector
+    {
+        base::BudgetedBuffer<double> loads;
+        base::BudgetedBuffer<double> enforced;
+    };
+    // (family, kind of source, index of the source): what names a vector of the model.
+    using DenseVectorKey = std::tuple<int, int, std::int64_t>;
+    std::map<DenseVectorKey, DenseVector> denseVectors; // bounded by DENSE_VECTORS_KEPT_BYTES
+    std::uint64_t denseVectorBytes = 0;
 
     // Makes `vector` in loadsG and enforcedG, the vector before it cleared: from its entries where its family gives
-    // them (sparseVectorOf: no pass over the g set), on the whole g set otherwise.
+    // them (sparseVectorOf: no pass over the g set), on the whole g set otherwise (from the vectors kept, when it was
+    // made before).
     void makeVector(const StaticLoadCases& cases, const reduction::UnitBasisVector& vector, base::MemoryBudget& budget,
                     base::DiagnosticSink& sink);
     void clearVector();
+    // Gives back the vectors kept (once the units and the interface have their loads).
+    void forgetDenseVectors() noexcept;
     // Visits, in increasing order, the DOFs where the vector made has a load or an enforced value.
     template <typename Visit>
     void forEachNonzero(Visit&& visit) const
@@ -555,8 +577,40 @@ void CondensedStatics::Loads::makeVector(const StaticLoadCases& cases, const red
         std::sort(touched.begin(), touched.end());
         return;
     }
+    const DenseVectorKey key{static_cast<int>(vector.family), static_cast<int>(vector.source.source),
+                             vector.source.index};
+    if (const auto kept = denseVectors.find(key); kept != denseVectors.end())
+    {
+        // the vectors were cleared above: the copy writes every value again
+        std::copy_n(kept->second.loads.data(), loadsG.size(), loadsG.data());
+        std::copy_n(kept->second.enforced.data(), enforcedG.size(), enforcedG.data());
+        isDense = true;
+        return;
+    }
     cases.familyVector(vector.family, vector.source, loadsG.span(), enforcedG.span(), budget, sink);
     isDense = true;
+    const std::uint64_t bytes = (loadsG.size() + enforcedG.size()) * sizeof(double);
+    if (denseVectorBytes + bytes > DENSE_VECTORS_KEPT_BYTES)
+        return;
+    try
+    {
+        DenseVector copy{base::BudgetedBuffer<double>(budget, loadsG.size(), "load vectors kept for the units"),
+                         base::BudgetedBuffer<double>(budget, enforcedG.size(), "load vectors kept for the units")};
+        std::copy_n(loadsG.data(), loadsG.size(), copy.loads.data());
+        std::copy_n(enforcedG.data(), enforcedG.size(), copy.enforced.data());
+        denseVectors.emplace(key, std::move(copy));
+        denseVectorBytes += bytes;
+    }
+    catch (const base::MemoryBudgetError&)
+    {
+        // no room to keep it: it is made again when it is asked again
+    }
+}
+
+void CondensedStatics::Loads::forgetDenseVectors() noexcept
+{
+    denseVectors.clear();
+    denseVectorBytes = 0;
 }
 
 struct CondensedStatics::Memory
@@ -616,6 +670,12 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
     Units& units = *m_units;
     Loads& loads = *m_loads;
     PhaseClock clock;
+    // the vectors kept while the loads of the units and of the interface are made go when this ends
+    struct ForgetDenseVectors
+    {
+        Loads& loads;
+        ~ForgetDenseVectors() { loads.forgetDenseVectors(); }
+    } const forgetDenseVectors{loads};
 
     // 1. What every subcase shares.
     for (const std::size_t s : inputs.solved)
@@ -777,6 +837,12 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
     unitModel.massOptions = units.massOptions;
     unitModel.singularity = assembly::SingularityOptions::fromParams(params, std::nullopt, sink);
     unitModel.keepsMass = inputs.isCraigBampton;
+    // PERFORMANCE: the mass of a unit serves its inertial patterns and its rigid-body mass alone: a static run without
+    // inertia relief, without a cache and that hands nothing over does not assemble it nor condense its six patterns
+    // (Inputs::skipsUnitMass). Measured on 2 532 shells of the mixed hybrid formulation: the condensation of 23 units
+    // 6.9 s to 5.5 s on one thread, that of 27 units 1.5 s to 1.2 s on twelve.
+    unitModel.assemblesMass =
+        !inputs.skipsUnitMass || inputs.hasInertiaRelief || inputs.isCraigBampton || inputs.cache != nullptr;
     units.entityRigidModes = assembly::entityRigidModes(dofMap);
     unitModel.entityRigidModes = units.entityRigidModes;
     const reduction::SpiderWeights weights(*units.unitRelations, dofMap, budget);
@@ -856,6 +922,19 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
     base::BudgetedBuffer<std::uint8_t> isUnitDependent(budget, gSize, "condensed units' dependent DOFs");
     for (const base::DofIndex dof : units.unitRelations->mDofs())
         isUnitDependent[static_cast<std::size_t>(dof)] = 1;
+    // PERFORMANCE: the unit whose interior holds the DOF of each row of the concentrated loads, found once for every
+    // unit: a row a DOF of the model, each unit looked up the node of every row again (0.12 s of the condensation of
+    // 23 units of 230 602 DOFs, on one thread).
+    constexpr std::int32_t NO_INTERIOR_UNIT = -1;
+    const StaticLoadCases::FamilyDescription* concentrated = cases.familyDescription(LoadFamily::Concentrated);
+    base::BudgetedBuffer<std::int32_t> unitOfConcentratedRow(
+        budget, concentrated != nullptr ? static_cast<std::size_t>(concentrated->rowCount) : 0,
+        "condensed units of the concentrated rows");
+    for (std::size_t row = 0; row < unitOfConcentratedRow.size(); ++row)
+    {
+        const std::optional<std::size_t> owner = planned.unitOfInteriorNode(nodeOfDof(concentrated->dofOfRow[row]));
+        unitOfConcentratedRow[row] = owner ? static_cast<std::int32_t>(*owner) : NO_INTERIOR_UNIT;
+    }
     for (CondensedUnit& unit : units.units)
     {
         const reduction::UnitPlan& plan = inputs.plan->units()[unit.planIndex];
@@ -872,7 +951,8 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
             {
                 const StaticLoadCases::FamilyDescription& description = *cases.familyDescription(family);
                 if (family == LoadFamily::Concentrated)
-                    return isUnitNode(nodeOfDof(description.dofOfRow[static_cast<std::size_t>(row)]));
+                    return unitOfConcentratedRow[static_cast<std::size_t>(row)] ==
+                           static_cast<std::int32_t>(unit.planIndex);
                 if (family == LoadFamily::Enforced)
                 {
                     const base::DofIndex dof = description.dofOfRow[static_cast<std::size_t>(row)];
@@ -1389,6 +1469,9 @@ void CondensedStatics::condenseInWaves(const Inputs& inputs, base::MemoryBudget&
     m_record.units.resize(units.units.size());
     // Runs task(position in the wave, pool of its build) for the units of a wave: on every thread for one unit, one
     // thread each for several (the pool runs them at once; each writes only its own unit).
+    // PERFORMANCE: a wave of fewer units than threads gives its units the pool too: the threads no unit takes run
+    // the tasks of their builds (the pool runs a batch pushed from a task). A model cut into two units ran on two
+    // threads of twelve.
     const auto forEachUnitOf = [&](const reduction::UnitWave& wave, const std::function<void(std::size_t, bool)>& task)
     {
         if (wave.units.size() == 1 || inputs.pool == nullptr)
@@ -1397,7 +1480,8 @@ void CondensedStatics::condenseInWaves(const Inputs& inputs, base::MemoryBudget&
                 task(w, wave.isShared);
             return;
         }
-        inputs.pool->runBatch(wave.units.size(), [&](std::size_t w) { task(w, false); });
+        const bool leavesThreadsIdle = wave.units.size() < inputs.pool->threadCount();
+        inputs.pool->runBatch(wave.units.size(), [&](std::size_t w) { task(w, leavesThreadsIdle); });
     };
     // A unit taken from the cache that the analysis does not recover is built without its equations when the analysis
     // reads none (no Craig-Bampton modes, no inertia relief, no system kept for the sensitivities or the load basis),

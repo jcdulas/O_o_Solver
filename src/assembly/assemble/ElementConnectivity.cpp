@@ -89,18 +89,29 @@ ElementConnectivity::ElementConnectivity(const ElementSet& set, const DofMap& do
         firstStiffnessElement[b] = stiffnessElements;
         stiffnessElements += set.batches()[b].view.rowCount();
     }
+    // PERFORMANCE: without a store that keeps the stiffness matrices, the pass reads their DOFs alone, and a family
+    // that knows them without forming the matrices gives them so (ElementFamily::appendStiffnessDofs). The plans of
+    // a condensation and its analysis model each made this pass: on a stiffened panel of 2 532 shells of the mixed
+    // hybrid formulation in 23 units, the stiffness of every shell was formed three times before the units formed
+    // it for good (0.6 s each time on twelve threads, of a run of 6.6 s).
     const ElementMatrixSource source(
         set, batches, dofMap,
-        [](std::size_t, const AssemblyBatch& batch, elements::ElementRange range, elements::ElementMatrixBlock& block)
+        [stiffnessStore](std::size_t, const AssemblyBatch& batch, elements::ElementRange range,
+                         elements::ElementMatrixBlock& block)
         {
-            if (batch.family->facets().has(elements::Facet::Stiffness))
-                batch.family->computeStiffness(batch.view, range, block);
-            else
+            const bool keepsStiffness = stiffnessStore != nullptr && stiffnessStore->isKept();
+            if (!batch.family->facets().has(elements::Facet::Stiffness))
                 batch.family->computeMass(batch.view, range, elements::MassOptions{}, block);
+            else if (keepsStiffness || !batch.family->appendStiffnessDofs(batch.view, range, block))
+                batch.family->computeStiffness(batch.view, range, block);
         });
 
     const std::size_t elementCount = source.elementCount();
-    const std::size_t pieceSize = pieceSizeOf(set, source, pool);
+    // PERFORMANCE: no larger than the families ask (ElementFamily::elementsPerAssemblyPiece). The matrices of the
+    // shells of the mixed hybrid formulation are read where the model keeps them, so that the sample above finds them
+    // cheap, but each is carried to the DOFs of the model and copied here: in the usual pieces this ran on a few
+    // threads of twelve, 335 ms of a static analysis of 2.5 s on 4 608 triangles.
+    const std::size_t pieceSize = std::min(pieceSizeOf(set, source, pool), source.pieceLimit());
     const std::size_t pieceCount = (elementCount + pieceSize - 1) / pieceSize;
     BudgetedGrowingArray<std::int64_t> offsets(budget, "element node groups");
     BudgetedGrowingArray<std::int32_t> nodes(budget, "element node groups");

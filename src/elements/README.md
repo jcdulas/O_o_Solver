@@ -108,6 +108,18 @@ model built for a static analysis gets the interior fields of a modal one the sa
 are kept per order, with their values at the points of the rule; the bases of a shape at these points (functions,
 bubbles, stresses) do not depend on the element and are tabulated once per shape and degree.
 
+A shell part keeps its elements whole while 128 MB last, then with the operators of their stress recovery alone (up
+to 1 GB). An analysis that will read no result of the elements says so (`FormulationModel::expectElementRecovery`,
+`ShellPart::expectRecovery`) and the part then keeps nothing beyond the first 128 MB; a reader that comes after all
+builds its element and keeps it. The mass of an element the part does not keep is built alone, without its other
+matrices. A family whose elements cost much to build lists the unknowns of their stiffness without building them
+(`ElementFamily::appendStiffnessDofs`, for the connectivity of a model whose matrices nothing keeps).
+
+The part is prepared on the thread pool it is given, with the results of one thread: the reading of the mesh
+(`Topology::fromMesh`, the caches of `SurfaceReconstruction` shared in slices), the check and the builds of the
+shells, their rigid motions. The matrices of an element are stored in blocks that each thread of the pool keeps and
+takes again (`mh::Matrix` on `base::RecycledAllocator`).
+
 The families offer `Facet::Derivatives`: the design module differences their facets on the snapshots of the design
 point moved by one field, each building its own model of the formulation. Beside the ties and supports, the model
 answers what the paths around the elements ask: the elements of an entity (`entityElements`, for the external units),

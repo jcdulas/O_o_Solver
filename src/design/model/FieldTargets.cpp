@@ -6,11 +6,13 @@
 #include "oos/design/model/DesignCodes.hpp"
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/NestedListView.hpp"
+#include "oos/reduction/units/UnitSet.hpp"
 
 #include <algorithm>
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -71,7 +73,10 @@ const std::string NODE_POSITION_COLUMN = "xyzGlobal";
 class Binder
 {
 public:
-    Binder(const DesignModel& model, const input::ModelSnapshot& snapshot) : m_model(model), m_snapshot(snapshot) {}
+    Binder(const DesignModel& model, const input::ModelSnapshot& snapshot, const reduction::UnitSet* units)
+        : m_model(model), m_snapshot(snapshot), m_units(units)
+    {
+    }
 
     void bind(std::vector<FieldTarget>& targets, std::vector<std::int64_t>& unitIds, DerivedProperties& derived)
     {
@@ -159,7 +164,7 @@ public:
                     unitRowsOfBasis[b].push_back(row);
                     unitRows.insert(row);
                 }
-        const std::map<std::int64_t, std::size_t> unitOfRow =
+        const std::map<std::int64_t, std::vector<std::size_t>> unitsOfRow =
             unitsOfMovedRows(std::vector<std::int64_t>(unitRows.begin(), unitRows.end()));
         targets.resize(bases.size());
         for (std::size_t b = 0; b < bases.size(); ++b)
@@ -185,8 +190,8 @@ public:
                     for (std::size_t unit = 0; unit < unitCount; ++unit)
                         units.insert(unit);
                 }
-                else if (const auto found = unitOfRow.find(row); found != unitOfRow.end())
-                    units.insert(found->second);
+                else if (const auto found = unitsOfRow.find(row); found != unitsOfRow.end())
+                    units.insert(found->second.begin(), found->second.end());
             }
             targets[b].units.assign(units.begin(), units.end());
         }
@@ -431,11 +436,15 @@ private:
         if (!m_hasUnits)
             return;
         const input::UnitTable& units = m_snapshot.units();
-        const std::span<const std::int64_t> ids = units.componentIds();
-        unitIds.assign(ids.begin(), ids.end());
-        std::unordered_map<std::int64_t, std::size_t> unitOfComponent;
+        // The units: those the caller gives (an element is in the unit that lists it), else the components.
+        if (m_units != nullptr)
+            for (const reduction::CondensationUnit& unit : m_units->units())
+                unitIds.push_back(unit.id);
+        else
+            unitIds.assign(units.componentIds().begin(), units.componentIds().end());
+        std::unordered_map<std::int64_t, std::size_t> indexOfUnit;
         for (std::size_t index = 0; index < unitIds.size(); ++index)
-            unitOfComponent.emplace(unitIds[index], index);
+            indexOfUnit.emplace(unitIds[index], index);
 
         const base::ContractReader& elements = units.componentElements();
         const std::span<const std::int32_t> elementIds = elements.values<std::int32_t>("elementId");
@@ -449,10 +458,15 @@ private:
         const base::ValidityView componentValid = elements.validity("componentId");
         for (std::int64_t row = 0; row < elements.rowCount(); ++row)
         {
-            if (!componentValid.isValid(row))
+            std::optional<std::int64_t> unitId;
+            if (m_units != nullptr)
+                unitId = m_units->unitOfElement(elementIds[static_cast<std::size_t>(row)]);
+            else if (componentValid.isValid(row))
+                unitId = components[static_cast<std::size_t>(row)];
+            if (!unitId)
                 continue;
-            const auto found = unitOfComponent.find(components[static_cast<std::size_t>(row)]);
-            if (found == unitOfComponent.end())
+            const auto found = indexOfUnit.find(*unitId);
+            if (found == indexOfUnit.end())
                 continue;
             m_unitOfElement[{std::string(types[row]), elementIds[static_cast<std::size_t>(row)]}] = found->second;
             if (propIdValid.isValid(row))
@@ -661,20 +675,38 @@ private:
                                "O_o_Model at the read position) turn with the position"}));
     }
 
-    // The unit of each moved grid point (componentNodes), when the snapshot has the units and that table.
-    [[nodiscard]] std::map<std::int64_t, std::size_t> unitsOfMovedRows(const std::vector<std::int64_t>& movedRows) const
+    // The units of each moved grid point, when the snapshot has the units: the component of the point
+    // (componentNodes), or every unit of the caller's set that lists it (a point on the boundary between two units is
+    // a point of both).
+    [[nodiscard]] std::map<std::int64_t, std::vector<std::size_t>>
+    unitsOfMovedRows(const std::vector<std::int64_t>& movedRows) const
     {
-        std::map<std::int64_t, std::size_t> unitOfRow;
+        std::map<std::int64_t, std::vector<std::size_t>> unitsOfRow;
         if (!m_hasUnits || !m_snapshot.hasTable(input::TableRole::ConnectionNodes))
-            return unitOfRow;
-        std::unordered_map<std::int64_t, std::size_t> unitOfComponent;
-        const std::span<const std::int64_t> componentIds = m_snapshot.units().componentIds();
-        for (std::size_t index = 0; index < componentIds.size(); ++index)
-            unitOfComponent.emplace(componentIds[index], index);
+            return unitsOfRow;
         std::unordered_map<std::int32_t, std::int64_t> rowOfGrid;
         const std::span<const std::int32_t> ids = m_snapshot.nodes().ids();
         for (const std::int64_t row : movedRows)
             rowOfGrid.emplace(ids[static_cast<std::size_t>(row)], row);
+        if (m_units != nullptr)
+        {
+            const std::span<const reduction::CondensationUnit> units = m_units->units();
+            for (std::size_t index = 0; index < units.size(); ++index)
+            {
+                // A unit that does not list its points may hold any of them: every move changes it.
+                if (units[index].nodeIds.empty())
+                    for (const std::int64_t row : movedRows)
+                        unitsOfRow[row].push_back(index);
+                for (const base::EntityId node : units[index].nodeIds)
+                    if (const auto row = rowOfGrid.find(node); row != rowOfGrid.end())
+                        unitsOfRow[row->second].push_back(index);
+            }
+            return unitsOfRow;
+        }
+        std::unordered_map<std::int64_t, std::size_t> unitOfComponent;
+        const std::span<const std::int64_t> componentIds = m_snapshot.units().componentIds();
+        for (std::size_t index = 0; index < componentIds.size(); ++index)
+            unitOfComponent.emplace(componentIds[index], index);
         const base::ContractReader& nodes = m_snapshot.connectionNodes();
         const std::span<const std::int32_t> nodeIds = nodes.values<std::int32_t>("nodeId");
         const std::span<const std::int64_t> components =
@@ -687,13 +719,14 @@ private:
                 continue;
             if (const auto unit = unitOfComponent.find(components[static_cast<std::size_t>(r)]);
                 unit != unitOfComponent.end())
-                unitOfRow[row->second] = unit->second;
+                unitsOfRow[row->second] = {unit->second};
         }
-        return unitOfRow;
+        return unitsOfRow;
     }
 
     const DesignModel& m_model;
     const input::ModelSnapshot& m_snapshot;
+    const reduction::UnitSet* m_units = nullptr; // the caller's units, or null: the components
     DerivedProperties* m_derivedProperties = nullptr;
     std::size_t m_relationIndex = 0; // the relation being bound
     std::vector<base::Diagnostic> m_diagnostics;
@@ -728,10 +761,10 @@ bool isDirectFieldTarget(const DesignRelation& relation, const FieldTarget& targ
 }
 
 FieldTargets::FieldTargets(const DesignModel& model, const input::ModelSnapshot& snapshot,
-                           std::shared_ptr<const SectionLibrary> sections)
+                           std::shared_ptr<const SectionLibrary> sections, const reduction::UnitSet* units)
     : m_sections(std::move(sections))
 {
-    Binder binder(model, snapshot);
+    Binder binder(model, snapshot, units);
     binder.bind(m_targets, m_unitIds, m_derivedProperties);
     binder.bindShapes(m_shapeTargets, m_movedRows, m_basePositions, m_unitIds.size(), m_derived);
     throwDesignDiagnostics("the design model does not fit the model", binder.diagnostics());
@@ -788,7 +821,7 @@ void FieldTargets::addDerivedCells(input::ColumnOverlay& overlay, std::span<cons
 
 std::vector<base::Diagnostic> checkFieldTargets(const DesignModel& model, const input::ModelSnapshot& snapshot)
 {
-    Binder binder(model, snapshot);
+    Binder binder(model, snapshot, nullptr);
     std::vector<FieldTarget> targets;
     std::vector<std::int64_t> unitIds;
     DerivedProperties derivedProperties;

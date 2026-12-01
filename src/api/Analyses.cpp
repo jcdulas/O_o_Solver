@@ -1,6 +1,7 @@
 #include "oos/api/Analyses.hpp"
 
 #include "AdaptiveShellStatics.hpp"
+#include "CondensationPlanning.hpp"
 #include "KeptPlanner.hpp"
 #include "oos/api/Threading.hpp"
 #include "oos/assembly/assemble/ElementSet.hpp"
@@ -10,6 +11,7 @@
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
+#include "RunMemory.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
@@ -37,9 +39,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -51,9 +56,6 @@ namespace
 {
 
 constexpr const char* PROGRAM_VERSION = "0.2.10";
-
-// PARAM InertiaRelief = −2: the supports of the inertia relief chosen by the solver, which the condensed path refuses.
-constexpr std::int32_t AUTOMATIC_INERTIA_RELIEF = -2;
 
 solutions::AnalysisKind kindOf(Analysis analysis)
 {
@@ -77,212 +79,8 @@ std::uint64_t budgetBytes(const AnalysisSettings& settings)
 {
     if (settings.memoryBytes > 0)
         return settings.memoryBytes;
-    const std::uint64_t available = base::MemoryInfo::query().availableBytes;
+    const std::uint64_t available = availableRunBytes();
     return available > 0 ? available : base::MemoryBudget::UNLIMITED;
-}
-
-// The tables of O_o_Model a condensation plan reads: the components with their elements, the points of each
-// component and the connections between them.
-constexpr std::array<input::TableRole, 4> CONDENSATION_TABLES{
-    input::TableRole::Components, input::TableRole::ComponentElements, input::TableRole::ConnectionNodes,
-    input::TableRole::ConnectionClusters};
-
-// The condensation of an analysis as its settings asked for it: the plan, and what the solver chose when it was left
-// the choice of the path (CondensedUnits::Automatic).
-struct PlannedCondensation
-{
-    std::shared_ptr<const reduction::CondensationPlan> plan; // null: no condensation asked
-    bool isPathChosen = false;                               // the solver chose between the paths
-    bool isFullPathChosen = false;
-    std::string pathChoice; // why, in a sentence (solutions::PathChoice::reason)
-
-    // The plan the analysis runs on: none on the full path.
-    [[nodiscard]] std::shared_ptr<const reduction::CondensationPlan> forAnalysis() const
-    {
-        return isFullPathChosen ? nullptr : plan;
-    }
-};
-
-solutions::PathAnalysis pathAnalysisOf(solutions::AnalysisKind analysis)
-{
-    switch (analysis)
-    {
-    case solutions::AnalysisKind::Modes:
-        return solutions::PathAnalysis::Modes;
-    case solutions::AnalysisKind::Buckling:
-        return solutions::PathAnalysis::Buckling;
-    case solutions::AnalysisKind::StaticAeroelastic:
-        return solutions::PathAnalysis::Trim;
-    default:
-        return solutions::PathAnalysis::Statics;
-    }
-}
-
-// The path the solver takes when it is left the choice (solutions::choosePath), from the plan of every unit: the
-// sizes and the estimated costs of both paths (solutions::estimatePathCosts; a static analysis reads the costs, with
-// the units its output requests recover; the other analyses read the size of the model and of its factor).
-solutions::PathChoice chosenPathOf(const input::ModelSnapshot& snapshot, solutions::AnalysisKind analysis,
-                                   const AnalysisSettings& settings, const reduction::CondensationPlan& plan,
-                                   const base::MemoryBudget& budget)
-{
-    // The problems of the subcases and of their requests are those the run reports: not kept here.
-    base::DiagnosticSink scratch;
-    std::vector<output::OutputPlan> outputs; // one per subcase: bounded by the subcases
-    if (analysis == solutions::AnalysisKind::Statics)
-        for (const solutions::StaticSubcase& subcase :
-             solutions::staticSubcasesOf(snapshot, settings.subcases, scratch))
-            outputs.push_back(
-                output::OutputPlan::forSubcase(snapshot, subcase.tableId, scratch, settings.cornerResults));
-    const solutions::PathCostEstimate costs = solutions::estimatePathCosts(plan, outputs);
-    solutions::PathChoiceInputs inputs;
-    inputs.analysis = pathAnalysisOf(analysis);
-    inputs.dofCount = costs.dofCount;
-    inputs.fullFactorBytes = costs.fullFactorBytes;
-    inputs.budgetBytes = std::max<std::uint64_t>(1, budget.available());
-    const input::ParamTable* params = snapshot.hasTable(input::TableRole::Params) ? &snapshot.params() : nullptr;
-    inputs.hasAutomaticInertiaRelief =
-        assembly::findIntegerParam(params, "InertiaRelief", std::nullopt, scratch) == AUTOMATIC_INERTIA_RELIEF;
-    if (analysis == solutions::AnalysisKind::Statics)
-    {
-        inputs.fullCost = costs.full;
-        inputs.condensedCost = costs.condensed;
-    }
-    return solutions::choosePath(inputs);
-}
-
-// The condensation of the settings for `analysis`, planned on the snapshot (an analysis model of its own, released
-// once the plan is made: the plan borrows nothing); no plan for the full path. Normal modes and buckling reduce their
-// units by Craig-Bampton; `retained` are points the analysis keeps on the boundaries of their units beside the
-// settings' (the structural points of the splines of a trim). With CondensedUnits::Automatic the solver chooses the
-// path on the plan of every unit. Its diagnostics go to `diagnostics`; the index of the snapshot its model made to
-// `index`, for the analysis to take (StaticOptions::snapshotIndex).
-PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, solutions::AnalysisKind analysis,
-                                       const AnalysisSettings& analysisSettings,
-                                       std::span<const base::EntityId> retained, base::MemoryBudget& budget,
-                                       base::ThreadPool* pool, std::vector<base::Diagnostic>& diagnostics,
-                                       std::shared_ptr<const elements::SnapshotIndex>& index)
-{
-    const CondensationSettings& settings = analysisSettings.condensation;
-    PlannedCondensation planned;
-    reduction::PlanRequest request;
-    switch (settings.units)
-    {
-    case CondensedUnits::None:
-        return planned;
-    case CondensedUnits::Automatic:
-        // The plan the choice is made on, and the plan of the condensed path when it is taken: that of Recommended.
-        request.mode = reduction::CondenseMode::All;
-        request.keepsFullWhereRecommended = true;
-        planned.isPathChosen = true;
-        break;
-    case CondensedUnits::All:
-        request.mode = reduction::CondenseMode::All;
-        break;
-    case CondensedUnits::Recommended:
-        request.mode = reduction::CondenseMode::All;
-        request.keepsFullWhereRecommended = true;
-        break;
-    case CondensedUnits::Listed:
-        request.mode = reduction::CondenseMode::Listed;
-        request.condensedUnits = settings.condensedUnits;
-        break;
-    }
-    for (const input::TableRole role : CONDENSATION_TABLES)
-        if (!snapshot.hasTable(role))
-            throw base::SolverError(base::concatenate(
-                {"expected the component tables of the model for a condensed analysis, found no '",
-                 input::tableName(role),
-                 "'; read the model with its component tables (modelFromReader(oor, deck, { condensation: true }))"}));
-    if (settings.modeCount < 0)
-        throw base::SolverError(base::concatenate(
-            {"expected a count of fixed-interface modes of at least 0, found ", std::to_string(settings.modeCount)}));
-    if (analysis == solutions::AnalysisKind::Modes || analysis == solutions::AnalysisKind::Buckling)
-    {
-        request.reduction = reduction::ReductionKind::CraigBampton;
-        request.modeCount = settings.modeCount;
-    }
-    request.fullUnits = settings.fullUnits;
-    request.retainedNodes.assign(settings.retainedNodes.begin(), settings.retainedNodes.end());
-    request.retainedNodes.insert(request.retainedNodes.end(), retained.begin(), retained.end());
-    std::sort(request.retainedNodes.begin(), request.retainedNodes.end());
-    request.retainedNodes.erase(std::unique(request.retainedNodes.begin(), request.retainedNodes.end()),
-                                request.retainedNodes.end());
-    base::DiagnosticSink sink;
-    {
-        // PERFORMANCE: the first static analysis of a model plans with the planner its automatic units were made with
-        // (ModelUnits::takePlanner), where it built the analysis model of the snapshot a second time: the same plan.
-        // Measured on a plate of 160 000 ShellQuad4 (964 806 DOFs, 12 threads): the planner takes 1.0 s.
-        // Only for a model without a formulation model: that planner lives in a budget of its own, which the index of
-        // a formulation model (its kernels reserved in the budget of the run) must not outlive.
-        std::shared_ptr<const KeptPlanner> kept;
-        if (settings.unitSet && analysis == solutions::AnalysisKind::Statics)
-            kept = settings.unitSet->takePlanner();
-        if (kept && kept->planner.analysisModel().formulation() != nullptr)
-            kept.reset();
-        std::optional<solutions::CondensationPlanner> own;
-        if (!kept)
-            own.emplace(snapshot, budget, pool, sink, analysis);
-        const solutions::CondensationPlanner& planner = kept ? kept->planner : *own;
-        if (!kept)
-            index = planner.analysisModel().sharedIndex();
-        // The units: the caller's (the automatic units of this snapshot), or the components of the model.
-        const std::optional<reduction::UnitSet> components =
-            settings.unitSet ? std::nullopt
-                             : std::optional<reduction::UnitSet>(reduction::UnitSet::fromComponents(snapshot.units()));
-        const reduction::UnitSet& units = settings.unitSet ? settings.unitSet->units() : *components;
-        try
-        {
-            planned.plan = std::make_shared<const reduction::CondensationPlan>(planner.plan(units, request));
-        }
-        catch (const std::invalid_argument& error)
-        {
-            // A request naming a unit or a point the model does not have: a problem of the settings.
-            throw base::SolverError(error.what());
-        }
-        diagnostics = kept ? kept->sink.diagnostics() : sink.diagnostics();
-    }
-    // A model of one unit and no connection is the full path whatever the plan, which its note says: nothing to choose.
-    if (planned.isPathChosen && planned.plan->isFullPath())
-        planned.pathChoice = base::concatenate({"the full path: ", planned.plan->note()});
-    else if (planned.isPathChosen)
-    {
-        const solutions::PathChoice choice = chosenPathOf(snapshot, analysis, analysisSettings, *planned.plan, budget);
-        planned.isFullPathChosen = choice.path == solutions::AnalysisPath::Full;
-        planned.pathChoice = choice.reason;
-    }
-    return planned;
-}
-
-// The diagnostics of the plan's own analysis model that the run does not report again, added to the run's.
-void addPlanDiagnostics(std::vector<base::Diagnostic>& diagnostics, std::vector<base::Diagnostic>& planDiagnostics)
-{
-    for (base::Diagnostic& diagnostic : planDiagnostics)
-    {
-        const bool isReported =
-            std::any_of(diagnostics.begin(), diagnostics.end(), [&](const base::Diagnostic& other)
-                        { return other.code == diagnostic.code && other.message == diagnostic.message; });
-        if (!isReported)
-            diagnostics.push_back(std::move(diagnostic));
-    }
-}
-
-// What the plan decided, for the caller; with the full path chosen by the solver, every unit is kept full.
-CondensationSummary summaryOf(const PlannedCondensation& planned)
-{
-    const reduction::CondensationPlan& plan = *planned.plan;
-    CondensationSummary summary;
-    for (const reduction::UnitPlan& unit : plan.units())
-        (unit.decision == reduction::UnitDecision::Condensed && !planned.isFullPathChosen ? summary.condensedUnits
-                                                                                          : summary.fullUnits)
-            .push_back(unit.unitId);
-    std::sort(summary.condensedUnits.begin(), summary.condensedUnits.end());
-    std::sort(summary.fullUnits.begin(), summary.fullUnits.end());
-    summary.interfaceDofs = plan.isFullPath() || planned.isFullPathChosen ? 0 : plan.interfaceEstimate().dofCount;
-    summary.note = plan.note();
-    summary.isPathChosen = planned.isPathChosen;
-    summary.isCondensedPath = !plan.isFullPath() && !planned.isFullPathChosen;
-    summary.pathChoice = planned.pathChoice;
-    return summary;
 }
 
 // The external unit of the settings, its matrices in the budget of the run.
@@ -457,8 +255,10 @@ RunReport trimReport(const solutions::TrimResults& results, linalg::KernelKind k
     return report;
 }
 
+// `keptPlanner`: the planner of the automatic units of the settings (takeKeptPlanner), or null.
 AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
-                          base::MemoryBudget& budget, base::ThreadPool* pool)
+                          base::MemoryBudget& budget, base::ThreadPool* pool,
+                          std::shared_ptr<const KeptPlanner> keptPlanner)
 {
     if (settings.isStreamed && settings.condensation.units != CondensedUnits::None)
         throw base::SolverError(
@@ -471,8 +271,9 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     options.isStreamed = settings.isStreamed;
     std::vector<base::Diagnostic> planDiagnostics;
-    const PlannedCondensation planned = condensationPlanOf(snapshot, solutions::AnalysisKind::Statics, settings, {},
-                                                           budget, pool, planDiagnostics, options.snapshotIndex);
+    const PlannedCondensation planned =
+        condensationPlanOf(snapshot, solutions::AnalysisKind::Statics, settings, {}, budget, pool, planDiagnostics,
+                           options.snapshotIndex, std::move(keptPlanner));
     options.condensation = planned.forAnalysis();
     options.memoryMode = settings.condensation.memoryMode;
     options.cache = settings.condensation.cache.get();
@@ -636,6 +437,7 @@ SuperelementAnalysisOutput runSuperelements(const input::ModelSnapshot& residual
     refuseEigenSolver(settings, "an analysis with superelements");
     const auto pool = acquireThreadPool(settings.threads);
     auto budget = std::make_shared<base::MemoryBudget>(budgetBytes(settings));
+    budget->yieldKeptBlocks();
     solutions::SuperelementOptions options;
     options.analysis = kindOf(analysis);
     options.pool = pool.get();
@@ -670,11 +472,66 @@ SuperelementAnalysisOutput runSuperelements(const input::ModelSnapshot& residual
 
 std::shared_ptr<reduction::CondensationCache> makeCondensationCache(std::uint64_t memoryBytes)
 {
+    CondensationCacheSettings settings;
+    settings.memoryBytes = memoryBytes;
+    return makeCondensationCache(settings);
+}
+
+std::shared_ptr<reduction::CondensationCache> makeCondensationCache(const CondensationCacheSettings& settings)
+{
+    if (settings.maxAgeSeconds < 0)
+        throw base::SolverError(base::concatenate(
+            {"expected the age after which an unused cache entry is removed of 0 (the default) or more seconds, found ",
+             std::to_string(settings.maxAgeSeconds)}));
     reduction::CacheOptions options;
     options.solverVersion = programName();
-    if (memoryBytes > 0)
-        options.memoryMaxBytes = memoryBytes;
-    return std::make_shared<reduction::CondensationCache>(std::move(options));
+    if (settings.memoryBytes > 0)
+        options.memoryMaxBytes = settings.memoryBytes;
+    if (!settings.folder.empty())
+    {
+        options.folder = settings.folder;
+        if (settings.maxBytes > 0)
+            options.maxBytes = settings.maxBytes;
+        if (settings.recoveryMaxBytes > 0)
+            options.recoveryMaxBytes = settings.recoveryMaxBytes;
+        if (settings.maxAgeSeconds > 0)
+            options.maxAge = std::chrono::seconds(settings.maxAgeSeconds);
+    }
+    try
+    {
+        return std::make_shared<reduction::CondensationCache>(std::move(options));
+    }
+    catch (const std::invalid_argument& error)
+    {
+        // Limits that contradict each other: a problem of the settings.
+        throw base::SolverError(error.what());
+    }
+}
+
+CondensationUnitTable condensationUnitTable(const input::ModelSnapshot& snapshot, const ModelUnits* units)
+{
+    if (units == nullptr && !(snapshot.hasTable(input::TableRole::Components) &&
+                              snapshot.hasTable(input::TableRole::ComponentElements)))
+        throw base::SolverError(
+            "expected the component tables of the model to list its units of condensation, found none; read the "
+            "model with its component tables (modelFromReader(oor, deck, { condensation: true }))");
+    const std::optional<reduction::UnitSet> components =
+        units != nullptr ? std::nullopt
+                         : std::optional<reduction::UnitSet>(reduction::UnitSet::fromComponents(snapshot.units()));
+    const reduction::UnitSet& set = units != nullptr ? units->units() : *components;
+    CondensationUnitTable table;
+    for (const reduction::CondensationUnit& unit : set.units())
+    {
+        table.unitIds.push_back(unit.id);
+        table.elementCounts.push_back(static_cast<std::int64_t>(unit.elementIds.size()));
+        table.boundaryCounts.push_back(static_cast<std::int64_t>(unit.boundaryNodeIds.size()));
+        table.elementUnits.insert(table.elementUnits.end(), unit.elementIds.size(), unit.id);
+        table.elementIds.insert(table.elementIds.end(), unit.elementIds.begin(), unit.elementIds.end());
+        table.boundaryUnits.insert(table.boundaryUnits.end(), unit.boundaryNodeIds.size(), unit.id);
+        table.boundaryNodeIds.insert(table.boundaryNodeIds.end(), unit.boundaryNodeIds.begin(),
+                                     unit.boundaryNodeIds.end());
+    }
+    return table;
 }
 
 std::vector<ElementFormulations> elementFormulations()
@@ -708,6 +565,7 @@ void addFormulationRefusals(const input::ModelSnapshot& snapshot, const elements
     try
     {
         base::MemoryBudget budget(budgetBytes(AnalysisSettings{}));
+        budget.yieldKeptBlocks();
         const elements::SnapshotIndex index(snapshot, budget);
         const elements::FormulationModel* formulation = elements::formulationModelOf(index, registry);
         if (formulation == nullptr)
@@ -739,6 +597,7 @@ SurfaceEdgeTable surfaceEdges(const input::ModelSnapshot& snapshot)
     if (!registry.isMixedHybrid())
         return table;
     base::MemoryBudget budget(budgetBytes(AnalysisSettings{}));
+    budget.yieldKeptBlocks();
     const elements::SnapshotIndex index(snapshot, budget);
     const elements::FormulationModel* formulation = elements::formulationModelOf(index, registry);
     if (formulation == nullptr)
@@ -793,6 +652,7 @@ std::vector<LaminateShear> laminateShearOf(const input::ModelSnapshot& snapshot,
     try
     {
         base::MemoryBudget budget(budgetBytes(settings));
+        budget.yieldKeptBlocks();
         const elements::SnapshotIndex index(snapshot, budget);
         for (elements::LaminateShearSummary& summary : elements::summariseLaminateShear(index))
             rows.push_back({std::move(summary.card), summary.propId, summary.stiffness, summary.factor});
@@ -984,13 +844,25 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
 {
     base::Stopwatch watch;
     const auto pool = acquireThreadPool(settings.threads);
-    auto budget = std::make_shared<base::MemoryBudget>(budgetBytes(settings));
+    // PERFORMANCE: the first static analysis of a model in an element formulation takes the planner its automatic
+    // units were made with and runs in its budget, where the model of the formulation reserved what it keeps of its
+    // elements: that model is then built once for the cut, the plan and the analysis.
+    // The analysis keeps the limit of that budget, which is its own (KeptPlanner::runsInBudgetOf).
+    std::shared_ptr<const KeptPlanner> keptPlanner;
+    if (analysis == Analysis::Statics)
+        keptPlanner = takeKeptPlanner(settings.condensation, solutions::AnalysisKind::Statics);
+    const bool runsInPlannerBudget = keptPlanner != nullptr &&
+                                     keptPlanner->planner.analysisModel().formulation() != nullptr &&
+                                     keptPlanner->runsInBudgetOf(settings.memoryBytes);
+    auto budget =
+        runsInPlannerBudget ? keptPlanner->budget : std::make_shared<base::MemoryBudget>(budgetBytes(settings));
+    budget->yieldKeptBlocks();
     AnalysisOutput output;
     switch (analysis)
     {
     case Analysis::Statics:
         refuseEigenSolver(settings, "statics");
-        output = runStatics(snapshot, settings, *budget, pool.get());
+        output = runStatics(snapshot, settings, *budget, pool.get(), std::move(keptPlanner));
         break;
     case Analysis::Modes:
         refuseStreamed(settings, "normal modes");

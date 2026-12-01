@@ -59,6 +59,10 @@ struct AnalysisModelOptions
     // MixedHybridFormulation); null: a new index. Throws std::invalid_argument when it indexes another snapshot.
     std::shared_ptr<const elements::SnapshotIndex> index;
     bool usesAeroTransfer = false;
+    // Whether the analysis expects to read the results of the elements, asked after checkCases and before the
+    // connectivity pass (elements::FormulationModel::expectElementRecovery: what a model keeps when it builds its
+    // elements). Empty: it does.
+    std::function<bool()> expectsElementRecovery;
 };
 
 // The model of an analysis, the part that does not depend on the subcase: the support check of the analysis

@@ -88,6 +88,10 @@ struct ElementJets
 // Reference: tdnns/element.rs::element_jets
 [[nodiscard]] ElementJets elementJets(const ShellReferenceElement& re, const Polynomial2& weight);
 
+// The same on the edges alone: `volume` is left empty. What reads the element along its edges only (its rigid
+// motions) does not pay for the tables of its points, which are most of them.
+[[nodiscard]] ElementJets edgeJets(const ShellReferenceElement& re, const Polynomial2& weight);
+
 // The displacement functions N_i / W at any reference point (jets).
 // Reference: tdnns/element.rs::h1_at
 [[nodiscard]] std::vector<ReferenceJet> h1At(const ShellReferenceElement& re, const ShellElementDefinition& def,

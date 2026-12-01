@@ -25,7 +25,8 @@ struct KeptPlanner;
 struct AutomaticUnitSettings
 {
     // The bound of a unit: the bytes its recovery takes (its interior factor and the working storage of its
-    // factorisation, as the symbolic analysis counts them). 0: the solver's (automaticUnitBytes).
+    // factorisation, as the symbolic analysis counts them). 0: the solver's (automaticUnitBytes, lowered on several
+    // threads until the model gives AUTOMATIC_UNITS_PER_THREAD units a thread).
     std::uint64_t maxUnitBytes = 0;
     // The memory the dissection may use and the default bound is taken from, in bytes; 0: what the machine has left.
     std::uint64_t memoryBytes = 0;
@@ -88,10 +89,21 @@ private:
     mutable std::shared_ptr<const KeptPlanner> m_planner;
 };
 
-// The bound of an automatic unit when the caller gives none: AUTOMATIC_UNIT_MEMORY_SHARE of `memoryBytes` divided
-// between the threads, and at least MIN_AUTOMATIC_UNIT_BYTES. A wave of one unit per thread then holds at most that
-// share of the memory, which leaves the rest to the interface problem, the condensed stiffness of the units and the
-// results. A model whose whole factor fits the bound is one unit, and takes the full path.
+// The largest bound of an automatic unit when the caller gives none: AUTOMATIC_UNIT_MEMORY_SHARE of `memoryBytes`
+// divided between the threads, and at least MIN_AUTOMATIC_UNIT_BYTES. A wave of one unit per thread then holds at
+// most that share of the memory, which leaves the rest to the interface problem, the condensed stiffness of the
+// units and the results.
+//
+// On several threads the units are made smaller than that bound where the model allows: the bound is the largest
+// one, at least MIN_AUTOMATIC_UNIT_BYTES, that gives AUTOMATIC_UNITS_PER_THREAD units a thread
+// (reduction::DissectionRequest::preferredUnitCount); a model too small to give them at MIN_AUTOMATIC_UNIT_BYTES
+// keeps the bound of the memory. The units of a wave are condensed side by side, one a thread; units fewer than the
+// threads are condensed one after the other, each with the pool, which is slower. Measured on twelve threads, the
+// displacements of every grid point asked: 2 532 shells of the mixed hybrid formulation (230 602 DOFs) 3.4 s in the
+// 2 units of the memory bound, 2.8 s in 23 units; 164 952 ShellQuad4 (979 325 DOFs) 9.9 s in 18 units, 9.4 s in 40.
+// On one thread, or with a bound from the caller, the bound is not lowered: a model whose whole factor fits it is
+// one unit, and takes the full path.
+inline constexpr std::int64_t AUTOMATIC_UNITS_PER_THREAD = 2;
 [[nodiscard]] std::uint64_t automaticUnitBytes(std::uint64_t memoryBytes, std::size_t threads) noexcept;
 
 // The automatic units of a model: the units of condensation made by the solver from the structure of the stiffness

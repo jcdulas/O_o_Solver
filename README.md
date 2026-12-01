@@ -31,7 +31,7 @@ and reads the results as arrays.
 | Elements | Shells of three, four, six and eight nodes, shear panels, tetrahedra, pentahedra, pyramids and hexahedra, rods, tubes, bars, beams, springs, bushings, gaps, masses, fasteners and welds, rigid and interpolation elements. Each in a classic formulation, and in a [mixed hybrid formulation](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html) that stays accurate on coarse and distorted meshes |
 | Composites | [Laminated shells](https://jcdulas.github.io/O_o_Solver/docs/composites.html) (`CompProp`) in both formulations: classical lamination theory with the transverse shear of the stack, ply stresses, strains, failure and bond indices (four criteria), ply thicknesses as design variables with their derivatives |
 | Design sensitivities | Sizing and shape variables; analytic derivatives of displacements, stresses, mass, natural frequencies, buckling load factors and trim results by the direct method or the adjoint method (the solver takes the one with the fewest solves); Jacobian-vector, vector-Jacobian and Hessian-vector products for external optimizers ([coverage and methods](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html)) |
-| Strategy for size | A large model is solved by parts on one machine, not distributed over a cluster with MPI: the solver cuts the model into units from the structure of its stiffness matrix (or takes the components of the model), condenses them onto their boundaries side by side on every core, joins them in a small interface problem and recovers the interiors where results are asked. No factor of the whole model, the results of the full model to round-off in statics, Craig-Bampton for modes and buckling, and a cache that condenses again only what changed; from JavaScript, Python and C++ ([large models by condensation](https://jcdulas.github.io/O_o_Solver/docs/condensation.html)) |
+| Strategy for size | A large model is solved by parts on one machine, not distributed over a cluster with MPI: the solver cuts the model into units from the structure of its stiffness matrix (or takes the components of the model), condenses them onto their boundaries side by side on every core, joins them in a small interface problem and recovers the interiors where results are asked. No factor of the whole model, the results of the full model to round-off in statics, Craig-Bampton for modes and buckling, and a cache that condenses again only what changed; asked by the `condensation` setting of an analysis (the full path is the default), from JavaScript, Python and C++ ([large models by condensation](https://jcdulas.github.io/O_o_Solver/docs/condensation.html)) |
 | Parallelism | Shared-memory threads on one machine for the assembly, the factorisation, the solves, the eigenvalue solvers, the recovery, the derivatives and the condensation of the components, with the same results on any number of threads ([threads](https://jcdulas.github.io/O_o_Solver/docs/threading.html)) |
 | Large models | A supernodal multifrontal LDLᵀ with nested-dissection ordering, AVX2 kernels, and a block Lanczos eigensolver with Sturm checks; multilevel substructuring or a factor in scratch files for the modes of a model whose factor does not fit the memory; every core by default. On a six-core desktop computer, the statics of a shell model of two million degrees of freedom take 12 s, its first ten modes about a minute ([measured scaling](https://jcdulas.github.io/O_o_Solver/docs/large-models.html)) |
 | Interfaces | Python (results as NumPy arrays without copies), JavaScript/WebAssembly (a single-threaded and a shared-memory package), C++20 (vcpkg) |
@@ -205,7 +205,7 @@ JavaScript transfers typed tables between the Model and Solver WASM memories. Py
 
 All three interfaces support `statics` (SOL 101), `modes` (SOL 103), `buckling` (SOL 105) and `aeroelastic` (SOL 144). They use the same classic and mixed element kernels.
 
-The three interfaces also offer the condensed path with its automatic units and the streamed path; JavaScript and C++ add external units and superelements. The [API reference](https://jcdulas.github.io/O_o_Solver/docs/api.html) describes these advanced analysis settings and the native Python entry points.
+The three interfaces also offer the condensed path with its automatic units, a condensation cache in memory or in a folder, the condensed path of a design, the streamed path, external units and superelements. The [API reference](https://jcdulas.github.io/O_o_Solver/docs/api.html) describes these advanced analysis settings and the native Python entry points.
 
 ## Documentation
 
@@ -256,7 +256,8 @@ folds, and the declarations correct it edge by edge (`formulationGeometry`, or t
 and an empty one says that the angle decides every edge. A mesh made on a known geometry can also give the normal of
 the surface at its grid points (`formulationGeometry.normals`, or `ShellNormal` cards): optional, and an irregular
 mesh of a doubly curved surface is then computed as a regular one; a run whose normals read from the mesh disagree
-says so (`normals-read-from-mesh`), and
+says so (`normals-read-from-mesh`, or the warning `mesh-coarse-for-curvature` when they disagree by more than a tenth
+of a degree), and
 [curved shells](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html#curved-shells-the-normals-of-the-surface)
 gives the recipe. `Model.surfaceEdges()` gives what was read at every edge. It
 takes every path: full, condensed, streamed, external units, superelements and the design derivatives.

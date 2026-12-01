@@ -8,6 +8,7 @@
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/linalg/sparse/ContributionBlock.hpp"
+#include "oos/linalg/sparse/SparseAssembler.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,11 @@ public:
                         ElementMatrixFacet facet);
 
     [[nodiscard]] std::size_t elementCount() const noexcept { return m_firstElement.back(); }
+
+    // `options` with pieces no larger than the families of the batches ask (ElementFamily::elementsPerAssemblyPiece).
+    [[nodiscard]] linalg::AssemblyOptions sized(linalg::AssemblyOptions options) const;
+    // The smallest piece the families of the batches ask (ElementFamily::NO_PIECE_LIMIT when none asks one).
+    [[nodiscard]] std::size_t pieceLimit() const;
 
     // Computes the matrices of the elements [begin, end) of the list into `block` (cleared first), batch range by
     // batch range, calling visit(batchIndex, block) after each range (batchIndex: the index in ElementSet::batches()).

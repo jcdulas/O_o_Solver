@@ -1,4 +1,5 @@
 #include "oos/api/Optimization.hpp"
+#include "CondensationPlanning.hpp"
 #include "OptimizationDerivatives.hpp"
 #include "OptimizationProducts.hpp"
 
@@ -8,6 +9,7 @@
 #include "oos/design/aids/TrimHessian.hpp"
 #include "oos/base/arrow/TablePackage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
+#include "RunMemory.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
 #include "oos/design/constraints/ConstraintTables.hpp"
 #include "oos/design/expressions/ProgramTables.hpp"
@@ -15,6 +17,7 @@
 #include "oos/design/sensitivity/ShapeElements.hpp"
 #include "oos/design/responses/ResponseTables.hpp"
 #include "oos/linalg/dense/KernelSelection.hpp"
+#include "oos/solutions/sol144/TrimSolution.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,8 +43,10 @@ void append(std::vector<T>& target, const std::vector<T>& source)
     target.insert(target.end(), source.begin(), source.end());
 }
 
+// `units`: the units of the condensed path when they are not the components of the model (null: the components).
 design::DesignProblem makeProblem(std::shared_ptr<const input::ModelSnapshot> snapshot, const OptimizationInput& input,
-                                  std::map<std::string, base::ImportedTable> nativeTables)
+                                  std::map<std::string, base::ImportedTable> nativeTables,
+                                  const ModelUnits* units)
 {
     Readers tables;
     const std::vector<base::TableContract> contracts = {design::designVariablesContract(),
@@ -121,7 +126,8 @@ design::DesignProblem makeProblem(std::shared_ptr<const input::ModelSnapshot> sn
                 constraints.selection.objective = objective->responseId;
                 constraints.selection.isMaximised = objective->isMaximised;
             }
-    return {std::move(snapshot), std::move(model), std::move(responses), std::move(constraints)};
+    return {std::move(snapshot), std::move(model), std::move(responses), std::move(constraints), nullptr,
+            units != nullptr ? &units->units() : nullptr};
 }
 
 void requireFinite(std::span<const double> values, const char* name)
@@ -146,7 +152,7 @@ void requireFiniteWeights(const design::ProductWeights& weights)
 
 std::uint64_t budgetBytes(std::uint64_t requested)
 {
-    const auto available = base::MemoryInfo::query().availableBytes;
+    const auto available = availableRunBytes();
     return requested ? requested : (available ? available : base::MemoryBudget::UNLIMITED);
 }
 
@@ -219,7 +225,11 @@ OptimizationProblem::OptimizationProblem(std::shared_ptr<const input::ModelSnaps
     : m_input(std::move(input)),
       m_settings(std::move(settings)),
       m_pool(acquireThreadPool(m_settings.threads)),
-      m_problem(makeProblem(std::move(snapshot), m_input, std::move(tables)))
+      // The design variables are counted on the units the condensed path is planned on.
+      m_problem(makeProblem(std::move(snapshot), m_input, std::move(tables),
+                            m_settings.condensation.units != CondensedUnits::None
+                                ? m_settings.condensation.unitSet.get()
+                                : nullptr))
 {
     if (m_settings.blockItems == 0 || m_settings.maximumOutputBytes == 0)
         throw std::invalid_argument("blockItems and maximumOutputBytes must be positive");
@@ -229,6 +239,62 @@ OptimizationProblem::OptimizationProblem(std::shared_ptr<const input::ModelSnaps
     m_settings.analyses.links.insert(m_settings.analyses.links.begin(), links.begin(), links.end());
     m_problem.setDeckOutputs(m_settings.deckOutputs);
     m_input.tables.clear(); // the checked design parts own their data
+    planCondensation();
+}
+
+void OptimizationProblem::planCondensation()
+{
+    const CondensationSettings& asked = m_settings.condensation;
+    if (asked.units == CondensedUnits::None)
+        return;
+    const input::ModelSnapshot& snapshot = m_problem.snapshot();
+    const design::DesignAnalyses& analyses = m_settings.analyses;
+    // The plan serves every analysis of a design point (design::DesignProblem::evaluateAnalyses): it is made for the
+    // one that asks most of it, a trim (its spline points retained), else an eigenvalue analysis (its units reduced
+    // by Craig-Bampton), else statics.
+    solutions::AnalysisKind kind = solutions::AnalysisKind::Statics;
+    if (analyses.hasAeroelastic())
+        kind = solutions::AnalysisKind::StaticAeroelastic;
+    else if (analyses.modes)
+        kind = solutions::AnalysisKind::Modes;
+    else if (analyses.buckling)
+        kind = solutions::AnalysisKind::Buckling;
+
+    AnalysisSettings planSettings;
+    planSettings.condensation = asked;
+    planSettings.memoryBytes = m_settings.memoryBytes;
+    if (analyses.statics)
+        planSettings.subcases = *analyses.statics;
+    // The units a design variable drives stay full where the solver is left the choice of the units: a design point
+    // then changes no condensed unit, and a cache serves every unit from the second point on.
+    if (asked.units == CondensedUnits::Automatic || asked.units == CondensedUnits::Recommended)
+    {
+        std::vector<std::int64_t>& full = planSettings.condensation.fullUnits;
+        const std::vector<std::int64_t> driven = m_problem.drivenUnits();
+        full.insert(full.end(), driven.begin(), driven.end());
+        std::sort(full.begin(), full.end());
+        full.erase(std::unique(full.begin(), full.end()), full.end());
+    }
+    base::MemoryBudget budget(budgetBytes(m_settings.memoryBytes));
+    budget.yieldKeptBlocks();
+    // The structural points of the splines of a trim stay on the boundaries of their units (runTrim does the same).
+    const std::vector<base::EntityId> retained =
+        analyses.hasAeroelastic() ? solutions::trimRetainedPoints(snapshot, budget) : std::vector<base::EntityId>{};
+    // The index of the plan's analysis model is that of this snapshot: a design point is another one (an overlay).
+    std::shared_ptr<const elements::SnapshotIndex> unusedIndex;
+    const PlannedCondensation planned =
+        condensationPlanOf(snapshot, kind, planSettings, retained, budget, m_pool.get(), m_planDiagnostics,
+                           unusedIndex, takeKeptPlanner(planSettings.condensation, kind), true);
+    m_settings.analysisOptions.condensation = planned.forAnalysis();
+    m_settings.analysisOptions.memoryMode = asked.memoryMode;
+    // The cache is kept alive by the settings, which hold its shared pointer.
+    m_settings.analysisOptions.cache = asked.cache.get();
+    m_settings.analysisOptions.cacheModelTag = asked.cacheModelTag;
+    m_condensation = summaryOf(planned);
+    // The cards the plan's own analysis model ignores are those every analysis of a design point ignores and reports
+    // (the design declarations among them): not said twice.
+    std::erase_if(m_planDiagnostics,
+                  [](const base::Diagnostic& diagnostic) { return diagnostic.code == "ignored-card"; });
 }
 
 design::CallableRegistry OptimizationProblem::callables() const
@@ -259,6 +325,8 @@ OptimizationEvaluation::OptimizationEvaluation(std::shared_ptr<OptimizationProbl
       m_evaluation(
           [&]
           {
+              // its limit counts the kept blocks of the solver as free (availableRunBytes): they give way to it
+              m_budget.yieldKeptBlocks();
               const auto& settings = m_owner->settings();
               auto analysis = m_owner->problem().evaluateAnalyses(m_x, settings.analyses, settings.analysisOptions,
                                                                   m_budget, m_owner->supplied(m_x), true);

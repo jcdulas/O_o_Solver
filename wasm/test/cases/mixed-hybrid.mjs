@@ -495,6 +495,30 @@ function rowsOf(run, elementType, kind) {
   });
 }
 
+// A static run that asks no result of the elements tells the formulation not to keep what their recovery reads
+// (AnalysisModelOptions::expectsElementRecovery, a matter of cost alone): its displacements and support forces are
+// those of the run that asks the stresses, to the last bit, for a uniform degree and for the degrees chosen by Auto.
+for (const degree of ["3", "Auto"])
+  test(`the displacements of ShellTria3 in MixedHybridFormulation do not depend on the element results asked, degree ${degree}`, () => {
+    const model = (asked) => strip({
+      shape: "ShellTria3", nx: 3, ny: 2, z: (x, y) => 0.05 * x * x + 0.02 * x * y,
+      records: (node, nx, ny) => [
+        ...Array.from({ length: ny + 1 }, (_, j) => `SinglePointConstrList;1;123456;${node(0, j)}`),
+        `PointForceLoad;2;${node(nx, 0)};;10.;0.;0.3;1.`],
+      extra: [`Parameter;MixedHybridDegree;${degree}`] }).text
+      .replace("SinglePointConstrSelection;1", ["SinglePointConstrSelection;1", "StaticLoadSelection;2", ...asked].join("\n"));
+    const plain = runShells(model([]), "recovery-not-asked");
+    const withStress = runShells(model(["StressOutput;All", "ElemForceOutput;All"]), "recovery-asked");
+    assert.ok(withStress.elementTables.some((table) => table.kind === "stress"), "the stresses are written");
+    assert.ok(!plain.elementTables.some((table) => table.kind === "stress"), "no stress without the request");
+    for (const kind of ["displacements", "singlePointConstrForces"]) {
+      const a = plain.nodalTables.find((table) => table.kind === kind);
+      const b = withStress.nodalTables.find((table) => table.kind === kind);
+      assert.ok(a && b, `the ${kind} of both runs`);
+      assert.deepEqual(Array.from(a.values), Array.from(b.values), `${kind} to the last bit`);
+    }
+  });
+
 // The corner rows of the four-node quadrilaterals and three-node triangles are written on request (CornerResults).
 const WITH_ELEMENT_OUTPUT =
   "SinglePointConstrForceOutput;All\nElemForceOutput;All;CornerResults\nStressOutput;All;CornerResults";
@@ -747,8 +771,27 @@ const degreesReport = (run) => {
   return report ? pattern.exec(report.text)[1].trim() : null;
 };
 
-test("Auto includes the curved outline and checks the loaded solution on a regular roof", () => {
+// The second solve of Auto, on the shells the first one loads most, is asked by the model.
+const ADAPTATION = "Parameter;MixedHybridDegreeAdaptation;Yes";
+
+test("Auto takes its degrees from the shapes in one solve unless the model asks for the adaptation", () => {
   const regular = scordelisLo({ extra: [DEGREE_PARAMETER("Auto")] });
+  const run = runShells(regular.text, "mixed-shell-roof-auto-default");
+  // the thin curved cells of the outline, and no other: nothing is marked from the solution
+  const outline = [];
+  for (let j = 0; j < 4; ++j)
+    for (let i = 0; i < 4; ++i)
+      if (i === 0 || i === 3 || j === 0 || j === 3) outline.push(4 * j + i + 1);
+  assert.deepEqual(Array.from(run.selectedQuarticShells), outline);
+  assert.ok(!run.diagnostics.some((d) => d.code === "mixed-hybrid-shell-adaptation"));
+  // a value that is neither Yes nor No stops the run
+  const wrong = scordelisLo({ extra: [DEGREE_PARAMETER("Auto"), "Parameter;MixedHybridDegreeAdaptation;Maybe"] });
+  assert.throws(() => runShells(wrong.text, "mixed-shell-roof-auto-wrong"),
+    /Parameter MixedHybridDegreeAdaptation: expected Yes or No, found the text "Maybe"/);
+});
+
+test("Auto includes the curved outline and checks the loaded solution on a regular roof", () => {
+  const regular = scordelisLo({ extra: [DEGREE_PARAMETER("Auto"), ADAPTATION] });
   const run = runShells(regular.text, "mixed-shell-roof-auto-regular");
   const selected = new Set(run.selectedQuarticShells);
   for (let j = 0; j < 4; ++j)
@@ -760,10 +803,13 @@ test("Auto includes the curved outline and checks the loaded solution on a regul
 for (const shape of ["ShellQuad4", "ShellTria3"])
   test(`loaded shell traces retain the cubic layout for exact uniform stretch of ${shape}`, () => {
     const delta = 0.001;
-    const patch = strip({ shape, poisson: 0, extra: [DEGREE_PARAMETER("Auto")], records: (node, nx, ny) => {
+    const patch = strip({ shape, poisson: 0, extra: [DEGREE_PARAMETER("Auto"), ADAPTATION], records: (node, nx, ny) => {
       const holds = [];
       for (let j = 0; j <= ny; ++j) {
         holds.push(`SinglePointConstrList;1;123456;${node(0, j)}`, `SinglePointConstr;1;${node(nx, j)};1;${real(delta)}`);
+        // The rotation about the normal, which the stretch leaves at zero, is held at every grid point: a side of
+        // the outline that holds no rotation would take degree 4 for its edge layer, whatever the loads.
+        for (let i = 1; i <= nx; ++i) holds.push(`SinglePointConstrList;1;6;${node(i, j)}`);
       }
       return holds;
     } });
@@ -788,14 +834,18 @@ test("Auto recovers the tip displacement and root moment of a tapered mesh in pl
   const p = 200;
   const model = cantileverStrip({ loads: (nx, ny) =>
     [`ShellPressureLoad;2;${real(p)};1;Through;${nx * ny}`, DEGREE_PARAMETER("Auto")] });
+  // The rotation about the axis of the strip, zero in this bending at a zero Poisson ratio, is held at every grid
+  // point: the free sides would else take degree 4 for their edge layer, and the mesh would have one degree.
   const text = loadCase(model.text)
-    .replace(`Node;${model.node(2, 1)};;1.;0.2;`, `Node;${model.node(2, 1)};;1.14;0.24;`)
-    .replace("SinglePointConstrForceOutput;All", "ElemForceOutput;All;CornerResults");
+    .replace(`Node;${model.node(2, 1)};;1.;0.2;`, `Node;${model.node(2, 1)};;1.3;0.2;`)
+    .replace("SinglePointConstrForceOutput;All", "ElemForceOutput;All;CornerResults") +
+    `SinglePointConstrList;1;4;${model.points.map((p) => p.id).join(";")}\n`;
   const rawElements = Array.from({ length: model.nx * model.ny }, (_, i) => i + 1);
   withModel(text, "auto-tapered-cantilever", { ...SHELL_OPTIONS, formulationGeometry: { rawElements } }, (handle) => {
     const run = solver.run(handle, "statics");
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
-    assert.equal(degreesReport(run), "1 of degree 3, 7 of degree 4");
+    // the grid point moved by 0.3 along the strip: the four cells about it pass the distortion limit of 0.2
+    assert.equal(degreesReport(run), "4 of degree 3, 4 of degree 4");
     // Per unit width, M(0) = p L? / 2. At zero Poisson ratio the deflection is the cantilever beam solution.
     const { length, young, thickness } = STRIP;
     const rootMoment = p * length ** 2 / 2;
@@ -809,16 +859,22 @@ test("Auto recovers the tip displacement and root moment of a tapered mesh in pl
 });
 
 test("a free plate of ShellQuad4 in MixedHybridFormulation with two degrees has six rigid-body modes", () => {
-  // A grid point of the inside of the plate moved in its plane: the four elements about it are of degree 4, those of
-  // the other half of the plate of degree 3.
+  // A grid point of the inside of the plate moved in its plane by 0.3, beyond the distortion limit: the four elements
+  // about it are of degree 4, those of the other half of the plate of degree 3.
   const model = strip({ nx: 4, ny: 2, extra: [DEGREE_PARAMETER("Auto")] });
   const moved = model.text.replace(new RegExp(`Node;${model.node(3, 1)};;[^;]*;[^;]*;`), () =>
-    `Node;${model.node(3, 1)};;1.35;0.26;`);
+    `Node;${model.node(3, 1)};;1.2;0.2;`);
   assert.notEqual(moved, model.text, "a grid point is moved");
-  const text = moved.replace("SolutionSequence;101", "SolutionSequence;103")
+  // A section without transverse shear: with it the free sides, which hold no rotation, would take degree 4 for
+  // their edge layer and the plate would have one degree.
+  const thin = moved.replace(/^(ShellProp;1;1;[^;]*;1);;1$/m, "$1");
+  assert.notEqual(thin, moved, "the section loses its transverse shear");
+  const text = thin.replace("SolutionSequence;101", "SolutionSequence;103")
     .replace(/SubcaseStart;1\nSinglePointConstrSelection;1\n/, "SubcaseStart;1\nEigenMethodSelection;3\n") +
     "LanczosEigenMethod;3;;;8\n";
-  withModel(text, "mixed-shell-free-auto", SHELL_OPTIONS, (handle) => {
+  // the elements are declared raw: the reading would take the mesh lines through the moved grid point as curves
+  const rawElements = Array.from({ length: 8 }, (_, i) => i + 1);
+  withModel(text, "mixed-shell-free-auto", { ...SHELL_OPTIONS, formulationGeometry: { rawElements } }, (handle) => {
     const run = solver.run(handle, "modes");
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
     assert.match(degreesReport(run), /of degree 3, [0-9]+ of degree 4/);
@@ -1322,13 +1378,31 @@ for (const partner of ["a shell on its top face", "a Bar2 along its top edge"])
     assert.ok(Math.abs(pull / expected - 1) < 1e-8, `pull ${pull}, expected ${expected}`);
   });
 
+test("Auto puts at degree 4 the row of shells along the sides of the outline that hold no rotation", () => {
+  // A plate of 4 x 4 shells with transverse shear, its deflection held on its outline. Softly supported (no rotation
+  // held), the sides carry an edge layer one thickness wide: the twelve shells of the outline take degree 4. With a
+  // rotation held along the sides (a hard support, a clamped side, a symmetry plane) there is no layer.
+  const plate = (held) => strip({ nx: 4, ny: 4, extra: [DEGREE_PARAMETER("Auto")], records: (node, nx, ny) => {
+    const records = [];
+    for (let j = 0; j <= ny; ++j)
+      for (let i = 0; i <= nx; ++i)
+        if (i === 0 || i === nx || j === 0 || j === ny) records.push(`SinglePointConstrList;1;${held};${node(i, j)}`);
+    return [...records, `SinglePointConstrList;1;12;${node(0, 0)}`, `SinglePointConstrList;1;2;${node(nx, 0)}`];
+  } });
+  const degreesOf = (held, name) => degreesReport(runShells(plate(held).text, name));
+  assert.equal(degreesOf("3", "mixed-shell-layer-soft"), "4 of degree 3, 12 of degree 4");
+  assert.equal(degreesOf("345", "mixed-shell-layer-hard"), "16 of degree 3");
+});
+
 test("the degrees of the shells of MixedHybridFormulation from their shape are 3 and 4 on a mesh of tapered elements", () => {
   // A grid point of the inside of a plate moved along it: the cells on its sides are tapered, the others keep the
   // lowest degree. The elements are declared straight: the reading would round the edges through the grid point, and
   // refuse the elements that fold.
   const model = strip({ nx: 5, ny: 2, extra: [DEGREE_PARAMETER("Auto")],
     records: (node, nx, ny) => Array.from({ length: ny + 1 }, (_, j) => `SinglePointConstrList;1;123456;${node(0, j)}`) });
-  const moved = model.text.replace(new RegExp(`Node;${model.node(2, 1)};;[^;]*;`), () => `Node;${model.node(2, 1)};;1.15;`);
+  // The grid points hold their rotation about the normal: a side that holds none takes degree 4 for its edge layer.
+  const moved = model.text.replace(new RegExp(`Node;${model.node(2, 1)};;[^;]*;`), () => `Node;${model.node(2, 1)};;1.15;`) +
+    `SinglePointConstrList;1;6;${model.points.map((p) => p.id).join(";")}\n`;
   assert.notEqual(moved, model.text, "a grid point is moved");
   const straight = { ...SHELL_OPTIONS, formulationGeometry: { rawElements: Array.from({ length: 10 }, (_, i) => i + 1) } };
   withModel(moved, "mixed-shell-tapered-degrees", straight, (handle) => {

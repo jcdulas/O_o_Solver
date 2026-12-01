@@ -522,7 +522,7 @@ GlueUnitCheck CondensationPlanner::glueUnitCheck(const reduction::UnitSet& units
 }
 
 reduction::DissectionUnits CondensationPlanner::dissect(const reduction::UnitSet& units,
-                                                        std::uint64_t maxUnitBytes) const
+                                                        const reduction::DissectionRequest& request) const
 {
     const assembly::ElementConnectivity& connectivity = m_model->connectivity();
     // The elements to place: those of the units (the connections between them follow their points, by the groups of
@@ -551,7 +551,7 @@ reduction::DissectionUnits CondensationPlanner::dissect(const reduction::UnitSet
                                              pointElementNodes,
                                              placed,
                                              interfaceNodes};
-    return reduction::DissectionUnits(inputs, reduction::DissectionRequest{maxUnitBytes}, *m_budget, m_pool);
+    return reduction::DissectionUnits(inputs, request, *m_budget, m_pool);
 }
 
 reduction::CondensationPlan CondensationPlanner::plan(const reduction::UnitSet& units,

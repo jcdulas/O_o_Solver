@@ -353,16 +353,115 @@ namespace
 // Adds to `mass` the mass of surface point q, of geometry g, section point sp and weight wj (the weight of the rule
 // times the area element): I0 uᵀ u + I1 (uᵀ β + βᵀ u) + I2 βᵀ β (spec section 3). u has columns on the displacement
 // unknowns, β on those and on the shear unknowns.
+//
+// PERFORMANCE: the three terms are formed from what u and β are, not as products of their full rows. With φ_i the
+// displacement functions, ∇φ_i their surface gradients, v_k the shear functions and ν the normal,
+//   u = Σ_i φ_i U_i,   β = −Σ_i (ν · U_i) ∇φ_i + Σ_k γ_k v_k,
+// so that uᵀu couples the same components of two displacement functions alone (φ_i φ_j), and βᵀβ is
+// ν_c ν_c' (∇φ_i · ∇φ_j) between two displacement unknowns, −ν_c (∇φ_i · v_k) between a displacement and a shear
+// unknown, v_k · v_l between two shear unknowns. The products of full rows added two zeros for each term of uᵀu and
+// formed each term of βᵀβ three times, a component at a time: the mass was a fifth of a static analysis under
+// gravity on one thread (the roof of Scordelis and Lo in 512 triangles), as much as two thirds of the build of the
+// elements. The values differ from those of the products of rows by the rounding of the sums alone.
 void addPointMass(Matrix& mass, const ShellReferenceElement& re, const ShellElementDefinition& def, std::size_t q,
                   const PointGeometry& g, const SectionPoint& sp, double wj)
 {
-    const std::size_t displacementColumns = 3 * re.h1Count;
-    const std::size_t fieldColumns = displacementColumns + re.hcurlCount;
-    const auto [uu, bb] = pointKinematics(re, def, q, g, mass.rows());
-    shelldetail::addTransposeProduct(mass, uu, uu, sp.mass[0] * wj, displacementColumns);
-    shelldetail::addTransposeProduct(mass, uu, bb, sp.mass[1] * wj, fieldColumns);
-    shelldetail::addTransposeProduct(mass, bb, uu, sp.mass[1] * wj, displacementColumns);
-    shelldetail::addTransposeProduct(mass, bb, bb, sp.mass[2] * wj, fieldColumns);
+    const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
+    const std::size_t displacementColumns = 3 * n1;
+    // the values and the surface gradients of the displacement functions, the shear functions
+    std::vector<double> value(n1);
+    std::vector<SpaceVector> gradient(n1);
+    for (std::size_t i = 0; i < n1; ++i)
+    {
+        const ReferenceJet& t = def.volumeJets[q * n1 + i];
+        value[i] = t[0];
+        gradient[i] = add3(scl3(g.ac[0], t[1]), scl3(g.ac[1], t[2]));
+    }
+    std::vector<SpaceVector> shear(nc);
+    for (std::size_t k = 0; k < nc; ++k)
+    {
+        const std::array<double, 6>& t = re.hcurl[q * nc + k];
+        shear[k] = add3(scl3(g.ac[0], t[0]), scl3(g.ac[1], t[1]));
+    }
+    // I0 uᵀ u
+    const double translation = sp.mass[0] * wj;
+    for (std::size_t i = 0; i < n1; ++i)
+    {
+        const double scaled = value[i] * translation;
+        if (scaled == 0.0)
+            continue;
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            const std::span<double> row = mass.rowSpan(3 * i + c);
+            for (std::size_t j = 0; j < n1; ++j)
+                row[3 * j + c] += scaled * value[j];
+        }
+    }
+    // I1 (uᵀ β + βᵀ u): the first moment of the mass, which an offset of the reference surface gives, and the
+    // curvature of the shell with it. u · β = −Σ φ_i (U_i · ∇φ_j)(ν · U_j) + Σ φ_i (U_i · v_k) γ_k: each number goes
+    // on both sides of the diagonal.
+    const double coupling = sp.mass[1] * wj;
+    if (coupling != 0.0)
+    {
+        for (std::size_t i = 0; i < n1; ++i)
+        {
+            const double scaled = coupling * value[i];
+            for (std::size_t j = 0; j < n1; ++j)
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    const double along = -scaled * gradient[j][c];
+                    for (std::size_t d = 0; d < 3; ++d)
+                    {
+                        mass(3 * i + c, 3 * j + d) += along * g.nu[d];
+                        mass(3 * j + d, 3 * i + c) += along * g.nu[d];
+                    }
+                }
+            for (std::size_t k = 0; k < nc; ++k)
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    mass(3 * i + c, displacementColumns + k) += scaled * shear[k][c];
+                    mass(displacementColumns + k, 3 * i + c) += scaled * shear[k][c];
+                }
+        }
+    }
+    // I2 βᵀ β
+    const double rotation = sp.mass[2] * wj;
+    if (rotation == 0.0)
+        return;
+    Matrix33 normalProduct{};
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t d = 0; d < 3; ++d)
+            normalProduct[c][d] = g.nu[c] * g.nu[d];
+    for (std::size_t i = 0; i < n1; ++i)
+    {
+        for (std::size_t j = 0; j < n1; ++j)
+        {
+            const double scaled = rotation * dot3(gradient[i], gradient[j]);
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                const std::span<double> row = mass.rowSpan(3 * i + c);
+                for (std::size_t d = 0; d < 3; ++d)
+                    row[3 * j + d] += scaled * normalProduct[c][d];
+            }
+        }
+        for (std::size_t k = 0; k < nc; ++k)
+        {
+            // the same number on both sides of the diagonal
+            const double scaled = -rotation * dot3(gradient[i], shear[k]);
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                mass(3 * i + c, displacementColumns + k) += scaled * g.nu[c];
+                mass(displacementColumns + k, 3 * i + c) += scaled * g.nu[c];
+            }
+        }
+    }
+    for (std::size_t k = 0; k < nc; ++k)
+    {
+        const std::span<double> row = mass.rowSpan(displacementColumns + k);
+        for (std::size_t l = 0; l < nc; ++l)
+            row[displacementColumns + l] += rotation * dot3(shear[k], shear[l]);
+    }
 }
 
 } // namespace

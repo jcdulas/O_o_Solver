@@ -88,11 +88,14 @@ export interface ModelOptions {
 // The automatic units of a model: the node graph of its stiffness (every element, rigid element, multipoint constraint
 // and fastener an edge) is ordered by nested dissection, the units are the largest subtrees of its elimination tree
 // whose recovery fits maxUnitBytes, and the top of the tree is the interface problem. A model whose whole factor fits
-// the bound is one unit, and takes the full path.
+// the bound is one unit, and takes the full path. The units serve the analyses that ask a condensation
+// (settings.condensation of run); an analysis without it takes the full path.
 export interface AutomaticUnitOptions {
   units: "components" | "automatic";
   // The bound of a unit: the bytes of its interior factor and of the working storage of its factorisation. Not given:
-  // a quarter of the memory divided between the threads, and at least 16 MB.
+  // a quarter of the memory divided between the threads, and at least 16 MB; on several threads, lowered to the
+  // largest bound of at least 16 MB that gives two units a thread (the units of a wave are condensed side by side),
+  // where the model is large enough for it.
   maxUnitBytes?: number;
   memoryBytes?: number; // the memory the default bound is taken from; not given: what the module's memory has left
   threads?: number;     // the threads of the dissection and of the default bound
@@ -132,11 +135,48 @@ export interface ExternalUnitSettings {
   mass?: number[] | Float64Array;
 }
 
-// A condensation cache in memory (OosSolver.condensationCache).
+// What a condensation cache is made with (OosSolver.condensationCache). With a folder its entries are files of the
+// file system of the module too (in memory unless the application mounts another one through solver.core.FS).
+export interface CondensationCacheOptions {
+  memoryBytes?: number;      // the entries kept in memory; not given: 512 MiB
+  folder?: string;           // the folder of the entries on the file system of the module; not given: memory only
+  maxBytes?: number;         // with a folder: the most its entries take; not given: a share of the free space
+  recoveryMaxBytes?: number; // the most of it the Craig-Bampton modes take; not given: half of maxBytes
+  maxAgeSeconds?: number;    // an entry not used for longer is removed; not given: 30 days
+}
+export interface CondensationCacheStatistics {
+  memoryHits: number; diskHits: number; misses: number; stores: number; refusedStores: number; evictions: number;
+  refusedFiles: number; bytesRead: number; bytesWritten: number; missCauses: Record<string, number>;
+}
+// What a cache holds: sizes and counts per kind, on disk and in memory, its limits, its least recently used entries.
+export interface CondensationCacheInfo {
+  folder: string | null; maxBytes: number; recoveryMaxBytes: number; maxAgeSeconds: number;
+  reductionBytes: number; recoveryBytes: number; reductionEntries: number; recoveryEntries: number;
+  unitCount: number; memoryBytes: number; memoryEntries: number;
+  oldest: { fileName: string; kind: "reduction" | "recovery_data"; unitId: number; modelTag: string; bytes: number;
+            lastUsed: number }[];
+  statistics: CondensationCacheStatistics;
+}
+// A condensation cache (OosSolver.condensationCache).
 export interface CondensationCache {
-  statistics(): { memoryHits: number; diskHits: number; misses: number; stores: number; refusedStores: number;
-                  evictions: number; missCauses: Record<string, number> };
+  statistics(): CondensationCacheStatistics;
+  folder(): string | null;
+  info(): CondensationCacheInfo;
+  // Removes the entries the filter selects (every entry without one), but those a running analysis uses.
+  clear(filter?: { kind?: "reduction" | "recovery_data"; usedBefore?: number; modelTag?: string }):
+    { removedEntries: number; removedBytes: number; keptInUse: number };
+  // The files of the folder that do not read back, none removed.
+  verify(): { fileName: string; refusal: string }[];
   delete(): void;
+}
+
+// What the units of condensation of a model are made of (Model.condensationUnitTable): unitIds, elementCounts and
+// boundaryCounts have one value per unit; elementUnits and elementIds one row per element of a unit; boundaryUnits and
+// boundaryNodeIds one row per boundary grid point of a unit.
+export interface CondensationUnitTable {
+  unitIds: Float64Array; elementCounts: Float64Array; boundaryCounts: Float64Array;
+  elementUnits: Float64Array; elementIds: Int32Array;
+  boundaryUnits: Float64Array; boundaryNodeIds: Int32Array;
 }
 
 // What the condensed path did.
@@ -364,6 +404,9 @@ export interface Model {
   // The automatic units of the model (modelFromReader's condensation: "automatic"); null when its units are the
   // components of the reader, or when it was read without them.
   condensationUnits(): AutomaticUnitSummary | null;
+  // The elements and the boundary grid points of every unit of the model (its automatic units, or its components),
+  // to show them or to name some of them in a condensation (fullUnits, a list of units).
+  condensationUnitTable(): CondensationUnitTable;
   // What MixedHybridFormulation read at every edge of the surface of the shells and of the skin of the solids; every
   // array is empty for a model in another formulation.
   surfaceEdges(): SurfaceEdges;
@@ -415,7 +458,8 @@ export declare class OosSolver {
   modelFromReader(oor: unknown, deck: unknown, options?: ModelOptions): Model;
   createOptimization(model: Model, declarations?: OptimizationDeclarations, settings?: OptimizationSettings): OptimizationProblem;
   // `modelOptions`: those of modelFromReader (a model in MixedHybridFormulation: elementFormulation and
-  // formulationGeometry).
+  // formulationGeometry). With settings.condensation the model is read with its component tables (its units are its
+  // components, or its automatic units with modelOptions.condensation: "automatic").
   prepareOptimization(oor: unknown, deck: unknown, declarations?: OptimizationDeclarations,
     settings?: OptimizationSettings, modelOptions?: ModelOptions): OptimizationProblem;
   optimizationFromReader(oor: unknown, deck: unknown, declarations?: OptimizationDeclarations,
@@ -437,7 +481,7 @@ export declare class OosSolver {
                    externalUnits?: ExternalUnitSettings[];
                    // statics: envelopes over the load cases, and whether the per-case tables of their kinds are kept
                    envelopes?: EnvelopeSpec[]; keepsCaseTables?: boolean }): AnalysisResult;
-  condensationCache(options?: { memoryBytes?: number }): CondensationCache;
+  condensationCache(options?: CondensationCacheOptions): CondensationCache;
   // The residual structure with superelements upstream of it (statics or modes).
   runSuperelements(residual: Model, parts: { id: number; model: Model; boundary: [number, number][] }[],
                    analysis?: "statics" | "modes",

@@ -802,7 +802,11 @@ The analyses and the gradients of a design may take the condensed path, reduced 
   (size and memory, the core's `PathChoice`), its plan condensing every unit but those the design drives
   (`DesignProblem::drivenUnits`: the units of the relations' fields and of the shape variables' grid points), those
   holding the zone of an external unit and those the planner recommends full. A SOL 200 deck runs "auto" by default;
-  its final analysis takes the same path.
+  its final analysis takes the same path. The API gives the plan from `OptimizationSettings::condensation`
+  (`api::OptimizationProblem`, planned once on the units of the model; JavaScript `settings.condensation`,
+  Python `prepare_optimization(condensation=...)`), with the cache of the settings. The units are the components of
+  the snapshot, or the unit set given to `DesignProblem` (the automatic units of the model): `FieldTargets` counts
+  the relations and the moved grid points on it, a grid point on the boundary between two units in both.
 - **Each analysis** (`DesignProblem::evaluateStatics` → `StaticSolution` with the plan): the design point's stamps per
   unit (`DesignPoint::designStamps` by `FieldTargets::unitIds`) are part of the condensation cache key, so that a unit
   the design does not drive is condensed in the first cycle and taken from the cache in every later one; a driven unit

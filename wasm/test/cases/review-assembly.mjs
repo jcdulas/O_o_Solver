@@ -46,6 +46,21 @@ function refuses(control, bulk, code, ...texts) {
 // The control lines with one selection replaced.
 const selecting = (command, set) => CONTROL.map((line) => (line.startsWith(command) ? `${command};${set}` : line));
 
+// --- 0. A parameter whose value is invalid stops the run ----------------------------------------------------------
+
+test("a parameter whose value is not of the kind it expects stops the run, and is not replaced by its default", () => {
+  // CoupledMass is an integer: written as a text it was ignored with a warning, and the lumped mass was used
+  refuses(CONTROL, [...ROD, "Parameter;CoupledMass;Yes"], "bad-param",
+    "Parameter CoupledMass: expected an integer, found the text \"Yes\"", "the run stops");
+  refuses(CONTROL, [...ROD, "Parameter;WeightToMass;-2."], "bad-param",
+    "Parameter WeightToMass: expected a positive real number, found -2");
+  refuses(CONTROL, [...ROD, "Parameter;MaxDiagonalRatio;Large"], "bad-param",
+    "Parameter MaxDiagonalRatio: expected a real number, found the text \"Large\"");
+  // the same parameters with valid values are read
+  withModel(deckOf(CONTROL, [...ROD, "Parameter;CoupledMass;1", "Parameter;WeightToMass;1.", "Parameter;MaxDiagonalRatio;1.e8"]),
+    (model) => hasNoError(solver.run(model, "statics")));
+});
+
 // --- 1. A set a subcase selects must be defined by a card ---------------------------------------------------------
 
 test("the rod of the review cases is solved without a diagnostic of an undefined set", () => {

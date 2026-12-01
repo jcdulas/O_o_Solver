@@ -27,8 +27,7 @@ struct SingularityOptions
     bool isTablePrinted = true; // PrintSingularities YES
 
     // The options of a subcase from the PARAM table (a Case Control PARAM overrides the Bulk Data one); `params` may be
-    // null (no table: the defaults). A value of the wrong kind or outside YES/NO is reported ("bad-param") and the
-    // default kept.
+    // null (no table: the defaults). A value of the wrong kind or outside YES/NO stops the run (refuseParam).
     [[nodiscard]] static SingularityOptions fromParams(const input::ParamTable* params,
                                                        std::optional<std::int32_t> subcase, base::DiagnosticSink& sink);
 };

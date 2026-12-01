@@ -66,6 +66,9 @@ struct PlanRequest
     // more than the interior), whatever the mode: the plan of condensation="auto" ("the units ...
     // the plan recommends keeping full excepted"). False: the plan recommends, it does not override.
     bool keepsFullWhereRecommended = false;
+    // Estimate the factorisation of the whole model too (CondensationPlan::fullPathEstimate), for a caller that
+    // compares the two paths. False leaves it at zero: a symbolic analysis of the whole model less.
+    bool estimatesFullPath = true;
 };
 
 // The plan of one unit.
@@ -151,6 +154,9 @@ public:
     [[nodiscard]] std::span<const UnitPlan> units() const noexcept { return m_units; }
     [[nodiscard]] const UnitPlan* find(std::int64_t unitId) const noexcept;
     [[nodiscard]] const ConnectionSummary& connectionSystem() const noexcept { return m_connections; }
+    // The estimates of the interface problem, of the full path and of the cost of each unit (UnitPlan::cost) are left
+    // at zero in the plan of one unit with no connection: that plan is the full path whatever they would say. That of
+    // the full path is left at zero too when the request does not ask it (PlanRequest::estimatesFullPath).
     [[nodiscard]] const InterfaceEstimate& interfaceEstimate() const noexcept { return m_interface; }
     // The factorisation of the whole model (every unit kept full), for comparison.
     [[nodiscard]] const InterfaceEstimate& fullPathEstimate() const noexcept { return m_fullPath; }

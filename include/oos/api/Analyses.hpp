@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -340,5 +341,47 @@ struct SuperelementAnalysisOutput
 // its entries at most `memoryBytes` (0: reduction::CacheOptions::DEFAULT_MEMORY_BYTES), the least recently used dropped
 // first.
 [[nodiscard]] std::shared_ptr<reduction::CondensationCache> makeCondensationCache(std::uint64_t memoryBytes);
+
+// What a condensation cache is made with. With a folder the entries are files too: they outlive the process, so that
+// a later run of the program, or another process on the same model, takes the units that did not change from them
+// (reduction::CondensationCache gives the layout of the folder, its lock and its clean-up).
+struct CondensationCacheSettings
+{
+    // The entries kept in memory between the analyses of the process, in bytes; 0: the default
+    // (reduction::CacheOptions::DEFAULT_MEMORY_BYTES).
+    std::uint64_t memoryBytes = 0;
+    // The folder of the cache on disk, created when missing; empty: the cache lives in memory only.
+    std::filesystem::path folder;
+    // With a folder: the most its entries take, in bytes (0: a share of the free space of the disk,
+    // reduction::CacheLimits), the most of it the Craig-Bampton modes take (0: half of it), and the age in seconds
+    // after which an entry that was not used is removed (0: reduction::CacheLimits::DEFAULT_MAX_AGE, 30 days).
+    std::uint64_t maxBytes = 0;
+    std::uint64_t recoveryMaxBytes = 0;
+    std::int64_t maxAgeSeconds = 0;
+};
+
+// The cache of the settings. Throws SolverError for limits that cannot be met (a recovery limit above the total one,
+// a negative age) and base::FileError when the folder cannot be created.
+[[nodiscard]] std::shared_ptr<reduction::CondensationCache> makeCondensationCache(
+    const CondensationCacheSettings& settings);
+
+// What the units of condensation of a model are made of, for a program that shows them or names some of them
+// (CondensationSettings::condensedUnits, fullUnits): the units by increasing ID, then one row per element of a unit
+// and one row per boundary grid point of a unit, each by unit then by ID.
+struct CondensationUnitTable
+{
+    std::vector<std::int64_t> unitIds;
+    std::vector<std::int64_t> elementCounts;  // per unit
+    std::vector<std::int64_t> boundaryCounts; // per unit: its points that a connection or another unit uses
+    std::vector<std::int64_t> elementUnits;   // per element row: its unit
+    std::vector<std::int32_t> elementIds;
+    std::vector<std::int64_t> boundaryUnits;  // per boundary row: its unit
+    std::vector<std::int32_t> boundaryNodeIds;
+};
+
+// The units of the model: those of `units` (its automatic units, AutomaticUnits.hpp), or its components when `units`
+// is null. Throws SolverError when the snapshot was read without its component tables.
+[[nodiscard]] CondensationUnitTable condensationUnitTable(const input::ModelSnapshot& snapshot,
+                                                          const ModelUnits* units = nullptr);
 
 } // namespace oos::api

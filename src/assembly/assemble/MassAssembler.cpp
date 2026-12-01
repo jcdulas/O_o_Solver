@@ -17,7 +17,7 @@ MassAssemblyOptions MassAssemblyOptions::fromParams(const input::ParamTable* par
         if (*factor > 0.0)
             options.weightToMass = *factor;
         else
-            sink.report(badParamDiagnostic("WeightToMass", "a positive real number"));
+            refuseParam(sink, "WeightToMass", "a positive real number", std::to_string(*factor));
     }
     return options;
 }
@@ -37,7 +37,7 @@ void MassAssembler::assemble(linalg::BlockSparseMatrix& target, base::ThreadPool
             massOptions.addedNonStructuralMass = shares->sharesOf(batchIndex);
             batch.family->computeMass(batch.view, range, massOptions, block);
         });
-    linalg::SparseAssembler(m_assembly)
+    linalg::SparseAssembler(source.sized(m_assembly))
         .assemble(
             source.elementCount(), [&source](std::size_t begin, std::size_t end, linalg::ContributionBlock& block)
             { source.writeContributions(begin, end, block); }, target, pool, cancellation);

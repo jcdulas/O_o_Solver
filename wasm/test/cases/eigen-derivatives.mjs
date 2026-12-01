@@ -329,15 +329,15 @@ for (const [convention, parameters] of [["Equilibrium", []], ["FiveSixths", [FIV
 // ---------------------------------------------------------------------------------------------------------------------
 // 4. The eigenvalue solver and the path of a design problem.
 //
-// run takes a condensation and the solvers of large models (substructuring, a factor in scratch files); a design
-// problem has neither: its roots are those of the Lanczos solver on the whole model, which its derivatives are exact
-// for. A setting that asks for another one names the settings a design problem has.
-test("a design problem refuses the eigenvalue solver and the condensation that a run takes", () => {
+// run takes the solvers of large models (substructuring, a factor in scratch files) and the streamed path; a design
+// problem has neither: its roots are those of the Lanczos solver, on the whole model or on its condensed units
+// (cases/condensation.mjs). A setting that asks for another one names the settings a design problem has.
+test("a design problem refuses the eigenvalue solver and the streamed path that a run takes", () => {
   const file = "/work/eigen-derivatives-settings.oos";
   oor.writeFile(file, rodPairDeck());
   const deck = oor.readModel(file);
   try {
-    for (const setting of [{ eigenSolver: "substructuring" }, { condensation: "all" }, { streamed: true }])
+    for (const setting of [{ eigenSolver: "substructuring" }, { streamed: true }])
       assert.throws(() => solver.optimizationFromReader(oor, deck, { responses: PAIR_RESPONSES },
         { analyses: { modes: [1] }, ...setting }), (error) => {
         assert.ok(error instanceof TypeError, String(error));

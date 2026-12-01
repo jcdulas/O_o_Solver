@@ -1,5 +1,7 @@
 #pragma once
 
+#include "oos/base/memory/KeptBlocks.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <limits>
@@ -16,6 +18,7 @@ namespace oos::base
 // The alignment of every large numeric buffer: one cache line, and the width of an AVX-512 register, so that the SIMD
 // kernels may use aligned loads on the first element of a column.
 inline constexpr std::size_t BUFFER_ALIGNMENT = 64;
+static_assert(BUFFER_ALIGNMENT == KEPT_BLOCK_ALIGNMENT, "the kept blocks are aligned as the buffers");
 
 // The tag of the constructors that leave the values uninitialised, for a buffer its user overwrites in whole before
 // reading it (as std::make_unique_for_overwrite).
@@ -52,7 +55,8 @@ public:
             return;
         if (size > std::numeric_limits<std::size_t>::max() / sizeof(T))
             throw std::bad_array_new_length();
-        m_data = static_cast<T*>(::operator new(size * sizeof(T), std::align_val_t{BUFFER_ALIGNMENT}));
+        // a large block comes from those the solver keeps when it has one of that size (KeptBlocks.hpp)
+        m_data = static_cast<T*>(takeLargeBlock(size * sizeof(T)));
     }
     AlignedBuffer(const AlignedBuffer&) = delete;
     AlignedBuffer& operator=(const AlignedBuffer&) = delete;
@@ -96,7 +100,7 @@ private:
     void release() noexcept
     {
         if (m_data != nullptr)
-            ::operator delete(m_data, std::align_val_t{BUFFER_ALIGNMENT});
+            giveLargeBlock(m_data, m_size * sizeof(T));
         m_data = nullptr;
         m_size = 0;
     }

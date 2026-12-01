@@ -32,6 +32,14 @@ void ElementMatrixBlock::append(std::int64_t elementRow, std::span<const Element
     m_valueOffsets.push_back(m_values.size());
 }
 
+void ElementMatrixBlock::appendDofs(std::int64_t elementRow, std::span<const ElementDof> dofs)
+{
+    m_elementRows.push_back(elementRow);
+    m_dofs.insert(m_dofs.end(), dofs.begin(), dofs.end());
+    m_dofOffsets.push_back(m_dofs.size());
+    m_valueOffsets.push_back(m_values.size());
+}
+
 std::span<const ElementDof> ElementMatrixBlock::dofs(std::size_t i) const
 {
     return std::span<const ElementDof>(m_dofs).subspan(m_dofOffsets[i], m_dofOffsets[i + 1] - m_dofOffsets[i]);

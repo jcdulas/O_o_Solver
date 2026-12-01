@@ -88,10 +88,11 @@ public:
 
     // The automatic units of the model (reduction::DissectionUnits): the node graph of the stiffness with its
     // relations ordered by nested dissection, the units the largest subtrees of its elimination tree whose recovery
-    // takes at most `maxUnitBytes`, the elements of `units` placed in them. The FreeBodySupport points stay on the
-    // interface. The caller regroups `units` by the element lists it gives (reduction::Regrouping). Throws
+    // takes at most the bound of `request`, the elements of `units` placed in them. The FreeBodySupport points stay
+    // on the interface. The caller regroups `units` by the element lists it gives (reduction::Regrouping). Throws
     // MemoryBudgetError.
-    [[nodiscard]] reduction::DissectionUnits dissect(const reduction::UnitSet& units, std::uint64_t maxUnitBytes) const;
+    [[nodiscard]] reduction::DissectionUnits dissect(const reduction::UnitSet& units,
+                                                     const reduction::DissectionRequest& request) const;
 
     [[nodiscard]] const reduction::PlanGraph& planGraph() const noexcept { return *m_planGraph; }
     [[nodiscard]] const AnalysisModel& analysisModel() const noexcept { return *m_model; }

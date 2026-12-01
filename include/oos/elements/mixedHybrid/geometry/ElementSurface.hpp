@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/core/Polynomial2.hpp"
 #include "oos/elements/mixedHybrid/geometry/MeshTopology.hpp"
 #include "oos/elements/mixedHybrid/geometry/Patch.hpp"
@@ -154,9 +155,12 @@ using EdgeSurfaceEvaluator = std::function<EdgeSurfacePoint(std::size_t element,
 // (the Gauss points of the edge rule of the elements in the reference, which reads their isoparametric map): for each
 // point of one element, the closest point of the other on the edge, and the angle between the two surfaces there,
 // whatever their orientations.
+// `pool`: the edges are read on it (each from the mesh and from `point`, which must be callable from several threads
+// at once); null: on the calling thread.
 // Reference: src/tdnns/analysis.rs::Analysis::geometry_report.
 [[nodiscard]] std::vector<EdgeGeometry> geometryReport(const MeshReadingInput& input, const Topology& topology,
-                                                       std::span<const double> tau, const EdgeSurfaceEvaluator& point);
+                                                       std::span<const double> tau, const EdgeSurfaceEvaluator& point,
+                                                       base::ThreadPool* pool = nullptr);
 
 // The same report from the patches of the elements, at `pointsPerEdge` Gauss points of each edge (2k + 4 in the
 // reference).

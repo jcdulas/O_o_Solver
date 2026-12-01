@@ -1,5 +1,6 @@
 #include "CheckRunner.hpp"
 #include "GeometryCheckMeshes.hpp"
+#include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/mixedHybrid/core/DualScalar.hpp"
 #include "oos/elements/mixedHybrid/core/Polynomial2.hpp"
 #include "oos/elements/mixedHybrid/geometry/EdgeSupport.hpp"
@@ -1191,4 +1192,47 @@ CHECK_CASE("geometry: outline turn of curved outlines")
                       "annulus: turn of edge " + std::to_string(e));
     }
     runner.expect(mh::degenerateCorners(annulus, annulusRead).empty(), "annulus: sound corners");
+}
+
+// The reading of a mesh on a thread pool is its reading on one thread, to the last bit: the curves of the edges
+// (their bulges) and the edges read as plane sections (their weights). Every pattern of cells on a distorted mesh of
+// three surfaces: a plane, a paraboloid with a cubic term (the normals of the triangles are made to agree there: the
+// least squares run) and a surface of two sines. Several pools, each several times: the threads meet in another order
+// at every run.
+CHECK_CASE("geometry: the reading on a thread pool is the reading on one thread")
+{
+    const std::array<std::function<double(double, double)>, 3> heights{
+        [](double, double) { return 0.0; },
+        [](double x, double y) { return 0.10 * x * x - 0.07 * y * y + 0.08 * x * x * y + 0.05 * y * y * y; },
+        [](double x, double y) { return 0.08 * std::sin(3.0 * x) * std::sin(2.0 * y); }};
+    const auto isSameValue = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+    for (std::size_t surface = 0; surface < heights.size(); ++surface)
+        for (const CellPattern pattern : {CellPattern::Quadrilaterals, CellPattern::FirstDiagonal,
+                                          CellPattern::SecondDiagonal, CellPattern::AlternateDiagonals, CellPattern::Mixed})
+        {
+            mh::MeshReadingInput input = flatMesh(1.0, 1.0, 10, 0.2, pattern);
+            for (Vector3& p : input.grids)
+                p[2] = heights[surface](p[0], p[1]);
+            const mh::Topology alone = mh::Topology::fromMesh(input);
+            std::size_t different = 0;
+            for (const std::size_t threads : {2, 12})
+            {
+                oos::base::ThreadPool pool(threads);
+                for (int run = 0; run < 2; ++run)
+                {
+                    const mh::Topology shared = mh::Topology::fromMesh(input, &pool);
+                    for (std::size_t e = 0; e < alone.edges.size(); ++e)
+                    {
+                        const bool isSame = isSameValue(shared.weights[e], alone.weights[e]) &&
+                                            shared.bulges[e][0] == alone.bulges[e][0] &&
+                                            shared.bulges[e][1] == alone.bulges[e][1] &&
+                                            shared.bulges[e][2] == alone.bulges[e][2];
+                        different += isSame ? 0 : 1;
+                    }
+                }
+            }
+            runner.expect(different == 0, "surface " + std::to_string(surface) + ", pattern " +
+                                              std::to_string(static_cast<int>(pattern)) + ": " +
+                                              std::to_string(different) + " edges read differently");
+        }
 }

@@ -127,7 +127,9 @@ def compare():
     for name, declared in (("normals read from the mesh", False), ("normals of the surface", True)):
         moved, diagnostics = solve(CELLS, True, declared)
         error = float(np.linalg.norm(moved - reference, axis=1).max() / scale)
-        said = sorted({d["code"] for d in diagnostics if d["code"] in ("normals-read-from-mesh", "geometry-kink")})
+        # what the run says of the normals it read: a note, which is a warning on a mesh coarse for its curvature
+        told = ("normals-read-from-mesh", "mesh-coarse-for-curvature", "geometry-kink")
+        said = sorted({d["code"] for d in diagnostics if d["code"] in told})
         results[name] = (error, said)
     return results
 

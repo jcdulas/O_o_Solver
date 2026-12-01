@@ -5,6 +5,7 @@
 #include "oos/base/errors/InternalError.hpp"
 #include "oos/base/errors/MemoryBudgetError.hpp"
 #include "oos/base/math/Mat3.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/linalg/ordering/ConstrainedOrdering.hpp"
@@ -42,6 +43,9 @@ constexpr std::size_t RIGID_BODY_MODE_COUNT = 6;
 // 2048), never by the unit (a run of 800 000 consecutive ShellQuad4 would hold 3.7 GB outside the budget). The sums are
 // made element by element in the same order whatever the runs: the same bits.
 constexpr std::size_t ELEMENTS_PER_RUN = 2048;
+// The runs of elements computed on the pool before their matrices are visited in order (UnitElements::computeOnPool):
+// bounds what a wave holds to that many runs of matrices.
+constexpr std::size_t RUNS_PER_WAVE = 64;
 // buildGraph keeps the element stiffness matrices for assemble() while they take at most this fraction of the memory
 // left (1/8), as the full path's ElementMatrixStore keeps a share of the budget: beyond it, assemble() computes them
 // again.
@@ -149,7 +153,7 @@ UnitSystem::UnitSystem(const UnitModel& model, const UnitDescription& descriptio
             {"UnitSystem (", unitText(m_unitId), "): ", std::to_string(model.isConstrainedEverywhere.size()),
              " constraint flags for a g set of ", std::to_string(model.dofMap->gSetSize()),
              " DOFs; give one flag per g-set DOF"}));
-    buildStiffness(model, description, budget, pool, true);
+    buildStiffness(model, description, budget, pool, model.assemblesMass || model.keepsMass);
     order(budget, pool);
 }
 
@@ -956,6 +960,57 @@ public:
         }
     }
 
+    // The same as compute(0, size(), facet, visit) with the matrices computed on `pool`: the runs are computed by
+    // waves of RUNS_PER_WAVE, each run a task, then visited in the order of the list (the same visits of the same
+    // elements; a run is no longer than its family asks, ElementFamily::elementsPerAssemblyPiece). Without a pool of
+    // several threads, compute().
+    // PERFORMANCE: a unit computed the matrices of its elements on one thread whatever the pool it was given: with
+    // fewer units than threads the others waited (the two units the automatic cut gives a stiffened panel of 2 532
+    // shells of the mixed hybrid formulation took 5.0 s to condense on twelve threads, 3.5 s of it the matrices of
+    // their elements on two threads).
+    template <typename Facet, typename Visit>
+    void computeOnPool(base::ThreadPool* pool, Facet&& facet, Visit&& visit) const
+    {
+        if (pool == nullptr || pool->threadCount() <= 1)
+        {
+            compute(0, size(), facet, visit);
+            return;
+        }
+        // the runs: one batch, consecutive rows, within the piece of the family
+        std::vector<std::pair<std::size_t, std::size_t>> runs; // bounded by the elements of the unit
+        for (std::size_t k = 0; k < size();)
+        {
+            const assembly::AssemblyBatch& batch = m_set->batches()[m_places[k].batchIndex];
+            const std::size_t longest = std::min(ELEMENTS_PER_RUN, batch.family->elementsPerAssemblyPiece());
+            std::size_t last = k + 1;
+            while (last < size() && last - k < longest && m_places[last].batchIndex == m_places[k].batchIndex &&
+                   m_places[last].row == m_places[last - 1].row + 1)
+                ++last;
+            runs.emplace_back(k, last);
+            k = last;
+        }
+        std::vector<elements::ElementMatrixBlock> blocks(std::min(RUNS_PER_WAVE, runs.size()));
+        for (std::size_t first = 0; first < runs.size(); first += RUNS_PER_WAVE)
+        {
+            const std::size_t count = std::min(RUNS_PER_WAVE, runs.size() - first);
+            base::parallelFor(pool, count, 1,
+                              [&](std::size_t begin, std::size_t end)
+                              {
+                                  for (std::size_t r = begin; r < end; ++r)
+                                  {
+                                      const auto [k, last] = runs[first + r];
+                                      blocks[r].clear();
+                                      facet(static_cast<std::size_t>(m_places[k].batchIndex),
+                                            m_set->batches()[m_places[k].batchIndex],
+                                            elements::ElementRange{m_places[k].row, m_places[last - 1].row + 1},
+                                            blocks[r]);
+                                  }
+                              });
+            for (std::size_t r = 0; r < count; ++r)
+                visit(m_set->batches()[m_places[runs[first + r].first].batchIndex], blocks[r], runs[first + r].first);
+        }
+    }
+
 private:
     const assembly::ElementSet* m_set;
     base::BudgetedBuffer<ElementPlace> m_places;
@@ -1001,8 +1056,8 @@ void UnitSystem::buildGraph(const UnitModel& model, const UnitDescription& descr
     kept.isKept = true;
     kept.firstOfElement.assign(elements.size() + 1, 0);
     std::vector<linalg::NodeDof> localDofs; // bounded by an element
-    elements.compute(
-        0, elements.size(), computeStiffnessOrMass,
+    elements.computeOnPool(
+        pool, computeStiffnessOrMass,
         [&](const assembly::AssemblyBatch& batch, const elements::ElementMatrixBlock& block, std::size_t first)
         {
             const bool isStiffness = batch.family->facets().has(elements::Facet::Stiffness);
@@ -1638,16 +1693,30 @@ void UnitSystem::keepEnforcedCouplings(base::MemoryBudget& budget)
     std::size_t next = 0;
     std::size_t termCount = 0;
     std::vector<std::int64_t> coupled; // bounded by a point's degree
+    // PERFORMANCE: the coupled DOFs come point after point: the point of a DOF is found when the visit leaves the
+    // last one, and the block of a pair of points once for its terms (SymmetricBlockAccess::BlockCursor). Reading
+    // every term by its two DOFs took 0.66 s of the 8.2 s of the condensation of 23 units of shells of the mixed
+    // hybrid formulation on one thread.
+    SymmetricBlockAccess::BlockCursor cursor;
+    std::int32_t pointOfOther = 0;
+    const auto couplingOf = [&](std::int64_t other, std::int64_t dof, std::int32_t pointOfDof)
+    {
+        if (other < m_firstDof[static_cast<std::size_t>(pointOfOther)] ||
+            other >= m_firstDof[static_cast<std::size_t>(pointOfOther) + 1])
+            pointOfOther = access.nodeOf(other);
+        return access.read(other, pointOfOther, dof, pointOfDof, cursor);
+    };
     for (std::size_t dof = 0; dof < dofCount; ++dof)
     {
         if (m_roles[dof] != UnitDofRole::Constrained)
             continue;
         m_constrainedDofs[next++] = static_cast<std::int64_t>(dof);
-        forEachCoupledDof(pointOfLocalDof(static_cast<std::int64_t>(dof)),
+        const std::int32_t point = pointOfLocalDof(static_cast<std::int64_t>(dof));
+        forEachCoupledDof(point,
                           [&](std::int64_t other)
                           {
                               if (m_selection.equationOfDof(other) != linalg::DofSelection::ELIMINATED &&
-                                  access.read(other, static_cast<std::int64_t>(dof)) != 0.0)
+                                  couplingOf(other, static_cast<std::int64_t>(dof), point) != 0.0)
                                   ++termCount;
                           });
     }
@@ -1658,11 +1727,12 @@ void UnitSystem::keepEnforcedCouplings(base::MemoryBudget& budget)
     {
         const std::int64_t dof = m_constrainedDofs[k];
         m_constrainedOffsets[k] = static_cast<std::int64_t>(term);
-        forEachCoupledDof(pointOfLocalDof(dof),
+        const std::int32_t point = pointOfLocalDof(dof);
+        forEachCoupledDof(point,
                           [&](std::int64_t other)
                           {
                               const std::int32_t equation = m_selection.equationOfDof(other);
-                              const double value = access.read(other, dof);
+                              const double value = couplingOf(other, dof, point);
                               if (equation == linalg::DofSelection::ELIMINATED || value == 0.0)
                                   return;
                               m_constrainedEquations[term] = equation;
@@ -1679,13 +1749,17 @@ void UnitSystem::keepEnforcedCouplings(base::MemoryBudget& budget)
         heldIndexOf[static_cast<std::size_t>(m_constrainedDofs[k])] = static_cast<std::int32_t>(k);
     std::size_t heldTermCount = 0;
     for (std::size_t k = 0; k < constrained; ++k)
-        forEachCoupledDof(pointOfLocalDof(m_constrainedDofs[k]),
+    {
+        const std::int32_t point = pointOfLocalDof(m_constrainedDofs[k]);
+        forEachCoupledDof(point,
                           [&](std::int64_t other)
                           {
+                              // the test of the index first: few DOFs are held, and their couplings alone are read
                               if (heldIndexOf[static_cast<std::size_t>(other)] >= 0 &&
-                                  access.read(other, m_constrainedDofs[k]) != 0.0)
+                                  couplingOf(other, m_constrainedDofs[k], point) != 0.0)
                                   ++heldTermCount;
                           });
+    }
     m_heldOffsets = base::BudgetedBuffer<std::int64_t>(budget, constrained + 1, "unit held DOF couplings");
     m_heldIndices = base::BudgetedBuffer<std::int32_t>(budget, heldTermCount, "unit held DOF couplings");
     m_heldValues = base::BudgetedBuffer<double>(budget, heldTermCount, "unit held DOF couplings");
@@ -1693,12 +1767,15 @@ void UnitSystem::keepEnforcedCouplings(base::MemoryBudget& budget)
     for (std::size_t k = 0; k < constrained; ++k)
     {
         m_heldOffsets[k] = static_cast<std::int64_t>(heldTerm);
-        forEachCoupledDof(pointOfLocalDof(m_constrainedDofs[k]),
+        const std::int32_t point = pointOfLocalDof(m_constrainedDofs[k]);
+        forEachCoupledDof(point,
                           [&](std::int64_t other)
                           {
                               const std::int32_t index = heldIndexOf[static_cast<std::size_t>(other)];
-                              const double value = access.read(other, m_constrainedDofs[k]);
-                              if (index < 0 || value == 0.0)
+                              if (index < 0)
+                                  return;
+                              const double value = couplingOf(other, m_constrainedDofs[k], point);
+                              if (value == 0.0)
                                   return;
                               m_heldIndices[heldTerm] = index;
                               m_heldValues[heldTerm] = value;

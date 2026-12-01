@@ -81,7 +81,8 @@ for full and streamed statics, for the mass of a real eigenvalue analysis and fo
   LanczosEigenMethod and BucklingEigenMethod), the element check, the DOF map, the connectivity; per constraint set Gm, the sets, the pattern, Kgg,
   Knn, AutoSingularityConstr, and `reduce()` for the other g-set matrices on the pattern (the mass, the differential stiffness).
   The static solution uses them too, with the same bits: it adds the checks of its subcases and output plans and its
-  output volume estimate to the model (`AnalysisModelOptions`), the r set of FreeBodySupport or the supports of Parameter
+  output volume estimate to the model (`AnalysisModelOptions`; `expectsElementRecovery` tells the model of an element
+  formulation whether a result of the elements will be read), the r set of FreeBodySupport or the supports of Parameter
   InertiaRelief = −2 and the element matrices kept by the connectivity pass to the constraint set
   (`ConstrainedSystemOptions`). `common/RunChecks` (`stopOnErrors`, `reportSupport`) is shared by all.
 - `common/FactorisedSet`: a constraint set of a static run kept with its factor (`StaticOptions::keepsSystems`,
@@ -152,7 +153,11 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
   of an element formulation and the kernels of its elements.
   `dissect()` cuts the model into automatic units on the same graph (`reduction::DissectionUnits`: the subtrees of
   the elimination tree of a nested dissection whose recovery fits a bound, the FreeBodySupport points on the
-  interface), for the caller to regroup the units by (`reduction::Regrouping`, `api::AutomaticUnits`).
+  interface), for the caller to regroup the units by (`reduction::Regrouping`, `api::AutomaticUnits`). The planner
+  the units were made with is kept with them (`api::KeptPlanner`) and plans the first static analysis of the model;
+  with the model of an element formulation that analysis also takes its index and runs in the memory budget of the
+  planner, where the model reserved what it keeps of its elements: the model is built once for the cut, the plan and
+  the analysis.
 - `common/GlueUnitCheck`: the glued points whose equations join units (their face's corners in another unit), handed
   by `plan()` to the plan as interface relations; the glue of the BCONTACT every subcase selects is in the planner's
   Gm, one relation per glued point (`reduction::glueRelationKey`).
@@ -170,10 +175,13 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
 - `sol101/CondensedStatics` (its class comment lists the steps): with `StaticOptions::condensation`, the units of the
   plan condensed once for every subcase (`reduction::PlannedUnits`, `UnitSystem`, `UnitLoadBasis` on the rows that
   load each unit, `StaticCondensation`); per constraint set the interface problem, inertia relief from the units'
-  rigid-body mass properties and inertial patterns, the boundary basis and the recovery of the units asked for
+  rigid-body mass properties and inertial patterns (a complete static run without inertia relief, without a cache
+  and that hands nothing over assembles no mass for its units: `Inputs::skipsUnitMass`), the boundary basis and the
+  recovery of the units asked for
   (`StaticOptions::recoveredUnits`, default: those an output request reaches), each case handed to `StaticSolution`'s
   outputs and checks as g-set vectors. At scale: the load vectors of the patterns made from the compact load matrix's
-  columns where the family allows it (no pass over the g set per vector), the points the outputs may take listed once,
+  columns where the family allows it (no pass over the g set per vector), the dense load vectors of the elements
+  kept while the units are condensed (each unit read them again), the points the outputs may take listed once,
   a unit no case of a batch loads left out of the case loop, and the seconds of each phase in the record
   (`CondensedRunRecord`, `CondensedSetRecord`). The outputs of a unit not recovered are left out and listed
   ("output-not-recovered"); the checks (OLOAD and SinglePointConstr force resultants, EPSILON, external work) and the grid point

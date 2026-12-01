@@ -45,6 +45,10 @@ inline constexpr std::string_view MIXED_HYBRID_DEGREE_PARAMETER = "MixedHybridDe
 // affine map. The lines alone and the solids then keep the default degree, and so do the shells that share an edge with
 // a solid.
 inline constexpr std::string_view MIXED_HYBRID_AUTOMATIC_DEGREE = "Auto";
+// The model parameter that lets the automatic degree solve a linear static analysis twice: `Yes` raises to degree 4,
+// after a first solve, the shells that its solution loads most, and solves again; `No`, the default, keeps the
+// degrees chosen from the shape of the shells, in one solve.
+inline constexpr std::string_view MIXED_HYBRID_DEGREE_ADAPTATION_PARAMETER = "MixedHybridDegreeAdaptation";
 
 // A component released at an end of a line (the pin flags PA, PB of a bar or beam, section 4.2): the line's own
 // unknown there instead of the grid point's, DOF `index` of the entity `entity` (the end of the line), along the unit
@@ -159,6 +163,7 @@ public:
                      std::vector<std::vector<FormulationRelationTerm>>& rows) const override;
     [[nodiscard]] std::optional<base::Vec3> commonShellNormal(std::int32_t gridRow) const override;
     void shellEdges(std::vector<std::array<std::int32_t, 2>>& edges) const override;
+    void expectElementRecovery(bool isExpected) const override;
     void affineField(EntityLayout::Kind kind, const base::Mat3& gradient, const base::Vec3& translation,
                      std::span<double> entityValues) const override;
 
@@ -345,15 +350,16 @@ private:
     // The shell elements of every shell card of the snapshot.
     void readShells(const SnapshotIndex& index);
     // The ShellPart of the shells (and of the lines on their edges), and its entities.
-    void buildShellPart(const SnapshotIndex& index, const std::set<std::int32_t>* quarticShells);
+    void buildShellPart(const SnapshotIndex& index, const std::set<std::int32_t>* quarticShells,
+                        base::ThreadPool* pool);
     // The edges of the shells between two grid points of the solids (a superset of those the solids share).
     [[nodiscard]] std::set<EdgeKey> shellEdgesOnSolids() const;
     // The geometry report of the shells (spec section 10.5), as diagnostics of the model: its summary, and the edges
     // named, warnings where the reading takes as smooth an edge that kinks or an outline that turns.
-    void reportGeometry();
+    void reportGeometry(base::ThreadPool* pool);
     // The largest angle along each edge of the shells between the normal of the surface read and the normal of the
     // plane of the corners of a shell of the edge (the rounding of the reading).
-    [[nodiscard]] std::map<EdgeKey, double> edgeRoundings() const;
+    [[nodiscard]] std::map<EdgeKey, double> edgeRoundings(base::ThreadPool* pool = nullptr) const;
     // The report of the skin of the solids: its edges in the table of the edges read, a summary, and the edges that
     // the fold angle alone made sharp with an angle near it (a coarse curved skin, or a shallow fold).
     void reportSkinGeometry();

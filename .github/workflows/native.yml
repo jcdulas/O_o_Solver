@@ -2,6 +2,8 @@ name: Native
 
 # Builds the libraries natively with the oldest compiler the sources are written for (GCC 12), with the warnings of
 # the project as errors, and runs the native checks of the element kernels (checks/), which need no reader.
+# A second job builds the bridge to the model library (OOS_WITH_MODEL: native/ModelFromDeck.cpp) against the sources
+# of the O_o_Model repository, and runs its checks (native/checks/) and the C++ example of the guides.
 
 on:
   push:
@@ -11,6 +13,8 @@ on:
       - 'include/**'
       - 'cmake/**'
       - 'checks/**'
+      - 'native/**'
+      - 'docs/examples/memory_plate.cpp'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - '!**/*.md'
@@ -21,6 +25,8 @@ on:
       - 'include/**'
       - 'cmake/**'
       - 'checks/**'
+      - 'native/**'
+      - 'docs/examples/memory_plate.cpp'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - '!**/*.md'
@@ -33,6 +39,12 @@ permissions:
 concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # The model library the bridge is built against: the main branch of its repository, which the WebAssembly suites
+  # follow too (the wasm-latest release of that repository).
+  MODEL_REPOSITORY: ${{ github.repository_owner }}/O_o_Model
+  MODEL_REF: main
 
 jobs:
   checks:
@@ -55,3 +67,40 @@ jobs:
           cmake --build build/release -j "$(nproc)"
       - name: Run the native checks
         run: build/release/checks/oos_native_checks
+
+  bridge:
+    name: Build the bridge to the model library and run its checks
+    runs-on: ubuntu-latest
+    container: gcc:12
+    timeout-minutes: 120
+    steps:
+      - name: Install CMake and Ninja
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends cmake ninja-build
+      - name: Check out sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the model library
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.MODEL_REPOSITORY }}
+          ref: ${{ env.MODEL_REF }}
+          path: external/model
+      - name: Build and install the model library
+        # Without its file adapters: the bridge reads decks made in memory, and the library then needs no other one.
+        # Its warnings are checked by its own repository, with its own compiler: they do not stop this job.
+        run: |
+          cmake -S external/model -B build/model -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOOR_FORMATS= -DOOR_BUILD_TESTS=OFF -DOOR_WARNINGS_AS_ERRORS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/build/model-sdk"
+          cmake --build build/model -j "$(nproc)"
+          cmake --install build/model
+      - name: Build the libraries with the bridge, its checks and the example
+        run: |
+          cmake -S . -B build/bridge -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOOS_WITH_MODEL=ON -DOOS_BUILD_NATIVE_CHECKS=ON -DCMAKE_PREFIX_PATH="$PWD/build/model-sdk"
+          cmake --build build/bridge -j "$(nproc)" --target oos_bridge_checks oos_memory_plate_example
+      - name: Run the checks of the bridge
+        run: build/bridge/native/checks/oos_bridge_checks
+      - name: Run the C++ example of the guides
+        run: build/bridge/native/checks/oos_memory_plate_example

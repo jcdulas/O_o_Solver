@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -323,8 +324,8 @@ CHECK_CASE("shell degree: departure of the shapes")
     const auto degreeOf = [&](const mh::SurfaceAt& surface, double thickness)
     { return mh::chooseShellDegree(mh::shellShapeDeparture(4, surface), thickness, choice); };
     runner.expect(degreeOf(parallelogram, 0.01) == choice.baseDegree, "degree of a parallelogram");
-    // the trapezoid above: a departure of 0.1; one that tapers to a fifth of its base: 0.33
-    runner.expect(degreeOf(trapezoid, 0.01) == choice.enrichedDegree, "degree of a trapezoid");
+    // the trapezoid above: a departure of 0.1, under the limit of 0.2; one that tapers to a fifth of its base: 0.33
+    runner.expect(degreeOf(trapezoid, 0.01) == choice.baseDegree, "degree of a moderate trapezoid");
     const auto tapered = bilinear({mh::SpaceVector{0, 0, 0}, mh::SpaceVector{1, 0, 0}, mh::SpaceVector{0.6, 1, 0},
                                    mh::SpaceVector{0.4, 1, 0}});
     runner.expect(degreeOf(tapered, 0.01) == choice.enrichedDegree, "degree of a tapered element");
@@ -332,6 +333,68 @@ CHECK_CASE("shell degree: departure of the shapes")
 
 // The degrees a part chooses: the lowest for a regular mesh, the highest for the shells away from an affine one, and
 // the degree of the part for those of an edge named full.
+// Every grid of the part holds a rotation: no side of the outline carries an edge layer, and the degrees are those
+// of the shapes alone (ShellPartInput::gridsWithHeldRotation).
+void holdEveryRotation(mh::ShellPartInput& input)
+{
+    for (std::size_t g = 0; g < input.grids.size(); ++g)
+        input.gridsWithHeldRotation.insert(g);
+}
+
+// The row of cells along a side of the outline that holds no rotation takes the highest degree when the section has
+// transverse shear: a soft support or a free side carries an edge layer one thickness wide, which a cubic cell
+// misses. A flat plate of 4 x 4 cells of side 1, thickness 0.01.
+CHECK_CASE("shell degree: the outline row is enriched along the sides that hold no rotation")
+{
+    constexpr std::size_t N = 4;
+    const MappedMesh mesh = mappedMesh(N, N, [](double s, double t) { return mh::SpaceVector{4.0 * s, 4.0 * t, 0.0}; });
+    const auto quarticCells = [&](const mh::Section& section, const std::set<std::size_t>& held)
+    {
+        mh::ShellPartInput input = shellInput(mesh, section, false);
+        input.checkElements = false;
+        input.degreeChoice = mh::ShellDegreeChoice{};
+        input.gridsWithHeldRotation = held;
+        const mh::ShellPart part(input);
+        std::vector<std::size_t> cells;
+        for (std::size_t ie = 0; ie < N * N; ++ie)
+            if (part.shellDegree(ie) == 4)
+                cells.push_back(ie);
+        return cells;
+    };
+    const mh::Section section = isotropicSection(2.1e11, 0.3, 0.01);
+    // the grids of the outline, and those of the side s = 0 alone (grid (i, j) is i (N + 1) + j)
+    std::set<std::size_t> outline;
+    std::set<std::size_t> firstSide;
+    for (std::size_t i = 0; i <= N; ++i)
+        for (std::size_t j = 0; j <= N; ++j)
+        {
+            if (i == 0 || i == N || j == 0 || j == N)
+                outline.insert(i * (N + 1) + j);
+            if (i == 0)
+                firstSide.insert(j);
+        }
+    // no rotation held (free or softly supported sides): the twelve cells of the outline
+    runner.expect(quarticCells(section, {}).size() == 12, "the row of the outline along free sides");
+    // every rotation of the outline held (hard supports, clamped sides, symmetry planes): none
+    runner.expect(quarticCells(section, outline).empty(), "no cell along sides that hold a rotation");
+    // one side held: its row of four cells keeps the lowest degree but for its two corner cells, which are on the
+    // rows of the two sides next to it
+    const std::vector<std::size_t> oneHeld = quarticCells(section, firstSide);
+    runner.expect(oneHeld.size() == 10,
+                  "ten cells when one side holds its rotations: " + std::to_string(oneHeld.size()));
+    runner.expect(std::find(oneHeld.begin(), oneHeld.end(), 1) == oneHeld.end() &&
+                      std::find(oneHeld.begin(), oneHeld.end(), 2) == oneHeld.end(),
+                  "the two middle cells of the held side keep the lowest degree");
+    // a section without transverse shear has no edge layer
+    mh::Section thin = section;
+    thin.h.reset();
+    runner.expect(quarticCells(thin, {}).empty(), "no cell without transverse shear");
+    // cells about as small as the layer resolve it themselves: cells of side 1 with a thickness of 0.8 (the limit of
+    // a quadrilateral is 1.5 thicknesses), and not with a thickness of 0.5
+    runner.expect(quarticCells(isotropicSection(2.1e11, 0.3, 0.8), {}).empty(), "no cell as small as the layer");
+    runner.expect(quarticCells(isotropicSection(2.1e11, 0.3, 0.5), {}).size() == 12, "cells of two thicknesses");
+}
+
 CHECK_CASE("shell degree: the degrees a part chooses from the shapes")
 {
     const mh::Section section = isotropicSection(2.1e11, 0.3, 0.01);
@@ -340,6 +403,7 @@ CHECK_CASE("shell degree: the degrees a part chooses from the shapes")
     mh::ShellPartInput input = shellInput(regular, section, false);
     input.checkElements = false;
     input.degreeChoice = mh::ShellDegreeChoice{};
+    holdEveryRotation(input);
     const mh::ShellPart flat(input);
     bool lowest = true;
     for (std::size_t ie = 0; ie < 6; ++ie)
@@ -347,10 +411,11 @@ CHECK_CASE("shell degree: the degrees a part chooses from the shapes")
     runner.expect(lowest, "the cells of a regular mesh keep the lowest degree");
 
     MappedMesh moved = regular;
-    moved.grids[4] = {1.4, 1.25, 0.0}; // a grid of the inside, away from the regular mesh
+    moved.grids[4] = {1.75, 1.6, 0.0}; // a grid of the inside, far from its place in the regular mesh
     mh::ShellPartInput distortedInput = shellInput(moved, section, false);
     distortedInput.checkElements = false;
     distortedInput.degreeChoice = mh::ShellDegreeChoice{};
+    holdEveryRotation(distortedInput);
     const mh::ShellPart distorted(distortedInput);
     std::size_t highest = 0;
     for (std::size_t ie = 0; ie < 6; ++ie)
@@ -365,6 +430,7 @@ CHECK_CASE("shell degree: the degrees a part chooses from the shapes")
     mh::ShellPartInput taperedInput = shellInput(tapered, section, false);
     taperedInput.checkElements = false;
     taperedInput.degreeChoice = mh::ShellDegreeChoice{};
+    holdEveryRotation(taperedInput);
     const mh::ShellPart taper(taperedInput);
     std::size_t four = 0;
     for (std::size_t ie = 0; ie < 6; ++ie)
@@ -462,6 +528,7 @@ CHECK_CASE("shell degree: curvature enriches a thin panel even on regular cells"
         mh::ShellPartInput input = shellInput(panel, isotropicSection(7e10, 0.3, thickness), false);
         input.checkElements = false;
         input.degreeChoice = mh::ShellDegreeChoice{};
+        holdEveryRotation(input);
         for (auto& shell : input.shells)
             shell.gridThicknesses = corners;
         const mh::ShellPart part(input);

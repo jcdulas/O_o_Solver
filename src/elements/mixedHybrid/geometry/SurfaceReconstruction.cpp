@@ -1,6 +1,7 @@
 #include "SurfaceReconstruction.hpp"
 
 #include "oos/base/errors/InternalError.hpp"
+#include "oos/base/threading/ParallelFor.hpp"
 #include "oos/elements/mixedHybrid/core/DenseDecompositions.hpp"
 #include "oos/elements/mixedHybrid/core/Matrix.hpp"
 
@@ -22,6 +23,8 @@ constexpr double STRAIGHT_LINE_TOLERANCE = 1e-24;
 constexpr double STRAIGHT_BOUNDARY_TOLERANCE = 1e-9;
 // Below this norm the cross product of the two line tangents of an element at a grid gives no normal.
 constexpr double PARALLEL_TANGENTS = 1e-12;
+// The elements, or the sites, one task of the agreement of the normals reads (tens of microseconds each).
+constexpr std::size_t AGREEMENT_PIECE = 16;
 // Gauss-Newton iterations of a fan normal on the unit sphere.
 constexpr int FAN_NORMAL_ITERATIONS = 12;
 // The highest level of the conditions of a fan normal (see fanNormalAt).
@@ -61,6 +64,13 @@ constexpr double QUADRIC_COLUMN_TOLERANCE = 1e-14;
 constexpr double QUADRIC_RIDGE = 1e-12;
 // The variance added to the residual of the fit: a perfect fit is still known to the round-off.
 constexpr double QUADRIC_VARIANCE_FLOOR = 1e-20;
+// Above this share of a slope of the fit in a combination of its coefficients that its grids do not determine, the
+// fit says nothing of the normal (fitAt): the ridge times the variance of the slope in the scaled normal equations,
+// which is the ridge over the smallest eigenvalue of those equations for a slope along its vector. Measured on meshes
+// of a cylinder along its lines: the smallest pivot of the scaled normal equations is 1e-2 or more inside the mesh
+// (a share of 1e-10 at most) and 2e-12 to 7e-12, the ridge itself, at the grids next to a corner of the outline (a
+// share of the order of 0.1): the limit is far from both.
+constexpr double QUADRIC_UNDETERMINED_SHARE = 1e-6;
 // Guards of divisions whose terms may all vanish.
 constexpr double TINY = 1e-300;
 // An open fan of three quadrilaterals at a grid is a mesh transition on a boundary that goes straight on when the
@@ -106,8 +116,9 @@ Vector3 negated(const Vector3& v)
 
 } // namespace
 
-SurfaceReconstruction::SurfaceReconstruction(const MeshReadingInput& input, const Topology& topology)
-    : m_input(input), m_topology(topology)
+SurfaceReconstruction::SurfaceReconstruction(const MeshReadingInput& input, const Topology& topology,
+                                             base::ThreadPool* pool)
+    : m_input(input), m_topology(topology), m_pool(pool != nullptr && pool->threadCount() > 1 ? pool : nullptr)
 {
     for (std::size_t e = 0; e < topology.edges.size(); ++e)
     {
@@ -116,6 +127,47 @@ SurfaceReconstruction::SurfaceReconstruction(const MeshReadingInput& input, cons
         m_nodeEdges[topology.edges[e].lower].push_back(e);
         m_nodeEdges[topology.edges[e].higher].push_back(e);
     }
+    for (const ShellCorners& corners : input.shells)
+        m_hasTriangles = m_hasTriangles || corners.count == 3;
+    const bool isShared = m_pool != nullptr;
+    m_candidates.share(isShared);
+    m_continuation.share(isShared);
+    m_tangent.share(isShared);
+    m_lineTangent.share(isShared);
+    m_branch.share(isShared);
+    m_tangentUncertainty.share(isShared);
+    m_fits.share(isShared);
+    m_reversesTurn.share(isShared);
+    m_tangentVariance.share(isShared);
+    m_section.share(isShared);
+    m_fitGrids.share(isShared);
+    m_fans.share(isShared);
+    m_fanNormals.share(isShared);
+}
+
+void SurfaceReconstruction::releaseCaches()
+{
+    using Slices = ByGridPair<double>;
+    base::parallelFor(m_pool, Slices::SLICES, 1,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t slice = begin; slice < end; ++slice)
+                          {
+                              m_candidates.releaseSlice(slice);
+                              m_continuation.releaseSlice(slice);
+                              m_tangent.releaseSlice(slice);
+                              m_lineTangent.releaseSlice(slice);
+                              m_branch.releaseSlice(slice);
+                              m_tangentUncertainty.releaseSlice(slice);
+                              m_fits.releaseSlice(slice);
+                              m_reversesTurn.releaseSlice(slice);
+                              m_tangentVariance.releaseSlice(slice);
+                              m_section.releaseSlice(slice);
+                              m_fitGrids.releaseSlice(slice);
+                              m_fans.releaseSlice(slice);
+                              m_fanNormals.releaseSlice(slice);
+                          }
+                      });
 }
 
 const std::vector<std::size_t>& SurfaceReconstruction::elementsOf(std::size_t a, std::size_t b) const
@@ -125,8 +177,7 @@ const std::vector<std::size_t>& SurfaceReconstruction::elementsOf(std::size_t a,
 
 const Vector3* SurfaceReconstruction::sectionNormal(std::size_t a, std::size_t b) const
 {
-    const auto it = m_section.find({a, b});
-    return it == m_section.end() ? nullptr : &it->second;
+    return m_section.find({a, b});
 }
 
 // The grid d of element e such that a − d is its other edge at grid a.
@@ -210,10 +261,9 @@ std::pair<std::vector<SurfaceReconstruction::RingStep>, bool> SurfaceReconstruct
 // Reference: Reconstruction::candidates (cached: a function of the mesh alone).
 const std::map<std::size_t, bool>& SurfaceReconstruction::candidates(std::size_t a, std::size_t b)
 {
-    if (const auto it = m_candidates.find({a, b}); it != m_candidates.end())
-        return it->second;
-    std::map<std::size_t, bool> found = candidatesAt(a, b);
-    return m_candidates.emplace(GridPair{a, b}, std::move(found)).first->second;
+    if (const std::map<std::size_t, bool>* kept = m_candidates.find({a, b}))
+        return *kept;
+    return m_candidates.keep({a, b}, candidatesAt(a, b));
 }
 
 // The corner angle of element e at its grid a.
@@ -625,8 +675,8 @@ std::vector<Vector3> SurfaceReconstruction::chain(std::size_t a, std::size_t b, 
 // Reference: Reconstruction::continuation.
 SurfaceReconstruction::Continuation SurfaceReconstruction::continuation(std::size_t a, std::size_t b)
 {
-    if (const auto it = m_continuation.find({a, b}); it != m_continuation.end())
-        return it->second;
+    if (const Continuation* kept = m_continuation.find({a, b}))
+        return *kept;
     const std::map<std::size_t, bool>& found = candidates(a, b);
     const Vector3 d = sub3(position(b), position(a));
     const double length = norm3(d);
@@ -649,17 +699,17 @@ SurfaceReconstruction::Continuation SurfaceReconstruction::continuation(std::siz
     double spread = 0.0;
     for (const Vector3& t : list)
         spread = std::fmax(spread, norm3(sub3(t, out.tangent)));
-    m_branch[{a, b}] = spread;
-    m_continuation[{a, b}] = out;
-    return out;
+    // the spread first: whoever finds the continuation finds its spread
+    m_branch.keep({a, b}, spread);
+    return m_continuation.keep({a, b}, out);
 }
 
 // The unit tangent at grid a of the mesh line of edge a → b.
 // Reference: Reconstruction::line_tangent.
 Vector3 SurfaceReconstruction::lineTangent(std::size_t a, std::size_t b)
 {
-    if (const auto it = m_lineTangent.find({a, b}); it != m_lineTangent.end())
-        return it->second;
+    if (const Vector3* kept = m_lineTangent.find({a, b}))
+        return *kept;
     const Continuation own = continuation(a, b);
     Vector3 t = own.tangent;
     bool mirrored = false;
@@ -728,23 +778,33 @@ Vector3 SurfaceReconstruction::lineTangent(std::size_t a, std::size_t b)
             }
         }
     }
-    const auto branch = m_branch.find({a, b});
-    const double branchSpread = branch == m_branch.end() ? 0.0 : branch->second;
-    m_tangentUncertainty[{a, b}] = norm3(sub3(t, tCircle)) + spread + branchSpread;
-    m_lineTangent[{a, b}] = t;
-    return t;
+    const double* branch = m_branch.find({a, b});
+    const double branchSpread = branch == nullptr ? 0.0 : *branch;
+    // the uncertainty first: whoever finds the tangent finds its uncertainty
+    m_tangentUncertainty.keep({a, b}, norm3(sub3(t, tCircle)) + spread + branchSpread);
+    return m_lineTangent.keep({a, b}, t);
 }
 
 // The square of the uncertainty of the line tangent of edge a → b at a (zero when it was not computed).
 double SurfaceReconstruction::tangentUncertaintySquared(std::size_t a, std::size_t b) const
 {
-    const auto it = m_tangentUncertainty.find({a, b});
-    return it == m_tangentUncertainty.end() ? 0.0 : it->second * it->second;
+    const double* kept = m_tangentUncertainty.find({a, b});
+    return kept == nullptr ? 0.0 : *kept * *kept;
 }
 
 // The elements around grid g that continue element e without crossing a raw edge (e included).
+// PERFORMANCE: kept once walked. The fit at a grid asks the fans of every element of three rings at each of their
+// grids, about 240 fans for one fit where the mesh has three fans a triangle: the walk, with its edge lookups, was
+// most of the reading (60 % of 124 ms for 512 triangles of a cylinder).
 // Reference: Reconstruction::fan.
-std::vector<std::size_t> SurfaceReconstruction::fan(std::size_t e, std::size_t g)
+const std::vector<std::size_t>& SurfaceReconstruction::fan(std::size_t e, std::size_t g)
+{
+    if (const std::vector<std::size_t>* kept = m_fans.find({e, g}))
+        return *kept;
+    return m_fans.keep({e, g}, fanAt(e, g));
+}
+
+std::vector<std::size_t> SurfaceReconstruction::fanAt(std::size_t e, std::size_t g) const
 {
     std::vector<std::size_t> out{e};
     for (std::size_t k = 0; k < out.size(); ++k)
@@ -829,11 +889,9 @@ std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::fanNormal
                                                                                  std::size_t level)
 {
     const auto key = std::make_tuple(e, a, level);
-    if (const auto it = m_fanNormals.find(key); it != m_fanNormals.end())
-        return it->second;
-    const std::optional<FanNormal> out = fanNormalAt(e, a, level);
-    m_fanNormals[key] = out;
-    return out;
+    if (const std::optional<FanNormal>* kept = m_fanNormals.find(key))
+        return *kept;
+    return m_fanNormals.keep(key, fanNormalAt(e, a, level));
 }
 
 // The normal at grid a, on the side of element e, from the edges at a in the fan of e: the unit vector that best
@@ -1010,17 +1068,31 @@ std::optional<SurfaceReconstruction::FanNormal> SurfaceReconstruction::firstFanN
 // normal (firstFanNormal), and its rows, the chords first weighed as certain (see chordVariance).
 SurfaceReconstruction::NormalAgreement SurfaceReconstruction::normalAgreement()
 {
+    // PERFORMANCE: the first normals of the elements, then the rows of each site, are found on the pool: each is a
+    // function of the mesh alone, kept by element and by site and gathered in their order, so that the agreement is
+    // the same whatever the threads. They were half of the reading of a mesh of triangles.
     NormalAgreement out;
+    std::vector<std::array<std::optional<FanNormal>, 4>> firstNormals(m_input.shells.size());
+    base::parallelFor(m_pool, m_input.shells.size(), AGREEMENT_PIECE,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t e = begin; e < end; ++e)
+                              for (std::size_t k = 0; k < shell(e).count; ++k)
+                                  firstNormals[e][k] = firstFanNormal(e, shell(e).view()[k]);
+                      });
     std::map<GridPair, std::size_t> siteOf;
     for (std::size_t e = 0; e < m_input.shells.size(); ++e)
-        for (const std::size_t a : shell(e).view())
-            if (const std::optional<FanNormal> first = firstFanNormal(e, a))
+        for (std::size_t k = 0; k < shell(e).count; ++k)
+            if (const std::optional<FanNormal>& first = firstNormals[e][k])
             {
+                const std::size_t a = shell(e).view()[k];
                 siteOf.emplace(GridPair{e, a}, out.sites.size());
                 out.sites.push_back({e, a, first->normal});
             }
-    for (std::size_t s = 0; s < out.sites.size(); ++s)
+    std::vector<std::vector<AgreementRow>> rowsOfSite(out.sites.size());
+    const auto addRows = [&](std::size_t s)
     {
+        std::vector<AgreementRow>& rows = rowsOfSite[s];
         const std::size_t a = out.sites[s].grid;
         const Vector3& own = out.sites[s].normal;
         const std::vector<std::size_t> sheet = fan(out.sites[s].element, a);
@@ -1037,7 +1109,7 @@ SurfaceReconstruction::NormalAgreement SurfaceReconstruction::normalAgreement()
                 const bool measured = owners.size() == 1 || chain(h, a, 2).size() >= 2 || !chain(a, h, 1).empty();
                 const double variance =
                     measured ? tangentUncertaintySquared(a, h) : AGREEMENT_UNMEASURED_LINE_VARIANCE;
-                out.rows.push_back({t, 0.0, 1.0 / (variance + AGREEMENT_CONDITION_VARIANCE), false, {{s, 1.0}}});
+                rows.push_back({t, 0.0, 1.0 / (variance + AGREEMENT_CONDITION_VARIANCE), false, {{s, 1.0}}});
             }
             // the chord to h, with the mean of the normals there of the elements of the edge that are on the sheet of
             // the site, each turned to the side of the normal of the site: those of the sites, sought with it, and
@@ -1063,9 +1135,18 @@ SurfaceReconstruction::NormalAgreement SurfaceReconstruction::normalAgreement()
             for (const Vector3& v : given)
                 chord.value -= (dot3(v, own) < 0.0 ? -1.0 : 1.0) * dot3(v, chord.direction) / shared;
             chord.terms.emplace_back(s, 1.0);
-            out.rows.push_back(std::move(chord));
+            rows.push_back(std::move(chord));
         }
-    }
+    };
+    base::parallelFor(m_pool, out.sites.size(), AGREEMENT_PIECE,
+                      [&](std::size_t begin, std::size_t end)
+                      {
+                          for (std::size_t s = begin; s < end; ++s)
+                              addRows(s);
+                      });
+    for (std::vector<AgreementRow>& rows : rowsOfSite)
+        for (AgreementRow& row : rows)
+            out.rows.push_back(std::move(row));
     return out;
 }
 
@@ -1368,18 +1449,16 @@ Vector3 SurfaceReconstruction::lineNormal(std::size_t e, std::size_t a)
 // Reference: Reconstruction::fit (cached fitAt).
 std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fit(std::size_t e, std::size_t g)
 {
-    if (const auto it = m_fits.find({e, g}); it != m_fits.end())
-        return it->second;
-    const std::optional<QuadricFit> out = fitAt(e, g);
-    m_fits[{e, g}] = out;
-    return out;
+    if (const std::optional<QuadricFit>* kept = m_fits.find({e, g}))
+        return *kept;
+    return m_fits.keep({e, g}, fitAt(e, g));
 }
 
 bool SurfaceReconstruction::reversesTurn(std::size_t a, std::size_t b)
 {
     const EdgeKey edge = EdgeKey::of(a, b);
-    if (const auto it = m_reversesTurn.find(edge); it != m_reversesTurn.end())
-        return it->second;
+    if (const bool* kept = m_reversesTurn.find(edge))
+        return *kept;
     bool reverses = false;
     const auto& owners = elementsOf(a, b);
     if (owners.size() == 2 && shell(owners[0]).count == 3 && shell(owners[1]).count == 3 && facing(owners[0], a, b) &&
@@ -1394,8 +1473,7 @@ bool SurfaceReconstruction::reversesTurn(std::size_t a, std::size_t b)
             reverses = first && second && dot3(first->binormal, second->binormal) < 0.0;
         }
     }
-    m_reversesTurn.emplace(edge, reverses);
-    return reverses;
+    return m_reversesTurn.keep(edge, reverses);
 }
 
 // The normal of the surface at grid g, on the side of element e, from a quadric fitted on the neighbourhood of the
@@ -1420,7 +1498,21 @@ bool SurfaceReconstruction::reversesTurn(std::size_t a, std::size_t b)
 // they share only when their uncertainties are alike. Mesh lines that are circles of the surface keep their own
 // tangents: a cylinder or a sphere meshed along its circles is unchanged.
 // Reference: Reconstruction::fit.
-std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(std::size_t e, std::size_t g)
+// The grids of the fit at grid g on the side of element e (fitAt), and whether the mesh lines are irregular there.
+// PERFORMANCE: they depend on the fan of e at g and on whether e is a triangle, not on e itself: they are gathered
+// once for the elements of a fan (six triangles around a grid asked the same three rings six times, about 1 500
+// insertions each: most of what the reading still took once the fans were kept).
+const SurfaceReconstruction::FitGrids& SurfaceReconstruction::fitGrids(std::size_t e, std::size_t g)
+{
+    std::vector<std::size_t> sheet = fan(e, g);
+    std::sort(sheet.begin(), sheet.end());
+    const FitKey key{g, shell(e).count == 3, std::move(sheet)};
+    if (const FitGrids* kept = m_fitGrids.find(key))
+        return *kept;
+    return m_fitGrids.keep(key, fitGridsAt(e, g));
+}
+
+SurfaceReconstruction::FitGrids SurfaceReconstruction::fitGridsAt(std::size_t e, std::size_t g)
 {
     const auto nextRing = [&](const auto& elements)
     {
@@ -1463,6 +1555,14 @@ std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(st
         if (irregular && nodes.size() < 2 * QUADRIC_COEFFICIENTS)
             collectNodes(thirdRing);
     }
+    return FitGrids{std::move(nodes), irregular};
+}
+
+std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(std::size_t e, std::size_t g)
+{
+    const FitGrids& grids = fitGrids(e, g);
+    const std::set<std::size_t>& nodes = grids.nodes;
+    const bool irregular = grids.irregular;
     // eight coefficients: the fit must be over-determined to say anything
     if (nodes.size() < QUADRIC_LEAST_GRIDS)
         return std::nullopt;
@@ -1539,6 +1639,16 @@ std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(st
     const Vector3 n = unit3(add3(ez, add3(scl3(ex, -slopeX), scl3(ey, -slopeY))));
     const double dq2 =
         sigma2 * (covariance(0, 0) * inverse[0] * inverse[0] + covariance(1, 1) * inverse[1] * inverse[1]);
+    // The grids may leave a combination of the coefficients undetermined: on a mesh along the lines of a cylinder,
+    // the grids next to a corner of the outline take three values of each coordinate, on which y z ~ y³ and
+    // z² ~ y⁴ are combinations of y and y². Many quadrics then go through the grids, each with its own slope at g,
+    // and the ridge picks one of them: the residual vanishes and the regression calls certain a normal that is the
+    // surface's by chance only (0.2 to 5 degrees off on the cylinder). Such a fit takes no weight. Where the mesh
+    // lines are circles their uncertainty vanishes and the fit had none already; where a thin triangle three
+    // elements away makes them uncertain, the fit took the whole weight and bent a cylinder under pressure
+    // (radius over thickness 1000: radial displacements from -0.7 to 3.4 times the exact one, exact without it).
+    const bool isDetermined =
+        QUADRIC_RIDGE * std::fmax(covariance(0, 0), covariance(1, 1)) <= QUADRIC_UNDETERMINED_SHARE;
     // the uncertainty of the mesh lines at g: the two edges of e there
     double dl2 = 0.0;
     for (const std::size_t h : neighboursIn(shell(e), g))
@@ -1560,7 +1670,8 @@ std::optional<SurfaceReconstruction::QuadricFit> SurfaceReconstruction::fitAt(st
         dl2 = std::fmax(dl2, dot3(dn, dn) - 9.0 * dq2);
     const double df2 = dq2 + std::fmax(dot3(dn, dn) - dl2, 0.0);
     // the more certain of the two is taken; they share only when their uncertainties are alike
-    return QuadricFit{n, dl2 * dl2 / (dl2 * dl2 + df2 * df2 + TINY), dq2, sigma2 * size * size, irregular};
+    const double weight = isDetermined ? dl2 * dl2 / (dl2 * dl2 + df2 * df2 + TINY) : 0.0;
+    return QuadricFit{n, weight, dq2, sigma2 * size * size, irregular};
 }
 
 // The unit normal of the surface at grid a on the side of element e as the mesh gives it: that of the mesh lines and
@@ -1626,8 +1737,8 @@ SurfaceReconstruction::EdgeGridNormal SurfaceReconstruction::edgeGridNormal(cons
 // Reference: Reconstruction::tangent.
 Vector3 SurfaceReconstruction::tangent(std::size_t a, std::size_t b)
 {
-    if (const auto it = m_tangent.find({a, b}); it != m_tangent.end())
-        return it->second;
+    if (const Vector3* kept = m_tangent.find({a, b}))
+        return *kept;
     const Vector3 line = lineTangent(a, b);
     const std::size_t idx = m_topology.indexOf(a, b);
     const std::vector<std::size_t>& owners = m_topology.edgeElements[idx];
@@ -1658,7 +1769,7 @@ Vector3 SurfaceReconstruction::tangent(std::size_t a, std::size_t b)
         const bool sectionOnly = triangleEdge(a, b) && (owners.size() == 2 || !(informed(a, b) || informed(b, a)));
         const double weight = sectionOnly ? 1.0 : atA.weight;
         if (sectionOnly)
-            m_section[{a, b}] = atA.normal;
+            m_section.keep({a, b}, atA.normal);
         if (owners.size() == 1 && !sectionOnly)
         {
             // An informed outline supplies its own tangent. Projecting it onto a plane inferred from
@@ -1682,9 +1793,9 @@ Vector3 SurfaceReconstruction::tangent(std::size_t a, std::size_t b)
             t = unit3(add3(scl3(inPlane, 1.0 - weight), scl3(section, weight)));
         }
     }
-    m_tangentVariance[{a, b}] = variance;
-    m_tangent[{a, b}] = t;
-    return t;
+    // the variance first: whoever finds the tangent finds its variance
+    m_tangentVariance.keep({a, b}, variance);
+    return m_tangent.keep({a, b}, t);
 }
 
 Vector3 SurfaceReconstruction::bulge(std::size_t a, std::size_t b)
@@ -1705,8 +1816,8 @@ Vector3 SurfaceReconstruction::bulge(std::size_t a, std::size_t b)
     const Vector3 direction = unit3(sum);
     const auto varianceOf = [&](std::size_t p, std::size_t q)
     {
-        const auto it = m_tangentVariance.find({p, q});
-        return it == m_tangentVariance.end() ? 0.0 : it->second;
+        const double* kept = m_tangentVariance.find({p, q});
+        return kept == nullptr ? 0.0 : *kept;
     };
     const double variance = varianceOf(a, b) + varianceOf(b, a);
     return endSlopeBulge(u, length, direction, dot3(sigmaA, direction), dot3(sigmaB, direction), variance);

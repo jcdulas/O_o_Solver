@@ -100,6 +100,11 @@ struct UnitModel
     // Craig-Bampton: keep the unit's mass on its equations (UnitSystem::mass()), its relations eliminated
     // and its spiders absorbed as the stiffness's, for its fixed-interface modes and its reduced mass.
     bool keepsMass = false;
+    // Whether a unit assembles its mass for its rigid-body mass properties and its six inertial load patterns
+    // (UnitSystem::rigidBodyMass, inertialLoads). False for an analysis that reads neither (a static analysis without
+    // inertia relief that stores no unit in a cache): the unit then has no inertial loads (hasInertialLoads), a
+    // zero rigid-body mass, and its condensation no inertial pattern. Read as true with keepsMass.
+    bool assemblesMass = true;
 };
 
 // A block of the unit's stiffness between two of its boundary points (or a boundary point's diagonal block), as the
@@ -331,6 +336,11 @@ public:
     // inertial load patterns of inertia relief. Throws base::InternalError without equations or built again without
     // the mass (no mass assembled).
     [[nodiscard]] const linalg::DenseMatrix& inertialLoads() const;
+    // Whether inertialLoads() has them: the equations built with the mass of the unit (UnitModel::assemblesMass).
+    [[nodiscard]] bool hasInertialLoads() const noexcept
+    {
+        return m_hasEquations && m_inertialLoads.rows() == static_cast<std::size_t>(localDofCount());
+    }
 
     // The spiders absorbed by change of basis.
     [[nodiscard]] std::size_t spiderCount() const noexcept { return m_spiders.size(); }

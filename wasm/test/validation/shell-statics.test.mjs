@@ -625,7 +625,9 @@ test("Scordelis-Lo roof, equal-mesh cubic, Auto and quartic resultants", (t) => 
   const roof = scordelisLo({ n });
   const text = roof.text.replace("[model]", "ElemForceOutput;All;CornerResults\n[model]");
   const solve = (degree) => {
-    const r = runModel(text + `Parameter;MixedHybridDegree;${degree}\n`, MIXED);
+    // the adaptation of Auto to the loads is asked: this case checks its second solve
+    const adaptation = degree === "Auto" ? "Parameter;MixedHybridDegreeAdaptation;Yes\n" : "";
+    const r = runModel(text + `Parameter;MixedHybridDegree;${degree}\n${adaptation}`, MIXED);
     const report = r.diagnostics.find((d) => d.code === "mixed-hybrid-shell-adaptation");
     if (degree === "Auto") {
       assert.match(report.text, /selected by interior equilibrium: [1-9]/);
@@ -663,7 +665,8 @@ test("Auto selects interior point loads and shares the final layout across subca
   const n = 6;
   const grid = mesh({ nu: n, nv: n, shape: "ShellQuad4", position: (u, v) => [u, v, 0] });
   const records = [...grid.lines, ...smoothSurface(grid), "ShellProp;1;1;0.03;1;;1", "IsoMat;1;7.e10;;0.3;1.",
-    "Parameter;MixedHybridDegree;Auto", `PointForceLoad;2;${grid.node(2, 3)};;1.;0.;0.;1.`,
+    "Parameter;MixedHybridDegree;Auto", "Parameter;MixedHybridDegreeAdaptation;Yes",
+    `PointForceLoad;2;${grid.node(2, 3)};;1.;0.;0.;1.`,
     `PointForceLoad;3;${grid.node(4, 3)};;1.;0.;0.;1.`];
   for (const p of grid.points)
     if (p.a === 0 || p.a === 1 || p.b === 0 || p.b === 1) records.push(...hold("123456", [p.id]));
@@ -700,7 +703,8 @@ test("a membrane-only plate selects interior quartic traces from membrane work",
   const grid = mesh({ nu: n, nv: n, shape: "ShellTria3", position: (u, v) => [u, v, 0] });
   const centre = grid.node(3, 3);
   const model = [...grid.lines, ...smoothSurface(grid), "ShellProp;1;1;0.01;;;", "IsoMat;1;7.e10;;0.3;1.",
-    "Parameter;MixedHybridDegree;Auto", `PointForceLoad;2;${centre};;1.;1.;0.;0.`];
+    "Parameter;MixedHybridDegree;Auto", "Parameter;MixedHybridDegreeAdaptation;Yes",
+    `PointForceLoad;2;${centre};;1.;1.;0.;0.`];
   for (const p of grid.points) {
     if (p.a === 0 || p.a === 1 || p.b === 0 || p.b === 1) model.push(...hold("123456", [p.id]));
     else model.push(...hold("3456", [p.id]));
@@ -842,13 +846,15 @@ test("Auto keeps the fully quartic geometric selection on a curved skin with a h
     const report = run.diagnostics.find((d) => d.text.includes("selected by interior equilibrium"));
     t.diagnostic(`${n} x ${n} degree ${degree}: displacement ${displacement}, rim moment ${moment}` +
       (report ? `  ${report.text}` : ""));
-    return { moment, displacement, report };
+    return { moment, displacement, report, quartic: run.selectedQuarticShells?.length };
   };
   const cubic = solve(8, 3);
   const auto = solve(8, "Auto");
   const intermediate = solve(12, 4);
   const fine = solve(16, 4);
-  assert.match(auto.report.text, /static solves: 1/);
+  // every cell is thin and curved beyond its thickness: the shapes ask degree 4 everywhere, in one solve
+  assert.equal(auto.report, undefined);
+  assert.equal(auto.quartic, 64);
   assert.ok(Math.abs(intermediate.moment / fine.moment - 1) < 0.01);
   assert.ok(Math.abs(auto.displacement - fine.displacement) < 0.5 * Math.abs(cubic.displacement - fine.displacement));
   assert.ok(Math.abs(auto.moment - fine.moment) < Math.abs(cubic.moment - fine.moment));
@@ -862,9 +868,12 @@ for (const { shape, n, distortion = 0, degree } of [{ shape: "ShellQuad4", n: 8 
     const model = pinchedHemisphere({ n, shape, distortion });
     const run = runModel(degree ? model.text + `Parameter;MixedHybridDegree;${degree}\n` : model.text, MIXED);
     if (degree) {
-      const report = run.diagnostics.find((d) => d.code === "mixed-hybrid-shell-adaptation");
-      assert.ok(report, "Auto reports the degrees actually used");
-      t.diagnostic(report.text);
+      // Auto takes the degrees from the shapes, in one solve, and the geometry report says which
+      assert.equal(run.diagnostics.find((d) => d.code === "mixed-hybrid-shell-adaptation"), undefined);
+      const degrees = /degrees of the shells from their shape: ([^;]*)/.exec(
+        run.diagnostics.find((d) => d.code === "geometry-report").text);
+      assert.ok(degrees, "Auto reports the degrees actually used");
+      t.diagnostic(degrees[1]);
     }
     checks.ratio("displacement under the outward force", nodal(run, "displacements", model.pulled)[0],
       HEMISPHERE_DISPLACEMENT, CRITERIA.displacement);

@@ -16,6 +16,7 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | `edge-layer-not-resolved` | warning | Mixed formulation: soft supports on elements too deep for their edge layer (see [supports](#supports-soft-and-hard-simple-supports)) |
 | `forces-read-along-edges` | information | Mixed formulation: forces at both grid points of outline edges were read as tractions |
 | `point-forces-on-shells` | information | Mixed formulation: forces left at grid points of shells are concentrated forces (see [loads](#loads-along-an-edge)) |
+| `mesh-coarse-for-curvature` | warning | Mixed formulation: the normals read from the mesh disagree by more than 0.1 degree between two shells: the mesh is too coarse or too irregular for its curvature, and the results may be far off (16 to 40 % on a thin cylinder under pressure); refine, or give the normals |
 | `normals-read-from-mesh` | information | Mixed formulation: the normals read from the mesh disagree along edges read smooth; a mesh made on a known geometry can give them (see [curved shells](#curved-shells-the-normals-of-the-surface)) |
 | `laminate-shear-factor` | information | Laminates whose transverse shear stiffness is not 5/6 of the sum of their plies (see [laminates](#transverse-shear-of-a-laminate)) |
 | `stress-discontinuity` | information | With `NodeStressDiscontinuityOutput`: grid points where the stresses of the shells disagree (see [stresses at grid points](grid-point-stresses.md)) |
@@ -84,6 +85,7 @@ on their outline under pressure, as the largest error of the displacement at fiv
 | Regular mesh of a surface whose curvatures vary (the doubly sinusoidal surface above) | a smaller error to begin with, brought an order of magnitude nearer |
 | Flat plate, however distorted | none: the reading has the plane, and the accuracy of the formulation on distorted flat meshes does not come from the normals |
 | Sphere or cylinder, distorted or not (the roof, the pinched cylinder and the hemisphere of the usual benchmarks) | none: the reading has them |
+| Flattened triangles (two angles near zero, the third near 180 degrees) on a curved surface | none is needed: such a triangle takes the normal of the elements around it, its own plane being far from the surface ([specification](mixed-hybrid-formulation-spec.md), section 4.4); the roof of Scordelis and Lo on rows of triangles of 160 degrees, or with a triangle of 179 degrees, gives the sag of the regular meshes to four digits |
 | `ShellQuad8` and `ShellTria6` | none: an edge with a mid-side grid point is the parabola through it |
 | Solids | none: their skin is read from the mesh |
 | Classic shells | they take the same normals as the directors of their grid points; the figures above are those of the mixed formulation |
@@ -91,6 +93,9 @@ on their outline under pressure, as the largest error of the displacement at fiv
 The run tells which case a model is in. Where the normals read from the mesh of two shells disagree along edges read
 smooth, the information `normals-read-from-mesh` counts these edges, names the largest disagreement and says what to
 give; it is absent on a plane, a sphere or a cylinder, and once every grid point of these edges has its normal. Above
+a tenth of a degree it is the warning `mesh-coarse-for-curvature`: the mesh is too coarse or too irregular for its
+curvature to be read from it, on a cylinder or a sphere too (4 × 4 cells moved by 0.3 of a cell on a quarter of a
+cylinder under pressure give 0.58 to 1.41 times the exact displacement, and the exact one with the normals). Above
 one degree the largest of these edges are also named by `geometry-kink` warnings.
 
 **How to give them.**
@@ -113,10 +118,10 @@ one degree the largest of these edges are also named by `geometry-kink` warnings
 4. Where the surface folds at a grid point, give one normal for each side, with a shell element of that side as a
    last item (`[15, 0, 1, 0, 301]`, `ShellNormal;15;;0.;1.;0.;301`).
 5. On a mesh so coarse that two neighbouring elements turn by more than the fold angle of the model
-   (`ShellNormalAngle`, 20 degrees), the edge between them is read as a fold (the warning `geometry-fold-by-angle`
-   names it), and a normal given without an element at a grid point where several such edges meet is refused. The
-   surface is smooth there: say so, by declaring these edges smooth (`formulationGeometry.smoothEdges`, or
-   `SurfaceEdge` records) with the normals.
+   (`ShellNormalAngle`, 20 degrees), the edge between them is read as a fold where no normal is given (the warning
+   `geometry-fold-by-angle` names it). A normal given without an element says that the surface does not fold at its
+   grid point: the edges there are then smooth whatever the angle, and nothing else is to be declared. Give the
+   normal at every grid point of the smooth surface, not at some of them only.
 6. Check what the run took: its `geometry-report` information counts the corners of shells that take a declared
    normal and gives the largest angle between such a normal and the normal of its shell; a normal farther than the
    fold angle of the model (`ShellNormalAngle`, 20 degrees) is counted by the warning `geometry-normal-far`, and one
@@ -235,3 +240,9 @@ shows both formulations on such sequences.
 - **What to compare.** Compare times at the same accuracy rather than on the same mesh: the mixed formulation costs much
   more per element than the classic one, and reaches a given accuracy with far fewer. For size, the classic formulation
   is the one to compare. [Large models](large-models.md) gives the measured scaling.
+- **Which path.** An analysis takes the full path, one factorisation of the whole model, unless its settings ask for
+  the [condensed path](condensation.md) (`condensation`), which is slower on a model whose factor fits the memory
+  with results asked everywhere. Time the full path against another direct solver.
+- **First run and next runs.** The first analysis of a process maps its memory for the first time; the next ones take
+  again the large blocks the solver kept (natively, 6 % faster on the measured case:
+  [memory kept between analyses](large-models.md#memory-kept-between-analyses)). Say which one a time is.

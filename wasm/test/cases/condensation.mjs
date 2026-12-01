@@ -562,6 +562,12 @@ function eigenvalueDifference(full, condensed) {
 // many unknowns).
 const CRAIG_BAMPTON_MODES = 1000;
 const CRAIG_BAMPTON_DIFFERENCE = 1e-6;
+// The buckling roots of the mixed hybrid plates follow the rounding of the mass of their units, which the full path
+// does not read: the vibration modes of a unit are the basis its differential stiffness is reduced on, and at degree
+// 4 (the degree of these plates) the last of them are known less well than the first. Two masses equal to 1e-12 of
+// each of their terms (the sums taken in another order) gave 4e-7 and 3e-6, the roots of the full path being the same
+// to 12 digits; at degree 3 the difference is 1e-10.
+const CRAIG_BAMPTON_MIXED_BUCKLING_DIFFERENCE = 1e-5;
 
 // The plate pair of n × n ShellQuad4 each (one for the mixed hybrid formulation: its units small enough to keep every
 // mode within the budget of a case), its subcases those of an eigenvalue analysis: two vibration subcases, or a compressive preload and its
@@ -587,7 +593,8 @@ for (const analysis of ["modes", "buckling"])
       assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
       assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
       const difference = eigenvalueDifference(full, condensed);
-      assert.ok(difference < CRAIG_BAMPTON_DIFFERENCE, `roots ${difference}`);
+      const limit = analysis === "buckling" ? CRAIG_BAMPTON_MIXED_BUCKLING_DIFFERENCE : CRAIG_BAMPTON_DIFFERENCE;
+      assert.ok(difference < limit, `roots ${difference}`);
     });
   });
 
@@ -868,6 +875,30 @@ for (const [name, text, maxUnitBytes] of [
     }, MIXED_FORMULATION);
   });
 
+// The first condensed static analysis of a model plans with the planner its automatic units were made with, and, in
+// an element formulation, takes the model of the formulation that planner built and runs in its memory budget. The
+// analyses after it, and one that names another memory, build their own: the same results.
+const OWN_MEMORY_BYTES = 2 ** 30;
+for (const firstRun of ["in the memory of the units", "in a memory of its own"])
+  test(`the first condensed analysis of mixed hybrid shells cut by the solver gives the results of the next, ${firstRun}`,
+    () => {
+      withAutomaticUnits(onePlate(MIXED_PLATE_DIVISIONS), MIXED_PLATE_UNIT_BYTES, (model) => {
+        const settings = firstRun === "in a memory of its own"
+          ? { condensation: "all", memoryBytes: OWN_MEMORY_BYTES } : { condensation: "all" };
+        const first = solver.run(model, "statics", settings);
+        const next = solver.run(model, "statics", { condensation: "all" });
+        const full = solver.run(model, "statics");
+        for (const run of [first, next]) {
+          assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+          assert.equal(run.condensation.condensedUnits.length, model.condensationUnits().unitCount);
+          assert.ok(relativeDifference(full, run, "displacements") < MIXED_SAME_RESULT, "displacements");
+          assert.ok(relativeDifference(full, run, "stress", "elementTables") < MIXED_SAME_RESULT, "stress");
+        }
+        assert.deepEqual(first.diagnostics.map((d) => d.code).sort(), next.diagnostics.map((d) => d.code).sort(),
+          "the first analysis reports what the next ones report");
+      }, MIXED_FORMULATION);
+    });
+
 // The path left to the solver (run's condensation: "automatic"): it plans every unit, estimates the memory and the
 // time of both paths and takes one, which the summary names with its reason.
 test("the solver left the choice takes the full path of a small plate, and says why", () => {
@@ -923,5 +954,353 @@ test("the solver left the choice takes the condensed path when the full factor d
     assert.ok(chosen.condensation.condensedUnits.length > 1);
     assert.ok(chosen.report.peakBudgetBytes <= TIGHT_MEMORY_BYTES);
     assertSameResults(solver.run(model, "statics"), chosen);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the units are made of, the cache in a folder, and the condensed path of a design.
+
+test("the units of a model are listed with their elements and their boundary", () => {
+  const n = PLATE_DIVISIONS;
+  withComponents(platePair("springs"), (model) => {
+    const table = model.condensationUnitTable();
+    assert.deepEqual([...table.unitIds], [1, 2]);
+    assert.deepEqual([...table.elementCounts], [n * n, n * n]);
+    // The points of each plate that the springs across the gap use.
+    assert.deepEqual([...table.boundaryCounts], [n + 1, n + 1]);
+    assert.deepEqual([...table.elementUnits], [...Array(n * n).fill(1), ...Array(n * n).fill(2)]);
+    assert.deepEqual([...table.elementIds], Array.from({ length: 2 * n * n }, (_, e) => e + 1));
+    assert.equal(table.boundaryNodeIds.length, 2 * (n + 1));
+    // A unit named from the table is the unit the run keeps full.
+    const run = solver.run(model, "statics", { condensation: { units: "all", fullUnits: [table.unitIds[1]] } });
+    assert.deepEqual(run.condensation.fullUnits, [2]);
+  });
+  withAutomaticUnits(onePlate(), FEW_UNITS_BYTES, (model) => {
+    const table = model.condensationUnitTable();
+    assert.equal(table.unitIds.length, model.condensationUnits().unitCount);
+    assert.equal(table.elementIds.length, table.elementCounts.reduce((sum, count) => sum + count, 0));
+    assert.equal(new Set(table.elementIds).size, table.elementIds.length, "an element in one unit at most");
+    assert.ok(table.boundaryCounts.every((count) => count > 0), "every unit of a plate cut in pieces has a boundary");
+  });
+  // A model read without its component tables has no unit to list.
+  oor.writeFile("/work/condensation.oos", platePair("springs"));
+  const deck = oor.readModel("/work/condensation.oos", { strict: true });
+  const model = solver.modelFromReader(oor, deck);
+  try {
+    assert.throws(() => model.condensationUnitTable(), /component tables/);
+  } finally {
+    model.delete();
+    deck.delete();
+  }
+});
+
+test("a condensation cache in a folder serves a cache made later on the same folder", () => {
+  const folder = "/work/condensation-cache";
+  withComponents(platePair("springs"), (model) => {
+    const first = solver.condensationCache({ folder });
+    let reference;
+    try {
+      assert.equal(first.folder(), folder);
+      reference = solver.run(model, "statics", { condensation: { units: "all", cache: first } });
+      const info = first.info();
+      assert.equal(info.folder, folder);
+      assert.equal(info.reductionEntries, 2, JSON.stringify(info));
+      assert.equal(info.unitCount, 2);
+      assert.ok(info.reductionBytes > 0 && info.maxBytes >= info.reductionBytes, JSON.stringify(info));
+      assert.equal(first.statistics().stores, 2);
+    } finally {
+      first.delete();
+    }
+    // Another cache object, as another run of the program makes it: the units are read from the files.
+    const second = solver.condensationCache({ folder, memoryBytes: 1 << 20 });
+    try {
+      const again = solver.run(model, "statics", { condensation: { units: "all", cache: second } });
+      const statistics = second.statistics();
+      assert.equal(statistics.diskHits, 2, JSON.stringify(statistics));
+      assert.equal(statistics.misses, 0, JSON.stringify(statistics));
+      assert.ok(statistics.bytesRead > 0);
+      for (const kind of ["displacements", "singlePointConstrForces"]) assertSameBits(reference, again, kind);
+      assert.deepEqual(second.verify(), []);
+      // Nothing of another model to remove, then everything.
+      assert.equal(second.clear({ modelTag: "another model" }).removedEntries, 0);
+      const cleared = second.clear();
+      assert.equal(cleared.removedEntries, 2, JSON.stringify(cleared));
+      assert.equal(second.info().reductionEntries, 0);
+      assert.throws(() => second.clear({ kind: "modes" }), /kind must be/);
+    } finally {
+      second.delete();
+    }
+  });
+  const inMemory = solver.condensationCache();
+  try {
+    assert.equal(inMemory.folder(), null);
+    assert.equal(inMemory.info().folder, null);
+  } finally {
+    inMemory.delete();
+  }
+  assert.throws(() => solver.condensationCache({ directory: folder }), /directory/);
+  assert.throws(() => solver.condensationCache({ memoryBytes: -1 }), /memoryBytes must be a number from 0/);
+  assert.throws(() => solver.condensationCache({ folder, maxBytes: 1000, recoveryMaxBytes: 2000 }), /recovery/i);
+});
+
+// The plate pair joined by springs with a design: the thickness of plate B (its own property, 2) is the variable, the
+// transverse displacement of its far corner and of a point of plate A the responses. Plate B is unit 2.
+function designedPlatePair(n = PLATE_DIVISIONS) {
+  const lines = platePair("springs", n).trimEnd().split("\n").map((line) => {
+    const fields = line.split(";");
+    const isOfPlateB = fields[0] === "ShellQuad4" && Number(fields[1]) > n * n;
+    return isOfPlateB ? ["ShellQuad4", fields[1], "2", ...fields.slice(3)].join(";") : line;
+  });
+  const corner = 1000 + n * (n + 1) + 1;
+  const inside = (n - 1) * (n + 1) + 2;
+  return [...lines, "ShellProp;2;1;0.1;1;;1", "DesignVar;1;THICK;0.1;0.02;1.",
+    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", `DesignResp1;10;TIP;Displacement;;;3;;${corner}`,
+    `DesignResp1;11;ROOT;Displacement;;;3;;${inside}`, ""].join("\n");
+}
+
+// The responses and the gradients of a design point, by response ID.
+function designValues(problem, x) {
+  const point = problem.evaluate(x);
+  try {
+    const values = Object.fromEntries(point.values().responses.map((r) => [r.id, [...r.values]]));
+    const gradients = Object.fromEntries(point.gradients().responses.map((r) => [r.id, [...r.values]]));
+    return { values, gradients };
+  } finally {
+    point.delete();
+  }
+}
+
+// The largest relative difference between two sets of values by response ID.
+function designDifference(reference, other) {
+  let difference = 0;
+  for (const [id, values] of Object.entries(reference))
+    values.forEach((value, k) => {
+      difference = Math.max(difference, Math.abs(other[id][k] - value) / Math.max(Math.abs(value), Number.MIN_VALUE));
+    });
+  return difference;
+}
+
+// Runs `action(deck)` on the designed plate pair.
+function withDesignedPlates(text, action) {
+  oor.writeFile("/work/condensed-design.oos", text);
+  const deck = oor.readModel("/work/condensed-design.oos", { strict: true });
+  try {
+    return action(deck);
+  } finally {
+    deck.delete();
+  }
+}
+
+const DESIGN_ANALYSES = { statics: [1] };
+// The design point of the comparisons: away from the initial thickness, so that the overlay of the point is read.
+const DESIGN_POINT = [0.13];
+
+for (const units of ["recommended", "all"])
+  test(`a design on the condensed path gives the responses and the gradients of the full path units=${units}`, () => {
+    withDesignedPlates(designedPlatePair(), (deck) => {
+      const full = solver.optimizationFromReader(oor, deck, {}, { analyses: DESIGN_ANALYSES });
+      const condensed = solver.optimizationFromReader(oor, deck, {},
+        { analyses: DESIGN_ANALYSES, condensation: units });
+      try {
+        assert.equal(full.info.condensation, null, "a design without condensation reports none");
+        const summary = condensed.info.condensation;
+        // Plate B, which the variable drives, stays full where the solver is left the choice of the units.
+        assert.deepEqual(summary.condensedUnits, units === "recommended" ? [1] : [1, 2]);
+        assert.deepEqual(summary.fullUnits, units === "recommended" ? [2] : []);
+        assert.equal(summary.path, "condensed");
+        assert.deepEqual(summary.diagnostics, []);
+        const reference = designValues(full, DESIGN_POINT);
+        const found = designValues(condensed, DESIGN_POINT);
+        assert.ok(Math.abs(reference.values[10][0]) > 0 && Math.abs(reference.gradients[10][0]) > 0);
+        assert.ok(designDifference(reference.values, found.values) < SAME_RESULT, "responses");
+        assert.ok(designDifference(reference.gradients, found.gradients) < 1e-7, "gradients");
+      } finally {
+        full.delete();
+        condensed.delete();
+      }
+    });
+  });
+
+test("a design on the condensed path takes from the cache the units its variables do not drive", () => {
+  withDesignedPlates(designedPlatePair(), (deck) => {
+    const cache = solver.condensationCache();
+    const problem = solver.optimizationFromReader(oor, deck, {},
+      { analyses: DESIGN_ANALYSES, condensation: { units: "recommended", cache } });
+    const every = solver.optimizationFromReader(oor, deck, {},
+      { analyses: DESIGN_ANALYSES, condensation: { units: "all", cache } });
+    try {
+      const first = designValues(problem, DESIGN_POINT);
+      assert.equal(cache.statistics().misses, 1, "plate A is condensed at the first point");
+      const second = designValues(problem, [0.2]);
+      let statistics = cache.statistics();
+      assert.equal(statistics.memoryHits, 1, JSON.stringify(statistics));
+      assert.equal(statistics.misses, 1, JSON.stringify(statistics));
+      assert.ok(designDifference(first.values, second.values) > 1e-3, "another design point, other responses");
+      // With every unit condensed, plate B is condensed again at each point: its design stamp is part of its key.
+      designValues(every, DESIGN_POINT);
+      designValues(every, [0.2]);
+      statistics = cache.statistics();
+      assert.equal(statistics.misses, 3, JSON.stringify(statistics));
+      assert.equal(statistics.memoryHits, 3, JSON.stringify(statistics));
+      // The same point again changes nothing: both units come from the cache.
+      designValues(every, [0.2]);
+      assert.equal(cache.statistics().misses, 3, JSON.stringify(cache.statistics()));
+    } finally {
+      problem.delete();
+      every.delete();
+      cache.delete();
+    }
+  });
+});
+
+test("a design left the choice of the path takes the full path of a small model, and says why", () => {
+  withDesignedPlates(designedPlatePair(), (deck) => {
+    const full = solver.optimizationFromReader(oor, deck, {}, { analyses: DESIGN_ANALYSES });
+    const chosen = solver.optimizationFromReader(oor, deck, {},
+      { analyses: DESIGN_ANALYSES, condensation: "automatic" });
+    try {
+      const summary = chosen.info.condensation;
+      assert.equal(summary.pathChosen, true);
+      assert.equal(summary.path, "full");
+      assert.match(summary.pathChoice, /^the full path: /);
+      assert.deepEqual(summary.condensedUnits, []);
+      assert.deepEqual(designValues(chosen, DESIGN_POINT), designValues(full, DESIGN_POINT),
+        "the bits of the full path");
+    } finally {
+      full.delete();
+      chosen.delete();
+    }
+  });
+});
+
+test("the normal modes of a design on the condensed path are close to those of the full path", () => {
+  // Three roots of the two plates beside the static responses; Craig-Bampton keeps the modes of each unit below its
+  // cut-off, so the roots and their derivatives are approximate.
+  const text = designedPlatePair().replace("[model]",
+    "SubcaseStart;7\nSinglePointConstrSelection;1\nEigenMethodSelection;9\n[model]") +
+    "LanczosEigenMethod;9;;;2\nDesignResp1;20;F1;Frequency;;;1\nDesignResp1;21;F2;Frequency;;;2\n";
+  const analyses = { statics: [1], modes: [7] };
+  withDesignedPlates(text, (deck) => {
+    const full = solver.optimizationFromReader(oor, deck, {}, { analyses });
+    const condensed = solver.optimizationFromReader(oor, deck, {}, { analyses, condensation: "recommended" });
+    try {
+      assert.deepEqual(condensed.info.condensation.condensedUnits, [1]);
+      const reference = designValues(full, DESIGN_POINT);
+      const found = designValues(condensed, DESIGN_POINT);
+      assert.ok(reference.values[20][0] > 0 && reference.values[21][0] > reference.values[20][0]);
+      const roots = designDifference({ 20: reference.values[20], 21: reference.values[21] }, found.values);
+      const rates = designDifference({ 20: reference.gradients[20], 21: reference.gradients[21] }, found.gradients);
+      assert.ok(roots < 1e-3, `frequencies ${roots}`);
+      assert.ok(rates < 1e-2, `frequency gradients ${rates}`);
+      // The static responses of the same design point stay those of the full path.
+      assert.ok(designDifference({ 10: reference.values[10] }, found.values) < SAME_RESULT, "displacement");
+      assert.ok(designDifference({ 10: reference.gradients[10] }, found.gradients) < 1e-7, "displacement gradient");
+    } finally {
+      full.delete();
+      condensed.delete();
+    }
+  });
+});
+
+// The plate in one piece with a design: the thickness of the four elements of its clamped corner (their own property)
+// and the transverse position of a grid point of its far side are the variables, the transverse displacement of its
+// loaded corner the response.
+const CORNER_ELEMENTS = [1, 2, ONE_PLATE_DIVISIONS + 1, ONE_PLATE_DIVISIONS + 2];
+function designedOnePlate() {
+  const n = ONE_PLATE_DIVISIONS;
+  const lines = onePlate().trimEnd().split("\n").map((line) => {
+    const fields = line.split(";");
+    const isOfCorner = fields[0] === "ShellQuad4" && CORNER_ELEMENTS.includes(Number(fields[1]));
+    return isOfCorner ? ["ShellQuad4", fields[1], "2", ...fields.slice(3)].join(";") : line;
+  });
+  const moved = (n - 2) * (n + 1) + n - 1;
+  return [...lines, "ShellProp;2;1;0.01;1;;1", "DesignVar;1;THICK;0.01;0.002;0.1",
+    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", "DesignVar;2;MOVE;0.;-0.05;0.05",
+    `DesignNodeMove;2;${moved};0;1.;0.;0.;1.`, `DesignResp1;10;TIP;Displacement;;;3;;${n * (n + 1) + 1}`, ""].join("\n");
+}
+
+test("a design on the automatic units of a plate in one piece gives the gradients of the full path", () => {
+  const settings = { analyses: DESIGN_ANALYSES };
+  const units = { condensation: { units: "automatic", maxUnitBytes: FEW_UNITS_BYTES } };
+  withDesignedPlates(designedOnePlate(), (deck) => {
+    const cache = solver.condensationCache();
+    const full = solver.optimizationFromReader(oor, deck, {}, settings);
+    const condensed = solver.optimizationFromReader(oor, deck, {},
+      { ...settings, condensation: { units: "recommended", cache } }, units);
+    const model = solver.modelFromReader(oor, deck, units);
+    try {
+      // The units a variable drives stay full: those that hold an element of the designed property, and those that
+      // hold the moved grid point.
+      const table = model.condensationUnitTable();
+      const driven = new Set(CORNER_ELEMENTS.map((element) => table.elementUnits[table.elementIds.indexOf(element)]));
+      const summary = condensed.info.condensation;
+      assert.ok(summary.condensedUnits.length > 0, JSON.stringify(summary));
+      assert.equal(summary.condensedUnits.length + summary.fullUnits.length, table.unitIds.length);
+      for (const unit of driven) assert.ok(summary.fullUnits.includes(unit), `unit ${unit} is driven`);
+      // Three design points: the thickness changes, then the grid point moves. The condensed units, which no variable
+      // drives, are condensed at the first point and read from the cache at the two others.
+      for (const [k, x] of [[0.013, 0.01], [0.02, 0.01], [0.02, 0.03]].entries()) {
+        const reference = designValues(full, x);
+        const found = designValues(condensed, x);
+        assert.ok(Math.abs(reference.gradients[10][0]) > 0 && Math.abs(reference.gradients[10][1]) > 0);
+        assert.ok(designDifference(reference.values, found.values) < SAME_RESULT, `responses at point ${k}`);
+        assert.ok(designDifference(reference.gradients, found.gradients) < 1e-6, `gradients at point ${k}`);
+        const statistics = cache.statistics();
+        assert.equal(statistics.misses, summary.condensedUnits.length, JSON.stringify(statistics));
+        assert.equal(statistics.memoryHits, k * summary.condensedUnits.length, JSON.stringify(statistics));
+      }
+    } finally {
+      full.delete();
+      condensed.delete();
+      model.delete();
+      cache.delete();
+    }
+  });
+});
+
+test("a design refuses a condensation of a model read without its components", () => {
+  withDesignedPlates(designedPlatePair(), (deck) => {
+    const model = solver.modelFromReader(oor, deck);
+    try {
+      assert.throws(() => solver.createOptimization(model, { tables: oor.optimizationTables(deck) },
+        { analyses: DESIGN_ANALYSES, condensation: "all" }), /component tables/);
+      assert.throws(() => solver.createOptimization(model, { tables: oor.optimizationTables(deck) },
+        { analyses: DESIGN_ANALYSES, condensation: { units: "all", cached: true } }), /cached/);
+    } finally {
+      model.delete();
+    }
+  });
+});
+
+// A trim design on the condensed path: the wing of two plates with the thickness of the tip plate (its own property)
+// as the variable, and the transverse displacement of a tip corner as the response.
+function designedWing() {
+  const lines = twoPlateWing().trimEnd().split("\n").map((line) => {
+    const fields = line.split(";");
+    const isOfTipPlate = fields[0] === "ShellQuad4" && Number(fields[1]) > 4;
+    return isOfTipPlate ? ["ShellQuad4", fields[1], "2", ...fields.slice(3)].join(";") : line;
+  });
+  return [...lines, "ShellProp;2;1;0.1;1;;1", "DesignVar;1;THICK;0.1;0.02;1.",
+    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", "DesignResp1;10;TIP;Displacement;;;3;;109", ""].join("\n");
+}
+
+test("a trim design on the condensed path gives the responses and the gradients of the full path", () => {
+  const analyses = { aeroelastic: [1] };
+  withDesignedPlates(designedWing(), (deck) => {
+    const full = solver.optimizationFromReader(oor, deck, {}, { analyses });
+    const condensed = solver.optimizationFromReader(oor, deck, {}, { analyses, condensation: [1] });
+    try {
+      // The root plate is listed: every grid point of the wing is a point of the spline, kept on the boundary of its
+      // unit, so the recommended plan would condense nothing. The tip plate, which the variable drives, stays full.
+      assert.deepEqual(condensed.info.condensation.condensedUnits, [1]);
+      const reference = designValues(full, DESIGN_POINT);
+      const found = designValues(condensed, DESIGN_POINT);
+      assert.ok(Math.abs(reference.values[10][0]) > 0 && Math.abs(reference.gradients[10][0]) > 0);
+      assert.ok(designDifference(reference.values, found.values) < 1e-7, "responses");
+      assert.ok(designDifference(reference.gradients, found.gradients) < 1e-6, "gradients");
+    } finally {
+      full.delete();
+      condensed.delete();
+    }
   });
 });

@@ -127,7 +127,7 @@ inline linalg::PivotPolicy pivotPolicyOf(const input::ParamTable* params, std::o
         if (*ratio > 0.0)
             policy.maxRatio = *ratio;
         else
-            sink.report(assembly::badParamDiagnostic("MaxDiagonalRatio", "a positive real number"));
+            assembly::refuseParam(sink, "MaxDiagonalRatio", "a positive real number");
     }
     if (const std::optional<std::int32_t> bailout =
             assembly::findIntegerParam(params, "SingularityBailOut", subcase, sink))
