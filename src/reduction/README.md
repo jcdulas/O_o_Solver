@@ -60,8 +60,11 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
 - `plan/InterfaceEstimate`: the interface problem before any condensation: its points (condensed units' boundaries,
   full units, connection-only points), its graph (the model's couplings between them and the structural pattern of
   each K*: a clique on the boundary points each connected part of a unit's interior touches; a boundary DOF dependent
-  through a relation of the connection system replaced by the points it depends on), ordered on the quotient graph in
-  which each condensed unit's boundary is one vertex (`orderOnUnits`), analysed symbolically.
+  through a relation of the connection system replaced by the points it depends on), ordered by the order of least
+  work (`orderOfLeastWork`: of the order on the quotient graph in which each condensed unit's boundary is one vertex,
+  `orderOnUnits`, and of the orders of the points one by one, by the usual rule of `ConstrainedOrdering` and by
+  minimum degree, the one whose symbolic factor counts the fewest operations: about half those of the order on the
+  units on the interfaces measured), analysed symbolically.
 - `plan/CondensationPlan`, `plan/PlanReport`: per unit condensed or full (`PlanRequest`: all, none, a list, units kept
   full, retained points, reduction kind; `keepsFullWhereRecommended`, the automatic plan, keeps full the units whose K*
   would cost more than their interior), the one-unit rule (a model of one unit and no connection is the full path),
@@ -188,10 +191,11 @@ The pieces between the condensed units and the static solution. In the order the
   elements of no condensed unit assembled in the model's order (a fastener on absorbed legs carried to the reference by
   W⁺, exact: `FASTENER_FACTOR_TOLERANCE` checks that its rows lie in W's row space), the group's relations of the
   interface eliminated, AutoSingularityConstr decided on the summed raw blocks (the interface elements' raw matrices and the units'
-  raw boundary blocks: the full path's sums), ordered on the quotient graph (`InterfaceEstimate::orderOnUnits`) and
+  raw boundary blocks: the full path's sums), ordered by the order of least work
+  (`InterfaceEstimate::orderOfLeastWork`) and
   factorised in memory (MaxDiagonalRatio, SingularityBailOut). Its rigid-body modes and mass (`Φ_rᵀ·M·Φ_r`, `−M·Φ_r`) serve inertia
   relief. Without its factor (`InterfaceInputs::keepsFactor` false): built without its factorisation, each
-  solve streamed by `linalg::StreamedSolve` (by regions of its tree under `regionValues`), the pivot diagnostics with
+  solve made by `linalg::SolveWithoutFactor` (by regions of its tree under `regionValues`), the pivot diagnostics with
   the first solve, the solves' figures (`InterfaceSolveFigures`).
 - `interface/BoundaryBasis`: the Q distinct right-hand sides (the units' `f*` patterns the cases use, the interface's
   own load vectors, the relief loads) solved by blocks of columns: V, the reduced loads, the right-hand sides and the
@@ -252,7 +256,7 @@ uses them:
   or the later phases beside what every unit keeps: the interface, the recoveries, one refactorisation, one case, the
   results), its largest consumers, and `requireFits`, the refusal before any work (`base::MemoryBudgetError`). Its
   strategies take the interface problem without its factor (`MemoryStrategy::isInterfaceWithoutFactor`,
-  `interfaceRegionBytes`; `InterfaceFootprint::solveBytes` and `recomputedFlops` from `InterfaceEstimate::streamedSolve`
+  `interfaceRegionBytes`; `InterfaceFootprint::solveBytes` and `recomputedFlops` from `InterfaceEstimate::solveWithoutFactor`
   and `regionCosts`): `"low_memory"` when it needs no more than keeping the factor, `"auto"` when nothing fits with
   its factor.
 - `UnitScheduler`: the units by decreasing work, in waves: a large unit (`LARGE_UNIT_MINIMUM_FLOPS` and at least the

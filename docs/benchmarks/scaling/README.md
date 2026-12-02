@@ -56,6 +56,7 @@ Options of `run.py`:
 | `--output` | `scaling-results.json` | The JSON file, rewritten after every run. |
 | `--resume` | | Keep the runs already in the output file and measure only the missing ones. |
 | `--work-dir`, `--keep-models` | a temporary directory | Where the generated decks are written, and whether they are kept. |
+| `--note` | | A remark on the software measured, kept with the results (a development build). |
 
 `python models.py plate 40 statics plate.oos` writes one deck to look at; `python models.py --check DIRECTORY` writes
 every deck near 10 000 DOF, reads each with `oo_model` and lists its diagnostics (there should be none).

@@ -343,56 +343,12 @@ bool isCentreOrCornerElement(std::string_view card)
 
 // The ranges of the rows of a batch an element selection takes, without the rows under line loads (`excluded`,
 // sorted), cut every `rangeElements` rows; within the rows of `window` when one is given.
-// The rows of a batch a build recovers (RecoveryWindow): every row, or the ranges given (sorted, disjoint).
-struct BatchRows
-{
-    bool isWhole = true;
-    std::span<const elements::ElementRange> ranges;
-};
-
-// The ranges of rows a build recovers, cut every `rangeElements` rows.
-std::vector<elements::ElementRange> rangesOf(std::int64_t rowCount, const BatchRows& rows, std::int64_t rangeElements)
-{
-    if (rows.isWhole)
-        return rangesOf(rowCount, std::vector<std::int64_t>{}, rangeElements);
-    std::vector<elements::ElementRange> ranges; // bounded by the rows given
-    for (const elements::ElementRange& range : rows.ranges)
-        for (std::int64_t row = range.first; row < range.last; row += rangeElements)
-            ranges.push_back({row, std::min(range.last, row + rangeElements)});
-    return ranges;
-}
-
 std::vector<elements::ElementRange> selectedRanges(const elements::ElementBatchView& view,
                                                    const ElementKindSelection& selection,
                                                    const std::vector<std::int64_t>& excluded,
                                                    std::int64_t rangeElements,
-                                                   std::optional<elements::ElementRange> window = std::nullopt,
-                                                   const BatchRows& rows = {});
-
-// The rows of `selection` in each range of `rows` (a windowed build).
-std::vector<elements::ElementRange> selectedRangesWithin(const elements::ElementBatchView& view,
-                                                         const ElementKindSelection& selection,
-                                                         const std::vector<std::int64_t>& excluded,
-                                                         std::int64_t rangeElements, const BatchRows& rows)
+                                                   std::optional<elements::ElementRange> window = std::nullopt)
 {
-    std::vector<elements::ElementRange> ranges; // bounded by the rows given
-    for (const elements::ElementRange& range : rows.ranges)
-    {
-        const std::vector<elements::ElementRange> taken =
-            selectedRanges(view, selection, excluded, rangeElements, range);
-        ranges.insert(ranges.end(), taken.begin(), taken.end());
-    }
-    return ranges;
-}
-
-std::vector<elements::ElementRange> selectedRanges(const elements::ElementBatchView& view,
-                                                   const ElementKindSelection& selection,
-                                                   const std::vector<std::int64_t>& excluded,
-                                                   std::int64_t rangeElements,
-                                                   std::optional<elements::ElementRange> window, const BatchRows& rows)
-{
-    if (!rows.isWhole && !window)
-        return selectedRangesWithin(view, selection, excluded, rangeElements, rows);
     if (selection.isAll && !window)
         return rangesOf(view.rowCount(), excluded, rangeElements);
     std::vector<elements::ElementRange> ranges; // bounded by the selected rows
@@ -511,22 +467,6 @@ void appendKindTables(const elements::ElementFamily& family, const char* kindNam
         appendTable(kindName, loadedType, subcase, {loaded}, false, budget, tables, plan.shaping);
 }
 
-// The rows of a batch a build writes in the station layout whatever their loads (ElementFamily::stationRows: the
-// bars a card gives output stations to), within the rows the build recovers; increasing.
-std::vector<std::int64_t> stationRowsOf(const assembly::AssemblyBatch& batch, const BatchRows& rows)
-{
-    std::vector<std::int64_t> stationRows = batch.family->stationRows(batch.view);
-    if (rows.isWhole || stationRows.empty())
-        return stationRows;
-    const auto isOutside = [&](std::int64_t row)
-    {
-        return std::none_of(rows.ranges.begin(), rows.ranges.end(), [&](const elements::ElementRange& range)
-                            { return row >= range.first && row < range.last; });
-    };
-    stationRows.erase(std::remove_if(stationRows.begin(), stationRows.end(), isOutside), stationRows.end());
-    return stationRows;
-}
-
 // The rows of the elements in the station layout of one kind of one batch for one case (recoverKind's rule):
 // `loadedRows` the batch rows of every element the loads name and of `stationRows` (sorted, once each), `loaded` the
 // rows of those the selection takes, recovered under their loads when the family gives such rows; false when it
@@ -565,7 +505,7 @@ bool recoverLoadedRows(const assembly::AssemblyBatch& batch, const KindPlan& pla
 void recoverKind(const assembly::AssemblyBatch& batch, const char* kindName, const KindPlan& plan, std::int32_t subcase,
                  const elements::NodalDisplacements& displacements, std::span<const elements::ElementLineLoad> allLoads,
                  std::span<const std::int64_t> stationRows, std::int64_t rangeLength, base::MemoryBudget& budget,
-                 std::vector<ElementResultTable>& tables, base::ThreadPool* pool, const BatchRows& rows = {})
+                 std::vector<ElementResultTable>& tables, base::ThreadPool* pool)
 {
     const elements::ElementFamily& family = *batch.family;
     std::vector<std::int64_t> loadedRows; // bounded by the loads of the subcase on the batch and its station rows
@@ -573,7 +513,7 @@ void recoverKind(const assembly::AssemblyBatch& batch, const char* kindName, con
     const bool hasLoadedRows =
         recoverLoadedRows(batch, plan, displacements, allLoads, stationRows, loadedRows, loaded, budget);
     const std::vector<elements::ElementRange> ranges =
-        selectedRanges(batch.view, *plan.selection, loadedRows, rangeLength, std::nullopt, rows);
+        selectedRanges(batch.view, *plan.selection, loadedRows, rangeLength);
     std::vector<ChargedBlock> plain(ranges.size()); // bounded by the ranges of the batch
     runTasks(pool, ranges.size(),
              [&](std::size_t r)
@@ -594,8 +534,7 @@ void recoverKind(const assembly::AssemblyBatch& batch, const char* kindName, con
 bool recoverLayerKind(const assembly::AssemblyBatch& batch, const KindOfLayerTable& kind,
                       const ElementOutputSelection& chosen, std::int32_t subcase,
                       const elements::NodalDisplacements& displacements, std::int64_t rangeLength,
-                      base::MemoryBudget& budget, std::vector<ElementResultTable>& tables, base::ThreadPool* pool,
-                      const BatchRows& rows = {})
+                      base::MemoryBudget& budget, std::vector<ElementResultTable>& tables, base::ThreadPool* pool)
 {
     const elements::ElementFamily& family = *batch.family;
     if (family.layerOutputColumns(kind.output).empty() || !isLayerKindWritten(kind, batch))
@@ -605,7 +544,7 @@ bool recoverLayerKind(const assembly::AssemblyBatch& batch, const KindOfLayerTab
     if (!kindSelection.isRequested)
         return false;
     const std::vector<elements::ElementRange> layerRanges =
-        selectedRanges(batch.view, kindSelection, {}, rangeLength, std::nullopt, rows);
+        selectedRanges(batch.view, kindSelection, {}, rangeLength);
     std::vector<ChargedBlock> layers(layerRanges.size()); // bounded by the ranges of the batch
     runTasks(pool, layerRanges.size(),
              [&](std::size_t r)
@@ -637,7 +576,7 @@ using KindTablesOfCase = std::array<std::vector<ElementResultTable>, ALL_KINDS>;
 KindTablesOfCase recoverKindsTogether(const assembly::AssemblyBatch& batch, const ElementOutputSelection& chosen,
                                       const std::array<bool, ALL_KINDS>& isIncluded, std::int32_t subcase,
                                       const elements::NodalDisplacements& displacements, std::int64_t rangeLength,
-                                      base::MemoryBudget& budget, base::ThreadPool* pool, const BatchRows& rows = {})
+                                      base::MemoryBudget& budget, base::ThreadPool* pool)
 {
     const elements::ElementFamily& family = *batch.family;
     // The kinds asked of the family: the element kinds, then the layer kinds.
@@ -682,7 +621,7 @@ KindTablesOfCase recoverKindsTogether(const assembly::AssemblyBatch& batch, cons
     for (const std::vector<std::size_t>& group : together)
     {
         const std::vector<elements::ElementRange> ranges =
-            selectedRanges(batch.view, *asked[group.front()].selection, {}, rangeLength, std::nullopt, rows);
+            selectedRanges(batch.view, *asked[group.front()].selection, {}, rangeLength);
         std::vector<elements::RecoveryOutput> outputs; // of the group
         for (const std::size_t k : group)
         {
@@ -774,8 +713,7 @@ std::vector<elements::ColumnForm> formsOf(const elements::ElementFamily& family,
 // leaves at zero.
 void unitRecoverySlopes(const elements::ElementFamily& family, const elements::ElementBatchView& view, std::int64_t row,
                         const elements::RecoveryOutput& output, std::span<const elements::ColumnForm> forms,
-                        std::span<double> scratch, std::size_t gridValues, elements::RecoverySlopes& slopes,
-                        const elements::DisplacementSlots* slots)
+                        std::span<double> scratch, std::size_t gridValues, elements::RecoverySlopes& slopes)
 {
     elements::ElementMatrixBlock stiffness;
     family.computeStiffness(view, {row, row + 1}, stiffness);
@@ -783,11 +721,11 @@ void unitRecoverySlopes(const elements::ElementFamily& family, const elements::E
         stiffness.empty() ? std::span<const elements::ElementDof>{} : stiffness.dofs(0);
     const std::span<double> grid = scratch.first(gridValues);
     const std::span<double> scalar = scratch.subspan(gridValues);
-    const elements::NodalDisplacements unit{grid, scalar, nullptr, slots};
+    const elements::NodalDisplacements unit{grid, scalar, nullptr};
     const auto at = [&](const elements::ElementDof& dof) -> double&
     {
-        return dof.kind == input::PointKind::Scalar ? scalar[unit.slotOf(dof)]
-                                                    : grid[unit.slotOf(dof) * 6 + dof.component - 1];
+        const auto row = static_cast<std::size_t>(dof.row);
+        return dof.kind == input::PointKind::Scalar ? scalar[row] : grid[row * 6 + dof.component - 1];
     };
     elements::ElementResultBlock atRest;
     recoverOutput(family, view, {row, row + 1}, output, unit, atRest);
@@ -814,11 +752,10 @@ void unitRecoverySlopes(const elements::ElementFamily& family, const elements::E
 }
 
 // The index of a DOF of an element in the g set (DofMap: six values per grid point row, then the scalar points).
-std::size_t gSetIndexOf(const elements::ElementDof& dof, std::size_t gridValues,
-                        const elements::NodalDisplacements& layout)
+std::size_t gSetIndexOf(const elements::ElementDof& dof, std::size_t gridValues)
 {
-    return dof.kind == input::PointKind::Scalar ? gridValues + layout.slotOf(dof)
-                                                : layout.slotOf(dof) * 6 + dof.component - 1;
+    const auto row = static_cast<std::size_t>(dof.row);
+    return dof.kind == input::PointKind::Scalar ? gridValues + row : row * 6 + dof.component - 1;
 }
 
 // One vectorised kind of table of a batch: its table kind, the output of its table's rows and the output whose slopes
@@ -858,16 +795,15 @@ struct TemperatureGroups
 std::vector<VectorisedTables> vectoriseKinds(
     const assembly::AssemblyBatch& batch, std::span<const VectorisedKind> kinds, std::span<const std::int32_t> subcases,
     linalg::ConstDenseMatrixView displacementsG, std::size_t gridValues, std::span<const double> zero,
-    const TemperatureGroups& groups, std::int64_t rangeLength, base::MemoryBudget& budget, base::ThreadPool* pool,
-    const BatchRows& batchRows = {}, const elements::DisplacementSlots* slots = nullptr)
+    const TemperatureGroups& groups, std::int64_t rangeLength, base::MemoryBudget& budget, base::ThreadPool* pool)
 {
     const elements::ElementFamily& family = *batch.family;
     const elements::ElementBatchView& view = batch.view;
     const std::size_t kindCount = kinds.size();
     const std::size_t caseCount = subcases.size();
     const std::size_t groupCount = groups.temperatures.size();
-    const std::vector<elements::ElementRange> ranges = rangesOf(view.rowCount(), batchRows, rangeLength);
-    const elements::NodalDisplacements layout{{}, {}, nullptr, slots};
+    const std::vector<elements::ElementRange> ranges =
+        rangesOf(view.rowCount(), std::vector<std::int64_t>{}, rangeLength);
 
     // What each kind holds of a range: its source rows at rest per temperature group (the elements its selection
     // takes), the rows its table keeps, and the offset of its first kept row in the tables.
@@ -926,7 +862,7 @@ std::vector<VectorisedTables> vectoriseKinds(
                              continue;
                          parts.resize(outputs.size());
                          const elements::NodalDisplacements atRest{zero.first(gridValues), zero.subspan(gridValues),
-                                                                   groups.temperatures[g], slots};
+                                                                   groups.temperatures[g]};
                          for (const elements::ElementRange& piece : taken)
                          {
                              family.recoverOutputs(view, piece, outputs, atRest, parts);
@@ -1102,7 +1038,7 @@ std::vector<VectorisedTables> vectoriseKinds(
                                  std::fill_n(scratch->data(), zero.size(), 0.0);
                              }
                              unitRecoverySlopes(family, view, elementRow, source, formsOf(family, source),
-                                                scratch->span(), gridValues, takingSlopes[t], slots);
+                                                scratch->span(), gridValues, takingSlopes[t]);
                          }
                      for (std::size_t t = 0; t < taking.size(); ++t)
                      {
@@ -1127,7 +1063,7 @@ std::vector<VectorisedTables> vectoriseKinds(
                          local.resize(dofCount * caseCount);
                          for (std::size_t d = 0; d < dofCount; ++d)
                          {
-                             const std::size_t index = gSetIndexOf(dofs[d], gridValues, layout);
+                             const std::size_t index = gSetIndexOf(dofs[d], gridValues);
                              for (std::size_t c = 0; c < caseCount; ++c)
                                  local[d * caseCount + c] = displacementsG(index, c);
                          }
@@ -1374,7 +1310,7 @@ void ElementResultBuilder::build(std::int32_t subcase, std::span<const double> d
         const std::span<const elements::ElementLineLoad> allLoads =
             lineLoads.empty() ? std::span<const elements::ElementLineLoad>{} : std::span(lineLoads[b]);
         const std::int64_t rangeLength = rangeLengthOf(batch.view.rowCount(), pool);
-        const std::vector<std::int64_t> stationRows = stationRowsOf(batch, {});
+        const std::vector<std::int64_t> stationRows = batch.family->stationRows(batch.view);
         if (allLoads.empty() && stationRows.empty())
         {
             std::array<bool, ALL_KINDS> isIncluded{};
@@ -1402,48 +1338,7 @@ void ElementResultBuilder::buildCases(std::span<const std::int32_t> subcases,
                                       base::ThreadPool* pool, const base::CancellationToken* cancellation,
                                       const ElementOutputSelection* selection, std::span<const CaseLoads> loads) const
 {
-    buildCasesIn(subcases, displacementsG, vectorisedCases, budget, tables, pool, cancellation, selection, loads,
-                 nullptr);
-}
-
-void ElementResultBuilder::buildWindow(std::span<const std::int32_t> subcases,
-                                       linalg::ConstDenseMatrixView displacements, std::size_t vectorisedCases,
-                                       const RecoveryWindow& window, base::MemoryBudget& budget,
-                                       std::span<std::vector<ElementResultTable>> tables, base::ThreadPool* pool,
-                                       const base::CancellationToken* cancellation,
-                                       const ElementOutputSelection* selection, std::span<const CaseLoads> loads) const
-{
-    buildCasesIn(subcases, displacements, vectorisedCases, budget, tables, pool, cancellation, selection, loads,
-                 &window);
-}
-
-void ElementResultBuilder::buildGridPointStresses(std::int32_t subcase, std::span<const double> displacementsG,
-                                                  base::MemoryBudget& budget, std::vector<ElementResultTable>& tables,
-                                                  const ElementOutputSelection* selection,
-                                                  const elements::BodyAcceleration* bodyAcceleration) const
-{
-    if (displacementsG.size() != static_cast<std::size_t>(m_dofMap->gSetSize()))
-        throw std::invalid_argument(base::concatenate(
-            {"ElementResultBuilder::buildGridPointStresses: expected the displacements of the g set (",
-             std::to_string(m_dofMap->gSetSize()), " values), found ", std::to_string(displacementsG.size())}));
-    const ElementOutputSelection everything;
-    elements::NodalDisplacements displacements =
-        elements::NodalDisplacements::ofGSet(displacementsG, static_cast<std::size_t>(m_dofMap->gridCount()),
-                                             static_cast<std::size_t>(m_dofMap->scalarCount()), &m_dofMap->entities());
-    displacements.bodyAcceleration = bodyAcceleration;
-    appendGridPointStresses(*m_dofMap, subcase, displacements, selection != nullptr ? *selection : everything, budget,
-                            tables);
-}
-
-void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
-                                        linalg::ConstDenseMatrixView displacementsG, std::size_t vectorisedCases,
-                                        base::MemoryBudget& budget, std::span<std::vector<ElementResultTable>> tables,
-                                        base::ThreadPool* pool, const base::CancellationToken* cancellation,
-                                        const ElementOutputSelection* selection, std::span<const CaseLoads> loads,
-                                        const RecoveryWindow* window) const
-{
-    const auto gSize = window != nullptr ? window->rowCount() : static_cast<std::size_t>(m_dofMap->gSetSize());
-    const elements::DisplacementSlots* slots = window != nullptr ? &window->slots : nullptr;
+    const auto gSize = static_cast<std::size_t>(m_dofMap->gSetSize());
     if (displacementsG.rows != gSize || displacementsG.columns != subcases.size() || tables.size() != subcases.size())
         throw std::invalid_argument(base::concatenate(
             {"ElementResultBuilder::buildCases: expected the displacements of the g set (", std::to_string(gSize),
@@ -1463,9 +1358,7 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
                                    std::to_string(caseLoads.lineLoads.size()), " lists"}));
     const ElementOutputSelection everything;
     const ElementOutputSelection& chosen = selection != nullptr ? *selection : everything;
-    const auto gridValues = window != nullptr
-                                ? 6 * window->gridSlotCount
-                                : static_cast<std::size_t>(6) * static_cast<std::size_t>(m_dofMap->gridCount());
+    const auto gridValues = static_cast<std::size_t>(6) * static_cast<std::size_t>(m_dofMap->gridCount());
     // The cases by their temperatures: the cases of one group share their rows at rest.
     TemperatureGroups groups;
     std::vector<elements::NodalDisplacements> cases; // bounded by the block
@@ -1477,32 +1370,13 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
         if (found == groups.temperatures.end())
             groups.temperatures.push_back(temperatures);
         const std::span<const double> column(displacementsG.pointer(0, c), gSize);
-        if (window == nullptr)
-        {
-            // The rows of the model: the entities of the formulation after the scalar points.
-            elements::NodalDisplacements displacements = elements::NodalDisplacements::ofGSet(
-                column, static_cast<std::size_t>(m_dofMap->gridCount()),
-                static_cast<std::size_t>(m_dofMap->scalarCount()), &m_dofMap->entities());
-            displacements.temperatures = temperatures;
-            displacements.bodyAcceleration = loads.empty() ? nullptr : loads[c].bodyAcceleration;
-            cases.push_back(displacements);
-        }
-        else
-        {
-            // The window's rows: its grid slots, its scalar slots, then the blocks of its entities.
-            elements::NodalDisplacements displacements;
-            displacements.grid = column.first(gridValues);
-            displacements.scalar = column.subspan(gridValues, window->scalarSlotCount);
-            displacements.temperatures = temperatures;
-            displacements.bodyAcceleration = loads.empty() ? nullptr : loads[c].bodyAcceleration;
-            displacements.slots = slots;
-            if (window->entityValueCount > 0)
-            {
-                displacements.entity = column.subspan(gridValues + window->scalarSlotCount);
-                displacements.entityLayout = &m_dofMap->entities();
-            }
-            cases.push_back(displacements);
-        }
+        // The rows of the model: the entities of the formulation after the scalar points.
+        elements::NodalDisplacements displacements = elements::NodalDisplacements::ofGSet(
+            column, static_cast<std::size_t>(m_dofMap->gridCount()), static_cast<std::size_t>(m_dofMap->scalarCount()),
+            &m_dofMap->entities());
+        displacements.temperatures = temperatures;
+        displacements.bodyAcceleration = loads.empty() ? nullptr : loads[c].bodyAcceleration;
+        cases.push_back(displacements);
     }
     const auto lineLoadsOf = [&](std::size_t c, std::size_t b) -> std::span<const elements::ElementLineLoad>
     {
@@ -1522,18 +1396,11 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
         const elements::ElementFamily& family = *batch.family;
         if (!family.facets().has(elements::Facet::Recovery) || batch.view.rowCount() == 0)
             continue;
-        BatchRows rows;
-        if (window != nullptr)
-        {
-            if (b >= window->rowsOfBatch.size() || window->rowsOfBatch[b].empty())
-                continue;
-            rows = {false, window->rowsOfBatch[b]};
-        }
         if (cancellation != nullptr)
             cancellation->throwIfCancelled();
         const std::int64_t rangeLength = rangeLengthOf(batch.view.rowCount(), pool);
         // The elements written in the station layout in every case (the bars with output stations).
-        const std::vector<std::int64_t> stationRows = stationRowsOf(batch, rows);
+        const std::vector<std::int64_t> stationRows = batch.family->stationRows(batch.view);
         // The kinds the family completes and the cases reach the minimum of: vectorised together (their slopes made
         // once per element for all of them), the element kinds first, then the layer kinds.
         std::array<std::optional<KindPlan>, KINDS.size()> plans;
@@ -1577,7 +1444,7 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
             if (!zero)
                 zero.emplace(budget, gSize, "vectorised recovery zero displacements");
             made = vectoriseKinds(batch, vectorised, subcases, displacementsG, gridValues, zero->span(), groups,
-                                  std::min(rangeLength, VECTORISED_RANGE_ELEMENTS), budget, pool, rows, slots);
+                                  std::min(rangeLength, VECTORISED_RANGE_ELEMENTS), budget, pool);
         }
         // The kinds recovered case by case of a case without line loads, together (recoverKindsTogether): their
         // tables per case, the layer kinds' taken by the loop of the layers.
@@ -1592,7 +1459,7 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
         {
             if (hasTogether && lineLoadsOf(c, b).empty() && stationRows.empty())
                 togetherTables[c] = recoverKindsTogether(batch, chosen, isTogether, subcases[c], cases[c], rangeLength,
-                                                         budget, pool, rows);
+                                                         budget, pool);
             for (std::size_t k = 0; k < KINDS.size(); ++k)
             {
                 if (!plans[k])
@@ -1606,7 +1473,7 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
                 if (!vectorisedIndex[k])
                 {
                     recoverKind(batch, KINDS[k].kind, *plans[k], subcases[c], cases[c], caseLoads, stationRows,
-                                rangeLength, budget, tables[c], pool, rows);
+                                rangeLength, budget, tables[c], pool);
                     continue;
                 }
                 VectorisedTables& kindTables = made[*vectorisedIndex[k]];
@@ -1641,19 +1508,17 @@ void ElementResultBuilder::buildCasesIn(std::span<const std::int32_t> subcases,
                     continue;
                 }
                 if (!recoverLayerKind(batch, LAYER_KINDS[k], chosen, subcases[c], cases[c], rangeLength, budget,
-                                      tables[c], pool, rows) &&
+                                      tables[c], pool) &&
                     c == 0)
                     break;
             }
     }
-    // The stresses at the grid points of the solids of the formulation (the streamed path, a window, makes them from
-    // the whole g set: buildGridPointStresses).
-    if (window == nullptr)
-        for (std::size_t c = 0; c < subcases.size(); ++c)
-        {
-            appendGridPointStresses(*m_dofMap, subcases[c], cases[c], chosen, budget, tables[c]);
-            appendShellGridPointTables(subcases[c], cases[c], chosen, budget, tables[c], pool);
-        }
+    // The stresses at the grid points of the solids and of the shells of the formulation.
+    for (std::size_t c = 0; c < subcases.size(); ++c)
+    {
+        appendGridPointStresses(*m_dofMap, subcases[c], cases[c], chosen, budget, tables[c]);
+        appendShellGridPointTables(subcases[c], cases[c], chosen, budget, tables[c], pool);
+    }
 }
 
 } // namespace oos::output

@@ -44,7 +44,7 @@ struct UnitPatterns
 // unit's, to the bit.
 //
 // Without its factor (the WithoutFactor constructor): the condensation is made by linalg's
-// streamed factorisation (PartialFactor::condenseWithoutFactor), each panel used once for the forward sweep of the
+// releasing factorisation (PartialFactor::condenseWithoutFactor), each panel used once for the forward sweep of the
 // patterns and inertial patterns and released, so that no interior factor is held; the pattern work is made from the
 // swept patterns and the pivots at once and kept (patternWork() gives it). K*, f*, the inertial patterns and G have the
 // bits of the condensation that keeps its factor. Its recovery factorises its interior again
@@ -183,7 +183,7 @@ public:
         return m_factor.condenseLoads(loads, kernels, budget, cancellation);
     }
     // The same f* without the interior factor (the load basis handed over in a memory mode that keeps no
-    // factor): the interior factorised again by linalg's streamed factorisation (PartialFactor::
+    // factor): the interior factorised again by linalg's releasing factorisation (PartialFactor::
     // condenseWithoutFactor), each panel used for the forward sweep of the columns and released, so that its peak is
     // the fronts, not the factor; the bits of condenseLoads(), the K* it assembles checked against the reduced unit's
     // to the bit (base::CacheError for a unit from the cache, base::InternalError otherwise). Throws

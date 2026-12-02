@@ -12,6 +12,7 @@
 #include <bit>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace oos::reduction
@@ -21,6 +22,9 @@ namespace
 {
 
 constexpr std::int32_t NOT_IN_INTERFACE = -1;
+// The most points of an interface whose order by minimum degree is tried beside the usual rule
+// (InterfaceEstimate::orderOfLeastWork): the interfaces of condensed units have a few thousand points.
+constexpr std::int32_t MINIMUM_DEGREE_CANDIDATE_NODES = 100'000;
 
 std::int32_t modelNodeOf(const PlanGraph& graph, base::EntityId nodeId)
 {
@@ -49,6 +53,44 @@ linalg::NodePermutation InterfaceEstimate::orderOnUnits(const linalg::NodeGraph&
     return quotient.expandUnitOrder(unitOrder, budget);
 }
 
+linalg::NodePermutation InterfaceEstimate::orderOfLeastWork(const linalg::NodeGraph& graph,
+                                                            std::span<const std::int32_t> unitOfNode,
+                                                            std::int32_t unitCount,
+                                                            std::span<const std::int32_t> nodeWeights,
+                                                            std::span<const base::Vec3> coordinates,
+                                                            base::MemoryBudget& budget, base::ThreadPool* pool)
+{
+    const auto workOf = [&](const linalg::NodePermutation& order)
+    {
+        return linalg::SymbolicFactor::analyse(graph, nodeWeights, order, 0, linalg::AmalgamationThresholds{}, budget)
+            .flopCount();
+    };
+    linalg::NodePermutation best = orderOnUnits(graph, unitOfNode, unitCount, nodeWeights, coordinates, budget, pool);
+    // Every point a vertex of its own (no condensed unit: the estimate of the full path): the order on the units is
+    // already that of the points.
+    if (unitCount >= graph.nodeCount())
+        return best;
+    double leastWork = workOf(best);
+    // The usual rule of the points, then minimum degree where the rule took the nested dissection, on a graph small
+    // enough for a minimum degree on its cliques (an interface with units kept full holds all their points).
+    const linalg::OrderingMethod usual = linalg::ConstrainedOrdering::chooseMethod(graph, nodeWeights, coordinates);
+    std::vector<linalg::OrderingMethod> methods{usual}; // two at most
+    if (usual != linalg::OrderingMethod::MinimumDegree && graph.nodeCount() <= MINIMUM_DEGREE_CANDIDATE_NODES)
+        methods.push_back(linalg::OrderingMethod::MinimumDegree);
+    for (const linalg::OrderingMethod method : methods)
+    {
+        linalg::NodePermutation order =
+            linalg::ConstrainedOrdering().order(graph, nodeWeights, coordinates, {}, method, budget, pool);
+        const double work = workOf(order);
+        if (work < leastWork)
+        {
+            leastWork = work;
+            best = std::move(order);
+        }
+    }
+    return best;
+}
+
 linalg::RegionSweepCost InterfaceEstimate::regionCostOf(std::uint64_t regionBytes) const noexcept
 {
     linalg::RegionSweepCost found;
@@ -63,7 +105,7 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
                                               std::span<const base::EntityId> connectionNodes,
                                               std::span<const RelationKey> interfaceRelations,
                                               base::MemoryBudget& budget, base::ThreadPool* pool,
-                                              bool estimatesStreamedSolve)
+                                              bool estimatesSolveWithoutFactor)
 {
     InterfaceEstimate result;
     const linalg::NodeGraph& model = graph.graph();
@@ -286,8 +328,8 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
         weights[local] = freeDofs[static_cast<std::size_t>(modelNodes[local])];
         positions[local] = graph.positions()[static_cast<std::size_t>(modelNodes[local])];
     }
-    const linalg::NodePermutation order = orderOnUnits(interfaceGraph, vertexOf.span().first(count), vertexCount,
-                                                       weights.span(), positions.span(), budget, pool);
+    const linalg::NodePermutation order = orderOfLeastWork(interfaceGraph, vertexOf.span().first(count), vertexCount,
+                                                           weights.span(), positions.span(), budget, pool);
     const linalg::SymbolicFactor symbolic = linalg::SymbolicFactor::analyse(interfaceGraph, weights.span(), order, 0,
                                                                             linalg::AmalgamationThresholds{}, budget);
     result.nodeCount = static_cast<std::int64_t>(count);
@@ -302,21 +344,21 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
     result.factorRowCount = sizes.factorRowCount;
     result.supernodeCount = sizes.supernodeCount;
     result.factorisationBytes = sizes.factorisationBytes;
-    if (estimatesStreamedSolve)
+    if (estimatesSolveWithoutFactor)
     {
         // The bounds of CondensedMemoryPlan::interfaceBoundFor: the least region, the powers of two of bytes above it
         // and below the factor, the factor.
-        result.streamedSolve = linalg::StreamedSolve::estimate(symbolic, 1);
+        result.solveWithoutFactor = linalg::SolveWithoutFactor::estimate(symbolic, 1);
         constexpr std::int64_t VALUE_BYTES = sizeof(double);
-        const std::int64_t least = result.streamedSolve.run.largestPanelValues;
-        const std::int64_t whole = result.streamedSolve.panelValues;
-        result.regionCosts.push_back(linalg::StreamedSolve::regionCost(symbolic, least));
+        const std::int64_t least = result.solveWithoutFactor.run.largestPanelValues;
+        const std::int64_t whole = result.solveWithoutFactor.panelValues;
+        result.regionCosts.push_back(linalg::SolveWithoutFactor::regionCost(symbolic, least));
         for (std::uint64_t bytes = std::bit_ceil(static_cast<std::uint64_t>(least * VALUE_BYTES) + 1);
              static_cast<std::int64_t>(bytes) < whole * VALUE_BYTES; bytes *= 2)
             result.regionCosts.push_back(
-                linalg::StreamedSolve::regionCost(symbolic, static_cast<std::int64_t>(bytes) / VALUE_BYTES));
+                linalg::SolveWithoutFactor::regionCost(symbolic, static_cast<std::int64_t>(bytes) / VALUE_BYTES));
         if (whole > least)
-            result.regionCosts.push_back(linalg::StreamedSolve::regionCost(symbolic, whole));
+            result.regionCosts.push_back(linalg::SolveWithoutFactor::regionCost(symbolic, whole));
     }
     return result;
 }

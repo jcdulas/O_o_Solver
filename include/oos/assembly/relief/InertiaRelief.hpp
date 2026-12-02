@@ -27,7 +27,7 @@ inline constexpr std::size_t MAX_SUPPORT_DOFS = 6;
 
 // A body is free apart from its supports when the rigid motion of a unit motion of each support makes no reaction:
 // the largest |K·D| of D = Φ·C over every DOF, against the largest stiffness of the model on the
-// full path and the full path streamed (the round-off of K·Φ scales with the stiffest element: fasteners 1e8 times the
+// full path (the round-off of K·Φ scales with the stiffest element: fasteners 1e8 times the
 // skins), against the largest |K·e| of a support DOF on the condensed path, is at most this. For a free
 // body K·Φ is the round-off of the element sums and of the condensed units' K* (4e-15 to 1e-11 of a support's stiffness
 // on the test models and on large barrel models, both paths), not amplified by the condition number of the

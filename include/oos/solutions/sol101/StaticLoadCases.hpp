@@ -58,8 +58,6 @@ public:
         // Keep the description of every family (familyDescription): the condensed path chooses a basis per unit on
         // it.
         bool keepsFamilies = false;
-        // The full path streamed: no mass, the inertial rows checked by StreamedLoads.
-        bool checksInertialLoads = true;
         AppliedCaseLoads appliedLoads;
     };
 

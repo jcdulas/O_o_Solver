@@ -2,7 +2,8 @@
 // - the Lanczos solver with its factor in scratch files finds the roots of the Lanczos solver in memory;
 // - multilevel substructuring finds them within its accuracy;
 // - the report of the run names the solver that ran;
-// - a solver is refused where no eigenvalue problem is solved, and a name or a key the interface does not have.
+// - a solver is refused where no eigenvalue problem is solved, and a name or a key the interface does not have;
+// - the estimate of the memory of a run follows its solver.
 
 import assert from "node:assert/strict";
 import { test } from "../helpers/register.mjs";
@@ -92,6 +93,34 @@ for (const [analysis, deck] of [["modes", modesDeck], ["buckling", bucklingDeck]
     assertRoots(finer.values, reference.values, 5e-3, "substructuring with a higher cut-off");
   });
 }
+
+// The estimate of the memory of an eigenvalue run (solver.estimate): the full path with the solver of the settings.
+for (const [analysis, deck] of [["modes", modesDeck], ["buckling", bucklingDeck]])
+  test(`${analysis}: the estimate gives the full path of each eigenvalue solver, and a run passes in it`, () => {
+    withModel(deck(), (model) => {
+      const lanczos = solver.estimate(model, analysis);
+      assert.equal(lanczos.path, "full");
+      assert.equal(lanczos.fits, true);
+      assert.ok(lanczos.full.terms.some((term) => term.name === "Lanczos basis and eigenvectors"));
+      assert.ok(lanczos.full.terms.some((term) => /shifted matrices$/.test(term.name)));
+      assert.equal(lanczos.condensed.estimated, false);
+      assert.match(lanczos.condensed.note, /estimated for statics only/);
+      const run = solver.run(model, analysis, { memoryBytes: lanczos.full.memoryBytes });
+      assert.ok(run.report.peakBudgetBytes <= lanczos.full.memoryBytes);
+      // The factor in scratch files: the note says where the factor is, and the terms count the blocks of the spool
+      // (which a model this small does not earn back: its factor is smaller than one block).
+      const outOfCore = solver.estimate(model, analysis, { eigenSolver: "outOfCore" });
+      assert.match(outOfCore.full.note, /is on the scratch disk/);
+      assert.ok(outOfCore.full.terms.some((term) => term.name === "blocks of the scratch spool"));
+      assert.equal(solver.run(model, analysis, { eigenSolver: "outOfCore",
+        memoryBytes: outOfCore.full.memoryBytes }).report.eigenSolver, "outOfCore");
+      // Multilevel substructuring has no estimate: no verdict, and the advice says so.
+      const substructuring = solver.estimate(model, analysis, { eigenSolver: "substructuring" });
+      assert.equal(substructuring.full.estimated, false);
+      assert.equal(substructuring.fits, null);
+      assert.match(substructuring.advice, /^the full path of this run has no estimate: the memory of multilevel/);
+    });
+  });
 
 test("an eigenvalue solver is refused where no eigenvalue problem is solved", () => {
   withModel(bucklingDeck(), (model) => {

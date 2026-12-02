@@ -52,7 +52,7 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
   `ElemStressDiscontinuityOutput` are kept apart (`GridPointStressRequests`): `ShellGridPointStresses` makes their
   tables from the corner stresses of every shell, cut into sectors around each grid point
   ([docs/grid-point-stresses.md](../../docs/grid-point-stresses.md)); a recovery that does not see every shell (a
-  window of the streamed path, a unit of the condensed path) clears them.
+  unit of the condensed path) clears them.
   A request the solver does not produce is a warning, never a refusal. Without a requests
   table, every table of every point and element is given. `elementSelectionOf(plan)` gives the
   `ElementOutputSelection` the static and modal recoveries share.

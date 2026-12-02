@@ -294,6 +294,30 @@ export interface EigenvalueTable {
   }[];
 }
 
+// One path of an estimate of the memory of a run.
+export interface PathEstimate {
+  estimated: boolean;   // false: the path has no estimate, and note says why
+  memoryBytes: number;  // the smallest memory budget the path is estimated to run in
+  fits: boolean | null; // whether it is within budgetBytes; null without an estimate
+  terms: { name: string; bytes: number }[]; // what the path holds at its peak, largest first
+  note: string;         // what the estimate leaves out or assumes; the memory strategy of the condensed path
+}
+
+// Whether a run fits the memory it may use, estimated without running it.
+export interface RunEstimate {
+  budgetBytes: number; // settings.memoryBytes, or what the module may still grow to
+  dofs: number;
+  solvedDofs: number;  // the equations the full path factorises
+  full: PathEstimate;
+  condensed: PathEstimate; // statics, on a model read with its units
+  path: "full" | "condensed"; // the path a run with these settings takes
+  pathChoice: string;         // why, when the solver chooses it (condensation: "automatic")
+  fits: boolean | null;       // the verdict of that path; null when it has no estimate
+  advice: string;             // what to do, in a sentence
+  diagnostics: Diagnostic[];
+  seconds: number;
+}
+
 export interface AnalysisResult {
   selectedQuarticShells?: number[]; // IDs selected by MixedHybridDegree Auto in full statics
   nodalTables: NodalTable[];
@@ -472,7 +496,7 @@ export declare class OosSolver {
   // A key of `settings`, or of a condensation given as an object, that is not listed here throws a TypeError.
   run(model: Model, analysis?: Analysis,
       settings?: { subcases?: number[]; memoryBytes?: number; threads?: number;
-                   condensation?: CondensationSettings; streamed?: boolean;
+                   condensation?: CondensationSettings;
                    // the corner rows of the shells in the stress, strain and force tables, whatever the requests of
                    // the model write; not given, the requests decide (the corner rows in MixedHybridFormulation)
                    cornerResults?: boolean;
@@ -481,6 +505,13 @@ export declare class OosSolver {
                    externalUnits?: ExternalUnitSettings[];
                    // statics: envelopes over the load cases, and whether the per-case tables of their kinds are kept
                    envelopes?: EnvelopeSpec[]; keepsCaseTables?: boolean }): AnalysisResult;
+  // Whether run(model, analysis, settings) fits its memory, without running it: the model of the analysis is built
+  // and its factorisations analysed, nothing is assembled nor factorised. settings: those of run.
+  estimate(model: Model, analysis?: Analysis,
+           settings?: { subcases?: number[]; memoryBytes?: number; threads?: number;
+                        condensation?: CondensationSettings; cornerResults?: boolean;
+                        eigenSolver?: EigenSolverName | EigenSolverSettings; externalUnits?: ExternalUnitSettings[];
+                        envelopes?: EnvelopeSpec[]; keepsCaseTables?: boolean }): RunEstimate;
   condensationCache(options?: CondensationCacheOptions): CondensationCache;
   // The residual structure with superelements upstream of it (statics or modes).
   runSuperelements(residual: Model, parts: { id: number; model: Model; boundary: [number, number][] }[],

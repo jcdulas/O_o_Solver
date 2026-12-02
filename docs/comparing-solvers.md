@@ -244,5 +244,6 @@ shows both formulations on such sequences.
   the [condensed path](condensation.md) (`condensation`), which is slower on a model whose factor fits the memory
   with results asked everywhere. Time the full path against another direct solver.
 - **First run and next runs.** The first analysis of a process maps its memory for the first time; the next ones take
-  again the large blocks the solver kept (natively, 6 % faster on the measured case:
+  again the large blocks the solver kept (natively, 1 to 3 % faster on the measured case, 6 % when the application
+  lets them add to the memory in use:
   [memory kept between analyses](large-models.md#memory-kept-between-analyses)). Say which one a time is.

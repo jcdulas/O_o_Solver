@@ -99,8 +99,12 @@ the units or names some of them (`condensationUnitTable`, [below](#asking-for-it
    others side by side on one thread each, as many as the memory left admits. After a wave, the interior factor of a
    unit is kept for its recovery when the memory allows it, released otherwise and made again when needed.
 5. **Interface problem.** The condensed stiffness of every unit, the elements of the units kept full and the
-   connections are assembled into one system on the boundaries, ordered so that the boundary of each unit stays
-   together, and factorised. When its factor does not fit, its solves are streamed region by region without it.
+   connections are assembled into one system on the boundaries, and factorised. Its equations are ordered by the
+   order that costs its factorisation the fewest operations among three the solver analyses symbolically: the
+   boundary of each unit kept together, or the boundary points one by one, by nested dissection or by minimum
+   degree. One by one the points of the deepest cuts of the model go first, as a factorisation of the whole model
+   would take them: about half the operations on the interfaces measured. When its factor does not fit, each of
+   its solves factorises it again, region by region, without keeping it.
 6. **Recovery.** The interior of a unit is recovered from its boundary displacements,
    u_o = K_oo⁻¹ (f_o − K_oa u_a), only for the units an output request reaches. The equilibrium checks, the
    constraint forces and the grid point forces at the boundaries need no recovery.
@@ -121,7 +125,8 @@ All load cases of a constraint set share the condensation; the units are condens
 ## Memory
 
 - Every large array is reserved in the memory budget of the run; the condensed path makes its memory plan first and
-  says what the run needs before it starts.
+  says what the run needs before it starts. `estimate` gives that plan without running, beside the memory of the full
+  path, and says which path fits ([will a run fit the memory?](memory-estimate.md)).
 - `memoryMode` chooses what the run keeps: `"speed"` recovers every unit at once and keeps the interior factors
   that fit, `"low_memory"` recovers the units in sequence and builds the equations of a unit again at its recovery,
   `"auto"` takes the first that fits. Every mode gives the same results to the bit.
@@ -154,26 +159,22 @@ interior of a unit costs a second pass over it. The [condensation benchmark](ben
 measures both paths on an assembly of 36 panels of `ShellQuad4` joined by fasteners, with 36 load cases (one force
 per panel), and its [results](benchmarks/condensation/results.md) are published with their raw data. Measured on one
 machine (Intel Core i5-12400F, 6 cores and 12 threads, 32 GB of memory, Windows 11, 12 threads, the sources that
-follow version 0.2.10), at 969 624 degrees of freedom:
+follow version 0.2.12), at 969 624 degrees of freedom:
 
 | Displacements asked | Path | Units | Time | Peak memory |
 | --- | --- | ---: | ---: | ---: |
-| On one panel | Full path | – | 12.3 s | 6.3 GiB |
-| | Condensed, units cut by the solver | 28 | 11.5 s | 4.6 GiB |
-| | Condensed, the panels as units | 36 | 13.0 s | 4.7 GiB |
-| On every grid point | Full path | – | 12.1 s | 6.5 GiB |
-| | Condensed, units cut by the solver | 28 | 16.6 s | 7.3 GiB |
-| | Condensed, the panels as units | 36 | 18.0 s | 7.6 GiB |
+| On one panel | Full path | – | 12.3 s | 5.5 GiB |
+| | Condensed, units cut by the solver | 28 | 11.7 s | 3.8 GiB |
+| | Condensed, the panels as units | 36 | 12.7 s | 3.8 GiB |
+| On every grid point | Full path | – | 12.5 s | 5.8 GiB |
+| | Condensed, units cut by the solver | 28 | 16.7 s | 6.2 GiB |
+| | Condensed, the panels as units | 36 | 17.5 s | 6.4 GiB |
 
-At 363 096 degrees of freedom with the displacements of one panel, the units cut by the solver take 0.72 times the
-time of the full path and 0.73 times its memory; at 95 256, the panels as units take 0.44 times its time. A plate of
+At 363 096 degrees of freedom with the displacements of one panel, the units cut by the solver take 0.76 times the
+time of the full path and 0.64 times its memory; at 95 256, the panels as units take 0.43 times its time. A plate of
 160 000 `ShellQuad4` in one component (964 806 degrees of freedom, one load case, the displacements of every grid
-point) takes 4.3 s and 4.8 GiB on the full path, 7.5 s and 5.7 GiB cut into 28 units (which takes 1.9 s more, when
-the model is read), 10.5 s and 3.0 GiB with those units recovered in sequence (`"low_memory"`).
-
-The peak memory is that of the process, with the large blocks the solver keeps when it releases them
-([memory kept between analyses](large-models.md#memory-kept-between-analyses)): up to 1 GB by default, 0.6 GiB of
-the full path of this table.
+point) takes 4.3 s and 4.0 GiB on the full path, 6.9 s and 5.1 GiB cut into 28 units (which takes 1.9 s more, when
+the model is read), 9.8 s and 2.2 GiB with those units recovered in sequence (`"low_memory"`).
 
 In the mixed hybrid formulation, whose elements cost more to build, a stiffened cylindrical panel (a skin, 7 frames
 and 14 stringers glued to it, 2 532 quadrilaterals of degree 4, 230 602 unknowns, its weight, the displacements of
@@ -185,16 +186,16 @@ one unit there and takes the full path. The displacements of the two paths diffe
 What the measurements say:
 
 - **Results asked on a part of the model**: only the units an output request reaches are recovered. The condensed
-  path then takes about the time of the full path (0.4 to 1.1 times on the assembly) and a quarter less memory at a
+  path then takes about the time of the full path (0.4 to 1.0 times on the assembly) and a third less memory at a
   million degrees of freedom.
-- **Results asked everywhere**: every unit is recovered, and the full path is 1.1 to 1.7 times faster when its factor
+- **Results asked everywhere**: every unit is recovered, and the full path is 1.2 to 1.6 times faster when its factor
   fits the memory. The condensed path then takes less memory only in `"low_memory"`.
 - **The factor of the whole model does not fit the memory**: the full path stops with a message; the units are
   bounded by `maxUnitBytes`, and the condensed path runs.
 - **Reanalysis after a change**: the units that did not change come from the cache (35 of 36 panels after the
-  thickness of one changed); the condensation is a small part of these runs, so the time gained is small (13.4 s to
-  12.2 s at a million degrees of freedom with the displacements of one panel, nothing with those of every grid
-  point).
+  thickness of one changed); the condensation is a small part of these runs, so the time gained is small (12.9 s to
+  11.6 s at a million degrees of freedom with the displacements of one panel, 17.9 s to 17.7 s with those of every
+  grid point).
 
 The published [scaling tables](benchmarks/scaling/results.md) measure the full path.
 
@@ -212,13 +213,9 @@ any matrix exists, and takes:
   condensed path only when the full factor does not fit.
 
 The result says which path was taken and why, in a sentence (`condensation.path`, `condensation.pathChoice`). On the
-benchmark above the solver takes the condensed path at 363 096 degrees of freedom when the displacements of one
-panel are asked, and the full path everywhere else: with the displacements of every grid point, and at 969 624
-degrees of freedom, where its estimate puts the full path more than 1.5 times faster (measured there with the
-displacements of one panel: the condensed path takes 0.94 times the time of the full path and 0.73 times its
-memory; the estimate counts the operations of the units one after the other, not side by side on the threads).
-With the model's units cut by the solver and the path chosen by the solver, a caller needs no knowledge of the
-model:
+benchmark above the solver takes the condensed path when the displacements of one panel are asked, and the full path
+when they are asked everywhere. With the model's units cut by the solver and the path chosen by the solver, a caller
+needs no knowledge of the model:
 
 ```python
 model = model_from_reader(deck, condensation="automatic")
@@ -343,8 +340,6 @@ const auto problem = oos::api::prepareOptimization(deck, design, {.condensation 
 - **Superelements** (`runSuperelements`): the parts are separate models given by the caller, each reduced on its
   boundary, the residual structure solved with them, each part recovered.
 - **External units**: a zone of the model replaced by the condensed matrices of a local model the caller gives.
-- **Streamed statics** (`streamed`): the full path without a factor of the whole model, solved region by region
-  ([large models](large-models.md)).
 - **Multilevel substructuring** (`eigenSolver: "substructuring"`): the modes of a model reduced on the elimination
   tree of the model, without units.
 
@@ -372,7 +367,7 @@ const auto problem = oos::api::prepareOptimization(deck, design, {.condensation 
   bits, its listing and its clearing; a design on the condensed path against the full path, responses and
   gradients, in statics, normal modes and a trim, the units it takes from the cache and those it condenses again.
 - [assemblies](../wasm/test/validation/assemblies.test.mjs): three assemblies of shells, bars, beams and connections
-  through every path (full, condensed, streamed), with their equilibrium.
+  through every path (full, condensed), with their equilibrium.
 - The [Python test](../python/tests/smoke.py) runs the automatic units, the cache, the memory modes and the choice of
   the path from Python, and three plates joined by springs: the unit table, a cache in a folder read by a later
   cache, and a design on the condensed path against the full path, with the cache of a later problem.

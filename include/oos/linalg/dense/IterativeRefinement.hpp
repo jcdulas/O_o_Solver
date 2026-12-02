@@ -8,8 +8,8 @@
 namespace oos::linalg
 {
 
-// The iterative refinement of the relieved solution of a free body solved on its conditioned supports, the rule the
-// full path and the full path streamed share.
+// The iterative refinement of the relieved solution of a free body solved on its conditioned supports (the full
+// path's rule).
 //
 // The problem: inertia relief balances the loads by the inertia of a rigid-body acceleration, P' = P − M·Φ·ü with
 // ü = (Φᵀ·M·Φ)⁻¹·Φᵀ·P (Φ the six rigid-body motions from the geometry), and the balanced loads deform the body as on
@@ -22,8 +22,8 @@ namespace oos::linalg
 // terms of Knn).
 //
 // The method: fixed-precision iterative refinement (Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed.,
-// §12.1) in the gauge M-orthogonal to the rigid motions, u_l ← u_l + K_ll⁻¹·r on the same factor (the full path) or by
-// another streamed solve (the full path streamed), with the stopping rule of LAPACK's xPORFS: a step is taken while
+// §12.1) in the gauge M-orthogonal to the rigid motions, u_l ← u_l + K_ll⁻¹·r on the same factor, with the stopping
+// rule of LAPACK's xPORFS: a step is taken while
 // the largest correction of the last one, relative to the largest displacement of its vector, is above TOLERANCE and at
 // most DECREASE times the one before (a step that does not halve the correction has reached the noise of the residual),
 // and at most MAX_STEPS; a correction larger than the one before is not applied (the noise growing where ε·κ nears

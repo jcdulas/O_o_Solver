@@ -143,8 +143,8 @@ solutions::StaticResults runStaticSolution(const input::ModelSnapshot& snapshot,
     const auto degree = snapshot.hasTable(input::TableRole::Params)
                             ? snapshot.params().find(mh::MIXED_HYBRID_DEGREE_PARAMETER)
                             : std::nullopt;
-    // Condensation and streamed recovery use the layout of their plan throughout.
-    if (options.isStreamed || options.condensation || !options.externalUnits.empty() || !degree ||
+    // The condensed path uses the layout of its plan throughout.
+    if (options.condensation || !options.externalUnits.empty() || !degree ||
         degree->text != mh::MIXED_HYBRID_AUTOMATIC_DEGREE ||
         !elements::ElementRegistry::forModel(snapshot).isMixedHybrid())
         return solutions::StaticSolution(snapshot, options).run(budget);

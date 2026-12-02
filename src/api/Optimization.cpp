@@ -205,11 +205,8 @@ bool needsFullShapeColumns(const design::DesignEvaluation& evaluation, const Opt
     const auto& results = evaluation.analysis.results;
     if (!results.reliefs.empty())
         return true;
-    for (const auto& system : results.condensedSystems)
-        if (system != nullptr && system->relief() != nullptr)
-            return true;
-    return std::any_of(results.streamed.begin(), results.streamed.end(),
-                       [](const auto& set) { return set.isRelieved; });
+    return std::any_of(results.condensedSystems.begin(), results.condensedSystems.end(),
+                       [](const auto& system) { return system != nullptr && system->relief() != nullptr; });
 }
 
 } // namespace

@@ -10,9 +10,9 @@
 #include "oos/elements/core/ElementTemperatures.hpp"
 #include "oos/linalg/eigen/PencilSource.hpp"
 #include "oos/linalg/eigen/ShiftedPencil.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
-#include "oos/solutions/sol101/StreamedElements.hpp"
+#include "oos/solutions/common/ElementPlacement.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -24,8 +24,8 @@ namespace oos::solutions
 
 // The pencil of SOL 103 or SOL 105 from the elements, no matrix of the model assembled (linalg::PencilSource): K, M and
 // K_d made element by element where they are needed. A front takes the elements placed at its supernode
-// (StreamedElements: the placement of the full path streamed), each element's matrices made then and carried onto the
-// equations (StreamedReduction: T_eᵀ·A_e·T_e, Gm's rows on the dependent DOFs), the terms of a combination α·K + β·M +
+// (ElementPlacement), each element's matrices made then and carried onto the
+// equations (EquationReduction: T_eᵀ·A_e·T_e, Gm's rows on the dependent DOFs), the terms of a combination α·K + β·M +
 // γ·K_d added in a fixed order (the elements increasing; each element's stiffness, then its mass, then its differential
 // stiffness, each in its DOFs' order). The products Y = A·X are made the same way over the element set in pieces on the
 // pool, each piece's terms merged in piece order; a mass whose every element is diagonal on the equations (a lumped
@@ -51,7 +51,7 @@ public:
     struct Inputs
     {
         const AnalysisModel* model = nullptr;
-        const StreamedElements* elements = nullptr;
+        const ElementPlacement* elements = nullptr;
         assembly::MassAssemblyOptions massOptions;
         const assembly::NonStructuralMassShares* shares = nullptr;
         linalg::SpectralTransform transform = linalg::SpectralTransform::Vibration;

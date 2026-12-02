@@ -118,11 +118,11 @@ public:
     [[nodiscard]] const SupernodalFactor& interiorFactor() const;
 
     // ---- Without the interior factor (interior factors not kept in memory; substructuring inside the elimination
-    // tree; streamed factorisation) ----
+    // tree; releasing factorisation) ----
 
     // The condensation of factorise() followed by condenseLoads(), without keeping the interior factor: each panel is
     // used for the forward elimination of `loads` (dimension() rows, in place) as soon as it is made, then released
-    // (linalg's StreamedFactorisation and ForwardStream). On return the interior rows of `loads` hold L_ii⁻¹·f_i and
+    // (linalg's ReleasingFactorisation and ReleasingForwardSweep). On return the interior rows of `loads` hold L_ii⁻¹·f_i and
     // its trailing rows f* = f_b − K_bi·K_ii⁻¹·f_i: the bits of condenseLoads (and of FactorSolve::eliminateForward
     // over the interior), K* and the pivots the bits of factorise(). Its peak is the fronts and the panels of the units
     // being swept, not the factor. Throws as factorise.

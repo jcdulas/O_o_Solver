@@ -28,12 +28,10 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   and for more than a few tens of basis vectors a recovery costs no more than a combination.
 - With Parameter DofSetPrint >= 0 the static solution keeps the UserDofSet table of each constraint set (`StaticResults::usetTables`: the sets G, M, S, F, R, L;
   DofSetPrintSelection is not read). That table and the grid point weight generator (Parameter WeightReferenceNode)
-  are made on the full path, from its DOF sets and its mass: on the condensed and streamed paths an information
+  are made on the full path, from its DOF sets and its mass: on the condensed path an information
   diagnostic `output-not-produced` says that they are not.
 - `StaticOptions::appliedLoads` (loads the caller adds to one case) is taken on the full path only: refused
-  (`std::invalid_argument`) with a condensation plan that condenses a unit or on the streamed path.
-- The full path streamed refuses an enforced displacement of any subcase of a constraint set: each case is given its
-  own SPC set (`StreamedStatics::GroupInputs::spcSets`), as on the full path.
+  (`std::invalid_argument`) with a condensation plan that condenses a unit.
 - `common/FsetSolver`: the ordering, symbolic analysis, l-set numbering (the f set without the r set of FreeBodySupport),
   conversion and positive definite factorisation of Knn (MaxDiagonalRatio, SingularityBailOut), and the solves; reusable by every sequence
   that factorises Kff.
@@ -47,12 +45,19 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
 
 The PARAMs read (through the typed Parameter table, defaults when absent): AutoSingularityConstr, PivotZeroThreshold, PrintSingularities (singularities),
 MaxDiagonalRatio, SingularityBailOut (factorisation), CoupledMass, WeightToMass (mass, for GravityLoad), DofSetPrint (the UserDofSet table). The effective `NonStructMassSelection` of each subcase selects added mass from `nonStructMassTable`
-for full and streamed statics, for the mass of a real eigenvalue analysis and for the preload of a buckling analysis
+for full statics, for the mass of a real eigenvalue analysis and for the preload of a buckling analysis
 (full path); different selections have separate mass matrices and load bases, and separate eigenvalue solves. See
 [static input checks and added mass](../../docs/static-inputs.md) for supported kinds and explicit restrictions.
 
 ## Pre-flight check and mechanism shapes
 
+- `common/FullPathMemory`: the memory the full path of an analysis needs, estimated before any matrix exists from the
+  planner's symbolic analysis of the whole model (`CondensationPlanner::fullPathEstimate`, which counts the DOFs an
+  element stiffens): the model, the matrices in node blocks and as scalar copies, the factor and the fronts of one
+  thread, the Lanczos basis, the vectors of the load cases and the result tables, summed with a margin. It is the
+  smallest budget the run passes in; `api::estimateRun` gives it beside the memory plan of the condensed path
+  (`CondensedStage::MemoryPlan`). [docs/memory-estimate.md](../../docs/memory-estimate.md) compares it with the
+  smallest budgets measured.
 - `sol101/StaticPreflight`: the steps of the static solution before any computation (support check, element check,
   subcases and output plans, output volume), every problem kept, and the estimates of the full path (ordering and
   symbolic analysis of the unconstrained stiffness pattern: factor entries, flops, memory). The caller may complete it
@@ -72,7 +77,7 @@ for full and streamed statics, for the mass of a real eigenvalue analysis and fo
   shell reaches a single grid point (a bar attached at one grid point, a rigid element with its rotations on one grid
   point, a moment load, a point inertia), where the result depends on the factor and on the size of the elements.
   Not made for a case with temperatures (its loads are not all in p), with the element formulation that has
-  unknowns outside the grid points, nor on the condensed, streamed and buckling paths.
+  unknowns outside the grid points, nor on the condensed and buckling paths.
 
 ## The eigenvalue solutions
 
@@ -112,7 +117,9 @@ for full and streamed statics, for the mass of a real eigenvalue analysis and fo
 - `common/FullPathEigen`: the eigenvalue solver of the full path of normal modes and buckling
   (`EigenSolverOptions`, from `api::AnalysisSettings::eigenSolver`): the block Lanczos solver on a factor in memory,
   multilevel substructuring (approximate to its cut-off), or the Lanczos solver with its factor out of core. The last
-  two take their pencil from the elements by default (`common/ElementPencil`, `EigenPencil::Elements`): no matrix of
+  two take their pencil from the elements by default (`common/ElementPencil`, `EigenPencil::Elements`, each element
+  placed at the front that eliminates its first equation by `common/ElementPlacement`, the diagonal blocks of the
+  singularity processor summed element by element by `common/ElementDiagonalBlocks`): no matrix of
   the analysis set is assembled, and the outputs that need Kgg or Mgg (the constraint forces, the modal effective
   mass, the grid point weight) are not produced, which an information diagnostic says.
 - `common/ModeRecovery`: the tables of one mode (eigenvectors, SinglePointConstr and MultiPointConstr forces from the residual

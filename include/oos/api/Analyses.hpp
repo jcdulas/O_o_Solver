@@ -135,10 +135,6 @@ struct AnalysisSettings
     std::vector<aero::AeroLink> links;
     // The units to condense (none: the full path).
     CondensationSettings condensation;
-    // Statics only: the full path streamed (solutions::StreamedStatics: the equations solved without a factor of the
-    // whole model, the outputs made region by region), for a model whose factor would not fit the memory. Refused with
-    // a condensation.
-    bool isStreamed = false;
     // The corner rows of the shells in the stress, strain and force tables, whatever the requests of the model write
     // (true: with them; false: the centre rows only). Not given, the requests decide: the corner rows when one of them
     // asks for them, and, in a model in MixedHybridFormulation, unless one of them asks for the centre rows only.

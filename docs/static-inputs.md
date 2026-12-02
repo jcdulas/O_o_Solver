@@ -124,7 +124,7 @@ Model exports the effective selection in the `nonStructMass` column of `subcases
 inherited and each subcase can override them. An unselected set contributes nothing. `NonStructMassUnion`
 members are expanded by Model; their contributions are added once by the solver.
 
-The full static path and its streamed assembly include selected `NonStructMass` and `NonStructMass1` values
+The full static path includes selected `NonStructMass` and `NonStructMass1` values
 in the mass matrix used by gravity, acceleration, rotational loads and inertia relief. The values add to the
 non-structural mass stored in element properties. `Parameter;WeightToMass` scales the assembled element mass.
 Line elements take a mass per length; shell and shear-panel elements take a mass per area. Subcases selecting

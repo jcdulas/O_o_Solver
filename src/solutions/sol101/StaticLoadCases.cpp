@@ -384,12 +384,12 @@ StaticLoadCases::StaticLoadCases(Inputs inputs, base::MemoryBudget& budget, base
             wholeSourcesOf(*m_inputs.loads, *m_inputs.snapshot, loadSet);
         if (!sources)
         {
-            m_inputs.loads->checkLoads(loadSet, m_inputs.mass, budget, sink, m_inputs.checksInertialLoads);
+            m_inputs.loads->checkLoads(loadSet, m_inputs.mass, budget, sink);
             continue;
         }
         for (const base::EntityId source : *sources)
             if (checkedSources.insert(source).second)
-                m_inputs.loads->checkLoads(source, m_inputs.mass, budget, sink, m_inputs.checksInertialLoads);
+                m_inputs.loads->checkLoads(source, m_inputs.mass, budget, sink);
     }
     m_familyCoefficients.resize(assembly::ALL_LOAD_FAMILIES.size());
     if (m_inputs.keepsFamilies)

@@ -27,6 +27,8 @@ More in the [questions and answers](docs/questions-and-answers.md).
   and solved by parts on one machine, the units condensed on every core.
 - [Large models](docs/large-models.md): the sparse direct and eigenvalue solvers, the settings that matter for size and
   the measured scaling.
+- [Will a run fit the memory?](docs/memory-estimate.md): the estimate of the memory of a run before it runs, path by
+  path, with its verdict and what to do when the run does not fit.
 - [Comparing with another solver](docs/comparing-solvers.md): what to align before reading a difference of results or
   of run time, and what to give the solver, such as the normals of a curved surface the mesh was made on.
 - [Stresses at grid points](docs/grid-point-stresses.md): the corner rows of the shells, their stresses at the grid
@@ -46,6 +48,8 @@ More in the [questions and answers](docs/questions-and-answers.md).
   the generated models and the script that measures them.
 - [Condensation benchmark](docs/benchmarks/condensation/README.md): the condensed path against the full path on an
   assembly of panels joined by fasteners, and what the solver chooses.
+- [Memory estimate benchmark](docs/benchmarks/memory-estimate/README.md): the estimate of the memory of a run beside
+  the smallest memory the run was measured to pass in.
 - [Structural benchmark comparison](docs/structural-benchmark-comparison.md) compares both formulations across shells, solids, vibration and buckling with analytical targets and published commercial results.
 - [Thin-plate bending with solid elements](docs/thin-plate-solid-bending.md) compares element degree, mesh
   distortion and the number of layers against a three-dimensional elasticity solution.
@@ -79,6 +83,9 @@ docs/python
 docs/threading
 docs/condensation
 docs/large-models
+docs/memory-estimate
+docs/benchmarks/memory-estimate/README
+docs/benchmarks/memory-estimate/results
 docs/benchmarks/scaling/README
 docs/benchmarks/scaling/results
 docs/benchmarks/condensation/README

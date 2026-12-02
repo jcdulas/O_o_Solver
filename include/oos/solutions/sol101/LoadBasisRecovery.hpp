@@ -84,18 +84,11 @@ public:
                                                                        base::MemoryBudget& budget,
                                                                        base::DiagnosticSink& sink) const;
 
-    // Whether the basis is the full path streamed's (KeptLoadBasisSet::streamed): its declared quantities and the grid
-    // point forces of its declared points alone (recover() and quantities() give those; anything else is refused).
-    [[nodiscard]] bool isStreamed() const noexcept;
     // Whether one of `units` is a thermal unit (LoadBasisUnit::temperatureLoad).
     [[nodiscard]] bool hasThermalUnit(std::span<const std::int32_t> units) const;
 
 private:
     class UnitDisplacements;
-    [[nodiscard]] output::ResultArrays recoverStreamed(std::span<const std::int32_t> units, bool withDisplacements,
-                                                       const output::ElementOutputSelection& selection,
-                                                       const output::OutputRequestPlan* gridPointForces,
-                                                       base::MemoryBudget& budget) const;
     // Where unit `unit` (1..K) is: its constraint set and its position among the set's units.
     struct UnitPlace
     {

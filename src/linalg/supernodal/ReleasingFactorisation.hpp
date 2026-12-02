@@ -27,9 +27,9 @@ namespace oos::linalg
 {
 
 // The multifrontal factorisation of a positive definite matrix that keeps no factor (internal to linalg/supernodal;
-// the streamed factorisation): each supernode's panel is made in a block of its
+// the releasing factorisation): each supernode's panel is made in a block of its
 // own, handed with the other panels of its unit of the solve plan to the run's consumer (a forward sweep,
-// StreamedSweeps) once the unit is complete, then released, unless the run keeps it (a region of a backward sweep). The
+// ReleasingForwardSweep) once the unit is complete, then released, unless the run keeps it (a region of a backward sweep). The
 // fronts, the update matrices and their order are those of MultifrontalDriver in positive definite mode (the same
 // assembly, the same kernel on the same front, the same schedule): every panel has the bits it has in a
 // SupernodalFactor of the same symbolic factor, matrix and kernel family, whatever the threads, and so do K* and the
@@ -54,7 +54,7 @@ namespace oos::linalg
 //
 // Thread-safety: one run at a time; a run's tasks write only the supernodes they own. Ownership: references its
 // arguments, which outlive it; owns the factor's arrays, the kept panels and the pivots (budgeted).
-class StreamedFactorisation
+class ReleasingFactorisation
 {
 public:
     // What a run hands over (run()).
@@ -73,11 +73,11 @@ public:
 
     // Throws std::invalid_argument when the matrix is not of the symbolic factor's dimension or options are not
     // positive definite; MemoryBudgetError when the factor's arrays and plan do not fit.
-    StreamedFactorisation(const SymbolicFactor& symbolic, const SymmetricCsc& matrix, const DenseKernels& kernels,
+    ReleasingFactorisation(const SymbolicFactor& symbolic, const SymmetricCsc& matrix, const DenseKernels& kernels,
                           const FactorOptions& options, bool excludesTrailing, base::MemoryBudget& budget);
-    StreamedFactorisation(const StreamedFactorisation&) = delete;
-    StreamedFactorisation& operator=(const StreamedFactorisation&) = delete;
-    ~StreamedFactorisation();
+    ReleasingFactorisation(const ReleasingFactorisation&) = delete;
+    ReleasingFactorisation& operator=(const ReleasingFactorisation&) = delete;
+    ~ReleasingFactorisation();
 
     [[nodiscard]] const SupernodalFactor& factor() const noexcept { return m_factor; }
     [[nodiscard]] const SolvePlan& plan() const noexcept { return m_factor.solvePlan(); }

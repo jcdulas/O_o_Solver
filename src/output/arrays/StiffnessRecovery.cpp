@@ -628,44 +628,12 @@ GridPointForceTable StiffnessRecovery::gridPointForces(std::int32_t subcase, con
 
 StiffnessRecovery::PointForces StiffnessRecovery::pointForces(
     std::span<const std::uint8_t> isNodeTaken, std::span<const std::vector<elements::ElementRange>> rowsOfBatch,
-    linalg::ConstDenseMatrixView displacements, base::MemoryBudget& budget, const base::CancellationToken* cancellation,
-    const RecoveryWindow* window) const
+    linalg::ConstDenseMatrixView displacements, base::MemoryBudget& budget,
+    const base::CancellationToken* cancellation) const
 {
     const auto gSize = static_cast<std::size_t>(m_dofMap->gSetSize());
     const std::size_t columns = displacements.columns;
-    const std::size_t rowCount = window != nullptr ? window->rowCount() : gSize;
-    // The row of a g-set DOF in `displacements`: the DOF itself, or its slot's in the window (an entity's DOF in the
-    // block of its entity).
-    const auto rowOf = [&](base::DofIndex dof) -> std::size_t
-    {
-        if (window == nullptr)
-            return static_cast<std::size_t>(dof);
-        if (dof >= m_dofMap->firstEntityDof())
-        {
-            const assembly::DofLabel label = m_dofMap->labelOf(dof);
-            const std::int64_t first = window->slots.entityOffsets.empty()
-                                           ? -1
-                                           : window->slots.entityOffsets[static_cast<std::size_t>(label.row)];
-            if (first < 0)
-                throw std::invalid_argument(
-                    "StiffnessRecovery::pointForces: an entity of an element given holds no block of the window (a "
-                    "bug of O_o_Solver: report it)");
-            return 6 * window->gridSlotCount + window->scalarSlotCount + static_cast<std::size_t>(first) +
-                   static_cast<std::size_t>(label.component);
-        }
-        const linalg::NodeDof nodeDof = m_dofMap->nodeDofOf(dof);
-        const bool isGrid = nodeDof.node < m_dofMap->gridCount();
-        const std::int32_t slot =
-            isGrid ? window->slots.gridSlots[static_cast<std::size_t>(nodeDof.node)]
-                   : window->slots.scalarSlots[static_cast<std::size_t>(nodeDof.node - m_dofMap->gridCount())];
-        if (slot < 0)
-            throw std::invalid_argument(base::concatenate(
-                {"StiffnessRecovery::pointForces: grid point ", std::to_string(m_dofMap->pointIdOf(dof)),
-                 " of an element given holds no slot of the window (a bug of O_o_Solver: report it)"}));
-        return isGrid ? 6 * static_cast<std::size_t>(slot) + static_cast<std::size_t>(nodeDof.component)
-                      : 6 * window->gridSlotCount + static_cast<std::size_t>(slot);
-    };
-    if (columns > 0 && displacements.rows != rowCount)
+    if (columns > 0 && displacements.rows != gSize)
         throw std::invalid_argument(
             base::concatenate({"StiffnessRecovery::pointForces: expected displacements of ", std::to_string(gSize),
                                " rows (the g set), found ", std::to_string(displacements.rows)}));
@@ -684,7 +652,6 @@ StiffnessRecovery::PointForces StiffnessRecovery::pointForces(
     std::vector<elements::ElementMatrixBlock> wave(threads); // bounded by the threads
     std::vector<double> force;                               // bounded by an element's DOFs
     std::vector<std::size_t> dofIndex;                       // bounded by an element's DOFs
-    std::vector<std::size_t> rowIndex;                       // bounded by an element's DOFs
     std::vector<std::size_t> firstOfElement(columns);        // bounded by the columns
     std::uint64_t contributionCount = 0;
     base::MemoryReservation contributionCharge;
@@ -734,9 +701,6 @@ StiffnessRecovery::PointForces StiffnessRecovery::pointForces(
                     }
                     if (!isTaken)
                         continue;
-                    rowIndex.resize(n);
-                    for (std::size_t c = 0; c < n; ++c)
-                        rowIndex[c] = rowOf(static_cast<base::DofIndex>(dofIndex[c]));
                     if (name < 0)
                     {
                         name = static_cast<std::int32_t>(out.names.size());
@@ -752,7 +716,7 @@ StiffnessRecovery::PointForces StiffnessRecovery::pointForces(
                         {
                             double sum = 0.0;
                             for (std::size_t c = 0; c < n; ++c)
-                                sum += k[row * n + c] * u[rowIndex[c]];
+                                sum += k[row * n + c] * u[dofIndex[c]];
                             force[row] = sum;
                         }
                         std::vector<PointContribution>& made = out.columns[j];

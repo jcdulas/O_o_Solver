@@ -142,21 +142,6 @@ struct KeptFixedRows
     }
 };
 
-// What the full path streamed keeps of a constraint set's load basis with declared quantities: no displacement (its
-// regions are gone), the declared quantities of every unit (the force tables of the map's elements reduced as the
-// downward pass made them: units × quantityCount, row-major) and the grid point forces of every unit at the declared
-// points, with their fixed rows, as LoadBasisRecovery::recover gives them.
-struct KeptStreamedBasis
-{
-    std::size_t quantityCount = 0;
-    std::size_t termCount = 0; // the map's terms (its identity with quantityCount)
-    base::BudgetedBuffer<double> quantities;
-    std::vector<output::GridPointForceTable>
-        gridPointForces; // per unit of the set, in its order (bounded by the basis)
-    // The DofMap nodes whose rows the tables give, increasing.
-    std::vector<std::int32_t> rowNodes; // bounded by the declared points
-};
-
 // The load basis of one constraint set: its solved subcases (the columns of the coefficients, in solve order), its
 // units (the rows of the coefficients and the columns of the displacements, in the order of the basis: family, then
 // index in the family), the coefficients α (units × cases: case j is Σ_i α(i, j) · unit i, the numbers the analysis
@@ -172,7 +157,6 @@ struct KeptLoadBasisSet
     linalg::DenseMatrix displacements;
     std::shared_ptr<const KeptCondensedBasis> condensed; // the condensed path (null on the full path)
     std::shared_ptr<const KeptFixedRows> fixedRows;      // null: the element rows alone
-    std::shared_ptr<const KeptStreamedBasis> streamed;   // the full path streamed (null otherwise)
 };
 
 // A SUBCOM of the run (SUBCOM, SUBSEQ): its label and the subcases it combines with their coefficients.
@@ -224,16 +208,8 @@ struct KeptLoadBasis
                 bytes += loads.equations.leadingDimension() * loads.equations.columns() * sizeof(double);
         }
         for (const KeptLoadBasisSet& set : sets)
-        {
             if (set.fixedRows)
                 bytes += set.fixedRows->bytes();
-            if (set.streamed)
-            {
-                bytes += set.streamed->quantities.size() * sizeof(double);
-                for (const output::GridPointForceTable& table : set.streamed->gridPointForces)
-                    bytes += table.rowCount() * (3 * sizeof(std::int32_t) + 6 * sizeof(double));
-            }
-        }
         return bytes;
     }
 };

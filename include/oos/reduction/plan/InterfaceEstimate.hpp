@@ -6,7 +6,7 @@
 #include "oos/base/threading/ThreadPool.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/ordering/NodePermutation.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/SolveWithoutFactor.hpp"
 #include "oos/reduction/plan/PlanGraph.hpp"
 
 #include <cstdint>
@@ -33,12 +33,15 @@ struct InterfacePart
 // the connection-only points of the connection system, those with free DOFs (every relation eliminated). Its graph:
 // the couplings of the model between these points (connections, the elements of the full units, the dependent DOFs
 // eliminated at the interface) and the structural pattern of each K* (a clique on the boundary points each connected
-// part of the unit's interior touches). Its ordering (orderOnUnits): a
-// fill-reducing order of the quotient graph in which the boundary of each condensed unit is one vertex (each K* is a
-// clique and counts as one vertex: never a minimum degree on the cliques themselves), expanded unit by unit;
-// ConstrainedOrdering chooses the method on the quotient graph by
-// its usual rule (minimum degree below its size thresholds, nested dissection above). The symbolic analysis of that
-// order gives the factor, the flops and the memory peak.
+// part of the unit's interior touches). Its ordering (orderOfLeastWork): the order that costs the factorisation the
+// fewest operations among three, each analysed symbolically:
+// - the order on the units (orderOnUnits): a fill-reducing order of the quotient graph in which the boundary of each
+//   condensed unit is one vertex (each K* is a clique and counts as one vertex), expanded unit by unit;
+//   ConstrainedOrdering chooses the method on the quotient graph by its usual rule (minimum degree below its size
+//   thresholds, nested dissection above);
+// - the points of the interface ordered one by one by ConstrainedOrdering, by its usual rule;
+// - the points ordered one by one by minimum degree.
+// The symbolic analysis of the order taken gives the factor, the flops and the memory peak.
 //
 // Thread-safety: a value. Ownership: none.
 struct InterfaceEstimate
@@ -61,12 +64,12 @@ struct InterfaceEstimate
     std::int64_t factorRowCount = 0;
     std::int64_t supernodeCount = 0;
     std::uint64_t factorisationBytes = 0;
-    // With `estimatesStreamedSolve`: the solve without its factor (linalg::StreamedSolve on
+    // With `estimatesSolveWithoutFactor`: the solve without its factor (linalg::SolveWithoutFactor on
     // this symbolic factor, one thread: its fixed bytes, a run's values, its accumulator rows, its largest panel, every
     // panel, its flops) and the regions of its backward sweep for the bounds a memory plan takes: the least (its
     // largest panel), the powers of two of bytes between it and its factor, and the factor (every panel kept: none
     // factorised again), in increasing bounds of bytes.
-    linalg::StreamedSolveEstimate streamedSolve;
+    linalg::SolveWithoutFactorEstimate solveWithoutFactor;
     std::vector<linalg::RegionSweepCost> regionCosts; // bounded by the powers of two of bytes up to the factor (64)
 
     // The regions of the bound of regionBytes: the tabulated bound at most regionBytes that is the largest (the least
@@ -77,19 +80,33 @@ struct InterfaceEstimate
     // (sorted), eliminated at the interface: a boundary DOF they make dependent is replaced by the points it depends
     // on. Throws std::invalid_argument for a point the graph does not hold, MemoryBudgetError when the analysis does
     // not fit.
-    // estimatesStreamedSolve: the figures of the solve without the factor too (the condensed plan's interface; not the
+    // estimatesSolveWithoutFactor: the figures of the solve without the factor too (the condensed plan's interface; not the
     // full path's estimate).
     [[nodiscard]] static InterfaceEstimate estimate(const PlanGraph& graph, std::span<const InterfacePart> parts,
                                                     std::span<const base::EntityId> connectionNodes,
                                                     std::span<const RelationKey> interfaceRelations,
                                                     base::MemoryBudget& budget, base::ThreadPool* pool = nullptr,
-                                                    bool estimatesStreamedSolve = false);
+                                                    bool estimatesSolveWithoutFactor = false);
 
     // The order of the interface problem: the quotient graph of the partition unitOfNode (unit u in [0, unitCount);
     // a condensed unit's boundary is one unit, every other point a unit of its own) ordered by ConstrainedOrdering,
     // expanded unit by unit (each unit's points by increasing index). nodeWeights: the DOFs of each node;
     // coordinates: the positions (empty when unknown).
     [[nodiscard]] static linalg::NodePermutation orderOnUnits(
+        const linalg::NodeGraph& graph, std::span<const std::int32_t> unitOfNode, std::int32_t unitCount,
+        std::span<const std::int32_t> nodeWeights, std::span<const base::Vec3> coordinates, base::MemoryBudget& budget,
+        base::ThreadPool* pool = nullptr);
+
+    // The order of the interface problem: of orderOnUnits and of the two orders of the points one by one (the usual
+    // rule of ConstrainedOrdering, and minimum degree), the one whose symbolic factor counts the fewest operations;
+    // the order on the units where another does not count fewer. The same arguments as orderOnUnits.
+    // PERFORMANCE: the boundary of a unit holds pieces of several separators of the model, which the order on the
+    // units eliminates together; ordered one by one, the points of the deepest separators go first, as a
+    // factorisation of the whole model would take them. Counted on the units cut by the solver: an assembly of
+    // 969 624 DOFs in 28 units 306 to 157 GFLOP (the whole model on the full path: 273, its units 127), a plate of
+    // 964 806 DOFs 306 to 150, and with the 36 panels of the assembly as units 516 to 209. Measured on twelve
+    // threads: the condensed path of the plate, every displacement asked, 9.9 s to 8.8 s.
+    [[nodiscard]] static linalg::NodePermutation orderOfLeastWork(
         const linalg::NodeGraph& graph, std::span<const std::int32_t> unitOfNode, std::int32_t unitCount,
         std::span<const std::int32_t> nodeWeights, std::span<const base::Vec3> coordinates, base::MemoryBudget& budget,
         base::ThreadPool* pool = nullptr);

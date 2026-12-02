@@ -14,7 +14,7 @@
 //   7. a stiffened panel whose stringer flange is fastened to the skin;
 //   8. the forms of the Weld card against the short beam of its diameter and material;
 //   9. one joint written with a Fastener, a Weld and a Bushing;
-//  10. modes, 11. buckling, 12. the streamed path and a uniform temperature rise;
+//  10. modes, 11. buckling, 12. a uniform temperature rise;
 //  13. a flange bolted to a skin along one of its edges, written with fasteners and with springs between the grid
 //      points.
 // The closed forms are given with each case. The criteria are the bounds each case meets, with a margin, and each
@@ -2167,26 +2167,8 @@ for (const { name, options } of FORMULATIONS)
   });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 12. Other paths
+// 12. A thermal load
 //
-// The streamed statics: the joint of section 3, solved without a factor of the whole model, against the full path.
-for (const { name, options } of FORMULATIONS)
-  test(`12. the streamed path of a riveted joint is the full path (${name})`, (t) => {
-    const joint = locatedJoint(LOCATIONS[0].write);
-    const [full, streamed] = withModel(joint.deck.statics(), options, (model) =>
-      [solver.run(model, "statics"), solver.run(model, "statics", { streamed: true })]);
-    for (const run of [full, streamed])
-      assert.equal(run.diagnostics.filter((d) => d.severity === "error").length, 0, JSON.stringify(run.diagnostics));
-    const motions = (run) => joint.upper.nodes.flatMap((id) => nodal(run, "displacements", id).slice(0, 3));
-    const forces = (run) => fastenerForce(elementRows(run, "Fastener"), 5001);
-    const m = measurements(t);
-    // Measured: 1e-13 and 7e-13 (classic), 6e-12 and 2e-11 (mixed).
-    m.small("the translations of the upper plate: streamed less full", worstDifference(motions(full),
-      motions(streamed)), 1, 1e-8);
-    m.small("the fastener forces: streamed less full", worstDifference(forces(full), forces(streamed)), 1, 1e-8);
-    m.done();
-  });
-
 // A uniform temperature rise of a free joint of one material: the two plates grow alike about the same point, the
 // fasteners (four, with no thermal expansion of their own) see no relative motion and carry nothing. The lower plate
 // is held without restraint (three translations at a corner, two at another, one at a third). The forces are

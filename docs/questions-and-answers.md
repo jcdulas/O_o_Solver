@@ -13,16 +13,16 @@ published size by size with their [raw data](benchmarks/scaling/results.json), a
 comments them.
 
 These tables measure the full path; the condensed path has its own
-[measurements](condensation.md#what-it-costs-and-where-it-pays). Measured with oo-solver 0.2.5 on a desktop computer (Intel Core i5-12400F, 6 cores
+[measurements](condensation.md#what-it-costs-and-where-it-pays). Measured with the sources that follow oo-solver 0.2.12 on a desktop computer (Intel Core i5-12400F, 6 cores
 and 12 threads, 32 GB of memory, Windows 11), on 12 threads, with the time on one thread in parentheses:
 
 | Model of `ShellQuad4` | Degrees of freedom | Linear statics | Normal modes (first 10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Square plate | 1 000 008 | 5.2 s (14.0 s), 4.3 GB | 32 s (58 s), 7.4 GB | 24 s (60 s), 6.9 GB |
-| Cylinder | 2 003 968 | 11.8 s (35.3 s), 8.9 GB | 65 s (122 s), 13.8 GB | 108 s (211 s), 12.9 GB |
-| Wing box | 1 028 400 | 5.0 s (15.4 s), 5.4 GB | 31 s (65 s), 8.3 GB | 34 s (99 s), 7.8 GB |
+| Square plate | 1 000 008 | 4.3 s (14.0 s), 4.1 GB | 14 s (43 s), 6.5 GB | 16 s (59 s), 6.0 GB |
+| Cylinder | 2 003 968 | 9.9 s (33.5 s), 8.4 GB | 50 s (115 s), 11.3 GB | 94 s (211 s), 10.3 GB |
+| Wing box | 1 028 400 | 4.1 s (15.1 s), 5.1 GB | 20 s (61 s), 7.8 GB | 33 s (85 s), 7.3 GB |
 
-A block of 317 952 degrees of freedom of `SolidHexa` takes 5.3 s in statics (20.6 s on one thread) and 5.6 GB. Every
+A block of 317 952 degrees of freedom of `SolidHexa` takes 5.1 s in statics (20.2 s on one thread) and 5.3 GB. Every
 run of the benchmark is also checked against a closed-form value, so the tables give the accuracy of each model with
 its time. The scripts generate their models and use only the packages published on PyPI: anyone can run them again
 on another machine.
@@ -47,14 +47,23 @@ problem that joins them, and recovers the interior of a unit only where results 
 
 It pays when the factor of the whole model does not fit the memory and when results are asked on a part of the
 model: on an assembly of a million degrees of freedom with 36 load cases and the displacements of one panel asked,
-the condensed path takes the time of the full path (11.5 s for 12.3 s) and a quarter less memory (4.6 GiB for
-6.3 GiB). With results asked everywhere on a model whose factor fits the memory, the full path is 1.1 to 1.7 times
+the condensed path takes the time of the full path (11.7 s for 12.3 s) and a third less memory (3.8 GiB for
+5.5 GiB). With results asked everywhere on a model whose factor fits the memory, the full path is 1.2 to 1.6 times
 faster. `condensation: "automatic"` leaves the choice to the solver, which says what it took and why
 ([what it costs](condensation.md#what-it-costs-and-where-it-pays),
 [condensation benchmark](benchmarks/condensation/results.md)).
 
 A solver that distributes one factorisation over a cluster with MPI and this one do not divide the work the same way:
 compare them on the same structure and the same results, with the machine each one needs.
+
+## Can I know whether a run fits the memory before running it?
+
+Yes. `estimate` takes the arguments of a run and answers without running it: it builds the model of the analysis and
+analyses its factorisations symbolically, assembles and factorises nothing, and gives the smallest memory each path
+needs (the full path, and in statics the condensed path), whether the run fits the memory it may use, and what to do
+when it does not, such as the path or the memory mode that fits. It takes the time of the first stage of a run. Its
+estimates are published beside the smallest memory the same runs were measured to pass in
+([will a run fit the memory?](memory-estimate.md)).
 
 ## Does it run in parallel?
 
@@ -66,13 +75,13 @@ It runs on the threads of one machine, with shared memory.
 - JavaScript has two WebAssembly packages: one that runs on its calling thread, one that runs on shared-memory
   workers.
 - The results are the same on any number of threads.
-- On 12 threads of the machine above, a static analysis of one to two million degrees of freedom runs 2.7 to 3.2
-  times faster than on one thread, an eigenvalue analysis of a million 1.7 to 2.9 times.
+- On 12 threads of the machine above, a static analysis of one to two million degrees of freedom runs 3.2 to 3.8
+  times faster than on one thread, an eigenvalue analysis of a million 2.5 to 3.8 times.
 - On the condensed path the units are condensed side by side, one thread each, a large one on every thread.
 
-For a model of one component whose factor does not fit the memory, statics has a streamed path that solves region by
-region, and normal modes and buckling have two other eigenvalue solvers: multilevel substructuring, and the Lanczos
-solver with its factor in scratch files ([large models](large-models.md)).
+For a model whose factor does not fit the memory, the solver cuts it into units and condenses them
+([large models by condensation](condensation.md)), and normal modes and buckling have two other eigenvalue solvers:
+multilevel substructuring, and the Lanczos solver with its factor in scratch files ([large models](large-models.md)).
 
 ## Are the gradients computed by the adjoint method?
 

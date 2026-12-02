@@ -176,6 +176,9 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
         }
         diagnostics = kept ? kept->sink.diagnostics() : sink.diagnostics();
     }
+    // The planner is released before the path is chosen, as the planner made here is: the choice reads the memory
+    // left for the analysis, which then no longer holds it.
+    kept.reset();
     // A model of one unit and no connection is the full path whatever the plan, which its note says: nothing to choose.
     if (planned.isPathChosen && planned.plan->isFullPath())
         planned.pathChoice = base::concatenate({"the full path: ", planned.plan->note()});

@@ -634,7 +634,6 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             : isSubstructuring
                 ? std::make_shared<const FsetOrdering>(system.graph(), dofMap, system.solveSets(), assembly::DofSet::F,
                                                        linalg::OrderingMethod::Automatic, budget, pool, cancellation,
-                                                       std::span<const std::int32_t>(),
                                                        orderingThresholdsOf(m_options.eigenSolver))
                 : orderingOf(m_options.structures, system.graph(), dofMap, system.solveSets(), assembly::DofSet::F,
                              linalg::OrderingMethod::Automatic, budget, pool, cancellation);

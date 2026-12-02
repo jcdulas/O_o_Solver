@@ -6,7 +6,6 @@
 
 #include "oos/base/errors/InternalError.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
-#include "oos/linalg/supernodal/UpdateLayout.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -42,11 +41,9 @@ std::vector<std::size_t> panelBlockFirsts(std::size_t columns)
 
 } // namespace
 
-std::vector<std::size_t> TaskedFront::trailingBlockFirsts(std::size_t rowsBelow, std::int64_t blockColumns)
+std::vector<std::size_t> TaskedFront::trailingBlockFirsts(std::size_t rowsBelow)
 {
-    const UpdateLayout layout{static_cast<std::int64_t>(rowsBelow), blockColumns};
-    const std::size_t width =
-        layout.isBlocked() ? static_cast<std::size_t>(blockColumns) : TaskedFront::SQUARE_BLOCK_COLUMNS;
+    const std::size_t width = TaskedFront::SQUARE_BLOCK_COLUMNS;
     std::vector<std::size_t> firsts;
     for (std::size_t first = 0; first < rowsBelow; first += width)
         firsts.push_back(first);
@@ -61,7 +58,6 @@ struct TaskedFront::State
     DenseKernels serial; // the diagonal blocks' recursion, on the task's thread
     DenseMatrixView panel;
     DenseMatrixView contribution;
-    UpdateLayout layout;
     std::span<double> packing;
     std::vector<std::size_t> panelFirst;    // K + 1
     std::vector<std::size_t> trailingFirst; // J + 1
@@ -194,17 +190,8 @@ struct TaskedFront::State
             const std::size_t column = trailingFirst[j];
             const std::size_t row = rowFirst[m] - rowFirst[trailing];
             operands.columnCount = trailingFirst[j + 1] - column;
-            if (layout.isBlocked())
-            {
-                const auto block = static_cast<std::int64_t>(j);
-                operands.c = contribution.data + layout.blockOffset(block) + (row - column);
-                operands.ldc = static_cast<std::size_t>(layout.order) - column;
-            }
-            else
-            {
-                operands.c = &contribution(row, column);
-                operands.ldc = contribution.leadingDimension;
-            }
+            operands.c = &contribution(row, column);
+            operands.ldc = contribution.leadingDimension;
         }
         operands.rowCount = rowsOf(m);
         operands.isLowerOnly = isTrailing ? m == j + panelBlocks() : m == j;
@@ -214,11 +201,10 @@ struct TaskedFront::State
     }
 };
 
-std::size_t TaskedFront::packingValues(std::size_t columns, std::size_t rowsBelow,
-                                       std::int64_t contributionBlockColumns) noexcept
+std::size_t TaskedFront::packingValues(std::size_t columns, std::size_t rowsBelow) noexcept
 {
     const std::vector<std::size_t> panel = panelBlockFirsts(columns);
-    const std::vector<std::size_t> trailing = trailingBlockFirsts(rowsBelow, contributionBlockColumns);
+    const std::vector<std::size_t> trailing = trailingBlockFirsts(rowsBelow);
     std::size_t width = 0;
     std::size_t perSlot = 0;
     for (std::size_t k = 0; k + 1 < panel.size(); ++k)
@@ -247,7 +233,7 @@ bool TaskedFront::isWorthTasks(std::size_t columns, std::size_t rowsBelow, doubl
 }
 
 TaskedFront::TaskedFront(KernelKind kind, DenseMatrixView panel, DenseMatrixView contribution,
-                         std::int64_t contributionBlockColumns, std::span<double> packing, KernelWorkspace* workspace)
+                         std::span<double> packing, KernelWorkspace* workspace)
 {
     DenseKernelOptions serial;
     serial.workspace = workspace;
@@ -258,9 +244,8 @@ TaskedFront::TaskedFront(KernelKind kind, DenseMatrixView panel, DenseMatrixView
     state.panel = panel;
     state.contribution = contribution;
     const std::size_t rowsBelow = panel.rows - panel.columns;
-    state.layout = UpdateLayout{static_cast<std::int64_t>(rowsBelow), contributionBlockColumns};
     state.panelFirst = panelBlockFirsts(panel.columns);
-    state.trailingFirst = trailingBlockFirsts(rowsBelow, contributionBlockColumns);
+    state.trailingFirst = trailingBlockFirsts(rowsBelow);
     m_trailingFirst = state.trailingFirst;
     for (std::size_t k = 0; k < state.panelBlocks(); ++k)
     {
@@ -277,7 +262,7 @@ TaskedFront::TaskedFront(KernelKind kind, DenseMatrixView panel, DenseMatrixView
         offset += 2 * roundedToGranule(state.rowsOf(m)) * state.termWidth;
     }
     state.slotValues = offset;
-    OOS_ASSERT(packing.size() >= packingValues(panel.columns, rowsBelow, contributionBlockColumns));
+    OOS_ASSERT(packing.size() >= packingValues(panel.columns, rowsBelow));
     state.packing = packing;
     state.eliminated.assign(state.panelBlocks(), NOT_RUN);
     state.hasFailed.assign(state.panelBlocks(), 0);

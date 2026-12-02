@@ -1,7 +1,7 @@
 #pragma once
 
+#include "ReleasingFactorisation.hpp"
 #include "SolveSweeps.hpp"
-#include "StreamedFactorisation.hpp"
 
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
@@ -16,7 +16,7 @@
 namespace oos::linalg
 {
 
-// FactorSolve's forward sweep run on a streamed factorisation (internal to linalg/supernodal): each unit of
+// FactorSolve's forward sweep run on a releasing factorisation (internal to linalg/supernodal): each unit of
 // the solve plan swept as soon as the factorisation has made its panels, so that no factor is held. The steps are those
 // of FactorSolve::eliminateForward, in the same order for every value (the subtrees of the cut each into its
 // accumulator, the accumulators added in subtree order, then the top supernodes in increasing order; or every unit in
@@ -28,11 +28,11 @@ namespace oos::linalg
 //
 // Thread-safety: consumeUnit runs on the subtrees' tasks at once (each unit writes its own rows and its subtree's
 // accumulator). Ownership: references the factorisation, the right-hand sides and the kernels, which outlive it.
-class ForwardStream final : public StreamedFactorisation::UnitConsumer
+class ReleasingForwardSweep final : public ReleasingFactorisation::UnitConsumer
 {
 public:
     // rightHandSides: the factor's dimension() rows. The trailing rows are written without −0 at once.
-    ForwardStream(const StreamedFactorisation& factorisation, DenseMatrixView rightHandSides,
+    ReleasingForwardSweep(const ReleasingFactorisation& factorisation, DenseMatrixView rightHandSides,
                   const DenseKernels& kernels, base::MemoryBudget& budget, const base::CancellationToken* cancellation);
 
     void consumeUnit(std::size_t unit) override;
@@ -52,7 +52,7 @@ private:
 
     [[nodiscard]] sweeps::SweepContext contextOf() const noexcept;
 
-    const StreamedFactorisation& m_factorisation;
+    const ReleasingFactorisation& m_factorisation;
     const DenseKernels& m_kernels;
     const base::CancellationToken* m_cancellation;
     std::vector<TileState> m_tiles; // bounded by the columns over a tile's width

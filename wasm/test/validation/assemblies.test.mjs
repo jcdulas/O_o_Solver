@@ -1,6 +1,6 @@
 // Robustness and consistency of MixedHybridFormulation on small assembled models (specification
 // docs/mixed-hybrid-formulation-spec.md, sections 5 and 13.4). These checks need no closed form: global equilibrium,
-// the same results on every path (full, condensed, streamed, envelopes), invariance under renumbering, rigid motion
+// the same results on every path (full, condensed, envelopes), invariance under renumbering, rigid motion
 // and unit scaling, determinism, the classic formulation on a finer mesh as a yardstick, rigid-body modes and mass,
 // robustness of the input, and the behaviour of the interface.
 //
@@ -271,7 +271,6 @@ function runAssembly(assembly, formulation = MIXED_NAME, analysis = "statics", s
 
 function settingsLabel(settings) {
   if (!settings) return "full";
-  if (settings.streamed) return "streamed";
   if (settings.condensation) {
     const c = settings.condensation;
     return `condensed${typeof c === "object" && c.memoryMode ? ` ${c.memoryMode}` : ""}` +
@@ -1331,17 +1330,16 @@ function wingAssembly({ variant = {}, refine = 1, analysis = "statics", modes = 
 // reads exactly, so that its loads and its mass are stated by hand; `yardstick`: what the classic formulation is run
 // with (no offsets: it refuses them in buckling; no mid-side nodes: it needs all of them) at the refinements given.
 
-// `streamed`: what the streamed path is run without (it refuses a glued contact, and says so); `triplets`: the
-// subcases whose supports hold whole triplets of components, the same in any axes.
+// `triplets`: the subcases whose supports hold whole triplets of components, the same in any axes.
 const ASSEMBLIES = {
   panel: { make: panelAssembly, base: {}, paths: { joints: "elastic", without: ["tripod"] },
-    exact: { shape: "cylinder", without: ["web", "offset"] }, streamed: [], triplets: [1, 3, 4],
+    exact: { shape: "cylinder", without: ["web", "offset"] }, triplets: [1, 3, 4],
     yardstick: { without: ["offset", "shellInertia"] }, refinements: [3, 6], bucklingRefinements: [6, 10],
     keys: ["tipA", "tipB", "spider", "apex", "frame"], rotationKeys: ["spider", "apex", "frame"] },
-  bracket: { make: bracketAssembly, base: {}, paths: {}, exact: { midSide: "straight" }, streamed: ["glue"],
+  bracket: { make: bracketAssembly, base: {}, paths: {}, exact: { midSide: "straight" },
     triplets: [1, 3], yardstick: { midSide: "none", coverCells: 3 }, refinements: [2, 4], staticRefinements: [2, 4, 8], bucklingRefinements: [2, 4],
     keys: ["flangeTip", "blockTip", "blockTop", "plateCorner", "glued"], rotationKeys: [] },
-  wing: { make: wingAssembly, base: {}, paths: { joints: "elastic" }, exact: null, streamed: [], triplets: [1, 3, 4],
+  wing: { make: wingAssembly, base: {}, paths: { joints: "elastic" }, exact: null, triplets: [1, 3, 4],
     yardstick: { without: ["offset"] }, refinements: [3, 6], bucklingRefinements: [6, 10],
     keys: ["tipFront", "tipRear", "tipLow", "flapCorner"], rotationKeys: ["flapHinge"] },
 };
@@ -1545,21 +1543,6 @@ for (const name of Object.keys(ASSEMBLIES)) {
       const statistics = cache.statistics();
       assert.ok(statistics.memoryHits > 0, `the second run takes units from the cache: ${JSON.stringify(statistics)}`);
     } finally { cache.delete(); }
-  });
-
-  test(`${title}: the streamed path gives the tables of the full path that it makes`, () => {
-    const left = ASSEMBLIES[name].streamed;
-    const assembly = pathsAssembly(name, left.length ? { without: left } : {});
-    dumping(`path streamed ${name}`, assembly, MIXED_NAME, {}, () => {
-      const full = left.length ? runAssembly(assembly, MIXED_NAME, "statics", { subcases: SUBSET }) : fullSubset(name);
-      const run = runAssembly(assembly, MIXED_NAME, "statics", { subcases: SUBSET, streamed: true });
-      for (const kind of ["stress", "strain", "forces"])
-        assert.ok(run.elementTables.some((t) => t.kind === kind), `the streamed path gives the ${kind}`);
-      // The streamed path makes no product with the stiffness (support forces, applied loads, strain energy): it
-      // says so. Its tables are compared with those of the full path.
-      const worst = compareRuns(run, full, { size: assembly.size, forceFloor: floorOf(assembly) });
-      expectWithin("2 streamed path against the full path", assembly.name, worst.difference, SAME, worst.what);
-    });
   });
 
   test(`${title}: the envelopes of the full path are those of its tables, and those recovered unit by unit too`, () => {

@@ -1,4 +1,4 @@
-#include "ForwardStream.hpp"
+#include "ReleasingForwardSweep.hpp"
 
 #include "oos/base/errors/InternalError.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
@@ -8,7 +8,7 @@
 namespace oos::linalg
 {
 
-std::uint64_t ForwardStream::accumulatorBytes(const SolvePlan& plan, std::size_t columns, std::size_t rowLanes) noexcept
+std::uint64_t ReleasingForwardSweep::accumulatorBytes(const SolvePlan& plan, std::size_t columns, std::size_t rowLanes) noexcept
 {
     if (!plan.isByTree() || columns == 0)
         return 0;
@@ -21,7 +21,7 @@ std::uint64_t ForwardStream::accumulatorBytes(const SolvePlan& plan, std::size_t
     return static_cast<std::uint64_t>(plan.outsideRowCount()) * padded * sizeof(double);
 }
 
-ForwardStream::ForwardStream(const StreamedFactorisation& factorisation, DenseMatrixView rightHandSides,
+ReleasingForwardSweep::ReleasingForwardSweep(const ReleasingFactorisation& factorisation, DenseMatrixView rightHandSides,
                              const DenseKernels& kernels, base::MemoryBudget& budget,
                              const base::CancellationToken* cancellation)
     : m_factorisation(factorisation),
@@ -47,18 +47,18 @@ ForwardStream::ForwardStream(const StreamedFactorisation& factorisation, DenseMa
         if (plan.isByTree())
             state.accumulators =
                 base::BudgetedBuffer<double>(budget, static_cast<std::size_t>(plan.outsideRowCount()) * state.tile.ldx,
-                                             "streamed forward sweep: accumulators of the subtrees");
+                                             "forward sweep without the factor: accumulators of the subtrees");
         m_tiles.push_back(std::move(state));
     }
 }
 
-sweeps::SweepContext ForwardStream::contextOf() const noexcept
+sweeps::SweepContext ReleasingForwardSweep::contextOf() const noexcept
 {
     return sweeps::SweepContext{m_factorisation.factor(), m_factorisation.plan(), m_kernels,
                                 m_kernels.options().pool, m_cancellation,         false};
 }
 
-void ForwardStream::consumeUnit(std::size_t index)
+void ReleasingForwardSweep::consumeUnit(std::size_t index)
 {
     const SolvePlan& plan = m_factorisation.plan();
     const SolvePlan::Unit& unit = plan.units()[index];
@@ -102,7 +102,7 @@ void ForwardStream::consumeUnit(std::size_t index)
     }
 }
 
-void ForwardStream::afterSubtrees()
+void ReleasingForwardSweep::afterSubtrees()
 {
     const sweeps::SweepContext context = contextOf();
     for (TileState& state : m_tiles)

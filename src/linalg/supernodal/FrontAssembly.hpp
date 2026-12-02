@@ -2,7 +2,6 @@
 
 #include "oos/linalg/dense/DenseMatrixView.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
-#include "oos/linalg/supernodal/UpdateLayout.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,8 +20,8 @@ class ThreadPool;
 namespace oos::linalg
 {
 
-// The update matrix a child hands to its parent front (order × order, lower triangle, stored as `layout` says:
-// square of leading dimension order unless blockColumns is set): its first delayedCount rows are the columns the
+// The update matrix a child hands to its parent front (order × order, lower triangle, square of leading dimension
+// order): its first delayedCount rows are the columns the
 // child could not eliminate (their equations in delayedEquations), the others the rows R(child) of the symbolic factor,
 // ascending.
 struct UpdateMatrix
@@ -31,7 +30,6 @@ struct UpdateMatrix
     std::int32_t order = 0;
     std::span<const std::int32_t> delayedEquations;
     std::span<const std::int32_t> rows;
-    std::int32_t blockColumns = 0; // UpdateLayout: 0 square
 };
 
 // The front of one supernode (internal to linalg/supernodal): its positions are
@@ -67,9 +65,8 @@ struct FrontLayout
 struct FrontStorage
 {
     DenseMatrixView panel;
-    DenseMatrixView contribution; // its data, rows and columns; laid out as contributionBlockColumns says
+    DenseMatrixView contribution;
     bool isPanelClearedWhole = false;
-    std::int32_t contributionBlockColumns = 0; // UpdateLayout of the update matrix: 0 square (its leading dimension)
 
     [[nodiscard]] static FrontStorage whole(DenseMatrixView front, std::size_t candidateCount) noexcept
     {
@@ -78,10 +75,9 @@ struct FrontStorage
             rowCount == 0 ? DenseMatrixView{} : front.block(candidateCount, candidateCount, rowCount, rowCount);
         return {front.block(0, 0, front.rows, candidateCount), trailing, false};
     }
-    [[nodiscard]] static FrontStorage split(DenseMatrixView panel, DenseMatrixView contribution,
-                                            std::int32_t contributionBlockColumns = 0) noexcept
+    [[nodiscard]] static FrontStorage split(DenseMatrixView panel, DenseMatrixView contribution) noexcept
     {
-        return {panel, contribution, true, contributionBlockColumns};
+        return {panel, contribution, true};
     }
 };
 
@@ -115,9 +111,7 @@ enum class AssemblyPhase : std::uint8_t
     ChildrenOnly
 };
 
-// A front's assembly by ranges of its columns (the tasks of the streamed top part assemble a front by
-// blocks of columns, each block as soon as the children's update columns it reads are final). The children's maps are
-// made once here. Each element of the front belongs to one range and receives, in a range's pass, the sum it receives
+// A front's assembly by ranges of its columns. The children's maps are made once here. Each element of the front belongs to one range and receives, in a range's pass, the sum it receives
 // in assembleFront: its clearing, the matrix's entries (Whole), then the children in order.
 //
 // Thread-safety: the passes of disjoint ranges may run at once. Ownership: references the layout, the matrix, the
@@ -137,9 +131,6 @@ public:
     // The columns [first, end) of the front (positions), the phase's contributions. Throws std::invalid_argument for a
     // matrix entry outside the symbolic structure.
     void assembleColumns(std::size_t first, std::size_t end, AssemblyPhase phase) const;
-    // The columns of child `child`'s update matrix whose positions lie in [first, end): [begin, stop).
-    [[nodiscard]] std::pair<std::size_t, std::size_t> childColumnsIn(std::size_t child, std::size_t first,
-                                                                     std::size_t end) const;
 
 private:
     struct Maps;
@@ -149,21 +140,5 @@ private:
     FrontStorage m_front;
     std::unique_ptr<Maps> m_maps;
 };
-
-// The right-hand sides a child hands to its parent front with its update matrix: rows × columns,
-// column-major (leading dimension rows), its rows R(child) ascending.
-struct UpdateRightHandSides
-{
-    const double* values = nullptr;
-    std::span<const std::int32_t> rows;
-};
-
-// The right-hand sides of a front (no delayed column: positive definite mode), cleared, then the caller's
-// (addOwnTerms, called between the two by the caller of assembleFrontInPhases: here they are only cleared), then the
-// children's added row by row in the order given: `columns` the rows of the front's columns (columnCount × k), `rows`
-// those of its rows R(s) (rowCount × k).
-void clearRightHandSides(DenseMatrixView columns, DenseMatrixView rows);
-void addChildRightHandSides(const FrontLayout& layout, std::span<const UpdateRightHandSides> children,
-                            DenseMatrixView columns, DenseMatrixView rows);
 
 } // namespace oos::linalg

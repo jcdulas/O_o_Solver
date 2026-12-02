@@ -61,10 +61,11 @@ lists the transverse shear stiffness of each laminate property and the shear fac
 ([laminated shells](composites.md#section-of-the-laminate)).
 
 `memory_bytes` bounds the memory of a run (0, the default: what the machine has left); a run that would need more stops
-with a message. `streamed=True` solves a static analysis without a factor of the whole
-model, region by region, for a model whose factor would not fit ([large models](large-models.md)). Between the
-analyses of a process the solver keeps the large blocks it released, within 1 GB, for the next analysis to take them
-again: `oo_solver.kept_memory()` says what it holds, `set_kept_memory_limit(bytes)` bounds it (0 keeps nothing) and
+with a message ([large models](large-models.md)). Between the
+analyses of a process the solver keeps the large blocks it released, within 1 GB and without raising the peak
+memory of the process, for the next analysis to take them again: `oo_solver.kept_memory()` says what it holds,
+`set_kept_memory_limit(bytes)` bounds it (0 keeps nothing), `set_kept_memory_beyond_peak(True)` lets the kept blocks
+add to the memory in use (faster for analyses run again and again, for up to the limit more memory) and
 `release_kept_memory()` gives it back ([memory kept between analyses](large-models.md#memory-kept-between-analyses)).
 
 `condensation` solves a model by parts ([large models by condensation](condensation.md)). The model says what its
@@ -130,7 +131,12 @@ extreme over the load cases (`"max"`, `"min"` or `"absMax"`) and the subcase tha
 replaced by the matrices of a local model condensed onto the contour of the zone, one row and column per label
 `(grid, component)`, each boundary point a grid ID or `(grid, "123456")`.
 
-Before a run, `model.check_support("statics")` lists what the solver takes of the model (`supported`), what it
+Before a run, `model.estimate("statics", memory_bytes=...)` says whether the run fits its memory, with the same
+arguments as `run`: the smallest memory each path needs (`full`, `condensed`), the path the run takes, its verdict
+(`fits`) and what to do (`advice`), found without assembling nor factorising anything
+([will a run fit the memory?](memory-estimate.md)).
+
+`model.check_support("statics")` lists what the solver takes of the model (`supported`), what it
 refuses (`refusals`: a run would stop on them) and what it will not use (`ignored`); `model.surface_edges()` gives
 what the mixed hybrid formulation read at every edge of the surface (its two grid points, its state, where the state
 comes from and the angles measured); `model.table_names()` the tables the model was read with.

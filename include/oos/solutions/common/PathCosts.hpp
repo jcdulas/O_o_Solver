@@ -13,14 +13,16 @@ namespace oos::solutions
 // What a recovered unit adds to the time of the condensed path, as a share of the factorisation of its interior: its
 // interior factor made again when it was released, or its solves on the boundary basis and the cases when it was
 // kept, and the second pass over its elements.
-// Measured with every unit recovered (the displacements of every grid point asked, 12 threads): on a plate of
-// 160 000 ShellQuad4 in one component cut into automatic units (964 806 DOFs, one load case), the condensed path took
-// 2.3 times the time of the full path with 16 units and 3.9 times with 64 units recovered in sequence; on an
-// assembly of 36 panels joined by fasteners (969 624 DOFs, 36 load cases), 1.5 to 1.8 times. With the displacements of
-// one panel asked on that assembly, 1.04 times with the units cut by the solver. With 1, the estimate gives about 2
-// when every unit is recovered (the full path is then taken, PATH_TIME_MARGIN) and a tie when few are (the size
-// rule), as measured (docs/benchmarks/condensation).
-inline constexpr double RECOVERY_FLOP_SHARE = 1.0;
+// Measured on twelve threads with the units cut by the solver (28 of them). With every unit recovered (the
+// displacements of every grid point asked): on a plate of 160 000 ShellQuad4 in one component (964 806 DOFs, one load
+// case), the condensed path took 1.6 times the time of the full path; on an assembly of 36 panels joined by
+// fasteners (969 624 DOFs, 36 load cases), 1.3 times, the recovery of 27 more units taking 2.4 times the condensation
+// of the 28. With the displacements of one panel asked on that assembly, 0.9 times.
+// With 2, the estimate gives 1.95 to 2.05 on these models when every unit is recovered (the full path is then taken,
+// PATH_TIME_MARGIN) and 1.06 to 1.15 when one is (a tie: the size rule), as measured (docs/benchmarks/condensation).
+// It was 1 while the interface problem was ordered on the units alone, whose estimate was twice what it is
+// (InterfaceEstimate::orderOfLeastWork): with 1 the estimate of every unit recovered would now be 1.5, a tie.
+inline constexpr double RECOVERY_FLOP_SHARE = 2.0;
 
 // The estimated costs of both paths of a static analysis, as choosePath reads them, and what they were made from.
 struct PathCostEstimate

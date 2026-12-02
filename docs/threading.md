@@ -196,7 +196,7 @@ six threads than on one, and 7.2 times on twelve. Measured natively there, again
 | Statics of 4 608 shells of the mixed hybrid formulation, degree 4 | 3.2 | 3.8 |
 | Statics of 2 532 such shells in a stiffened panel, full path | 3.4 | 3.9 |
 | The same panel on the condensed path, in 23 units of 40 MB | – | 3.4 |
-| Statics of one to two million degrees of freedom, `ClassicFormulation` | – | 2.7 to 3.2 |
+| Statics of one to two million degrees of freedom, `ClassicFormulation` | – | 3.2 to 3.8 |
 
 What holds a run back is memory more than computation. Blocks of 1 MB allocated, written and released run 2.6 times
 faster on six threads than on one on that computer: fresh memory is mapped page by page at its first write, and the
@@ -206,7 +206,8 @@ again:
 - each thread of the pool keeps the working arrays of 8 kB to 1 MB that its tasks release, up to 8 MB, and takes
   them again without the heap (`base::RecycledBlocks`); it gives them back before it waits;
 - the large blocks of a run (factors, fronts, matrices, result arrays) are kept when released and handed to the next
-  request of their size, in this analysis and in the next of the process
+  request of their size, in this analysis and in the next of the process, without raising the peak memory of the
+  process unless the application allows it
   ([memory kept between analyses](large-models.md#memory-kept-between-analyses));
 - a run does not keep what nothing will read: a static analysis that asks no result of the elements does not keep
   the operators of their recovery, and a condensed one without inertia relief assembles no mass for its units.

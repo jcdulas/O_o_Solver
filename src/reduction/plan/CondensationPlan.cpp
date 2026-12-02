@@ -444,12 +444,12 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
     const std::span<const base::EntityId> connectionNodes = m_connections.connectionNodeIds;
     m_interface = InterfaceEstimate::estimate(graph, parts, connectionNodes, interfaceRelations, budget, pool, true);
     // PERFORMANCE: a plan that condenses no unit has the full path as its interface problem: the same estimate,
-    // without the figures of the streamed solve, made once (0.15 s of the plan of 2 532 shells of the mixed hybrid
+    // without the figures of the solve without the factor, made once (0.15 s of the plan of 2 532 shells of the mixed hybrid
     // formulation in one unit, six threads).
     if (isFullPath())
     {
         m_fullPath = m_interface;
-        m_fullPath.streamedSolve = {};
+        m_fullPath.solveWithoutFactor = {};
         m_fullPath.regionCosts.clear();
         return;
     }

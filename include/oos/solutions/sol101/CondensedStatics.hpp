@@ -231,7 +231,7 @@ struct CondensedSetRecord
     // case of the set, not once per batch of cases.
     bool isUnitByUnit = false;
     // The interface problem's factor (its panels' values; without it, those it would hold) and whether it was kept;
-    // without it, its solves (each a factorisation streamed), the columns they took, the subtrees their regions
+    // without it, its solves (each a releasing factorisation), the columns they took, the subtrees their regions
     // factorised again and the flops of those, the most panel values a region kept.
     std::int64_t interfaceFactorValues = 0;
     bool isInterfaceFactorKept = true;

@@ -109,7 +109,7 @@ public:
     }
 
     // f* = f_b − K_bo·K_oo⁻¹·f_o of columns on its equations: by the kept factor's forward sweep; without a factor, by
-    // the streamed factorisation when the unit keeps none (the same bits, its peak the fronts), else by the factor made
+    // the releasing factorisation when the unit keeps none (the same bits, its peak the fronts), else by the factor made
     // again, which stays with the set.
     [[nodiscard]] linalg::DenseMatrix condenseLoads(linalg::ConstDenseMatrixView loads,
                                                     const linalg::DenseKernels& kernels, base::MemoryBudget& budget,

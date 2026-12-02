@@ -5,8 +5,8 @@
 #include "oos/linalg/eigen/BlockLanczos.hpp"
 #include "oos/linalg/eigen/EigenRequest.hpp"
 #include "oos/linalg/eigen/ShiftedPencil.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/linalg/supernodal/ScratchSpool.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
 #include "oos/linalg/symbolic/SymbolicFactor.hpp"
 
 #include <cstddef>

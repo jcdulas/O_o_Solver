@@ -1,5 +1,6 @@
 #include "oos/base/memory/KeptBlocks.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <list>
 #include <map>
@@ -27,11 +28,16 @@ struct KeptBlocks
     std::list<Block> byAge;
     std::multimap<std::size_t, std::list<Block>::iterator> bySize;
     std::uint64_t limit = DEFAULT_KEPT_BLOCKS_LIMIT;
+    bool goesBeyondPeak = false; // allowKeptBlocksBeyondPeak
     int suspensions = 0;
     // The bytes kept and whether any block may be kept, read without the lock by the requests that have nothing to
     // do with the kept blocks (small ones, a limit of zero) and by the memory budgets.
     std::atomic<std::uint64_t> bytes{0};
     std::atomic<bool> isKeeping{DEFAULT_KEPT_BLOCKS_LIMIT > 0};
+    // The bytes of the blocks in use (taken and not given back, of any size), and the most they were since the kept
+    // blocks were last released: the blocks kept and in use together stay within that peak (roomLocked).
+    std::atomic<std::uint64_t> inUse{0};
+    std::atomic<std::uint64_t> inUsePeak{0};
 };
 
 // Never destroyed: a buffer of the program may be released after the objects of this file would have been.
@@ -77,6 +83,27 @@ void updateKeeping(KeptBlocks& blocks) noexcept
     blocks.isKeeping.store(blocks.limit > 0 && blocks.suspensions == 0, std::memory_order_relaxed);
 }
 
+// Counts `bytes` more in use, and raises the peak to what is in use.
+void countTaken(KeptBlocks& blocks, std::size_t bytes) noexcept
+{
+    const std::uint64_t inUse = blocks.inUse.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    std::uint64_t peak = blocks.inUsePeak.load(std::memory_order_relaxed);
+    while (peak < inUse && !blocks.inUsePeak.compare_exchange_weak(peak, inUse, std::memory_order_relaxed))
+    {
+    }
+}
+
+// The bytes the kept blocks may take now (under the lock): what the blocks in use leave below their peak, within
+// the limit; the limit when they may go beyond that peak.
+std::uint64_t roomLocked(const KeptBlocks& blocks) noexcept
+{
+    if (blocks.goesBeyondPeak)
+        return blocks.limit;
+    const std::uint64_t inUse = blocks.inUse.load(std::memory_order_relaxed);
+    const std::uint64_t peak = blocks.inUsePeak.load(std::memory_order_relaxed);
+    return std::min(blocks.limit, peak > inUse ? peak - inUse : 0);
+}
+
 } // namespace
 
 void* takeLargeBlock(std::size_t bytes)
@@ -92,8 +119,21 @@ void* takeLargeBlock(std::size_t bytes)
             blocks.bytes.fetch_sub(bytes, std::memory_order_relaxed);
             blocks.bySize.erase(found);
             blocks.byAge.erase(block);
+            countTaken(blocks, bytes);
             return data;
         }
+    }
+    // A new block: the kept ones leave it the room it takes below the peak of the blocks in use, before it is
+    // allocated, so that the two never add up above that peak.
+    countTaken(blocks, bytes);
+    if (blocks.bytes.load(std::memory_order_relaxed) > 0)
+    {
+        std::list<KeptBlocks::Block> released;
+        {
+            const std::scoped_lock lock(blocks.mutex);
+            dropOldest(blocks, roomLocked(blocks), released);
+        }
+        freeAll(released);
     }
     try
     {
@@ -102,11 +142,22 @@ void* takeLargeBlock(std::size_t bytes)
     catch (const std::bad_alloc&)
     {
         if (keptBlocksBytes() == 0)
+        {
+            blocks.inUse.fetch_sub(bytes, std::memory_order_relaxed);
             throw;
+        }
     }
     // the memory the kept blocks hold may be what is missing
     releaseKeptBlocks();
-    return newBlock(bytes);
+    try
+    {
+        return newBlock(bytes);
+    }
+    catch (const std::bad_alloc&)
+    {
+        blocks.inUse.fetch_sub(bytes, std::memory_order_relaxed);
+        throw;
+    }
 }
 
 void giveLargeBlock(void* block, std::size_t bytes) noexcept
@@ -114,6 +165,7 @@ void giveLargeBlock(void* block, std::size_t bytes) noexcept
     if (block == nullptr)
         return;
     KeptBlocks& blocks = kept();
+    blocks.inUse.fetch_sub(bytes, std::memory_order_relaxed);
     if (bytes < KEPT_BLOCK_MINIMUM_BYTES || !blocks.isKeeping.load(std::memory_order_relaxed))
     {
         freeBlock(block);
@@ -127,9 +179,11 @@ void giveLargeBlock(void* block, std::size_t bytes) noexcept
         std::list<KeptBlocks::Block> entry;
         entry.push_back({block, bytes});
         const std::scoped_lock lock(blocks.mutex);
-        if (blocks.suspensions == 0 && bytes <= blocks.limit)
+        // (the block just given back left its bytes below the peak: it fits unless another thread took them since)
+        const std::uint64_t room = roomLocked(blocks);
+        if (blocks.suspensions == 0 && bytes <= room)
         {
-            dropOldest(blocks, blocks.limit - bytes, released);
+            dropOldest(blocks, room - bytes, released);
             const auto place = entry.begin();
             blocks.bySize.emplace(bytes, place);
             blocks.byAge.splice(blocks.byAge.end(), entry, place);
@@ -178,8 +232,29 @@ void releaseKeptBlocks() noexcept
     {
         const std::scoped_lock lock(blocks.mutex);
         dropOldest(blocks, 0, released);
+        // the peak is counted again from what is in use now
+        blocks.inUsePeak.store(blocks.inUse.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
     freeAll(released);
+}
+
+void allowKeptBlocksBeyondPeak(bool isAllowed) noexcept
+{
+    KeptBlocks& blocks = kept();
+    std::list<KeptBlocks::Block> released;
+    {
+        const std::scoped_lock lock(blocks.mutex);
+        blocks.goesBeyondPeak = isAllowed;
+        dropOldest(blocks, roomLocked(blocks), released);
+    }
+    freeAll(released);
+}
+
+bool keptBlocksGoBeyondPeak() noexcept
+{
+    KeptBlocks& blocks = kept();
+    const std::scoped_lock lock(blocks.mutex);
+    return blocks.goesBeyondPeak;
 }
 
 void suspendKeptBlocks() noexcept

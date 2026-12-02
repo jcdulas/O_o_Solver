@@ -109,7 +109,8 @@ def report(document: dict) -> str:
         f"- Machine: {machine['cpu']}, {machine['physical_cores']} cores, {machine['logical_cores']} logical "
         f"cores, {machine['memory_bytes'] / GIB:.0f} GiB of memory, {machine['os']}.",
         f"- Software: oo-solver {software['oo-solver']}, oo-model {software['oo-model']}, "
-        f"Python {software['python']}; element formulation: {formulation}.",
+        f"Python {software['python']}; element formulation: {formulation}."
+        + (f" Note: {document['settings']['note']}." if document["settings"].get("note") else ""),
         f"- Measured on {document['date']}.",
         "",
         f"Times in seconds. *Read + snapshot*: reading the deck and building the solver's model (one thread). "

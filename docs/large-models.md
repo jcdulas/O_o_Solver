@@ -46,7 +46,8 @@ path is the path of an analysis by default; the condensed path is taken when the
   takes a postorder of the elimination tree, whose working storage is several times smaller, and runs longer with the
   same results. The element kernels that the solids of `MixedHybridFormulation` keep between the passes of a run are
   counted in the budget: at most 3 GB and a quarter of the memory left, so a run with less memory builds more of them
-  again, with the same results.
+  again, with the same results. `estimate` gives the memory a run needs before it runs, path by path, and says
+  whether it fits ([will a run fit the memory?](memory-estimate.md)).
 
 The algorithms and their sources are described in the [linear algebra guide](../src/linalg/README.md).
 
@@ -67,22 +68,30 @@ system, and a new one comes back as pages that the first write maps one by one (
 runs 5.1 times faster). The solver therefore keeps the large blocks it releases (its factors, fronts, matrices and
 result arrays, of 64 kB and more) and hands them to the next request of the same size: within an analysis, and from
 one analysis to the next in the same process (a design loop, a session in Python, an application that runs a model
-again). Measured on a static analysis of 4 608 shells of the mixed hybrid formulation run again and again: 6 % on six
-and twelve threads, the factorisation 15 %. The first analysis of a process gains 2 to 3 %: most of its blocks are
-new whatever is done.
+again).
 
-The blocks kept take at most 1 GB, the last released first to stay, and never the memory an analysis needs: they
-count as free in the memory an analysis gives itself, and are all released as soon as it comes near that memory (a
-model that fills the machine runs as if nothing were kept). The memory of the process is higher by what is kept:
-measured on a plate and on an assembly of `ShellQuad4` of 95 000 to 970 000 degrees of freedom, the peak of the
-process is 0.3 to 0.8 GiB above that of a run that keeps nothing, for a first analysis less than 1 % faster. An application
-that runs one analysis in a process and counts its memory sets the limit to 0. An application decides with three
+The blocks kept do not raise the peak memory of the process: the blocks kept and the blocks in use together stay
+within the most the blocks in use took so far, and a new block that would pass that peak with them has the oldest
+kept blocks freed first. They take at most 1 GB, the last released first to stay, and never the memory an analysis
+needs: they count as free in the memory an analysis gives itself, and are all released as soon as it comes near that
+memory (a model that fills the machine runs as if nothing were kept). Measured on twelve threads:
+
+| | Nothing kept | Kept within the peak (the default) | Kept beyond the peak |
+|---|---|---|---|
+| Statics of 969 624 degrees of freedom of `ShellQuad4`, a first analysis: time | 12.9 s | 12.6 s | 12.6 s |
+| the peak memory of its process | 5.7 GiB | 5.7 GiB | 6.4 GiB |
+| Statics of 4 608 shells of the mixed hybrid formulation, run again in the process | 1.27 s | 1.25 s | 1.19 s |
+
+An application that runs analyses again and again and has the memory lets the kept blocks add to the blocks in use,
+up to the limit: the blocks of the factorisation are then found mapped too (the last column: 6 % on the analysis run
+again, its factorisation 13 % and its recovery 26 %, for up to 1 GB more memory). An application decides with these
 calls:
 
 | | Python | C++ |
 |---|---|---|
-| What is kept now, and the limit | `oo_solver.kept_memory()` | `oos::api::keptMemory()` |
+| What is kept now, the limit, and whether beyond the peak | `oo_solver.kept_memory()` | `oos::api::keptMemory()` |
 | Another limit (0: keep nothing) | `oo_solver.set_kept_memory_limit(bytes)` | `oos::api::setKeptMemoryLimit(bytes)` |
+| Beyond the peak of the blocks in use, or within it | `oo_solver.set_kept_memory_beyond_peak(True)` | `oos::api::setKeptMemoryBeyondPeak(true)` |
 | Give everything back to the system | `oo_solver.release_kept_memory()` | `oos::api::releaseKeptMemory()` |
 
 Nothing is kept in WebAssembly, whose memory never goes back to the system.
@@ -94,47 +103,42 @@ cylinder and a wing box of `ShellQuad4`, and a block of `SolidHexa`, from 10⁴ 
 statics, the first ten normal modes and the first buckling factor on one thread and on every core, with the Python
 packages installed from PyPI. Anyone can run it again on their own machine.
 
-Measured with oo-solver 0.2.5 on a desktop computer: Intel Core i5-12400F (6 cores, 12 threads), 32 GB of memory of
-which 16 to 18 GB were free, Windows 11. Times are the wall time of the analysis on 12 threads, with the time on one
-thread in parentheses; the memory is the peak of the process. All [results](benchmarks/scaling/results.md), size by
+Measured with the sources that follow oo-solver 0.2.12 on a desktop computer: Intel Core i5-12400F (6 cores, 12
+threads), 32 GB of memory of which 16 GB were free, Windows 11. Times are the wall time of the analysis on 12
+threads, with the time on one thread in parentheses; the memory is the peak of the process. All [results](benchmarks/scaling/results.md), size by
 size, are in the benchmark's folder with their [raw data](benchmarks/scaling/results.json).
 
 About one million degrees of freedom:
 
 | Model | DOF | Statics | Normal modes (10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Plate | 1 000 008 | 5.2 s (14.0 s), 4.3 GB | 32 s (58 s), 7.4 GB | 24 s (60 s), 6.9 GB |
-| Cylinder | 999 844 | 5.4 s (14.9 s), 4.3 GB | 37 s (61 s), 6.8 GB | 50 s (92 s), 6.3 GB |
-| Wing box | 1 028 400 | 5.0 s (15.4 s), 5.4 GB | 31 s (65 s), 8.3 GB | 34 s (99 s), 7.8 GB |
-| Block of hexahedra | 317 952 | 5.3 s (20.6 s), 5.6 GB | 16 s (51 s), 8.2 GB | 23 s (76 s), 7.7 GB |
+| Plate | 1 000 008 | 4.3 s (14.0 s), 4.1 GB | 14 s (43 s), 6.5 GB | 16 s (59 s), 6.0 GB |
+| Cylinder | 999 844 | 4.5 s (14.3 s), 4.1 GB | 20 s (57 s), 6.4 GB | 37 s (90 s), 5.9 GB |
+| Wing box | 1 028 400 | 4.1 s (15.1 s), 5.1 GB | 20 s (61 s), 7.8 GB | 33 s (85 s), 7.3 GB |
+| Block of hexahedra | 317 952 | 5.1 s (20.2 s), 5.3 GB | 16 s (48 s), 7.4 GB | 22 s (75 s), 7.0 GB |
 
 About two million degrees of freedom:
 
 | Model | DOF | Statics | Normal modes (10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Plate | 2 006 238 | 11.6 s (32.9 s), 8.9 GB | over the free memory | over the free memory |
-| Cylinder | 2 003 968 | 11.8 s (35.3 s), 8.9 GB | 65 s (122 s), 13.8 GB | 108 s (211 s), 12.9 GB |
-| Wing box | 1 931 400 | 10.6 s (34.2 s), 10.1 GB | over the free memory | 73 s (164 s), 14.7 GB |
+| Plate | 2 006 238 | 9.7 s (32.2 s), 8.5 GB | 53 s (121 s), 11.2 GB | 50 s (115 s), 10.2 GB |
+| Cylinder | 2 003 968 | 9.9 s (33.5 s), 8.4 GB | 50 s (115 s), 11.3 GB | 94 s (211 s), 10.3 GB |
+| Wing box | 1 931 400 | 8.7 s (33.3 s), 9.7 GB | 62 s (142 s), 11.3 GB | 73 s (167 s), 10.5 GB |
 
-- **Time and memory grow nearly in proportion to the size** for the shells: a static analysis takes about 5 s and
-  4.5 to 5 GB per million degrees of freedom on this machine, the first ten modes or the first buckling factor 25 to
-  50 s.
-- **Threads.** On 12 threads a static analysis of one to two million degrees of freedom runs 2.7 to 3.2 times faster
-  than on one, an eigenvalue analysis of a million 1.7 to 2.9 times; the block, whose fronts are larger, gains 3.1 to 3.9 times. The
-  results are the same on any number of threads.
+- **Time and memory grow nearly in proportion to the size** for the shells: a static analysis takes 4 to 5 s and
+  4 to 5 GB per million degrees of freedom on this machine, the first ten modes or the first buckling factor 14 to
+  47 s.
+- **Threads.** On 12 threads a static analysis of one to two million degrees of freedom runs 3.2 to 3.8 times faster
+  than on one, an eigenvalue analysis of a million 2.5 to 3.8 times and one of two million 2.2 to 2.3 times; the
+  block, whose fronts are larger, gains 3.1 to 3.9 times. The results are the same on any number of threads.
 - **The models are right as well as fast.** Every run is checked against a closed-form value: the plate and the
   cylinder converge to their thin-shell references within a few hundredths of a percent (the cylinder's buckling
   factor approaches its reference from above, +0.26 % at two million degrees of freedom), the wing box and the block
   settle within one percent of their beam models.
 - **Memory is the limit.** A three-dimensional mesh fills its factor far more than a shell mesh: the block of a million
-  degrees of freedom needs about 30 GB (a factor of 14 GB and 13 GB of fronts), more than was free. The solver stopped
-  those runs, and the eigenvalue runs marked above, with a message naming what they needed; the streamed path solves a
-  static analysis whose factor does not fit.
-
-These tables are those of version 0.2.5. Version 0.2.6 goes further on the runs that were over the free memory: the
-plate's first ten modes at two million degrees of freedom take 73 s and 11.2 GB, its first buckling factor 39 s and
-12.3 GB, and the block of a million degrees of freedom asks 1.9 GB of fronts in place of 13 GB (it then needs 18 GB in
-all). The tables will be measured again with that version.
+  degrees of freedom has a factor of 14.2 GB, which with its matrices is more than the 16 GB that were free. The
+  solver stopped those runs with a message naming what they needed; the [condensed path](condensation.md) factorises
+  such a model part by part.
 
 ## Modes and buckling of a model whose factor does not fit
 
@@ -155,19 +159,19 @@ Both take the matrices from the elements, front by front: no matrix of the whole
 need one (the constraint forces, the modal effective mass, the grid point weight) are not produced, which the run says
 in an information diagnostic. Both are refused with a condensation.
 
-The first ten modes of the plate above, on 12 threads of the same machine (the sources of version 0.2.6; the
+The first ten modes of the plate above, on 12 threads of the same machine (the sources that follow version 0.2.12; the
 difference is the largest relative difference of the ten eigenvalues from the Lanczos solver in memory; a frequency
 differs by half of it):
 
 | Solver | 1 000 008 DOF | 2 006 238 DOF | Difference |
 | --- | --- | --- | --- |
-| `lanczos` | 24 s, 6.5 GB | 73 s, 11.2 GB | reference |
-| `substructuring` | 45 s, 2.6 GB | 96 s, 5.5 GB | 1.5 × 10⁻³, 2.6 × 10⁻³ |
-| `outOfCore` | 83 s, 2.7 GB | 308 s, 5.2 GB | 4 × 10⁻⁹ |
+| `lanczos` | 16 s, 6.5 GB | 53 s, 11.2 GB | reference |
+| `substructuring` | 35 s, 3.1 GB | 76 s, 6.0 GB | 1.5 × 10⁻³, 2.6 × 10⁻³ |
+| `outOfCore` | 75 s, 2.8 GB | 314 s, 5.3 GB | 4 × 10⁻⁹ |
 
-About 2.5 times less memory for both at one million degrees of freedom, half at two million. In a buckling analysis
-the static preload keeps its own factor in memory, which bounds the gain: 4.1 GB for 6.0 GB on the plate of a million
-degrees of freedom, where the first factor takes 18 s (`lanczos`), 48 s (`substructuring`, 3 × 10⁻⁶ from it) and 116 s
+About half the memory for both, at one and at two million degrees of freedom. In a buckling analysis the static
+preload keeps its own factor in memory, which bounds the gain: 4.1 to 4.5 GB for 6.0 GB on the plate of a million
+degrees of freedom, where the first factor takes 16 s (`lanczos`), 42 s (`substructuring`, 3 × 10⁻⁶ from it) and 92 s
 (`outOfCore`).
 
 ## Settings that matter for size
@@ -176,14 +180,13 @@ degrees of freedom, where the first factor takes 18 s (`lanczos`), 48 s (`substr
 | --- | --- | --- | --- |
 | Threads | `run(..., threads=None)` | `run(model, analysis, { threads })` | `threads` (`AUTOMATIC_THREADS`) |
 | Memory bound | `memory_bytes` | `memoryBytes` | `memoryBytes` |
-| Statics without a factor of the whole model | `streamed=True` | `streamed: true` | `isStreamed` |
+| [Whether a run fits its memory](memory-estimate.md), before it runs | `model.estimate(...)` | `solver.estimate(model, analysis, settings)` | `estimateRun` |
 | Eigenvalue solver of modes and buckling | `eigen_solver`, `scratch_dir`, `cutoff_factor` | `eigenSolver` | `eigenSolver` |
 | [Condensed units](condensation.md) (Craig-Bampton for modes and buckling), or the path left to the solver (`"automatic"`) | `condensation`, `memory_mode`, `cache` | `condensation` | `condensation` |
 | The units of the model: its components, or cut by the solver | `model_from_reader(deck, condensation="automatic")` | `modelFromReader(oor, deck, { condensation: "automatic" })` | `automaticUnitsOf(deck, model)` |
 | Only some subcases | `subcases` | `subcases` | `subcases` |
 
-The streamed path solves a static analysis whose factor would not fit in memory: the equations are solved region by
-region and the outputs are made as they come. The condensed path reduces the units of the model to their boundaries
+The condensed path reduces the units of the model to their boundaries
 and can keep them in a condensation cache, so that the units a run finds there unchanged are not condensed again
 ([large models by condensation](condensation.md)).
 
@@ -231,7 +234,8 @@ counts the matrices, factors and tables the solver reserves; the process holds a
 
 - One machine, shared memory, by design: the solver does not distribute a model over several machines. The memory of
   the machine bounds the factor of one part and of the interface on the [condensed path](condensation.md), and the
-  factor of the model on the full path (the streamed path lifts that bound for statics).
+  factor of the model on the full path.
 - WebAssembly: the module's memory is limited to 16 GB, and browsers often allow less.
-- A static analysis and the preload of a buckling analysis hold their factor in memory (statics has the streamed
-  path); the design sensitivities of modes and buckling use the Lanczos solver in memory.
+- A static analysis and the preload of a buckling analysis hold their factor in memory (of the whole model on the
+  full path, of each part and of the interface on the condensed path); the design sensitivities of modes and buckling
+  use the Lanczos solver in memory.

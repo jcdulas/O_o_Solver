@@ -57,7 +57,7 @@ std::uint64_t InterfaceFootprint::solveBytes(std::uint64_t regionBytes) const no
 {
     const auto values = static_cast<std::int64_t>(std::min<std::uint64_t>(regionBytes, factorBytes) / VALUE_BYTES);
     return withMargin(
-        streamedSolve.bytes(static_cast<std::size_t>(std::max<std::int64_t>(basisColumnCount, 1)), values),
+        solveWithoutFactor.bytes(static_cast<std::size_t>(std::max<std::int64_t>(basisColumnCount, 1)), values),
         FACTOR_MARGIN);
 }
 
@@ -113,14 +113,14 @@ InterfaceFootprint InterfaceFootprint::estimate(const InterfaceFootprintInputs& 
                                          asBytes(plan.factorRowCount) * (INDEX_BYTES + SOLVE_PLAN_ROW_BYTES) +
                                          asBytes(plan.supernodeCount) * SUPERNODE_BYTES,
                                      FACTOR_MARGIN);
-    // Without the factor: no factorisation while it is made, no factor held; its solves' streamed
+    // Without the factor: no factorisation while it is made, no factor held; its solves' releasing
     // factorisation (its skeleton, pivots, fronts and regions) in solveBytes.
     footprint.problemWithoutFactorBytes = kept + std::max(assembly, conversion);
     footprint.heldWithoutFactorBytes = kept + withMargin(csc, ARRAY_MARGIN);
-    footprint.streamedSolve = plan.streamedSolve;
+    footprint.solveWithoutFactor = plan.solveWithoutFactor;
     footprint.regionCosts = plan.regionCosts;
-    footprint.factorBytes = asBytes(plan.streamedSolve.panelValues) * VALUE_BYTES;
-    footprint.leastRegionBytes = asBytes(plan.streamedSolve.run.largestPanelValues) * VALUE_BYTES;
+    footprint.factorBytes = asBytes(plan.solveWithoutFactor.panelValues) * VALUE_BYTES;
+    footprint.leastRegionBytes = asBytes(plan.solveWithoutFactor.run.largestPanelValues) * VALUE_BYTES;
 
     // The boundary basis on its columns C = min(Q, cases): V and P_n on the local DOFs, F, R and the solutions on the
     // equations, the loads and enforced values of the Q right-hand sides (and of the cases when they are solved

@@ -37,7 +37,7 @@ and is refused (`unsupported-card`).
 | SOL 103, full path | 3 |
 | SOL 105, full path | 3 |
 | SOL 144, and inertia relief in SOL 101 | 3 |
-| condensed path, streamed path, components and superelements | 6 |
+| condensed path, components and superelements | 6 |
 | design points, sensitivities and optimization | 6 |
 
 ### 1.3 Not in scope
@@ -188,7 +188,7 @@ locking.
   and combined cases inherit the interior marks of their constituent solves. When a degree changes the solver releases
   the pilot and solves again. These indicators rank cells for enrichment. Their values give no bound on a point result.
   The full static result lists the final degree-4 element IDs in `selectedQuarticShells`. Analyses that need a fixed
-  layout use the geometric selection, including normal modes, buckling, trim, condensed and streamed statics, and
+  layout use the geometric selection, including normal modes, buckling, trim, condensed statics, and
   statics with external units or superelements.
   On the regular 8 x 8 Scordelis-Lo quarter roof, the cubic, Auto and quartic sags are 0.30124559, 0.30150845
   and 0.30150893. Auto starts with 28 quartic cells, adds six after the pilot solve and uses 4,590 equations.
@@ -323,7 +323,49 @@ tip deflection under a pressure and the stiffness in tension are those of the be
 | solid interior fields (modal only) | 3 per element |
 
 A large regular quadrilateral mesh has 37 unknowns per element once the shell interiors are eliminated, and 88 with
-them.
+them. The solver keeps the interiors among the unknowns of the system it factorises (section 15, decision 6): the
+degrees of freedom a run reports are the 88, and no setting eliminates them in the element. The factorisation takes
+them first, each a leaf of its elimination tree, so that their elimination costs the operations it would cost in
+the element; what they add is their columns in the factor and in the assembled matrices. Counted on the symbolic
+factor of the whole model: with the interiors the factor of 2 532 quadrilaterals with transverse shear (a stiffened
+panel, 218 176 free unknowns, 89 044 without them) holds 1.8 times the values (53 against 30 million) for 1.3 times
+the operations; that of 4 608 triangles without transverse shear (138 624 unknowns, 97 152 without them) 1.2 times
+the values for 1.06 times the operations.
+
+What eliminating them in the element would give was measured without changing the solver, by condensing each
+interior alone (the condensed path on units of one element each, every other unknown kept on the boundaries: a
+static condensation in statics and in a trim, and a Guyan reduction of the mass and of the differential stiffness in
+normal modes and in buckling, no fixed-interface mode kept). On a cantilever plate of 1 × 2.2, clamped at its root,
+in `ShellQuad4` and `ShellTria3` with transverse shear and in `SolidTetra` (one cell through the thickness), against
+the full path:
+
+| Analysis | `ShellQuad4` | `ShellTria3` | `SolidTetra` |
+|---|---|---|---|
+| Statics, displacements | 3e-9 | 2e-9 | no interior unknown |
+| Trim, displacements and pressures | 3e-9, 3e-10 | 3e-9, 5e-10 | no interior unknown |
+| Normal modes, the first ten eigenvalues, 8 × 16 cells | 6e-8 to 1.4e-4 | 5e-9 to 2.6e-5 | 6e-9 to 1.1e-5 |
+| the same, 16 × 32 cells | 3e-9 to 1.3e-5 | 3e-8 to 2.9e-6 | 3e-9 to 6.8e-6 |
+| Buckling, the first three factors, 8 × 16 cells | 4e-8 to 2.1e-5 | 7e-9 to 3.8e-6 | no interior unknown |
+| the same, 16 × 32 cells | 9e-9 to 1.8e-6 | 9e-9 to 4.2e-7 | no interior unknown |
+
+The statics and the trim are exact to round-off; the roots of the reduced problems lie above those of the full one,
+the more so the higher the root, and ten times closer on the mesh refined twice. A frequency differs by half of what
+its eigenvalue does. A solid has interior unknowns in normal modes alone (three an element).
+
+The memory, counted on the plate of 32 × 64 cells (181 504 free unknowns), in GiB, with and without the interiors:
+
+| | One assembled matrix | Factor with its working storage | Kept by the elements to give the interiors back |
+|---|---|---|---|
+| 2 048 `ShellQuad4` | 0.126, 0.042 | 0.387, 0.267 | 0.102 |
+| 4 096 `ShellTria3` | 0.082, 0.045 | 0.366, 0.308 | 0.040 |
+| 12 288 `SolidTetra`, normal modes (495 360 unknowns) | 0.365, 0.336 | 2.92, 2.94 | 0.029 |
+
+A static analysis holds three copies of its stiffness beside its factor: its memory budget, 0.87 GiB measured on
+the quadrilaterals and 0.72 GiB on the triangles, would lose 0.37 and 0.17 GiB (0.27 and 0.13 GiB when a result
+needs the interiors back). The factor gains less as the model grows, its upper fronts being those of the grid
+points and edges: 1.65, 1.5 and 1.4 times smaller on 512, 2 048 and 8 192 quadrilaterals, 1.25 to 1.2 times on the
+triangles. The operations of the factorisation change by 2 to 20 %, and the elimination in the element would cost
+those it saves.
 
 ### 3.6 Known limits of the reference
 
@@ -785,7 +827,7 @@ a third kind of node, the entity:
 
 Every place that handles `PointKind::Scalar` today, about 30 files (search `PointKind::Scalar`, `scalarCount()`,
 `nodeDofCounts(`), is reviewed. Every path takes them since phase 6: the full path, the condensed path (section 5.11),
-the streamed path (section 5.12), external units (section 5.13), superelements (section 5.14) and the design
+external units (section 5.13), superelements (section 5.14) and the design
 sensitivities (section 5.15).
 
 A model without entities is numbered exactly as today: the layout is empty, no offset changes, and the node graph,
@@ -1056,8 +1098,7 @@ translation) gives the total mass on each axis, and D gives zero strain energy (
   (`linalg::FactorOptions::referenceDiagonal`, `FsetSolverOptions::unreducedStiffness`): a stiff spring on the
   rotation of a grid point of shells puts k·c² on the diagonal of every unknown of its observer relation, though it
   stiffens one combination of them, and the test would read the others as mechanisms. A true mechanism at an entity
-  DOF is still reported. The units and the interface of the condensed path and the streamed path keep the matrix
-  diagonal.
+  DOF is still reported. The units and the interface of the condensed path keep the matrix diagonal.
 - The ratio of an entity DOF may be ten times `MaxDiagonalRatio` (1e8 at its default). The diagonal of a function of
   an edge or of an interior is a bending stiffness at the scale of its element, which grows as the mesh is refined
   where the stiffness of the structure does not: the ratio measures the refinement of the mesh before it measures a
@@ -1073,7 +1114,7 @@ translation) gives the total mass on each axis, and D gives zero strain energy (
 ### 5.9 Refusals
 
 Phase 6 lifted the refusals of the first phases: the condensed path with its Craig-Bampton reduction, its load groups,
-its recovery in sequence and its cache (section 5.11), the streamed path (section 5.12), external units (section 5.13),
+its recovery in sequence and its cache (section 5.11), external units (section 5.13),
 superelements (section 5.14) and the design derivatives (section 5.15) take a model of the new formulation. A
 fastener, a weld or a glued contact on an element of the new formulation is not refused: it reads the element through
 section 5.10.
@@ -1302,27 +1343,16 @@ lie in other units, and the declarations come from the program, which O_o_Model'
 declarations condenses every unit again. Exposed by `condensation: { cache }` with `solver.condensationCache()` (in
 memory).
 
-### 5.12 The streamed path
+### 5.12 The streamed path (removed)
 
-The full path streamed (SOL 101; `solutions/sol101/StreamedStatics`, exposed by `run(model, "statics", { streamed:
-true })`) takes the formulation: the full path's equations solved without a factor of the whole model, the results
-those of the full path to round-off.
-
-- The nodes of the entities are nodes of the fronts as any other (`StreamedElements::nodeDofs`: a node's DOFs from the
-  DOF map), and an element placed at a front brings every node of its entities. The pass that sums the n-set diagonal
-  blocks (`StreamedFront::nodeDiagonals`) gives the entity DOFs a diagonal (the pivot ratios) and no block: they do not
-  enter the singularity processor (section 5.8).
-- The rigid-body motions on the entity DOFs are the formulation's fields of the six motions
-  (`StreamedFront::entityRigidRowsOf`, section 5.7): the check that no element resists a rigid motion, inertia relief
-  on the FreeBodySupport DOFs and the GravityLoad accelerations take them.
-- The windows of the outputs carry the entities a region gives, each entity's values in a block of its own
-  (`elements::DisplacementSlots::entityOffsets`, `output::RecoveryWindow`).
-- The excluded rotation of a grid point is the mean over every shell there, and the stress of a grid point of solids
-  the mean over every solid there, which may lie in other regions: for a model with entities the outputs keep the
-  displacements of the whole g set of every vector of the load basis (`StreamedOutputs::keepsWholeVectors`, in the
-  memory plan), fill the excluded DOFs there (`FormulationConstraints::fillExcluded`) and make the displacement rows
-  and the grid point stress table from them once the downward pass is over.
-- The grid point forces of a load basis' declared cuts are refused, as the grid point force balance is (section 5.9).
+Phase 6 gave the formulation a full path streamed (SOL 101: the full path's equations solved without a factor of the
+whole model, the outputs made region by region). It was removed from the solver in December 2026, for every
+formulation, with its setting (`streamed`). Measured natively on twelve threads on a cantilever plate of
+quadrilaterals of degree 4 with transverse shear, it ran in a quarter of the memory of the full path at about three
+times its time, and in a twentieth at ten times (11.9 million unknowns within 3.6 GiB of budget in 21 minutes, where
+the full path of 3 million takes 14.9 GiB and 24 s), and it refused meshes the full path takes (its pivot ratio test
+had no allowance for the entity DOFs, section 5.8). A model whose factor does not fit the memory is solved on the
+condensed path (section 5.11), part by part.
 
 ### 5.13 External units
 
@@ -1496,9 +1526,11 @@ computation changing (the default `FieldUse`).
     and handed to the next request of their size, in this analysis and in the next of the process
     (`base::KeptBlocks`, [memory kept between analyses](large-models.md#memory-kept-between-analyses)): on six
     threads the subtrees of the factorisation had every thread at work, each 2.4 times slower than on one thread
-    with fresh blocks, 1.3 times with kept ones. Measured in alternation on the run of the table repeated in one
-    process: 6 % faster on six and twelve threads with the blocks kept (1.51 s to 1.42 s, 1.34 s to 1.26 s), its
-    factorisation 15 % and its recovery 20 %; a first run of a process 2 to 3 %;
+    with fresh blocks, 1.3 times with kept ones. The kept blocks stay within the peak of the blocks in use, so that
+    the peak memory of the process is that of a run that keeps nothing; an application may let them add to it.
+    Measured in alternation on the run of the table repeated in one process, twelve threads: 1 to 3 % faster with
+    the blocks kept within the peak (1.27 s to 1.25 s, its recovery 26 %), 6 % with the blocks kept beyond it
+    (1.19 s, its factorisation 13 % too);
   - an element is built once: the part keeps it whole while 128 MB last, then with the operators of its stress
     recovery alone (about 0.2 MB a quadrilateral, up to 1 GB), so that the recovery, the thermal loads and the
     geometric stiffness read it; a use that needs neither the stiffness nor the mass builds it without them, and
@@ -1656,8 +1688,7 @@ preload displacements, not its loads; adding the loads (`ElementLoadContext`) to
   `elementFormulation`, with no resultant: they are no card of the model. The multipoint constraint force rows are
   not split by relation in a model with entities. A case that combines cases of several constraint sets (a SUBCOM)
   has no one set of relations: its `elementFormulation` row is what closes the balance of the grid point. The
-  condensed path gives the table of the full path; the full path streamed gives no grid point forces for any
-  formulation.
+  condensed path gives the table of the full path.
 
 ### 10.2 Shells
 
@@ -1678,8 +1709,8 @@ this formulation are affine acceleration fields (GravityLoad uniform, Rotational
 5.7), which the recovery receives for each subcase as twelve numbers (`elements::BodyAcceleration`, the gradient and
 the constant in the basic system, times the mass factor; a SUBCOM combines those of its subcases), and the body
 force of a solid is ρ·a(x). Every kernel of a solid keeps the particular stresses of the twelve unit affine body
-forces (`VolumeKernel::affineBodyStresses`), so that a case with inertial loads costs no kernel of its own. The full path, the condensed path (its units recovered together or one by one) and the
-streamed path give the same stresses; without them the stresses of a solid under its weight were first order in the
+forces (`VolumeKernel::affineBodyStresses`), so that a case with inertial loads costs no kernel of its own. The full path and the condensed path (its units recovered together or one by one)
+give the same stresses; without them the stresses of a solid under its weight were first order in the
 element size (0.2 % at the centres and up to 3 % at the corners of a 2 × 2 × 2 mesh). Not added: the inertia of an
 inertia relief (the rigid accelerations that balance the loads), of a trim analysis, and of the vectors of a kept
 load basis (later work, section 14). The pressure of a `FacePressureLoad` given at the corners of a face
@@ -1917,9 +1948,9 @@ Each phase ends with the full test suite passing and its own checks of section 1
 | 3 | shells, SOL 103, 105, 144 and inertia relief: mass, modal layout, second variation, affine fields in every builder | the same, for modes, buckling and trim |
 | 4 | line elements on shell edges and alone, Λ, tie 5 and 6, line loads | the same, for lines |
 | 5 | solids of every shape, mid-side nodes, skin reading, ties 1 to 4, solid loads and recovery, the grid point stress table | the same, for solids and mixed models |
-| 6 | the extensions the owner chose (section 15): point interpolation facet (fasteners, welds, glue), pin flags of lines alone, membrane-only and bending-only shells, condensed and streamed paths, components, superelements and the condensation cache, design derivatives | each with its own checks |
+| 6 | the extensions the owner chose (section 15): point interpolation facet (fasteners, welds, glue), pin flags of lines alone, membrane-only and bending-only shells, the condensed path, components, superelements and the condensation cache, design derivatives | each with its own checks |
 | 7 | finishing: supports read along the edges inside the shells and along directions that are no basic axis, rigid elements and multipoint constraints read along the edges, rotations no edge reads tied to the mean rotation of the shells, rotations the lines do not stiffen following the shells, grid point force balance and force tables carried to the grid points, entity names in the messages of the factorisations, the pivot ratio test at entity DOFs, the geometry report as warnings, the validation suite of section 13.3 (`wasm/test/validation`) and the defects it found, the particular stresses of body forces in the solids (section 10.3), the formulation's refusals listed by the support check before a run (`api::checkSupport`), curved edges that follow a relation of the model (section 5.6), mesh transitions on straight boundaries and re-entrant corners beside triangles (section 4.4) | each with its own checks |
-| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), loads in the differential stiffness facet (following pressure), the pivot reference on the condensed and streamed paths, the forces at the mid-side grid points of the outline read as tractions and the forces at the grid points of the skin of solids (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
+| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), loads in the differential stiffness facet (following pressure), the pivot reference on the condensed path, the forces at the mid-side grid points of the outline read as tractions and the forces at the grid points of the skin of solids (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
 
 ## 15. Decisions of the owner (15 November 2026)
 
@@ -1957,8 +1988,9 @@ Each phase ends with the full test suite passing and its own checks of section 1
     the new formulation; `ShellQuad8` and `ShellTria6` too, their mid-side nodes fixing the curves of their edges;
     `ShearPanel4` is refused (section 1.1).
 12. **Extensions.** Included in this work (phase 6): the point interpolation facet for fasteners, welds and glue; pin
-    flags of lines alone; membrane-only and bending-only shells; the condensed and streamed paths, components,
-    superelements, the condensation cache and the design derivatives.
+    flags of lines alone; membrane-only and bending-only shells; the condensed path, components,
+    superelements, the condensation cache and the design derivatives (the streamed path, included then, was removed
+    later: section 5.12).
 13. **Scope of the branch.** Phases 1 to 6 in one go.
 
 Decisions of 20 November 2026, on the geometry declarations (section 4.4). They replace decisions 2 and 3 where

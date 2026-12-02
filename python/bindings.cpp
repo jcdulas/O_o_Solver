@@ -6,6 +6,7 @@
 #include "oos/api/Memory.hpp"
 #include "oos/api/ModelInput.hpp"
 #include "oos/api/Optimization.hpp"
+#include "oos/api/RunEstimate.hpp"
 #include "oos/input/snapshot/SnapshotBuilder.hpp"
 #include "oos/output/sections/ZoneDefinition.hpp"
 
@@ -534,6 +535,48 @@ py::dict statisticsDict(const reduction::CacheStatistics& statistics)
                     "bytes_written"_a = statistics.bytesWritten, "miss_causes"_a = causes);
 }
 
+// Normal modes and buckling: the eigenvalue solver of a run (api::EigenSolverSettings).
+api::EigenSolverSettings eigenSolverOf(const std::string& eigenSolver, const std::optional<std::string>& scratchDir,
+                                       double cutoffFactor)
+{
+    api::EigenSolverSettings settings;
+    if (eigenSolver == "substructuring")
+        settings.solver = api::EigenSolver::Substructuring;
+    else if (eigenSolver == "out_of_core")
+        settings.solver = api::EigenSolver::OutOfCore;
+    else if (eigenSolver != "lanczos")
+        throw py::value_error("Unknown eigen_solver: " + eigenSolver +
+                              " (expected lanczos, substructuring or out_of_core)");
+    settings.scratchFolder = scratchDir.value_or(std::string());
+    settings.cutoffFactor = cutoffFactor;
+    return settings;
+}
+
+// The estimate of one path of a run (api::PathEstimate): "fits" is None for a path without an estimate.
+py::dict pathEstimateDict(const api::PathEstimate& path)
+{
+    py::list terms;
+    for (const api::MemoryTerm& term : path.terms)
+        terms.append(py::dict("name"_a = term.name, "bytes"_a = term.bytes));
+    return py::dict("estimated"_a = path.isEstimated, "memory_bytes"_a = path.memoryBytes,
+                    "fits"_a = path.isEstimated ? py::object(py::bool_(path.fits)) : py::none(), "terms"_a = terms,
+                    "note"_a = path.note);
+}
+
+// Whether a run fits the memory it may use (api::RunEstimate).
+py::dict estimateDict(const api::RunEstimate& estimate)
+{
+    return py::dict("budget_bytes"_a = estimate.budgetBytes, "dofs"_a = estimate.dofs,
+                    "solved_dofs"_a = estimate.solvedDofs, "full"_a = pathEstimateDict(estimate.full),
+                    "condensed"_a = pathEstimateDict(estimate.condensed),
+                    // The path a run with these settings takes, and whether it fits (None: no estimate of it).
+                    "path"_a = estimate.isCondensedPath ? "condensed" : "full",
+                    "path_choice"_a = estimate.pathChoice,
+                    "fits"_a = estimate.fits ? py::object(py::bool_(*estimate.fits)) : py::none(),
+                    "advice"_a = estimate.advice, "diagnostics"_a = diagnosticList(estimate.diagnostics),
+                    "seconds"_a = estimate.seconds);
+}
+
 // The settings every run takes: the subcases, the memory and the threads.
 api::AnalysisSettings baseSettings(const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes,
                                    std::optional<std::size_t> threads)
@@ -779,9 +822,12 @@ PYBIND11_MODULE(_native, m)
           []
           {
               const api::KeptMemoryInfo info = api::keptMemory();
-              return py::dict("bytes"_a = info.bytes, "limit_bytes"_a = info.limitBytes);
+              return py::dict("bytes"_a = info.bytes, "limit_bytes"_a = info.limitBytes,
+                              "beyond_peak"_a = info.goesBeyondPeak);
           });
     m.def("set_kept_memory_limit", [](std::uint64_t bytes) { api::setKeptMemoryLimit(bytes); }, py::arg("bytes"));
+    m.def("set_kept_memory_beyond_peak", [](bool isAllowed) { api::setKeptMemoryBeyondPeak(isAllowed); },
+          py::arg("allowed"));
     m.def("release_kept_memory", [] { api::releaseKeptMemory(); });
     m.def("element_formulations",
           []
@@ -819,7 +865,7 @@ PYBIND11_MODULE(_native, m)
         .def(
             "run",
             [](const Model& model, const std::string& name, std::optional<std::size_t> threads,
-               const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes, bool streamed,
+               const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes,
                const std::string& eigenSolver, const std::optional<std::string>& scratchDir, double cutoffFactor,
                std::optional<bool> cornerResults, const py::object& condensation,
                const std::vector<std::int64_t>& fullUnits, const std::vector<std::int32_t>& retainedNodes,
@@ -831,20 +877,9 @@ PYBIND11_MODULE(_native, m)
                 api::AnalysisSettings settings = baseSettings(subcases, memoryBytes, threads);
                 settings.condensation = condensationOf(model, condensation, fullUnits, retainedNodes, modeCount,
                                                        memoryMode, cache, cacheModelTag);
-                // Statics only: the equations solved without a factor of the whole model (a factor too large).
-                settings.isStreamed = streamed;
                 // The corner rows of the shells whatever the requests of the model write (None: they decide).
                 settings.cornerResults = cornerResults;
-                // Normal modes and buckling: the eigenvalue solver (api::EigenSolverSettings).
-                if (eigenSolver == "substructuring")
-                    settings.eigenSolver.solver = api::EigenSolver::Substructuring;
-                else if (eigenSolver == "out_of_core")
-                    settings.eigenSolver.solver = api::EigenSolver::OutOfCore;
-                else if (eigenSolver != "lanczos")
-                    throw py::value_error("Unknown eigen_solver: " + eigenSolver +
-                                          " (expected lanczos, substructuring or out_of_core)");
-                settings.eigenSolver.scratchFolder = scratchDir.value_or(std::string());
-                settings.eigenSolver.cutoffFactor = cutoffFactor;
+                settings.eigenSolver = eigenSolverOf(eigenSolver, scratchDir, cutoffFactor);
                 // Statics only: zones of elements replaced by the caller's matrices, and envelopes over the load
                 // cases (with or without the per-case tables of their kinds).
                 settings.externalUnits = externalUnitsOf(externalUnits);
@@ -859,13 +894,47 @@ PYBIND11_MODULE(_native, m)
             },
             py::arg("analysis") = "statics", py::kw_only(), py::arg("threads") = py::none(),
             py::arg("subcases") = std::vector<std::int32_t>{}, py::arg("memory_bytes") = 0,
-            py::arg("streamed") = false, py::arg("eigen_solver") = "lanczos", py::arg("scratch_dir") = py::none(),
+            py::arg("eigen_solver") = "lanczos", py::arg("scratch_dir") = py::none(),
             py::arg("cutoff_factor") = 0.0, py::arg("corner_results") = py::none(),
             py::arg("condensation") = py::none(), py::arg("full_units") = std::vector<std::int64_t>{},
             py::arg("retained_nodes") = std::vector<std::int32_t>{}, py::arg("mode_count") = 0,
             py::arg("memory_mode") = "speed", py::arg("cache") = std::shared_ptr<reduction::CondensationCache>{},
             py::arg("cache_model_tag") = "", py::arg("external_units") = py::none(),
             py::arg("envelopes") = py::none(), py::arg("keeps_case_tables") = true)
+        .def(
+            "estimate",
+            [](const Model& model, const std::string& name, std::optional<std::size_t> threads,
+               const std::vector<std::int32_t>& subcases, std::uint64_t memoryBytes,
+               const std::string& eigenSolver, const std::optional<std::string>& scratchDir, double cutoffFactor,
+               std::optional<bool> cornerResults, const py::object& condensation,
+               const std::vector<std::int64_t>& fullUnits, const std::vector<std::int32_t>& retainedNodes,
+               std::int32_t modeCount, const std::string& memoryMode, const py::object& envelopes,
+               bool keepsCaseTables)
+            {
+                // Whether run() with the same arguments fits its memory, without running it (api::estimateRun).
+                auto kind = analysis(name);
+                api::AnalysisSettings settings = baseSettings(subcases, memoryBytes, threads);
+                settings.condensation =
+                    condensationOf(model, condensation, fullUnits, retainedNodes, modeCount, memoryMode, {}, "");
+                settings.cornerResults = cornerResults;
+                settings.eigenSolver = eigenSolverOf(eigenSolver, scratchDir, cutoffFactor);
+                settings.envelopes = envelopesOf(envelopes);
+                settings.keepsCaseTables = keepsCaseTables;
+                const api::RunEstimate estimate = [&]
+                {
+                    py::gil_scoped_release unlock;
+                    return api::estimateRun(*model.snapshot, kind, settings);
+                }();
+                return estimateDict(estimate);
+            },
+            py::arg("analysis") = "statics", py::kw_only(), py::arg("threads") = py::none(),
+            py::arg("subcases") = std::vector<std::int32_t>{}, py::arg("memory_bytes") = 0,
+            py::arg("eigen_solver") = "lanczos", py::arg("scratch_dir") = py::none(),
+            py::arg("cutoff_factor") = 0.0, py::arg("corner_results") = py::none(),
+            py::arg("condensation") = py::none(), py::arg("full_units") = std::vector<std::int64_t>{},
+            py::arg("retained_nodes") = std::vector<std::int32_t>{}, py::arg("mode_count") = 0,
+            py::arg("memory_mode") = "speed", py::arg("envelopes") = py::none(),
+            py::arg("keeps_case_tables") = true)
         .def(
             "check_support",
             [](const Model& model, const std::string& name)

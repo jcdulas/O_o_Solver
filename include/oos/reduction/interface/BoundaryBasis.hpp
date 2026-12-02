@@ -45,7 +45,7 @@ struct BoundaryColumn
 // Where the solutions of the boundary basis come from (the phases of the condensed path may be driven by the caller).
 enum class BoundarySolveMode : std::uint8_t
 {
-    Solve,              // the interface problem solves the columns (its factor, or streamed)
+    Solve,              // the interface problem solves the columns (its factor, or without it)
     RightHandSidesOnly, // nothing solved: the right-hand sides, the reduced loads and the enforced values only (the
                         // interface handed to the caller, Solver.interface); displacements() and residuals() empty
     GivenEquations, // the caller's solutions of the equations (equationCount() × the columns), expanded as a solve's

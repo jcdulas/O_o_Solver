@@ -2873,7 +2873,7 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
             }
     interfaceInputs.externalBlocks = externalBlocks;
     // The interface problem without its factor when the memory plan's strategy says so, each solve a factorisation
-    // streamed, its backward sweep by regions of the strategy's bound (every panel kept when the bound holds the plan's
+    // again without keeping it, its backward sweep by regions of the strategy's bound (every panel kept when the bound holds the plan's
     // factor).
     const reduction::MemoryStrategy& memoryStrategy = m_memory->plan->strategy();
     if (memoryStrategy.isInterfaceWithoutFactor)

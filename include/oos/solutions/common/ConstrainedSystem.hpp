@@ -79,9 +79,10 @@ struct ConstrainedSystemOptions
     // built it from the same node graph, else built and kept there; its bytes reserved in the system's budget while the
     // pattern is held. Null: built for this system alone. Not owned.
     StructureCache* structures = nullptr;
-    // The full path streamed: no matrix assembled (no pattern, Kgg nor Knn: kgg(), knn(), pattern() and reduce() are
-    // not to be called), the diagonal blocks of Knn the grid point singularity processor reads given by this callable
-    // instead, from Gm and the sets of the constraints (summed element by element). Null: the matrices assembled.
+    // A system from the elements (ElementEigenSystem): no matrix assembled (no pattern, Kgg nor Knn: kgg(), knn(),
+    // pattern() and reduce() are not to be called), the diagonal blocks of Knn the grid point singularity processor
+    // reads given by this callable instead, from Gm and the sets of the constraints (summed element by element). Null:
+    // the matrices assembled.
     std::function<assembly::NodeDiagonalBlockSet(const assembly::RigidElimination&, const assembly::DofSets&)>
         diagonalBlocks;
 };

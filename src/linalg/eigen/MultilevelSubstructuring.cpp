@@ -197,12 +197,6 @@ Tree treeOf(const SymbolicFactor& symbolic, std::int64_t unitDofs)
     return tree;
 }
 
-// A view of a 0-column block (the right-hand sides a front of multilevel substructuring does not have).
-DenseMatrixView emptyColumns(std::size_t rows) noexcept
-{
-    return {nullptr, rows, 0, std::max<std::size_t>(rows, 1)};
-}
-
 // C ← C + A·B as C − (−A)·B would need −A: the product's terms subtracted from a zero block, then negated into C.
 void addProduct(const DenseKernels& kernels, DenseMatrixView c, ConstDenseMatrixView a, ConstDenseMatrixView b,
                 base::MemoryBudget& budget)
@@ -597,9 +591,6 @@ void SubstructuringPass::makeFronts(std::int32_t s, Front& stiffness, Front& rig
     terms.rows = m_symbolic.rows(s);
     terms.panel = stiffness.panel.view();
     terms.contribution = stiffness.contribution.view();
-    terms.contributionBlockColumns = 0;
-    terms.rightHandColumns = emptyColumns(columns);
-    terms.rightHandRows = emptyColumns(rows);
     m_stiffness.addTerms(terms);
     if (!needsRightHand)
         return;

@@ -131,8 +131,7 @@ the folders in that order, which is the order in which the pieces depend on one 
 
 - `dense/IterativeRefinement`: the stopping rule of a fixed-precision iterative refinement (LAPACK xPORFS: a step while
   the correction is above 1e-8 of the displacement and halved, a larger one not applied, at most four), and the largest
-  relative correction of a block of vectors; the relieved solution of a free body is refined with it on the full path
-  and on the full path streamed.
+  relative correction of a block of vectors; the relieved solution of a free body is refined with it on the full path.
 
 - `dense/FullRankCertificate`: a lower bound of the smallest singular value of a tall matrix, 1/‖R⁻¹‖_F of its
   unpivoted blocked Householder QR (compact WY panels updated by the products of the dense kernels), stopping at the
@@ -148,11 +147,11 @@ the folders in that order, which is the order in which the pieces depend on one 
   checksum of its structure and values).
 - Without the interior factor: `PartialFactor::condenseWithoutFactor` (K*, the forward-eliminated loads and the pivots
   while each panel is used once and released) and `recoverWithoutFactor` (the backward sweep by regions of the tree,
-  each factorised again), through the internal `supernodal/StreamedFactorisation` (the multifrontal driver's positive
-  definite fronts, each panel lent to a skeleton factor while resident), `supernodal/ForwardStream` (FactorSolve's
+  each factorised again), through the internal `supernodal/ReleasingFactorisation` (the multifrontal driver's positive
+  definite fronts, each panel lent to a skeleton factor while resident), `supernodal/ReleasingForwardSweep` (FactorSolve's
   forward sweep unit by unit) and `supernodal/SolveSweeps` (the sweep steps FactorSolve and they share): the bits of
   the kept factor's.
-- `supernodal/StreamedSolve`: the complete solve of a positive definite matrix without its factor (the streamed
+- `supernodal/SolveWithoutFactor`: the complete solve of a positive definite matrix without its factor (the releasing
   factorisation with the forward sweep of every column, the backward sweep by regions of the tree, each factorised
   again: the bits of `FactorSolve::solve`), its estimate and the plan of its regions (`RegionSweepCost`) from the
   symbolic factor alone; the regions shared with `recoverWithoutFactor` through the internal `supernodal/RegionSweep`.
@@ -190,7 +189,8 @@ the folders in that order, which is the order in which the pieces depend on one 
   below a cut-off by the block Lanczos solver on its own pencil; every supernode above them is a separator with dense
   modes; the reduced pencil is solved and the vectors recovered down the tree. Approximate to its cut-off
   (`SUBSTRUCTURING_CUTOFF_FACTOR`), no factor of the whole matrix; its memory plan is made from the symbolic factor
-  before any work. `eigen/PencilSource`: the pencil given front by front and product by product (the elements), no
+  before any work. `eigen/PencilSource`: the pencil given front by front (`supernodal/FrontSource`) and product by product (the
+  elements), no
   matrix of it assembled, for both.
 - Sparse additions: `SymmetricCsc::combine`, `hasSameStructure`, `withoutZeroTerms` and the block product
   `multiply(X, Y, pool)` (the columns by groups in one pass over the terms, each column the bits of its own product).

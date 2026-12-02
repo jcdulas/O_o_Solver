@@ -9,7 +9,7 @@
 #include "oos/linalg/ordering/NodePermutation.hpp"
 #include "oos/linalg/sparse/ContributionBlock.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/SolveWithoutFactor.hpp"
 #include "oos/linalg/symbolic/Amalgamation.hpp"
 #include "oos/reduction/condense/SymmetricBlockAccess.hpp"
 #include "oos/reduction/plan/InterfaceEstimate.hpp"
@@ -1433,8 +1433,8 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
     const std::span<const std::int32_t> nodeWeights = weights.span().first(kept);
     const linalg::NodeGraph subgraph = m_graph.inducedSubgraph(nodes, budget);
     const linalg::NodePermutation ordering =
-        InterfaceEstimate::orderOnUnits(subgraph, keptVertices.span().first(kept), vertexCount, nodeWeights,
-                                        positions.span().first(kept), budget, pool);
+        InterfaceEstimate::orderOfLeastWork(subgraph, keptVertices.span().first(kept), vertexCount, nodeWeights,
+                                            positions.span().first(kept), budget, pool);
     m_symbolic =
         linalg::SymbolicFactor::analyse(subgraph, nodeWeights, ordering, 0, linalg::AmalgamationThresholds{}, budget);
     base::BudgetedBuffer<std::int32_t> nodeOrder(budget, kept, "interface point order");
@@ -1454,10 +1454,10 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
     if (!inputs.factorises)
         return;
     m_isFactorised = true;
-    // Without the factor: each solve factorises the stiffness streamed (solveStreamed).
+    // Without the factor: each solve factorises the stiffness again and keeps none of it (solveWithoutFactor).
     if (!inputs.keepsFactor)
     {
-        m_isStreamed = true;
+        m_isWithoutFactor = true;
         m_regionValues = inputs.regionValues;
         m_pivotPolicy = inputs.pivotPolicy;
         m_budget = &budget;
@@ -1610,18 +1610,18 @@ void InterfaceProblem::solve(linalg::DenseMatrixView rightHandSides, const linal
         throw std::logic_error(
             "InterfaceProblem::solve: the stiffness of an eigenvalue analysis is not factorised "
             "(InterfaceInputs::factorises); solve with the pencil of its shifts");
-    if (m_isStreamed)
+    if (m_isWithoutFactor)
     {
-        solveStreamed(rightHandSides, kernels, cancellation);
+        solveWithoutFactor(rightHandSides, kernels, cancellation);
         return;
     }
     linalg::FactorSolve(m_factor, kernels).solve(rightHandSides, cancellation);
 }
 
-void InterfaceProblem::solveStreamed(linalg::DenseMatrixView rightHandSides, const linalg::DenseKernels& kernels,
+void InterfaceProblem::solveWithoutFactor(linalg::DenseMatrixView rightHandSides, const linalg::DenseKernels& kernels,
                                      const base::CancellationToken* cancellation) const
 {
-    const std::lock_guard lock(m_streamMutex);
+    const std::lock_guard lock(m_withoutFactorMutex);
     linalg::FactorOptions options;
     options.pivoting = linalg::PivotingMode::PositiveDefinite;
     options.pivotPolicy = m_pivotPolicy;
@@ -1636,13 +1636,13 @@ void InterfaceProblem::solveStreamed(linalg::DenseMatrixView rightHandSides, con
     const linalg::DenseKernels serial(kernels.kind(), serialOptions);
     const bool isSerial =
         threads > 1 &&
-        linalg::StreamedSolve::estimate(m_symbolic, threads).bytes(rightHandSides.columns, m_regionValues) >
+        linalg::SolveWithoutFactor::estimate(m_symbolic, threads).bytes(rightHandSides.columns, m_regionValues) >
             m_budget->available();
-    const linalg::StreamedSolveResult result = linalg::StreamedSolve::solve(
+    const linalg::SolveWithoutFactorResult result = linalg::SolveWithoutFactor::solve(
         m_symbolic, m_matrix, rightHandSides, isSerial ? serial : kernels, options, *m_budget, m_regionValues);
-    m_streamedThreadCount = isSerial ? 1 : threads;
+    m_withoutFactorThreadCount = isSerial ? 1 : threads;
     if (m_solveFigures.solveCount == 0)
-        m_streamedDiagnostics = result.diagnostics;
+        m_withoutFactorDiagnostics = result.diagnostics;
     ++m_solveFigures.solveCount;
     m_solveFigures.columnCount += static_cast<std::int64_t>(rightHandSides.columns);
     m_solveFigures.regionRunCount += result.regions.regionRunCount;
@@ -1652,7 +1652,7 @@ void InterfaceProblem::solveStreamed(linalg::DenseMatrixView rightHandSides, con
 
 InterfaceSolveFigures InterfaceProblem::solveFigures() const
 {
-    const std::lock_guard lock(m_streamMutex);
+    const std::lock_guard lock(m_withoutFactorMutex);
     return m_solveFigures;
 }
 

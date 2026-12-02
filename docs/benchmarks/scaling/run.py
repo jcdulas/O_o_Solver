@@ -462,6 +462,7 @@ def parse_arguments() -> argparse.Namespace:
                         help="keep the runs already in the output file and measure only the others")
     parser.add_argument("--work-dir", help="directory for the generated decks (default: a temporary one)")
     parser.add_argument("--keep-models", action="store_true", help="keep the generated decks")
+    parser.add_argument("--note", default="", help="a remark on the software measured, kept with the results")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.kill_after is None:

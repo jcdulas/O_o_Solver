@@ -1,8 +1,8 @@
 #pragma once
 
-// The passes over the elements of the paths that assemble no matrix (internal to solutions): the full path streamed
-// (sol101/StreamedFront) and the pencils from the elements (common/ElementPencil). An element's DOFs carried onto the
-// equations (StreamedElements::reduce), its terms added to a front at their positions, and the element set walked in
+// The passes over the elements of the pencils from the elements (common/ElementPencil), which assemble no matrix
+// (internal to solutions). An element's DOFs carried onto the
+// equations (ElementPlacement::reduce), its terms added to a front at their positions, and the element set walked in
 // pieces on the pool, each piece's results merged in piece order (the same sums whatever the threads).
 
 #include "oos/assembly/dofs/DofMap.hpp"
@@ -14,9 +14,9 @@
 #include "oos/elements/core/ElementDof.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/linalg/dense/DenseMatrixView.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
-#include "oos/solutions/sol101/StreamedElements.hpp"
+#include "oos/solutions/common/ElementPlacement.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -38,7 +38,7 @@ inline void gDofsOf(const assembly::DofMap& dofMap, std::span<const elements::El
 }
 
 // The positions in the front of a reduction's equations (each must be there: the placement's invariant).
-inline void positionsOf(const linalg::FrontTerms& front, const StreamedReduction& reduction,
+inline void positionsOf(const linalg::FrontTerms& front, const EquationReduction& reduction,
                         std::vector<std::int32_t>& positions)
 {
     positions.clear();
@@ -47,7 +47,7 @@ inline void positionsOf(const linalg::FrontTerms& front, const StreamedReduction
         const std::int32_t position = front.positionOf(equation);
         if (position < 0)
             throw base::InternalError(base::concatenate(
-                {"the full path streamed: equation ", std::to_string(equation), " of an item placed at supernode ",
+                {"a pencil from the elements: equation ", std::to_string(equation), " of an item placed at supernode ",
                  std::to_string(front.supernode), " is not in its front (a bug of O_o_Solver: report it)"}));
         positions.push_back(position);
     }
@@ -78,12 +78,12 @@ inline std::vector<ElementPiece> elementPieces(const AnalysisModel& model, std::
 }
 
 // The values of an element's DOFs, u_e = T·u, per column (n × columns, column-major), from the equations' values.
-inline void elementValues(const StreamedReduction& reduction, std::size_t n, linalg::ConstDenseMatrixView solution,
+inline void elementValues(const EquationReduction& reduction, std::size_t n, linalg::ConstDenseMatrixView solution,
                           std::vector<double>& values)
 {
     const std::size_t columns = solution.columns;
     values.assign(n * columns, 0.0);
-    for (const StreamedReduction::Term& term : reduction.terms)
+    for (const EquationReduction::Term& term : reduction.terms)
     {
         const auto equation = static_cast<std::size_t>(reduction.equations[static_cast<std::size_t>(term.equation)]);
         for (std::size_t b = 0; b < columns; ++b)

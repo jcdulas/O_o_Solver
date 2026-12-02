@@ -55,8 +55,8 @@ struct FactorSubtree
 // stack; at the top, each supernode's update matrix beside the ones alive. The indefinite bound counts the front
 // buffers besides; it covers the positive definite mode too.
 //
-// With TopOrder::Serial (the streamed factorisation): the top part runs one supernode after the other in
-// increasing order on the calling thread (StreamedFactorisation::runTop), not in waves, so its bound follows that
+// With TopOrder::Serial (the releasing factorisation): the top part runs one supernode after the other in
+// increasing order on the calling thread (ReleasingFactorisation::runTop), not in waves, so its bound follows that
 // order: each supernode's update matrix beside the ones alive, those of its children released after it.
 //
 // With TopOrder::Postorder (MultifrontalDriver, FactorOrder::Postorder): every task, subtree or top supernode, runs
@@ -74,7 +74,7 @@ public:
     static constexpr double SUBTREE_MIN_FLOPS = 2.0e6;
 
     // How the top part runs: in waves of independent supernodes (MultifrontalDriver), one after the other in
-    // increasing order once every subtree is done (StreamedFactorisation), or one after the other with the subtrees,
+    // increasing order once every subtree is done (ReleasingFactorisation), or one after the other with the subtrees,
     // in a postorder of the whole tree (MultifrontalDriver short of memory).
     enum class TopOrder : std::uint8_t
     {

@@ -27,28 +27,29 @@ and reads the results as arrays.
 
 | Area | What the solver offers |
 | --- | --- |
-| Analyses | Linear statics with any number of load cases (SOL 101), normal modes (SOL 103), linear buckling (SOL 105), static aeroelastic trim with a doublet lattice (SOL 144); condensed components, superelements, and streamed statics for a model whose factor does not fit in memory |
+| Analyses | Linear statics with any number of load cases (SOL 101), normal modes (SOL 103), linear buckling (SOL 105), static aeroelastic trim with a doublet lattice (SOL 144); condensed components and superelements |
 | Elements | Shells of three, four, six and eight nodes, shear panels, tetrahedra, pentahedra, pyramids and hexahedra, rods, tubes, bars, beams, springs, bushings, gaps, masses, fasteners and welds, rigid and interpolation elements. Each in a classic formulation, and in a [mixed hybrid formulation](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html) that stays accurate on coarse and distorted meshes |
 | Composites | [Laminated shells](https://jcdulas.github.io/O_o_Solver/docs/composites.html) (`CompProp`) in both formulations: classical lamination theory with the transverse shear of the stack, ply stresses, strains, failure and bond indices (four criteria), ply thicknesses as design variables with their derivatives |
 | Design sensitivities | Sizing and shape variables; analytic derivatives of displacements, stresses, mass, natural frequencies, buckling load factors and trim results by the direct method or the adjoint method (the solver takes the one with the fewest solves); Jacobian-vector, vector-Jacobian and Hessian-vector products for external optimizers ([coverage and methods](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html)) |
 | Strategy for size | A large model is solved by parts on one machine, not distributed over a cluster with MPI: the solver cuts the model into units from the structure of its stiffness matrix (or takes the components of the model), condenses them onto their boundaries side by side on every core, joins them in a small interface problem and recovers the interiors where results are asked. No factor of the whole model, the results of the full model to round-off in statics, Craig-Bampton for modes and buckling, and a cache that condenses again only what changed; asked by the `condensation` setting of an analysis (the full path is the default), from JavaScript, Python and C++ ([large models by condensation](https://jcdulas.github.io/O_o_Solver/docs/condensation.html)) |
 | Parallelism | Shared-memory threads on one machine for the assembly, the factorisation, the solves, the eigenvalue solvers, the recovery, the derivatives and the condensation of the components, with the same results on any number of threads ([threads](https://jcdulas.github.io/O_o_Solver/docs/threading.html)) |
 | Large models | A supernodal multifrontal LDLᵀ with nested-dissection ordering, AVX2 kernels, and a block Lanczos eigensolver with Sturm checks; multilevel substructuring or a factor in scratch files for the modes of a model whose factor does not fit the memory; every core by default. On a six-core desktop computer, the statics of a shell model of two million degrees of freedom take 12 s, its first ten modes about a minute ([measured scaling](https://jcdulas.github.io/O_o_Solver/docs/large-models.html)) |
+| Memory | Every large array of a run is reserved in a memory budget, and a run that would exceed it stops with a message instead of swapping. `estimate` says before the run how much memory each path needs and whether the run fits: 2 to 13 % above the smallest memory the runs of the benchmark were measured to pass in, on the full path ([will a run fit the memory?](https://jcdulas.github.io/O_o_Solver/docs/memory-estimate.html)) |
 | Interfaces | Python (results as NumPy arrays without copies), JavaScript/WebAssembly (a single-threaded and a shared-memory package), C++20 (vcpkg) |
 | Validation | More than 900 validation tests against closed-form solutions and published values, more than 3 000 input combination cases and more than 250 native kernel checks, run by the continuous integration on every change ([testing](https://jcdulas.github.io/O_o_Solver/docs/testing.html)); a published [benchmark comparison](https://jcdulas.github.io/O_o_Solver/docs/structural-benchmark-comparison.html) |
 
 ## Measured performance
 
 The full path (the [condensed path](https://jcdulas.github.io/O_o_Solver/docs/condensation.html) has its own
-measurements). Measured with oo-solver 0.2.5 on a
+measurements). Measured with the sources that follow oo-solver 0.2.12 on a
 desktop computer (Intel Core i5-12400F, 6 cores and 12 threads, 32 GB of memory), on 12 threads, with the time on one
 thread in parentheses and the peak memory of the process:
 
 | Model of `ShellQuad4` | Degrees of freedom | Linear statics | Normal modes (first 10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Square plate | 1 000 008 | 5.2 s (14.0 s), 4.3 GB | 32 s (58 s), 7.4 GB | 24 s (60 s), 6.9 GB |
-| Cylinder | 2 003 968 | 11.8 s (35.3 s), 8.9 GB | 65 s (122 s), 13.8 GB | 108 s (211 s), 12.9 GB |
-| Wing box | 1 028 400 | 5.0 s (15.4 s), 5.4 GB | 31 s (65 s), 8.3 GB | 34 s (99 s), 7.8 GB |
+| Square plate | 1 000 008 | 4.3 s (14.0 s), 4.1 GB | 14 s (43 s), 6.5 GB | 16 s (59 s), 6.0 GB |
+| Cylinder | 2 003 968 | 9.9 s (33.5 s), 8.4 GB | 50 s (115 s), 11.3 GB | 94 s (211 s), 10.3 GB |
+| Wing box | 1 028 400 | 4.1 s (15.1 s), 5.1 GB | 20 s (61 s), 7.8 GB | 33 s (85 s), 7.3 GB |
 
 Every size from 10 000 to 2 000 000 degrees of freedom, a block of solid elements and the check of each run against a
 closed-form value are in the [published results](https://jcdulas.github.io/O_o_Solver/docs/benchmarks/scaling/results.html);
@@ -205,7 +206,7 @@ JavaScript transfers typed tables between the Model and Solver WASM memories. Py
 
 All three interfaces support `statics` (SOL 101), `modes` (SOL 103), `buckling` (SOL 105) and `aeroelastic` (SOL 144). They use the same classic and mixed element kernels.
 
-The three interfaces also offer the condensed path with its automatic units, a condensation cache in memory or in a folder, the condensed path of a design, the streamed path, external units and superelements. The [API reference](https://jcdulas.github.io/O_o_Solver/docs/api.html) describes these advanced analysis settings and the native Python entry points.
+The three interfaces also offer the condensed path with its automatic units, a condensation cache in memory or in a folder, the condensed path of a design, external units and superelements. The [API reference](https://jcdulas.github.io/O_o_Solver/docs/api.html) describes these advanced analysis settings and the native Python entry points.
 
 ## Documentation
 
@@ -260,7 +261,7 @@ says so (`normals-read-from-mesh`, or the warning `mesh-coarse-for-curvature` wh
 of a degree), and
 [curved shells](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html#curved-shells-the-normals-of-the-surface)
 gives the recipe. `Model.surfaceEdges()` gives what was read at every edge. It
-takes every path: full, condensed, streamed, external units, superelements and the design derivatives.
+takes every path: full, condensed, external units, superelements and the design derivatives.
 See [docs/mixed-hybrid-formulation-spec.md](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html).
 
 ## Layout

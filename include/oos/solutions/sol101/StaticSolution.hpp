@@ -33,7 +33,6 @@
 #include "oos/solutions/sol101/CondensedStatics.hpp"
 #include "oos/solutions/sol101/ExternalUnitPath.hpp"
 #include "oos/solutions/sol101/KeptLoadBasis.hpp"
-#include "oos/solutions/sol101/StreamedStatics.hpp"
 
 #include <array>
 #include <cstdint>
@@ -75,7 +74,7 @@ struct StaticOptions
     // the reference of the recovery of many cases at once from the recovery slopes (buildCases), which the
     // tests compare with; false (the default): the cases of a constraint set recovered by blocks where they are enough.
     bool isRecoveredCaseByCase = false;
-    // A destination of the result tables written as they come (streaming to files), used when the tables would not fit
+    // A destination of the result tables written as they come (to files), used when the tables would not fit
     // outputLimitBytes: each subcase's tables are handed to it, on the analysis thread, as soon as the subcase is
     // recovered (in the order of the recovery: the constraint sets one after the other, then the SUBCOMs), and none is
     // kept in StaticResults::arrays, so that the memory they take does not grow with the number of load cases. Tables
@@ -124,16 +123,11 @@ struct StaticOptions
     // part the unit of its pair of temperature sets (the thermal family's basis: one vector per pair, coefficient 1
     // in each case of the pair), recovered with those temperatures (LoadBasisUnit::temperatureLoad). A SUBCOM with a
     // thermal load or that combines a thermal subcase is still refused (a SUBCOM's thermal strains are its own, not the
-    // combination of its subcases'); the full path only, not streamed (std::invalid_argument otherwise).
+    // combination of its subcases'); the full path only (std::invalid_argument otherwise).
     bool keepsThermalUnits = false;
     // With keepsLoadBasis: the fixed rows of the units' grid point forces kept with the basis (KeptFixedRows): none by
     // default (the element rows alone).
     BasisFixedRowRequest basisFixedRows;
-    // With keepsLoadBasis on the full path streamed: the map of the declared quantities, made
-    // in the downward pass (StreamedStatics), and the describers of its elements' force tables; the run keeps no
-    // displacement. Null: the streamed path keeps no load basis (refused, unless fixed rows are asked).
-    std::shared_ptr<const output::QuantityMap> basisQuantities;
-    output::ElementOutputSelection basisSelection;
     // The condensed path (AnalysisPath::Condensed; every analysis has a full and a condensed path): the plan
     // of the units, made on the same snapshot (solutions::CondensationPlanner); null (the default) for the full path. A
     // plan that condenses no unit is the full path.
@@ -242,16 +236,9 @@ struct StaticOptions
     // hold at its end when sharedBudget is the budget given to run() (the kept factors keep it alive). Not owned.
     reduction::KeptInteriorFactors* keptFactors = nullptr;
     std::shared_ptr<base::MemoryBudget> sharedBudget;
-    // The full path streamed (StreamedStatics): the full
-    // path's equations solved without the factor, no matrix of the model assembled, the outputs made region by
-    // region. Refused (std::invalid_argument) with a condensation plan, keepsSystems, keepsLoadBasis, sections, zones,
-    // MonitorNodeForceSum3, external units, kept displacements or SUBCOMs; what it does not give is refused or warned
-    // by StreamedStatics.
-    bool isStreamed = false;
-    StreamedOptions streamed;
     bool usesAeroTransfer = false;
     // Loads added to one case beside those of its load set (g-set DOFs and values). Taken on the full path only:
-    // refused (std::invalid_argument) with a condensation plan that condenses a unit or with isStreamed.
+    // refused (std::invalid_argument) with a condensation plan that condenses a unit.
     AppliedCaseLoads appliedLoads;
 };
 
@@ -328,7 +315,7 @@ struct ReliefRecord
 struct StaticResults
 {
     output::ResultArrays arrays;    // empty when the tables were handed to StaticOptions::resultSink
-    bool areTablesStreamed = false; // the tables went to StaticOptions::resultSink (they would not fit in memory)
+    bool areTablesSentToSink = false; // the tables went to StaticOptions::resultSink (they would not fit in memory)
     std::vector<base::Diagnostic> diagnostics;  // the warnings and information of the run (errors stop it)
     std::vector<std::string> singularityTables; // the table of the singular components of each constraint set, as text
     std::vector<std::string> usetTables;        // with PARAM DofSetPrint >= 0, the USET table of each constraint set
@@ -357,8 +344,6 @@ struct StaticResults
     // recoveries, the interface problem of each constraint set).
     AnalysisPath path = AnalysisPath::Full;
     std::optional<CondensedRunRecord> condensed;
-    // On the full path streamed: what each constraint set did (StreamedSetRecord).
-    std::vector<StreamedSetRecord> streamed;
     // The section and cut loads of StaticOptions::sectionLoads (nothing when none was asked for).
     std::optional<output::SectionLoadTable> sectionLoads;
     std::optional<output::SectionLoadTable> cutLoads;

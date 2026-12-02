@@ -9,7 +9,7 @@ namespace oos::api
 
 KeptMemoryInfo keptMemory() noexcept
 {
-    return {base::keptBlocksBytes(), base::keptBlocksLimit()};
+    return {base::keptBlocksBytes(), base::keptBlocksLimit(), base::keptBlocksGoBeyondPeak()};
 }
 
 void setKeptMemoryLimit(std::uint64_t bytes) noexcept
@@ -20,6 +20,11 @@ void setKeptMemoryLimit(std::uint64_t bytes) noexcept
 void releaseKeptMemory() noexcept
 {
     base::releaseKeptBlocks();
+}
+
+void setKeptMemoryBeyondPeak(bool isAllowed) noexcept
+{
+    base::allowKeptBlocksBeyondPeak(isAllowed);
 }
 
 std::uint64_t availableRunBytes() noexcept

@@ -36,7 +36,7 @@ struct UnitFootprintInputs
     // recoveryBytes its interior factor, kept once made when every recovery is kept, passBytes what a block's recovery
     // of its interior holds beside it (CondensedBasisColumns: the solutions of the columns on its equations, or its
     // boundary motions H when fewer, its boundary values, its interiors on its local DOFs kept for the block, its
-    // inertial loads), regionFixedBytes the streamed forward sweep of those columns when by regions.
+    // inertial loads), regionFixedBytes the forward sweep of those columns without the factor when by regions.
     std::int64_t readColumnCount = 0;
 };
 
@@ -69,11 +69,11 @@ struct UnitFootprintInputs
 //   one case (the solution, loads and K·u on its equations, its enforced values, displacements, loads and reactions on
 //   its local DOFs), zero when it is not recovered;
 // - withoutFactorBytes, the transient of its condensation without its factor beyond keptBytes:
-//   linalg's streamed factorisation (its fronts, the panels of the units being swept, the skeleton factor, the pivots,
+//   linalg's releasing factorisation (its fronts, the panels of the units being swept, the skeleton factor, the pivots,
 //   the forward sweep's accumulators: UnitCostEstimate::withoutFactor), the loads of its patterns and inertial patterns
 //   on its equations, swept in place once, and the pattern work;
 // - largestPanelBytes and regionFixedBytes, its recovery without its factor (by regions of its elimination tree): the
-//   least region (its largest panel) and what that recovery holds beside the panels a region keeps (the streamed
+//   least region (its largest panel) and what that recovery holds beside the panels a region keeps (the releasing
 //   factorisation of its forward sweep, its swept columns): with a region bound its pass holds regionFixedBytes, the
 //   bound and its recovery data instead of its factor.
 // The estimates are bounds, not measures: the margins of UnitFootprint.cpp cover what the plan's graph does not see

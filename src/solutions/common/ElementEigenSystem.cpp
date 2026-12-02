@@ -1,10 +1,9 @@
 #include "oos/solutions/common/ElementEigenSystem.hpp"
 
 #include "oos/assembly/assemble/MassAssembler.hpp"
+#include "oos/solutions/common/ElementDiagonalBlocks.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
-#include "oos/solutions/sol101/StreamedFront.hpp"
 
-#include <optional>
 #include <utility>
 
 namespace oos::solutions
@@ -16,35 +15,25 @@ ElementEigenSystem::ElementEigenSystem(const Inputs& inputs, base::MemoryBudget&
     const AnalysisModel& model = *inputs.model;
     const assembly::DofMap& dofMap = model.dofMap();
     // The constraints, the sets and the singularities without Kgg nor Knn: the n-set diagonal blocks of the grid point
-    // singularity processor summed element by element (as on the streamed full path).
+    // singularity processor summed element by element.
     {
-        std::optional<StreamedFront::NodeDiagonals> diagonals;
         ConstrainedSystemOptions systemOptions;
         systemOptions.diagonalBlocks = [&](const assembly::RigidElimination& gm, const assembly::DofSets&)
-        {
-            const base::BudgetedBuffer<double> entityRigidRows =
-                StreamedFront::entityRigidRowsOf(model.dofMap(), budget);
-            diagonals.emplace(StreamedFront::nodeDiagonals(model, gm, entityRigidRows.span(), budget, inputs.pool,
-                                                           inputs.cancellation));
-            return std::move(diagonals->blocks);
-        };
+        { return elementDiagonalBlocks(model, gm, budget, inputs.pool, inputs.cancellation); };
         m_system = std::make_unique<ConstrainedSystem>(model, inputs.selection, budget, inputs.pool,
                                                        inputs.cancellation, sink, systemOptions);
     }
     m_ordering = std::make_unique<FsetOrdering>(
         m_system->graph(), dofMap, m_system->solveSets(), assembly::DofSet::F, linalg::OrderingMethod::Automatic,
-        budget, inputs.pool, inputs.cancellation, std::span<const std::int32_t>(), inputs.thresholds);
+        budget, inputs.pool, inputs.cancellation, inputs.thresholds);
     if (m_ordering->equationCount() == 0)
         return;
-    m_isOutputNode = base::BudgetedBuffer<std::uint8_t>(budget, static_cast<std::size_t>(dofMap.nodeCount()),
-                                                        "pencil from the elements: output points");
-    StreamedElements::Inputs placement;
+    ElementPlacement::Inputs placement;
     placement.model = &model;
     placement.gm = &m_system->gm();
     placement.selection = &m_ordering->selection();
     placement.symbolic = &m_ordering->symbolic();
-    placement.isOutputNode = m_isOutputNode.span();
-    m_elements = std::make_unique<StreamedElements>(placement, budget);
+    m_elements = std::make_unique<ElementPlacement>(placement, budget);
     m_shares = std::make_unique<assembly::NonStructuralMassShares>(model.elementSet(), inputs.nonStructuralMass,
                                                                    budget, sink);
     stopOnErrors(sink, "the selected non-structural mass");

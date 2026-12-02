@@ -18,7 +18,7 @@ namespace
 
 using Combination = ElementPencil::Combination;
 
-// The pieces of the products and diagonals: runs of consecutive rows of one batch (StreamedFront's refinement's).
+// The pieces of the products and diagonals: runs of consecutive rows of one batch.
 constexpr std::int64_t PIECE_ROWS = 1024;
 // The most equation terms an element carries, for the memory bound of a wave (a CHEXA20's 60 DOFs and the relations
 // of its points).
@@ -89,13 +89,13 @@ void forEachMatrix(const RunMatrices& work, elements::ElementRange range, Combin
 }
 
 // T_eᵀ·A_e·T_e on the reduction's equations (m × m, row-major).
-void reduceMatrix(const StreamedReduction& reduction, std::size_t n, std::span<const double> matrix,
+void reduceMatrix(const EquationReduction& reduction, std::size_t n, std::span<const double> matrix,
                   std::vector<double>& reduced)
 {
     const std::size_t m = reduction.equations.size();
     reduced.assign(m * m, 0.0);
-    for (const StreamedReduction::Term& a : reduction.terms)
-        for (const StreamedReduction::Term& b : reduction.terms)
+    for (const EquationReduction::Term& a : reduction.terms)
+        for (const EquationReduction::Term& b : reduction.terms)
             reduced[static_cast<std::size_t>(a.equation) * m + static_cast<std::size_t>(b.equation)] +=
                 a.coefficient * b.coefficient *
                 matrix[static_cast<std::size_t>(a.dof) * n + static_cast<std::size_t>(b.dof)];
@@ -191,12 +191,12 @@ linalg::FrontSource& ElementPencil::shiftedSource(double shift)
 
 void ElementPencil::Source::addTerms(linalg::FrontTerms& front)
 {
-    const StreamedElements& elements = *m_pencil.m_inputs.elements;
+    const ElementPlacement& elements = *m_pencil.m_inputs.elements;
     const assembly::DofMap& dofMap = m_pencil.m_inputs.model->dofMap();
     const double weightToMass = m_pencil.m_inputs.massOptions.weightToMass;
     const std::span<const std::int32_t> placed = elements.elementsAt(front.supernode);
     RunMatrices work;
-    StreamedReduction reduction;
+    EquationReduction reduction;
     std::vector<base::DofIndex> gDofs;
     std::vector<std::int32_t> positions;
     std::vector<double> reduced;
@@ -215,7 +215,7 @@ void ElementPencil::Source::addTerms(linalg::FrontTerms& front)
     for (std::size_t k = 0; k < placed.size();)
     {
         // A run of consecutive rows of one batch.
-        const StreamedElements::Place place = elements.placeOf(placed[k]);
+        const ElementPlacement::Place place = elements.placeOf(placed[k]);
         std::size_t end = k + 1;
         const std::int64_t batchEnd = elements.batchFirst(place.batch + 1);
         while (end < placed.size() && placed[end] == placed[end - 1] + 1 && placed[end] < batchEnd)
@@ -242,7 +242,7 @@ std::uint64_t ElementPencil::workBytes(std::size_t threads, std::size_t columns)
 void ElementPencil::multiply(Combination combination, linalg::ConstDenseMatrixView x, linalg::DenseMatrixView y) const
 {
     const assembly::DofMap& dofMap = m_inputs.model->dofMap();
-    const StreamedElements& elements = *m_inputs.elements;
+    const ElementPlacement& elements = *m_inputs.elements;
     const std::size_t columns = x.columns;
     if (x.rows != y.rows || x.columns != y.columns || x.rows != static_cast<std::size_t>(dimension()))
         throw std::invalid_argument(base::concatenate(
@@ -268,7 +268,7 @@ void ElementPencil::multiply(Combination combination, linalg::ConstDenseMatrixVi
         into.values.clear();
         RunMatrices matrices;
         computeRun(m_inputs, m_preload, pieces[p].batch, pieces[p].range, combination, matrices);
-        StreamedReduction reduction;
+        EquationReduction reduction;
         std::vector<base::DofIndex> gDofs;
         std::vector<double> values;
         std::vector<double> forces;
@@ -295,7 +295,7 @@ void ElementPencil::multiply(Combination combination, linalg::ConstDenseMatrixVi
                           into.equations.insert(into.equations.end(), reduction.equations.begin(),
                                                 reduction.equations.end());
                           into.values.resize((base + m) * columns, 0.0);
-                          for (const StreamedReduction::Term& term : reduction.terms)
+                          for (const EquationReduction::Term& term : reduction.terms)
                               for (std::size_t b = 0; b < columns; ++b)
                                   into.values[(base + static_cast<std::size_t>(term.equation)) * columns + b] +=
                                       term.coefficient * forces[static_cast<std::size_t>(term.dof) + b * n];
@@ -315,7 +315,7 @@ void ElementPencil::sumDiagonal(Combination combination, std::span<double> diago
                                 std::vector<OffDiagonalTerm>* offDiagonal, bool* isHeld, std::size_t limit) const
 {
     const assembly::DofMap& dofMap = m_inputs.model->dofMap();
-    const StreamedElements& elements = *m_inputs.elements;
+    const ElementPlacement& elements = *m_inputs.elements;
     std::fill(diagonal.begin(), diagonal.end(), 0.0);
     const std::vector<elements::Facet> facets = facetsOf(combination);
     const std::vector<passes::ElementPiece> pieces = passes::elementPieces(*m_inputs.model, facets, PIECE_ROWS);
@@ -335,7 +335,7 @@ void ElementPencil::sumDiagonal(Combination combination, std::span<double> diago
         into.offDiagonal.clear();
         RunMatrices matrices;
         computeRun(m_inputs, m_preload, pieces[p].batch, pieces[p].range, combination, matrices);
-        StreamedReduction reduction;
+        EquationReduction reduction;
         std::vector<base::DofIndex> gDofs;
         std::vector<double> reduced;
         forEachMatrix(matrices, pieces[p].range, combination, weightToMass,

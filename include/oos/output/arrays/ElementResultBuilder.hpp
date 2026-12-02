@@ -67,7 +67,7 @@ struct ElementOutputSelection
     // solids the stress selection takes.
     std::shared_ptr<const GridPointStressScope> gridPointScope;
     // The tables of the stresses of the shells at their grid points (ShellGridPointStresses), made by build() and
-    // buildCases(), which see every shell of the set; a window (buildWindow) makes none.
+    // buildCases(), which see every shell of the set.
     ShellGridPointSelection gridPoints;
 
     // Whether the two make the same tables (the same kinds, elements, places and forms).
@@ -83,25 +83,6 @@ struct CaseLoads
     const elements::ElementTemperatures* temperatures = nullptr;
     // The acceleration field of its inertial loads (elements::BodyAcceleration), or null: none; not owned.
     const elements::BodyAcceleration* bodyAcceleration = nullptr;
-};
-
-// The elements a build recovers and where it reads their displacements (the streamed path: the elements of
-// a region, with the displacements of its points only): per batch of the set the ranges of its rows (sorted,
-// disjoint; none: the batch is left out), and the displacements' rows, six per grid slot, then one per scalar slot,
-// then the values of the entities of an element formulation the region gives, each entity's block at its offset
-// (elements::DisplacementSlots).
-struct RecoveryWindow
-{
-    std::span<const std::vector<elements::ElementRange>> rowsOfBatch;
-    elements::DisplacementSlots slots;
-    std::size_t gridSlotCount = 0;
-    std::size_t scalarSlotCount = 0;
-    std::size_t entityValueCount = 0;
-
-    [[nodiscard]] std::size_t rowCount() const noexcept
-    {
-        return 6 * gridSlotCount + scalarSlotCount + entityValueCount;
-    }
 };
 
 // Makes the element result tables of the data contract from the displacements of a subcase: every batch of the
@@ -197,32 +178,7 @@ public:
                     const base::CancellationToken* cancellation = nullptr,
                     const ElementOutputSelection* selection = nullptr, std::span<const CaseLoads> loads = {}) const;
 
-    // buildCases() on the elements of a window only (RecoveryWindow), `displacements` on its slots: each case's tables
-    // hold the rows of those elements, the rows buildCases() gives them (the same values to the bit). Of `loads` (one
-    // per case, or none) only the acceleration fields: no line load and no temperature (the streamed path refuses
-    // them). Throws as buildCases().
-    void buildWindow(std::span<const std::int32_t> subcases, linalg::ConstDenseMatrixView displacements,
-                     std::size_t vectorisedCases, const RecoveryWindow& window, base::MemoryBudget& budget,
-                     std::span<std::vector<ElementResultTable>> tables, base::ThreadPool* pool = nullptr,
-                     const base::CancellationToken* cancellation = nullptr,
-                     const ElementOutputSelection* selection = nullptr, std::span<const CaseLoads> loads = {}) const;
-
-    // The table of the stresses at the grid points of the solids of an element formulation (the means over its
-    // solids the selection takes: "SolidGridPoints", docs/mixed-hybrid-formulation-spec.md section 10.3) from the
-    // displacements of the whole g set, appended to `tables`: what build() adds to a case's tables, for the streamed
-    // path, whose windows hold the solids of a region only. Nothing without such solids or stress request.
-    // bodyAcceleration: the acceleration field of the case's inertial loads, or null.
-    void buildGridPointStresses(std::int32_t subcase, std::span<const double> displacementsG,
-                                base::MemoryBudget& budget, std::vector<ElementResultTable>& tables,
-                                const ElementOutputSelection* selection = nullptr,
-                                const elements::BodyAcceleration* bodyAcceleration = nullptr) const;
-
 private:
-    void buildCasesIn(std::span<const std::int32_t> subcases, linalg::ConstDenseMatrixView displacements,
-                      std::size_t vectorisedCases, base::MemoryBudget& budget,
-                      std::span<std::vector<ElementResultTable>> tables, base::ThreadPool* pool,
-                      const base::CancellationToken* cancellation, const ElementOutputSelection* selection,
-                      std::span<const CaseLoads> loads, const RecoveryWindow* window) const;
     // The elements of one task for a batch of `rows` rows (RANGES_PER_THREAD).
     [[nodiscard]] std::int64_t rangeLengthOf(std::int64_t rows, const base::ThreadPool* pool) const noexcept;
     // Appends the tables of the stresses of the shells at their grid points that `chosen` asks for (their sectors

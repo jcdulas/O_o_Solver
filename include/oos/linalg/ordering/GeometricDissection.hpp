@@ -14,36 +14,13 @@
 namespace oos::linalg
 {
 
-// Where the dissection may cut a region holding several components (the full path streamed: the
-// components the model's structural elements connect, the connections between them its fasteners and relations):
-// - Free: at the weighted median of the region's largest extent, through the components;
-// - Components: between whole components only (each component on the side of its centroid's median), a region of one
-//   component cut as Free cuts it;
-// - Hybrid: between whole components, unless that cut's separator is more than HYBRID_SEPARATOR_RATIO times the free
-//   cut's (a cut across a long stringer is a few nodes, its fasteners to the skin many) or its lighter half holds less
-//   than HYBRID_LEAST_SHARE of the region (an oversized component): then the free cut.
-enum class ComponentCuts : std::uint8_t
-{
-    Free,
-    Components,
-    Hybrid
-};
-
 // The settings of the geometric dissection, fixed by measurement.
 struct DissectionOptions
 {
-    // The hybrid cut's bounds (ComponentCuts::Hybrid; set by measurement).
-    static constexpr double HYBRID_SEPARATOR_RATIO = 2.0;
-    static constexpr double HYBRID_LEAST_SHARE = 0.25;
-
     // A region of at most this many nodes is a leaf, ordered by the constrained minimum degree.
     std::int32_t leafNodeCount = 64;
     // A region of more nodes orders its two halves in parallel (when a pool is given).
     std::int32_t parallelNodeCount = 20'000;
-    // The cuts of a region of several components, and the component of each node of the graph (ComponentCuts; empty:
-    // every cut free). Borrowed: it must outlive the ordering.
-    ComponentCuts componentCuts = ComponentCuts::Free;
-    std::span<const std::int32_t> componentOfNode;
 };
 
 // Nested dissection on node coordinates (the ordering of large units). A region of nodes is cut in two

@@ -12,6 +12,7 @@
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
 #include "RunMemory.hpp"
+#include "RunSettings.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
@@ -52,11 +53,6 @@
 namespace oos::api
 {
 
-namespace
-{
-
-constexpr const char* PROGRAM_VERSION = "0.2.12";
-
 solutions::AnalysisKind kindOf(Analysis analysis)
 {
     switch (analysis)
@@ -73,8 +69,6 @@ solutions::AnalysisKind kindOf(Analysis analysis)
     return solutions::AnalysisKind::Statics;
 }
 
-// The budget of the run: what the caller gives, or the memory left (in WebAssembly, what the module's memory may still
-// grow to).
 std::uint64_t budgetBytes(const AnalysisSettings& settings)
 {
     if (settings.memoryBytes > 0)
@@ -82,6 +76,11 @@ std::uint64_t budgetBytes(const AnalysisSettings& settings)
     const std::uint64_t available = availableRunBytes();
     return available > 0 ? available : base::MemoryBudget::UNLIMITED;
 }
+
+namespace
+{
+
+constexpr const char* PROGRAM_VERSION = "0.2.12";
 
 // The external unit of the settings, its matrices in the budget of the run.
 std::shared_ptr<const reduction::ExternalUnit> externalUnitOf(const ExternalUnitSettings& settings,
@@ -255,26 +254,18 @@ RunReport trimReport(const solutions::TrimResults& results, linalg::KernelKind k
     return report;
 }
 
-// `keptPlanner`: the planner of the automatic units of the settings (takeKeptPlanner), or null.
-AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
-                          base::MemoryBudget& budget, base::ThreadPool* pool,
-                          std::shared_ptr<const KeptPlanner> keptPlanner)
+} // namespace
+
+solutions::StaticOptions staticOptionsOf(const AnalysisSettings& settings,
+                                         std::shared_ptr<const reduction::CondensationPlan> plan,
+                                         base::MemoryBudget& budget, base::ThreadPool* pool)
 {
-    if (settings.isStreamed && settings.condensation.units != CondensedUnits::None)
-        throw base::SolverError(
-            "expected the full path or the condensed path, found both a condensation and the "
-            "streamed path; leave one of settings.condensation and settings.streamed out");
     solutions::StaticOptions options;
     options.subcases = settings.subcases;
     options.cornerResults = settings.cornerResults;
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
-    options.isStreamed = settings.isStreamed;
-    std::vector<base::Diagnostic> planDiagnostics;
-    const PlannedCondensation planned =
-        condensationPlanOf(snapshot, solutions::AnalysisKind::Statics, settings, {}, budget, pool, planDiagnostics,
-                           options.snapshotIndex, std::move(keptPlanner));
-    options.condensation = planned.forAnalysis();
+    options.condensation = std::move(plan);
     options.memoryMode = settings.condensation.memoryMode;
     options.cache = settings.condensation.cache.get();
     options.cacheModelTag = settings.condensation.cacheModelTag;
@@ -282,6 +273,24 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
         options.externalUnits.push_back({unit.zone, externalUnitOf(unit, budget)});
     options.envelopes = settings.envelopes;
     options.keepsCaseTables = settings.keepsCaseTables;
+    return options;
+}
+
+namespace
+{
+
+// `keptPlanner`: the planner of the automatic units of the settings (takeKeptPlanner), or null.
+AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
+                          base::MemoryBudget& budget, base::ThreadPool* pool,
+                          std::shared_ptr<const KeptPlanner> keptPlanner)
+{
+    std::vector<base::Diagnostic> planDiagnostics;
+    std::shared_ptr<const elements::SnapshotIndex> index;
+    const PlannedCondensation planned =
+        condensationPlanOf(snapshot, solutions::AnalysisKind::Statics, settings, {}, budget, pool, planDiagnostics,
+                           index, std::move(keptPlanner));
+    solutions::StaticOptions options = staticOptionsOf(settings, planned.forAnalysis(), budget, pool);
+    options.snapshotIndex = std::move(index);
     AnalysisOutput output;
     solutions::StaticResults results = runStaticSolution(snapshot, options, budget, output.selectedQuarticShells);
     output.diagnostics = std::move(results.diagnostics);
@@ -301,22 +310,45 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
     return output;
 }
 
-// The streamed path asked of an analysis that has none.
-void refuseStreamed(const AnalysisSettings& settings, std::string_view analysis)
+// The settings of statics alone asked of another analysis.
+void refuseStaticsSettings(const AnalysisSettings& settings, std::string_view analysis)
 {
     if (!settings.externalUnits.empty())
         throw base::SolverError(base::concatenate({"expected no external unit for ", analysis,
                                                    ": external units are offered for statics only; leave "
                                                    "settings.externalUnits out"}));
-    if (settings.isStreamed)
-        throw base::SolverError(base::concatenate({"expected the full path or the condensed path for ", analysis,
-                                                   ": the streamed path is offered for statics only; leave "
-                                                   "settings.streamed out"}));
     if (!settings.envelopes.empty() || !settings.keepsCaseTables)
         throw base::SolverError(base::concatenate({"expected no envelope for ", analysis,
                                                    ": envelopes are offered for statics only; leave "
                                                    "settings.envelopes and settings.keepsCaseTables out"}));
 }
+
+} // namespace
+
+void refuseSettings(Analysis analysis, const AnalysisSettings& settings)
+{
+    switch (analysis)
+    {
+    case Analysis::Statics:
+        refuseEigenSolver(settings, "statics");
+        break;
+    case Analysis::Modes:
+        refuseStaticsSettings(settings, "normal modes");
+        (void)eigenSolverOf(settings, "normal modes");
+        break;
+    case Analysis::Buckling:
+        refuseStaticsSettings(settings, "buckling");
+        (void)eigenSolverOf(settings, "buckling");
+        break;
+    case Analysis::Aeroelastic:
+        refuseStaticsSettings(settings, "the aeroelastic trim");
+        refuseEigenSolver(settings, "the aeroelastic trim");
+        break;
+    }
+}
+
+namespace
+{
 
 AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
                         base::MemoryBudget& budget, base::ThreadPool* pool)
@@ -430,9 +462,9 @@ SuperelementAnalysisOutput runSuperelements(const input::ModelSnapshot& residual
         throw base::SolverError(
             "expected statics or normal modes for an analysis with superelements; run another "
             "analysis on the model without its superelements");
-    if (settings.condensation.units != CondensedUnits::None || settings.isStreamed || !settings.externalUnits.empty())
+    if (settings.condensation.units != CondensedUnits::None || !settings.externalUnits.empty())
         throw base::SolverError(
-            "expected no condensation, streamed path or external unit with superelements; leave "
+            "expected no condensation nor external unit with superelements; leave "
             "them out of the settings");
     refuseEigenSolver(settings, "an analysis with superelements");
     const auto pool = acquireThreadPool(settings.threads);
@@ -857,24 +889,20 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
     auto budget =
         runsInPlannerBudget ? keptPlanner->budget : std::make_shared<base::MemoryBudget>(budgetBytes(settings));
     budget->yieldKeptBlocks();
+    refuseSettings(analysis, settings);
     AnalysisOutput output;
     switch (analysis)
     {
     case Analysis::Statics:
-        refuseEigenSolver(settings, "statics");
         output = runStatics(snapshot, settings, *budget, pool.get(), std::move(keptPlanner));
         break;
     case Analysis::Modes:
-        refuseStreamed(settings, "normal modes");
         output = runModes(snapshot, settings, *budget, pool.get());
         break;
     case Analysis::Buckling:
-        refuseStreamed(settings, "buckling");
         output = runBuckling(snapshot, settings, *budget, pool.get());
         break;
     case Analysis::Aeroelastic:
-        refuseStreamed(settings, "the aeroelastic trim");
-        refuseEigenSolver(settings, "the aeroelastic trim");
         output = runTrim(snapshot, settings, *budget, pool.get());
         break;
     }

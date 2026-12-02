@@ -33,16 +33,11 @@ class FsetOrdering
 public:
     // keptSet: the DOFs numbered (the l set of a static solve, the a set of an eigenvalue solve: the f set without the
     // r set of FreeBodySupport, which is the f set without FreeBodySupport). Throws MemoryBudgetError,
-    // OperationCancelledError. lastNodes: nodes of the model ordered last, in that order (the FreeBodySupport points of
-    // the full path streamed, whose displacements its downward pass needs first); those without a kept DOF are skipped.
-    // cuts, componentOfNode: the dissection's cuts of the regions of several components, the component of each node of
-    // the model (linalg::DissectionOptions; empty: free cuts).
+    // OperationCancelledError.
     FsetOrdering(const linalg::NodeGraph& graph, const assembly::DofMap& dofMap, const assembly::DofSets& sets,
                  assembly::DofSet keptSet, linalg::OrderingMethod ordering, base::MemoryBudget& budget,
                  base::ThreadPool* pool = nullptr, const base::CancellationToken* cancellation = nullptr,
-                 std::span<const std::int32_t> lastNodes = {}, const linalg::AmalgamationThresholds& thresholds = {},
-                 linalg::ComponentCuts cuts = linalg::ComponentCuts::Free,
-                 std::span<const std::int32_t> componentOfNode = {});
+                 const linalg::AmalgamationThresholds& thresholds = {});
 
     [[nodiscard]] std::int32_t equationCount() const noexcept { return m_selection.keptDofCount(); }
     [[nodiscard]] const linalg::DofSelection& selection() const noexcept { return m_selection; }

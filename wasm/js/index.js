@@ -146,8 +146,8 @@ const MODEL_CONDENSATION_KEYS = ["units", "maxUnitBytes", "memoryBytes", "thread
 const MODEL_UNIT_KINDS = ["components", "automatic"];
 const GEOMETRY_KEYS = ["smoothEdges", "sharpEdges", "rawEdges", "rawElements", "lineContinuations", "lineEnds",
   "normals"];
-const RUN_SETTING_KEYS = ["subcases", "memoryBytes", "threads", "condensation", "streamed", "eigenSolver",
-  "externalUnits", "envelopes", "keepsCaseTables", "cornerResults"];
+const RUN_SETTING_KEYS = ["subcases", "memoryBytes", "threads", "condensation", "eigenSolver", "externalUnits",
+  "envelopes", "keepsCaseTables", "cornerResults"];
 const EIGEN_SOLVER_KEYS = ["solver", "scratchFolder", "cutoffFactor"];
 const CONDENSATION_KEYS = ["units", "fullUnits", "retainedNodes", "modeCount", "memoryMode", "cache",
   "cacheModelTag"];
@@ -562,7 +562,7 @@ export class OosSolver {
   }
 
   // Runs an analysis ("statics", "modes", "buckling" or "aeroelastic") on a model.
-  // settings: { subcases?: number[], memoryBytes?: number, threads?: number, condensation?, streamed?: boolean,
+  // settings: { subcases?: number[], memoryBytes?: number, threads?: number, condensation?, eigenSolver?,
   // externalUnits?, envelopes?, keepsCaseTables?: boolean, cornerResults?: boolean }; another key throws a
   // TypeError that lists these. cornerResults: the corner rows of the shells in the stress, strain and force tables
   // whatever the requests of the model write (true: with them; false: the centre rows only); not given, the requests
@@ -575,7 +575,7 @@ export class OosSolver {
   // cache?: CondensationCache, cacheModelTag?: string }; the units are those of the model: the components of the
   // reader, or its automatic units (modelFromReader's condensation: "automatic"). Statics and the
   // trim condense their units statically; modes and buckling reduce them by Craig-Bampton (modeCount fixed-interface
-  // modes per unit, 0: those below a cut-off). streamed (statics): the full path without a factor of the whole model.
+  // modes per unit, 0: those below a cut-off).
   // eigenSolver (modes and buckling on the full path): "lanczos" (the default), "substructuring" (approximate roots,
   // far less memory and time on a large model) or "outOfCore" (the Lanczos solver with its factor in scratch files),
   // or { solver, scratchFolder?: string, cutoffFactor?: number }.
@@ -589,6 +589,23 @@ export class OosSolver {
       requireKnownKeys(settings.eigenSolver, EIGEN_SOLVER_KEYS, "run settings.eigenSolver");
     return this.announceDiagnostics(
       this.core.runAnalysis(model, analysis, { threads: this.defaultThreads, ...settings }));
+  }
+
+  // Whether run(model, analysis, settings) fits the memory it may use, without running it: the model of the analysis
+  // is built and its factorisations analysed, nothing is assembled nor factorised (the time of the "setup" stage of
+  // a run). settings: those of run (the memory is settings.memoryBytes, or what the module may still grow to).
+  // Gives { budgetBytes, dofs, solvedDofs, full, condensed, path, pathChoice, fits, advice, diagnostics, seconds }:
+  // full and condensed are { estimated, memoryBytes, fits, terms: [{ name, bytes }], note }, memoryBytes the
+  // smallest budget the path is estimated to run in and terms what it holds at its peak; path is the path the run
+  // takes ("full" or "condensed") and fits its verdict (null when that path has no estimate: its note says why);
+  // advice says what to do in a sentence. The condensed path is estimated for statics, on a model read with its
+  // units; docs/memory-estimate.md gives the estimates beside the measurements.
+  estimate(model, analysis = "statics", settings = {}) {
+    requireKnownKeys(settings, RUN_SETTING_KEYS, "estimate settings");
+    requireKnownKeys(settings?.condensation, CONDENSATION_KEYS, "estimate settings.condensation");
+    if (typeof settings?.eigenSolver === "object")
+      requireKnownKeys(settings.eigenSolver, EIGEN_SOLVER_KEYS, "estimate settings.eigenSolver");
+    return this.core.estimateRun(model, analysis, { threads: this.defaultThreads, ...settings });
   }
 
   // Runs "statics" or "modes" of the residual structure `residual` (a Model) with superelements upstream of it:

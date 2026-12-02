@@ -151,15 +151,11 @@ public:
     // are not computed), for each column of `displacements` (g × n): each element's matrix made once for every column
     // (the ranges of a wave on the pool), each column's forces the chain of gridPointForces, visited in element order:
     // the same bits as gridPointForces for each column, whatever the threads. Throws std::invalid_argument for
-    // displacements not of the g-set size, flags not one per node or ranges not one list per batch. With `window` (the
-    // chunks of the full path streamed), `displacements` are on the window's slots (6 rows a grid point's
-    // slot, then one a scalar point's), every node of the elements given holding one (std::invalid_argument
-    // otherwise).
+    // displacements not of the g-set size, flags not one per node or ranges not one list per batch.
     [[nodiscard]] PointForces pointForces(std::span<const std::uint8_t> isNodeTaken,
                                           std::span<const std::vector<elements::ElementRange>> rowsOfBatch,
                                           linalg::ConstDenseMatrixView displacements, base::MemoryBudget& budget,
-                                          const base::CancellationToken* cancellation = nullptr,
-                                          const RecoveryWindow* window = nullptr) const;
+                                          const base::CancellationToken* cancellation = nullptr) const;
     // The multiPointConstrForce row of one relation at a grid point (NodalState::isMpcSplit): its element ID (a rigid
     // element's, minus an MPC set's, 0 for the other constraint rows) and its force in the point's displacement system.
     struct RelationRow

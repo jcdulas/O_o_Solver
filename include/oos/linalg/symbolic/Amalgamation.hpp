@@ -24,9 +24,10 @@ struct AmalgamationThresholds
     std::array<std::int64_t, 3> columnLimits = {24, 96, 288};
     std::array<double, 3> zeroFractions = {0.8, 0.1, 0.05};
     // The most columns of a supernode once amalgamated (0: no bound): a wider one is cut into a chain of supernodes of
-    // at most this many (the full path streamed: a front holds its panel, c·(c + r) values, beside the
-    // update matrices waiting; a separator of several thousand columns made the top's panel the largest part of the
-    // working storage). The trailing supernode is never cut. Without fill: the same factor, by smaller panels.
+    // at most this many (the multilevel substructuring, whose units are supernodes: a front holds its panel,
+    // c·(c + r) values, beside the update matrices waiting; a separator of several thousand columns makes the top's
+    // panel the largest part of the working storage). The trailing supernode is never cut. Without fill: the same
+    // factor, by smaller panels.
     std::int64_t maxColumns = 0;
 
     // No amalgamation: the fundamental supernodes are kept (the exact structure of the factor, for the tests).

@@ -6,7 +6,7 @@
 #include "oos/base/errors/SingularityError.hpp"
 #include "oos/base/threading/TaskGraph.hpp"
 #include "oos/base/threading/ThreadPool.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -119,8 +119,8 @@ MultifrontalDriver::MultifrontalDriver(const SymbolicFactor& symbolic, FrontSour
 {
     if (options.pivoting != PivotingMode::Indefinite)
         throw std::invalid_argument(
-            "supernodal factorisation: a front source is factorised in indefinite mode only (its positive definite "
-            "factorisation is StreamedSolve's); give PivotingMode::Indefinite");
+            "supernodal factorisation: a front source is factorised in indefinite mode only; give "
+            "PivotingMode::Indefinite");
     const auto count = static_cast<std::size_t>(symbolic.supernodeCount());
     m_status = base::BudgetedBuffer<Status>(budget, count, "factorisation: supernode status");
     m_zeroPivotAt = base::BudgetedBuffer<std::int32_t>(budget, count, "factorisation: zero pivots");
@@ -304,9 +304,6 @@ MultifrontalDriver::AssembledFront MultifrontalDriver::assemble(const FrontLayou
     terms.rows = layout.rows;
     terms.panel = assembled.storage.panel;
     terms.contribution = assembled.storage.contribution;
-    terms.contributionBlockColumns = assembled.storage.contributionBlockColumns;
-    terms.rightHandColumns = DenseMatrixView{nullptr, static_cast<std::size_t>(layout.columnCount), 0, 1};
-    terms.rightHandRows = DenseMatrixView{nullptr, layout.rows.size(), 0, 1};
     assembleFrontInPhases(
         layout, children, assembled.storage, [&] { m_source->addTerms(terms); }, pool, m_options.cancellation);
     return assembled;

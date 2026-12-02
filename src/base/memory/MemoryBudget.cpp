@@ -81,7 +81,7 @@ MemoryReservation MemoryBudget::reserve(std::uint64_t bytes, const std::string& 
             }
         }
         message.append(". Raise the memory of the run, condense more units, restrict the requested outputs, or take a "
-                       "path that needs less memory (the streamed path for statics; the substructuring or the "
+                       "path that needs less memory (the condensed path; the substructuring or the "
                        "out-of-core eigenvalue solver for normal modes and buckling)");
         throw MemoryBudgetError(message, std::move(shortfall));
     }

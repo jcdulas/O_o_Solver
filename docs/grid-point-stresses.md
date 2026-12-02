@@ -159,5 +159,5 @@ dedicated check is applied to it. The points the run names are the candidates.
 ## Where the tables are made
 
 Statics, normal modes, buckling and the trim on the full path, and the condensed path when it recovers every unit
-together. The full path streamed, and the condensed path when it leaves a unit out of the recovery or recovers its
-units one by one, do not hold every shell around a grid point at once: they say so and give the element tables only.
+together. The condensed path, when it leaves a unit out of the recovery or recovers its
+units one by one, does not hold every shell around a grid point at once: it says so and gives the element tables only.

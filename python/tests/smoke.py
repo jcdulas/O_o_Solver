@@ -151,15 +151,24 @@ DesignResp1;10;TIP;Displacement;;;1;;2
     np.testing.assert_allclose(derivative, [[-expected / 2]])
     table = next(t for t in model.run("statics")["nodal_tables"] if t["kind"] == "displacements")
     displacement = table["values"][table["ids"].tolist().index(2)]
-    # The streamed path within a memory bound gives the same displacement.
-    streamed = model.run("statics", streamed=True, memory_bytes=1 << 30)
-    assert streamed["report"]["dofs"] == 12
+    # A run within a memory bound gives the same displacement.
+    bounded = model.run("statics", memory_bytes=1 << 30)
+    # Whether that run fits its memory, without running it: the smallest budget of its full path, and its parts.
+    estimate = model.estimate("statics", memory_bytes=1 << 30)
+    assert estimate["path"] == "full" and estimate["fits"] is True and estimate["budget_bytes"] == 1 << 30
+    assert estimate["full"]["estimated"] and estimate["advice"].startswith("the run fits: the full path")
+    assert sum(term["bytes"] for term in estimate["full"]["terms"]) == estimate["full"]["memory_bytes"]
+    assert estimate["dofs"] == bounded["report"]["dofs"]
+    assert model.run("statics", memory_bytes=estimate["full"]["memory_bytes"])["report"]["peak_budget_bytes"] > 0
+    assert estimate["condensed"]["fits"] is None and "component tables" in estimate["condensed"]["note"]
+    assert model.estimate("statics", memory_bytes=1000)["fits"] is False
+    assert bounded["report"]["dofs"] == 12
     # The corner rows of the shells may be asked for, or left out, whatever the model writes.
     for corners in (True, False, None):
         assert model.run("statics", corner_results=corners)["report"]["dofs"] == 12
-    moved = next(t for t in streamed["nodal_tables"] if t["kind"] == "displacements")
+    moved = next(t for t in bounded["nodal_tables"] if t["kind"] == "displacements")
     np.testing.assert_allclose(moved["values"][moved["ids"].tolist().index(2), 0], expected)
-    del streamed, moved
+    del bounded, moved
     del model, table
     gc.collect()
     assert not displacement.flags.writeable
@@ -584,14 +593,20 @@ with tempfile.TemporaryDirectory() as temporary:
     model = oo_solver.model_from_reader(oo_model.read_model(vm50), formulation="MixedHybridFormulation")
     start = oo_solver.kept_memory()
     assert start["limit_bytes"] == 1 << 30 and 0 <= start["bytes"] <= start["limit_bytes"]
+    assert start["beyond_peak"] is False
     roots = [model.run("modes")["eigenvalues"][0]["rows"]["eigenvalue"].copy() for _ in range(2)]
     oo_solver.release_kept_memory()
     assert oo_solver.kept_memory()["bytes"] == 0
     oo_solver.set_kept_memory_limit(0)
-    assert oo_solver.kept_memory() == {"bytes": 0, "limit_bytes": 0}
+    assert oo_solver.kept_memory() == {"bytes": 0, "limit_bytes": 0, "beyond_peak": False}
     roots.append(model.run("modes")["eigenvalues"][0]["rows"]["eigenvalue"].copy())
     assert oo_solver.kept_memory()["bytes"] == 0
-    np.testing.assert_array_equal(roots[0], roots[1])
-    np.testing.assert_array_equal(roots[0], roots[2])
+    # the blocks kept beyond the peak of the blocks in use: the same roots again
     oo_solver.set_kept_memory_limit(start["limit_bytes"])
+    oo_solver.set_kept_memory_beyond_peak(True)
+    assert oo_solver.kept_memory()["beyond_peak"] is True
+    roots.append(model.run("modes")["eigenvalues"][0]["rows"]["eigenvalue"].copy())
+    oo_solver.set_kept_memory_beyond_peak(False)
+    for other in roots[1:]:
+        np.testing.assert_array_equal(roots[0], other)
     del model

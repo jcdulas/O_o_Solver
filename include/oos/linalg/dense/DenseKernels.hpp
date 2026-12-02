@@ -142,13 +142,6 @@ public:
     // (eliminatedCount) and `contribution` is left as it was. Throws std::invalid_argument when the shapes do not
     // match.
     [[nodiscard]] LdltOutcome factorFrontWithoutPivoting(DenseMatrixView panel, DenseMatrixView contribution) const;
-    // The same with the trailing block stored by blocks of contributionBlockColumns columns (UpdateLayout, the update
-    // matrices of the full path streamed: `contribution` holds its data, r × r; 0 or at least r: square of
-    // its leading dimension), and the tasks' packed panels in `packing` when it holds TaskedFront::packingValues()
-    // values (empty: the kernels allocate them). Every element the chain of the square form.
-    [[nodiscard]] LdltOutcome factorFrontWithoutPivoting(DenseMatrixView panel, DenseMatrixView contribution,
-                                                         std::int64_t contributionBlockColumns,
-                                                         std::span<double> packing = {}) const;
     // The panel of factorFrontWithoutPivoting alone, its trailing update left to the caller. Throws
     // std::invalid_argument for a panel of fewer rows than columns.
     [[nodiscard]] LdltOutcome factorPanelWithoutPivoting(DenseMatrixView panel) const;

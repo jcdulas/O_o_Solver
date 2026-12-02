@@ -795,7 +795,7 @@ void LoadVectorBuilder::addPressures(base::EntityId loadSetId, std::span<double>
 }
 
 void LoadVectorBuilder::checkLoads(base::EntityId loadSetId, const linalg::BlockSparseMatrix* mass,
-                                   base::MemoryBudget& budget, base::DiagnosticSink& sink, bool checksInertial) const
+                                   base::MemoryBudget& budget, base::DiagnosticSink& sink) const
 {
     if (!m_set->index().snapshot().hasTable(input::TableRole::Loads))
         return;
@@ -812,7 +812,7 @@ void LoadVectorBuilder::checkLoads(base::EntityId loadSetId, const linalg::Block
         if (!lineLoads[b].empty())
             batch.family->checkLineLoads(batch.view, lineLoads[b], sink);
     }
-    if (checksInertial && m_inertial->hasLoads(loadSetId))
+    if (m_inertial->hasLoads(loadSetId))
     {
         base::BudgetedBuffer<double> scratch(budget, static_cast<std::size_t>(m_dofMap->gSetSize()),
                                              "inertial load check");
@@ -958,34 +958,6 @@ elements::ElementPressure LoadVectorBuilder::elementPressureOf(const PressureRow
     for (std::size_t c = 0; c < 4; ++c)
         pressure.cornerPressures[c] = std::isfinite(row.corners[c]) ? row.corners[c] : 0.0;
     return pressure;
-}
-
-base::BudgetedBuffer<std::int64_t> LoadVectorBuilder::pressureRowsOf(base::EntityId setId,
-                                                                     base::MemoryBudget& budget) const
-{
-    base::BudgetedBuffer<std::int64_t> rows(budget, static_cast<std::size_t>(m_pressures.rowCountOf(setId)),
-                                            "pressure rows of a set");
-    std::size_t next = 0;
-    m_pressures.forEachRowOf(setId, [&](std::int64_t row, const PressureRow&) { rows[next++] = row; });
-    return rows;
-}
-
-void LoadVectorBuilder::pressuresOfRows(std::span<const std::int64_t> rows, std::vector<ElementLocation>& locations,
-                                        std::vector<elements::ElementPressure>& pressures) const
-{
-    locations.clear();
-    pressures.clear();
-    for (const std::int64_t index : rows)
-    {
-        const PressureRow row = m_pressures.rowAt(index);
-        std::optional<ElementLocation> location;
-        if (row.hasElement)
-            location = findElement(row.elementId);
-        locations.push_back(location.value_or(ElementLocation{}));
-        elements::ElementPressure pressure = elementPressureOf(row, location.value_or(ElementLocation{}));
-        pressure.elementRow = location ? location->row : 0;
-        pressures.push_back(pressure);
-    }
 }
 
 void LoadVectorBuilder::checkThermalLoads(const elements::ElementTemperatures& temperatures,

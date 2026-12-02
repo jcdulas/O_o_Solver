@@ -1,11 +1,11 @@
 #include "oos/linalg/supernodal/PartialFactor.hpp"
 
 #include "FactorSchedule.hpp"
-#include "ForwardStream.hpp"
 #include "RegionSweep.hpp"
+#include "ReleasingFactorisation.hpp"
+#include "ReleasingForwardSweep.hpp"
 #include "SolvePlan.hpp"
 #include "SolveSweeps.hpp"
-#include "StreamedFactorisation.hpp"
 #include "WorkspacePool.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
@@ -200,16 +200,16 @@ PartialCondensation PartialFactor::condenseWithoutFactor(const SymbolicFactor& s
     const auto trailing = static_cast<std::size_t>(symbolic.trailingDofCount());
     // K* is reserved first: a unit whose Schur complement does not fit is refused before any work (factorise).
     result.schurComplement = DenseMatrix(budget, trailing, trailing, "Schur complement K*");
-    StreamedFactorisation streamed(symbolic, matrix, kernels, options, true, budget);
+    ReleasingFactorisation releasing(symbolic, matrix, kernels, options, true, budget);
     {
-        ForwardStream forward(streamed, loads, kernels, budget, options.cancellation);
-        streamed.run(&forward, {}, trailing > 0 ? &result.schurComplement : nullptr);
+        ReleasingForwardSweep forward(releasing, loads, kernels, budget, options.cancellation);
+        releasing.run(&forward, {}, trailing > 0 ? &result.schurComplement : nullptr);
     }
-    const std::span<const double> pivots = streamed.pivots();
+    const std::span<const double> pivots = releasing.pivots();
     result.pivots = base::BudgetedBuffer<double>(budget, pivots.size(), "interior pivots", base::FOR_OVERWRITE);
     std::copy(pivots.begin(), pivots.end(), result.pivots.data());
-    result.largestPivotRatio = streamed.diagnostics().largestRatio();
-    result.workspace = streamed.workspaceUsage();
+    result.largestPivotRatio = releasing.diagnostics().largestRatio();
+    result.workspace = releasing.workspaceUsage();
     return result;
 }
 
@@ -307,8 +307,8 @@ DenseMatrix PartialFactor::recoverWithoutFactor(const SymbolicFactor& symbolic, 
                                " columns of trailing values for ", std::to_string(loadsToSolution.columns),
                                " load columns; give one per load column"}));
     DenseMatrix kstar(budget, trailing, trailing, "Schur complement K* (recovery without the factor)");
-    StreamedFactorisation streamed(symbolic, matrix, kernels, options, true, budget);
-    static_cast<void>(regions::sweep(streamed, loadsToSolution, trailingValues, kernels, options, budget, regionValues,
+    ReleasingFactorisation releasing(symbolic, matrix, kernels, options, true, budget);
+    static_cast<void>(regions::sweep(releasing, loadsToSolution, trailingValues, kernels, options, budget, regionValues,
                                      trailing > 0 ? &kstar : nullptr));
     return kstar;
 }

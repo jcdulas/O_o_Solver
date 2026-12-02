@@ -24,6 +24,20 @@ namespace oos::base
 // system anyway). A block larger than the limit is never kept. A request takes a kept block of exactly its size, so
 // that no block is larger than asked and the memory budgets count what is allocated.
 //
+// The kept blocks do not raise the peak memory of the process: the blocks kept and the blocks in use together stay
+// within the most the blocks in use took since the kept blocks were last released (releaseKeptBlocks) or the process
+// started. A new block that would pass that peak with them has the oldest kept blocks freed first. While the memory
+// of a first analysis grows, a kept block therefore stays only until a block of another size needs its room; once
+// the analysis is past its peak, and in the analyses after it, the blocks released are kept and taken again.
+// Measured on the full path of 969 624 DOFs of ShellQuad4: the peak of the process is 0.6 GiB higher with blocks
+// kept whatever the blocks in use (6.35 GiB against 5.74 GiB), and is that of a run that keeps nothing with this
+// rule (5.73 GiB), the run 2 % faster than with nothing kept either way.
+//
+// An application that runs analyses again and again and has the memory may let the kept blocks add to the blocks in
+// use, up to the limit (allowKeptBlocksBeyondPeak): the blocks of the factorisation are then found mapped too.
+// Measured on 4 608 shells of the mixed hybrid formulation run again on twelve threads: 1 to 3 % faster than with
+// nothing kept within the peak (the recovery 25 %), 6 % beyond it (the factorisation 13 % too).
+//
 // The kept blocks never take the memory an analysis needs: a budget that asked for it (MemoryBudget::
 // yieldKeptBlocks) releases them all and suspends the keeping, for as long as it lives, as soon as its reservations
 // and the kept blocks together would pass its limit.
@@ -51,8 +65,12 @@ void setKeptBlocksLimit(std::uint64_t bytes) noexcept;
 [[nodiscard]] std::uint64_t keptBlocksLimit() noexcept;
 // The bytes of the blocks kept now.
 [[nodiscard]] std::uint64_t keptBlocksBytes() noexcept;
-// Gives every kept block back to the system.
+// Gives every kept block back to the system, and counts the peak of the blocks in use again from what is in use now.
 void releaseKeptBlocks() noexcept;
+// Whether the kept blocks may add to the blocks in use beyond the peak of the blocks in use (false at start: they
+// stay within it). Forbidding it again frees the oldest kept blocks beyond the room the blocks in use leave.
+void allowKeptBlocksBeyondPeak(bool isAllowed) noexcept;
+[[nodiscard]] bool keptBlocksGoBeyondPeak() noexcept;
 
 // Releases every kept block and keeps none until resumeKeptBlocks() has been called as many times (a memory budget
 // under pressure: MemoryBudget::yieldKeptBlocks).

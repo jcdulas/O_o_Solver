@@ -389,14 +389,6 @@ test("a run names the grid points where the stresses of the shells disagree", ()
   assert.equal(silent.diagnostics.filter((d) => d.code === "stress-discontinuity").length, 0);
 });
 
-test("the full path streamed says that it gives no grid point stress", () => {
-  const run = runStatics(stiffenedSkin().text, "streamed", {}, { streamed: true });
-  assert.equal(run.elementTables.filter((t) => t.elementType === "ShellGridPoints").length, 0);
-  assert.equal(run.elementTables.filter((t) => t.kind === "stressDiscontinuity").length, 0);
-  const warnings = run.diagnostics.filter((d) => d.code === "streamed-output-not-produced");
-  assert.ok(warnings.some((d) => /NodeStressOutput/.test(d.message ?? d.text)), JSON.stringify(warnings));
-});
-
 test("normal modes give the grid point stresses of each mode", () => {
   const text = stiffenedSkin().text.replace("SolutionSequence;101", "SolutionSequence;103")
     .replace("StaticLoadSelection;2", "EigenMethodSelection;3").replace("IsoMat;1;", "LanczosEigenMethod;3;;;2\nIsoMat;1;");

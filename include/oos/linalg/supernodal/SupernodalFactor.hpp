@@ -28,7 +28,7 @@ class MultifrontalDriver;
 class OutOfCoreFactor;
 class PartialFactor;
 class SolvePlan;
-class StreamedFactorisation;
+class ReleasingFactorisation;
 
 // How the pivots of a factorisation are chosen.
 enum class PivotingMode : std::uint8_t
@@ -71,7 +71,7 @@ struct FactorOptions
     // equations it gives a value that is not negative (positive definite mode only; PivotDiagnostics.hpp says when a
     // caller gives one): one value per equation of the matrix, NO_REFERENCE_DIAGONAL where the matrix diagonal is
     // kept. Empty (the default): the matrix diagonal for every equation. Borrowed: it outlives the factorisation
-    // (every run of a streamed one).
+    // (every run of a releasing one).
     std::span<const double> referenceDiagonal;
     // Names the DOFs of the diagnostics; empty: equations by number.
     EquationNamer equationNamer;
@@ -236,7 +236,7 @@ private:
     friend class MultifrontalDriver;
     friend class OutOfCoreFactor;
     friend class PartialFactor;
-    friend class StreamedFactorisation;
+    friend class ReleasingFactorisation;
 
     // A panel whose shape differs from the symbolic one because pivots were delayed into its front.
     struct GrownPanel
@@ -277,7 +277,7 @@ private:
     base::BudgetedBuffer<std::int32_t> m_rowCount;    // per supernode: rows of its panel
     base::BudgetedBuffer<double> m_panelValues;
     base::BudgetedBuffer<std::int32_t> m_panelRows;
-    // A streamed factor (StreamedFactorisation) holds no panel array: the panel of a supernode is a block
+    // The skeleton factor of a ReleasingFactorisation holds no panel array: the panel of a supernode is a block
     // its factorisation lends while the supernode is resident (null otherwise), read through panel() as the others.
     // A factor out of core (OutOfCoreFactor) the same, its grown panels' values too.
     base::BudgetedBuffer<double*> m_panelPointer;

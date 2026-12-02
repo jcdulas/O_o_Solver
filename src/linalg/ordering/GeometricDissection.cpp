@@ -353,27 +353,11 @@ private:
         return true;
     }
 
-    // A cut of a region, its work sorted for it: the first position of the second half, the weight of the separator
-    // it makes (separatorOfCut) and of the lighter of the two halves it leaves.
-    struct Cut
-    {
-        std::int32_t middle = 0;
-        std::int64_t separatorWeight = 0;
-        std::int64_t lighterHalfWeight = 0;
-    };
-
-    // Cuts a connected region (DissectionOptions::componentCuts: at the weighted median of its largest extent, or
-    // between its components); the separator of the cut is numbered last.
+    // Cuts a connected region at the weighted median of the coordinate along its largest extent; the separator of the
+    // cut is numbered last.
     void bisect(std::int32_t begin, std::int32_t end)
     {
         const std::size_t axis = largestExtentAxis(begin, end);
-        const bool isFree = m_options.componentCuts == ComponentCuts::Free || m_options.componentOfNode.empty();
-        split(begin, end, isFree ? freeCut(begin, end, axis).middle : componentCut(begin, end, axis));
-    }
-
-    // The free cut: the weighted median of the coordinate along `axis`.
-    Cut freeCut(std::int32_t begin, std::int32_t end, std::size_t axis)
-    {
         const auto byCoordinate = [&](std::int32_t a, std::int32_t b)
         {
             const double ca = m_coordinates[static_cast<std::size_t>(a)][axis];
@@ -381,127 +365,9 @@ private:
             return ca < cb || (ca == cb && a < b);
         };
         std::sort(work(begin), work(end), byCoordinate);
-        return evaluate(begin, end,
-                        medianCut(begin, end, [&](std::int32_t k)
-                                  { return m_coordinates[static_cast<std::size_t>(*work(k))][axis]; }));
-    }
-
-    // The cut between whole components (ComponentCuts::Components, Hybrid): the components ranked by their centroids
-    // along `axis`, the cut at the weighted median moved to a change of component; the free cut when the region is
-    // one component, or for Hybrid when the free cut is much smaller or this one leaves a small half. Returns the cut's
-    // middle, the work sorted for it.
-    std::int32_t componentCut(std::int32_t begin, std::int32_t end, std::size_t axis)
-    {
-        const auto count = static_cast<std::size_t>(end - begin);
-        // The region's nodes by component (then by node), then one centroid a component.
-        struct Member
-        {
-            std::int32_t component;
-            std::int32_t node;
-        };
-        base::BudgetedBuffer<Member> members(m_budget, count, "dissection: components", base::FOR_OVERWRITE);
-        for (std::size_t k = 0; k < count; ++k)
-        {
-            const std::int32_t node = *work(begin + static_cast<std::int32_t>(k));
-            members[k] = {m_options.componentOfNode[static_cast<std::size_t>(node)], node};
-        }
-        std::sort(members.data(), members.data() + count, [](const Member& a, const Member& b)
-                  { return a.component < b.component || (a.component == b.component && a.node < b.node); });
-        struct Centroid
-        {
-            std::int32_t component;
-            double position;
-            std::int32_t rank;
-        };
-        std::vector<Centroid> centroids; // bounded by the region's components
-        for (std::size_t k = 0; k < count;)
-        {
-            double moment = 0.0;
-            double mass = 0.0;
-            std::size_t next = k;
-            for (; next < count && members[next].component == members[k].component; ++next)
-            {
-                const double w = static_cast<double>(weight(members[next].node));
-                moment += w * m_coordinates[static_cast<std::size_t>(members[next].node)][axis];
-                mass += w;
-            }
-            centroids.push_back({members[k].component, moment / mass, 0});
-            k = next;
-        }
-        if (centroids.size() < 2)
-            return freeCut(begin, end, axis).middle;
-        std::vector<std::size_t> byPosition(centroids.size()); // bounded by the region's components
-        for (std::size_t c = 0; c < byPosition.size(); ++c)
-            byPosition[c] = c;
-        std::sort(byPosition.begin(), byPosition.end(),
-                  [&](std::size_t a, std::size_t b)
-                  {
-                      return centroids[a].position < centroids[b].position ||
-                             (centroids[a].position == centroids[b].position &&
-                              centroids[a].component < centroids[b].component);
-                  });
-        for (std::size_t r = 0; r < byPosition.size(); ++r)
-            centroids[byPosition[r]].rank = static_cast<std::int32_t>(r);
-        // The members by rank (within a component by node): the aligned cut's order of the work.
-        base::BudgetedBuffer<std::int32_t> rankOf(m_budget, count, "dissection: components", base::FOR_OVERWRITE);
-        for (std::size_t k = 0, c = 0; k < count; ++k)
-        {
-            while (centroids[c].component != members[k].component)
-                ++c;
-            rankOf[k] = centroids[c].rank;
-        }
-        base::BudgetedBuffer<std::int32_t> order(m_budget, count, "dissection: components", base::FOR_OVERWRITE);
-        for (std::size_t k = 0; k < count; ++k)
-            order[k] = static_cast<std::int32_t>(k);
-        std::stable_sort(order.data(), order.data() + count, [&](std::int32_t a, std::int32_t b)
-                         { return rankOf[static_cast<std::size_t>(a)] < rankOf[static_cast<std::size_t>(b)]; });
-        const auto writeAligned = [&]()
-        {
-            for (std::size_t k = 0; k < count; ++k)
-                *work(begin + static_cast<std::int32_t>(k)) = members[static_cast<std::size_t>(order[k])].node;
-        };
-        writeAligned();
-        const Cut aligned =
-            evaluate(begin, end,
-                     medianCut(begin, end,
-                               [&](std::int32_t k)
-                               {
-                                   return static_cast<double>(
-                                       rankOf[static_cast<std::size_t>(order[static_cast<std::size_t>(k - begin)])]);
-                               }));
-        if (m_options.componentCuts == ComponentCuts::Components)
-            return aligned.middle;
-        std::int64_t total = 0;
-        for (std::int32_t k = begin; k < end; ++k)
-            total += weight(*work(k));
-        const Cut free = freeCut(begin, end, axis);
-        const bool isAlignedTaken =
-            static_cast<double>(aligned.separatorWeight) <=
-                DissectionOptions::HYBRID_SEPARATOR_RATIO * static_cast<double>(free.separatorWeight) &&
-            static_cast<double>(aligned.lighterHalfWeight) >=
-                DissectionOptions::HYBRID_LEAST_SHARE * static_cast<double>(total);
-        if (!isAlignedTaken)
-            return free.middle;
-        writeAligned();
-        return aligned.middle;
-    }
-
-    // The separator and the lighter half of the cut at `middle` of the region's work as it is sorted (the labels set
-    // for it; split sets them again).
-    Cut evaluate(std::int32_t begin, std::int32_t end, std::int32_t middle)
-    {
-        labelSides(begin, end, middle);
-        const base::BudgetedBuffer<std::uint8_t> isSeparator = separatorOfCut(begin, end, middle);
-        std::int64_t separator = 0;
-        std::int64_t halves[2] = {0, 0};
-        for (std::int32_t k = begin; k < end; ++k)
-        {
-            if (isSeparator[static_cast<std::size_t>(k - begin)] != 0)
-                separator += weight(*work(k));
-            else
-                halves[k < middle ? 0 : 1] += weight(*work(k));
-        }
-        return {middle, separator, std::min(halves[0], halves[1])};
+        split(begin, end,
+              medianCut(begin, end,
+                        [&](std::int32_t k) { return m_coordinates[static_cast<std::size_t>(*work(k))][axis]; }));
     }
 
     // Labels the two sides of the cut at `middle` of the region's work.

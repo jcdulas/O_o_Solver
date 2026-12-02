@@ -170,7 +170,7 @@ UnitFootprint UnitFootprint::estimate(std::int64_t unitId, const UnitFootprintIn
                                         boundary * boundary * VALUE_BYTES;
     }
 
-    // Without its factor: the streamed factorisation with the forward sweep of its load columns, the loads
+    // Without its factor: the releasing factorisation with the forward sweep of its load columns, the loads
     // on the equations swept in place, the pattern work (its two sweeps from the swept loads and the pivots), two work
     // vectors of the local DOFs.
     footprint.withoutFactorBytes = withMargin(cost.withoutFactor.bytes(loadColumns), FACTOR_MARGIN) +
@@ -205,7 +205,7 @@ UnitFootprint UnitFootprint::estimate(std::int64_t unitId, const UnitFootprintIn
         footprint.recoveryBytes = basisData;
         if (cases <= columns && patterns > 0)
             footprint.recoveryBytes = std::max(footprint.recoveryBytes, caseData + footprint.factorBytes);
-        // Its recovery without its factor: the streamed factorisation of the forward sweep on the columns
+        // Its recovery without its factor: the releasing factorisation of the forward sweep on the columns
         // with an interior load and their copy on its equations, the regions' panels apart. Those columns: a basis
         // column that is one of its patterns and a pattern no column carries (UnitRecovery's BasisColumns: 2k at most),
         // the cases (LoadCases), its patterns (BoundaryDofs: the boundary DOFs' columns have none); never more than B.

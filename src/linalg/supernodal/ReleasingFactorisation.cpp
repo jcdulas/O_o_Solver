@@ -1,4 +1,4 @@
-#include "StreamedFactorisation.hpp"
+#include "ReleasingFactorisation.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/InternalError.hpp"
@@ -74,7 +74,7 @@ private:
 
 } // namespace
 
-StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, const SymmetricCsc& matrix,
+ReleasingFactorisation::ReleasingFactorisation(const SymbolicFactor& symbolic, const SymmetricCsc& matrix,
                                              const DenseKernels& kernels, const FactorOptions& options,
                                              bool excludesTrailing, base::MemoryBudget& budget)
     : m_symbolic(symbolic),
@@ -88,11 +88,11 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
 {
     if (options.pivoting != PivotingMode::PositiveDefinite)
         throw std::invalid_argument(
-            "StreamedFactorisation: only a positive definite matrix is factorised without its "
+            "ReleasingFactorisation: only a positive definite matrix is factorised without its "
             "factor (no pivot is delayed); pass PivotingMode::PositiveDefinite");
     if (matrix.dimension() != symbolic.dofCount())
         throw std::invalid_argument(base::concatenate(
-            {"StreamedFactorisation: the matrix has ", std::to_string(matrix.dimension()),
+            {"ReleasingFactorisation: the matrix has ", std::to_string(matrix.dimension()),
              " equations and the symbolic factor ", std::to_string(symbolic.dofCount()),
              "; factorise the matrix assembled on the graph and in the order of its symbolic analysis"}));
     requireReferenceDiagonal(options.referenceDiagonal, matrix.dimension());
@@ -107,12 +107,12 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
     factor.m_supernodeCount = count;
     factor.m_pivoting = PivotingMode::PositiveDefinite;
     factor.m_kernel = m_kernels.kind();
-    factor.m_panelOffset = base::BudgetedBuffer<std::int64_t>(budget, total + 1, "streamed factor: panel offsets");
-    factor.m_rowOffset = base::BudgetedBuffer<std::int64_t>(budget, total + 1, "streamed factor: row offsets");
-    factor.m_firstColumn = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factor: first columns");
-    factor.m_eliminated = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factor: eliminated columns");
-    factor.m_rowCount = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factor: panel rows");
-    factor.m_panelPointer = base::BudgetedBuffer<double*>(budget, total, "streamed factor: resident panels");
+    factor.m_panelOffset = base::BudgetedBuffer<std::int64_t>(budget, total + 1, "factor not kept: panel offsets");
+    factor.m_rowOffset = base::BudgetedBuffer<std::int64_t>(budget, total + 1, "factor not kept: row offsets");
+    factor.m_firstColumn = base::BudgetedBuffer<std::int32_t>(budget, total, "factor not kept: first columns");
+    factor.m_eliminated = base::BudgetedBuffer<std::int32_t>(budget, total, "factor not kept: eliminated columns");
+    factor.m_rowCount = base::BudgetedBuffer<std::int32_t>(budget, total, "factor not kept: panel rows");
+    factor.m_panelPointer = base::BudgetedBuffer<double*>(budget, total, "factor not kept: resident panels");
     for (std::int32_t s = 0; s < count; ++s)
     {
         const auto at = static_cast<std::size_t>(s);
@@ -126,7 +126,7 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
         factor.m_largestPanelRowCount = std::max(factor.m_largestPanelRowCount, static_cast<std::int32_t>(c + r));
     }
     factor.m_panelRows = base::BudgetedBuffer<std::int32_t>(budget, toSize(factor.m_rowOffset[total]),
-                                                            "streamed factor: rows", base::FOR_OVERWRITE);
+                                                            "factor not kept: rows", base::FOR_OVERWRITE);
     for (std::int32_t s = 0; s < count; ++s)
     {
         std::int32_t* rows = factor.m_panelRows.data() + factor.m_rowOffset[static_cast<std::size_t>(s)];
@@ -148,11 +148,11 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
     }
     factor.m_solvePlan = std::make_shared<const SolvePlan>(factor, parents, budget);
 
-    m_panelTableReservation = budget.reserve(total * sizeof(WorkBuffer), "streamed factorisation: panel table");
+    m_panelTableReservation = budget.reserve(total * sizeof(WorkBuffer), "factorisation without its factor: panel table");
     m_panels.resize(total);
-    m_status = base::BudgetedBuffer<Status>(budget, total, "streamed factorisation: supernode status");
-    m_zeroPivotAt = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factorisation: zero pivots");
-    m_unitEndingAt = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factorisation: unit ends");
+    m_status = base::BudgetedBuffer<Status>(budget, total, "factorisation without its factor: supernode status");
+    m_zeroPivotAt = base::BudgetedBuffer<std::int32_t>(budget, total, "factorisation without its factor: zero pivots");
+    m_unitEndingAt = base::BudgetedBuffer<std::int32_t>(budget, total, "factorisation without its factor: unit ends");
     for (std::size_t s = 0; s < total; ++s)
         m_unitEndingAt[s] = NO_UNIT;
     const std::span<const SolvePlan::Unit> units = plan().units();
@@ -167,11 +167,11 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
         else
             m_largestSubtreeUnitValues = std::max(m_largestSubtreeUnitValues, values);
     }
-    m_isTop = base::BudgetedBuffer<std::uint8_t>(budget, total, "streamed factorisation: top supernodes");
+    m_isTop = base::BudgetedBuffer<std::uint8_t>(budget, total, "factorisation without its factor: top supernodes");
     for (const std::int32_t s : m_schedule.topSupernodes())
         if (s < count)
             m_isTop[static_cast<std::size_t>(s)] = 1;
-    m_subtreeFirst = base::BudgetedBuffer<std::int32_t>(budget, total, "streamed factorisation: subtree firsts");
+    m_subtreeFirst = base::BudgetedBuffer<std::int32_t>(budget, total, "factorisation without its factor: subtree firsts");
     for (std::int32_t s = 0; s < count; ++s)
         m_subtreeFirst[static_cast<std::size_t>(s)] = s;
     for (std::int32_t s = 0; s < count; ++s)
@@ -182,41 +182,41 @@ StreamedFactorisation::StreamedFactorisation(const SymbolicFactor& symbolic, con
             m_subtreeFirst[static_cast<std::size_t>(parent)] =
                 std::min(m_subtreeFirst[static_cast<std::size_t>(parent)], m_subtreeFirst[static_cast<std::size_t>(s)]);
     }
-    m_pivots = base::BudgetedBuffer<double>(budget, toSize(factor.m_eliminatedCount), "streamed factorisation: pivots");
+    m_pivots = base::BudgetedBuffer<double>(budget, toSize(factor.m_eliminatedCount), "factorisation without its factor: pivots");
     const auto slots = static_cast<std::size_t>(m_schedule.slotCount());
     m_pendingReservation =
-        budget.reserve(slots * sizeof(PendingUpdate), "streamed factorisation: pending update matrices");
+        budget.reserve(slots * sizeof(PendingUpdate), "factorisation without its factor: pending update matrices");
     m_pending.resize(slots);
 }
 
-StreamedFactorisation::~StreamedFactorisation()
+ReleasingFactorisation::~ReleasingFactorisation()
 {
     releaseKept();
     m_pending.clear();
 }
 
-std::int64_t StreamedFactorisation::panelValueCount(std::int32_t s) const noexcept
+std::int64_t ReleasingFactorisation::panelValueCount(std::int32_t s) const noexcept
 {
     const std::int64_t c = m_symbolic.columnCount(s);
     return c * (c + m_symbolic.rowCount(s));
 }
 
-double StreamedFactorisation::supernodeFlops(std::int32_t s) const noexcept
+double ReleasingFactorisation::supernodeFlops(std::int32_t s) const noexcept
 {
     return FactorSchedule::supernodeFlops(m_symbolic.columnCount(s), m_symbolic.rowCount(s));
 }
 
-base::MemoryReservation StreamedFactorisation::reserveRun(std::int64_t panelValues)
+base::MemoryReservation ReleasingFactorisation::reserveRun(std::int64_t panelValues)
 {
     OOS_ASSERT(m_pool == nullptr);
     const std::int64_t capacity = m_schedule.workspaceValues() + panelValues;
     base::MemoryReservation reservation = m_budget.reserve(static_cast<std::uint64_t>(capacity) * VALUE_BYTES,
-                                                           "streamed factorisation: fronts, update matrices, panels");
+                                                           "factorisation without its factor: fronts, update matrices, panels");
     m_pool = std::make_unique<WorkspacePool>(capacity);
     return reservation;
 }
 
-WorkBuffer StreamedFactorisation::eliminate(std::int32_t s, std::span<const UpdateMatrix> children, bool isPlanned,
+WorkBuffer ReleasingFactorisation::eliminate(std::int32_t s, std::span<const UpdateMatrix> children, bool isPlanned,
                                             const DenseKernels& kernels, base::ThreadPool* assemblyPool,
                                             std::int32_t& updateOrder)
 {
@@ -232,7 +232,7 @@ WorkBuffer StreamedFactorisation::eliminate(std::int32_t s, std::span<const Upda
     // The front in place, as MultifrontalDriver assembles a positive definite one: its panel (here a block of its own,
     // lent to the factor) and its trailing block, the update matrix.
     const auto panelValues = static_cast<std::int64_t>(columns * order);
-    m_panels[at] = WorkBuffer(isPlanned ? WorkspacePool::classSize(panelValues) : 0, "streamed factorisation: panel",
+    m_panels[at] = WorkBuffer(isPlanned ? WorkspacePool::classSize(panelValues) : 0, "factorisation without its factor: panel",
                               &m_meter, m_pool.get());
     m_panels[at].ensure(panelValues, m_budget);
     m_factor.m_panelPointer[at] = m_panels[at].data();
@@ -259,14 +259,14 @@ WorkBuffer StreamedFactorisation::eliminate(std::int32_t s, std::span<const Upda
     return update;
 }
 
-void StreamedFactorisation::releasePanel(std::int32_t s) noexcept
+void ReleasingFactorisation::releasePanel(std::int32_t s) noexcept
 {
     const auto at = static_cast<std::size_t>(s);
     m_panels[at].release();
     m_factor.m_panelPointer[at] = nullptr;
 }
 
-void StreamedFactorisation::finishUnit(std::size_t unit, UnitConsumer* consumer, std::span<const std::uint8_t> isKept)
+void ReleasingFactorisation::finishUnit(std::size_t unit, UnitConsumer* consumer, std::span<const std::uint8_t> isKept)
 {
     const SolvePlan::Unit& planned = plan().units()[unit];
     bool isComplete = true;
@@ -279,7 +279,7 @@ void StreamedFactorisation::finishUnit(std::size_t unit, UnitConsumer* consumer,
             releasePanel(s);
 }
 
-void StreamedFactorisation::runSubtree(std::int32_t first, std::int32_t last, bool isParallel, bool handsToSlots,
+void ReleasingFactorisation::runSubtree(std::int32_t first, std::int32_t last, bool isParallel, bool handsToSlots,
                                        UnitConsumer* consumer, std::span<const std::uint8_t> isKept)
 {
     // In a task of the subtrees: the kernels on this thread only (the subtrees are the parallel pieces), the working
@@ -350,7 +350,7 @@ void StreamedFactorisation::runSubtree(std::int32_t first, std::int32_t last, bo
     OOS_ASSERT(entries.empty());
 }
 
-void StreamedFactorisation::runTop(std::int32_t s, UnitConsumer* consumer, std::span<const std::uint8_t> isKept)
+void ReleasingFactorisation::runTop(std::int32_t s, UnitConsumer* consumer, std::span<const std::uint8_t> isKept)
 {
     if (m_options.cancellation != nullptr)
         m_options.cancellation->throwIfCancelled();
@@ -391,7 +391,7 @@ void StreamedFactorisation::runTop(std::int32_t s, UnitConsumer* consumer, std::
         releasePanel(s);
 }
 
-void StreamedFactorisation::assembleTrailing(DenseMatrix& schurComplement)
+void ReleasingFactorisation::assembleTrailing(DenseMatrix& schurComplement)
 {
     const std::int32_t trailing = m_schedule.excludedTrailing();
     OOS_ASSERT(trailing >= 0);
@@ -418,12 +418,12 @@ void StreamedFactorisation::assembleTrailing(DenseMatrix& schurComplement)
             front(j, i) = front(i, j);
 }
 
-void StreamedFactorisation::run(UnitConsumer* consumer, std::span<const std::uint8_t> isKept,
+void ReleasingFactorisation::run(UnitConsumer* consumer, std::span<const std::uint8_t> isKept,
                                 DenseMatrix* schurComplement)
 {
     if (schurComplement != nullptr && m_schedule.excludedTrailing() < 0)
         throw std::invalid_argument(
-            "StreamedFactorisation::run: K* is assembled by a partial factorisation; make it "
+            "ReleasingFactorisation::run: K* is assembled by a partial factorisation; make it "
             "with excludesTrailing");
     if (supernodeCount() == 0)
     {
@@ -436,16 +436,16 @@ void StreamedFactorisation::run(UnitConsumer* consumer, std::span<const std::uin
     runWindow(0, supernodeCount() - 1, consumer, isKept, schurComplement);
 }
 
-void StreamedFactorisation::runSubtreeOf(std::int32_t root, std::span<const std::uint8_t> isKept)
+void ReleasingFactorisation::runSubtreeOf(std::int32_t root, std::span<const std::uint8_t> isKept)
 {
     if (root < 0 || root >= supernodeCount())
         throw std::invalid_argument(
-            base::concatenate({"StreamedFactorisation::runSubtreeOf: expected one of the ",
+            base::concatenate({"ReleasingFactorisation::runSubtreeOf: expected one of the ",
                                std::to_string(supernodeCount()), " supernodes, found ", std::to_string(root)}));
     runWindow(subtreeFirst(root), root, nullptr, isKept, nullptr);
 }
 
-void StreamedFactorisation::runWindow(std::int32_t first, std::int32_t last, UnitConsumer* consumer,
+void ReleasingFactorisation::runWindow(std::int32_t first, std::int32_t last, UnitConsumer* consumer,
                                       std::span<const std::uint8_t> isKept, DenseMatrix* schurComplement)
 {
     const bool isWhole = first == 0 && last == supernodeCount() - 1;
@@ -522,7 +522,7 @@ void StreamedFactorisation::runWindow(std::int32_t first, std::int32_t last, Uni
     m_keptReservation = std::move(reservation);
 }
 
-void StreamedFactorisation::releaseKept() noexcept
+void ReleasingFactorisation::releaseKept() noexcept
 {
     for (std::int32_t s = 0; s < supernodeCount(); ++s)
         if (m_factor.m_panelPointer[static_cast<std::size_t>(s)] != nullptr)
@@ -531,7 +531,7 @@ void StreamedFactorisation::releaseKept() noexcept
     m_keptReservation.release();
 }
 
-void StreamedFactorisation::throwIfSingular() const
+void ReleasingFactorisation::throwIfSingular() const
 {
     // The zero pivots in the order of the supernodes (MultifrontalDriver::finish): the factor is unusable.
     std::vector<base::GridComponent> zeroPivotDofs;
@@ -565,7 +565,7 @@ void StreamedFactorisation::throwIfSingular() const
         std::move(zeroPivotDofs));
 }
 
-void StreamedFactorisation::finishFirstRun()
+void ReleasingFactorisation::finishFirstRun()
 {
     // The ratio test of MultifrontalDriver::finish in positive definite mode, panel by panel in elimination order, on
     // the pivots kept (equation firstColumn + k is the k-th pivot of a supernode).

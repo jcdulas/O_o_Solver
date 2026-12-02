@@ -13,7 +13,6 @@
 #include "oos/base/threading/ParallelFor.hpp"
 #include "oos/linalg/dense/KernelSelection.hpp"
 #include "oos/linalg/dense/TaskedFront.hpp"
-#include "oos/linalg/supernodal/UpdateLayout.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -268,11 +267,10 @@ void subtractOnPanels(const DenseKernelOptions& options, const KernelFamily& fam
 // Measured on six threads.
 //
 // The front's tasks when they are taken (a blocked family, a pool of more than one thread, a front of at least
-// taskedFrontMinimumMultiplyAdds), the packed panels in `packing` or allocated here (reserved in options.budget when it
+// taskedFrontMinimumMultiplyAdds), the packed panels allocated here (reserved in options.budget when it
 // is set); nothing when not taken or when the packed panels do not fit: the caller runs the recursion.
 std::optional<std::size_t> factorByTasks(const DenseKernelOptions& options, KernelKind kind, DenseMatrixView panel,
-                                         DenseMatrixView contribution, std::int64_t blockColumns,
-                                         std::span<double> packing)
+                                         DenseMatrixView contribution)
 {
     const KernelFamily& family = kernelFamilyOf(kind);
     if (!family.isBlocked || family.packProductRows == nullptr || options.pool == nullptr ||
@@ -282,27 +280,22 @@ std::optional<std::size_t> factorByTasks(const DenseKernelOptions& options, Kern
     const std::size_t rowsBelow = panel.rows - columns;
     if (!TaskedFront::isWorthTasks(columns, rowsBelow, options.taskedFrontMinimumMultiplyAdds))
         return std::nullopt;
-    const std::size_t values = TaskedFront::packingValues(columns, rowsBelow, blockColumns);
+    const std::size_t values = TaskedFront::packingValues(columns, rowsBelow);
     base::MemoryReservation reservation;
-    base::AlignedBuffer<double> own;
-    if (packing.size() < values)
+    base::AlignedBuffer<double> packing;
+    try
     {
-        if (!packing.empty())
-            return std::nullopt;
-        try
-        {
-            if (options.budget != nullptr)
-                reservation = options.budget->reserve(static_cast<std::uint64_t>(values) * sizeof(double),
-                                                      "dense kernels: the packed panels of a front's tasks");
-            own = base::AlignedBuffer<double>(values, base::FOR_OVERWRITE);
-        }
-        catch (const base::MemoryBudgetError&)
-        {
-            return std::nullopt;
-        }
-        packing = std::span<double>(own.data(), own.size());
+        if (options.budget != nullptr)
+            reservation = options.budget->reserve(static_cast<std::uint64_t>(values) * sizeof(double),
+                                                  "dense kernels: the packed panels of a front's tasks");
+        packing = base::AlignedBuffer<double>(values, base::FOR_OVERWRITE);
     }
-    TaskedFront front(kind, panel, contribution, blockColumns, packing, options.workspace);
+    catch (const base::MemoryBudgetError&)
+    {
+        return std::nullopt;
+    }
+    TaskedFront front(kind, panel, contribution, std::span<double>(packing.data(), packing.size()),
+                      options.workspace);
     return front.run(options.pool, options.cancellation);
 }
 
@@ -455,7 +448,7 @@ LdltOutcome DenseKernels::factorWithoutPivoting(DenseMatrixView a, std::size_t p
     const std::size_t n = a.rows;
     const std::optional<std::size_t> tasked =
         factorByTasks(m_options, m_kind, a.block(0, 0, n, pivotColumnCount),
-                      a.block(pivotColumnCount, pivotColumnCount, n - pivotColumnCount, n - pivotColumnCount), 0, {});
+                      a.block(pivotColumnCount, pivotColumnCount, n - pivotColumnCount, n - pivotColumnCount));
     if (tasked)
         eliminated = *tasked;
     else if (family.isBlocked)
@@ -489,7 +482,7 @@ LdltOutcome DenseKernels::factorFrontWithoutPivoting(DenseMatrixView panel, Dens
     const KernelFamily& family = kernelFamilyOf(m_kind);
     const std::size_t columns = panel.columns;
     std::size_t eliminated = 0;
-    const std::optional<std::size_t> tasked = factorByTasks(m_options, m_kind, panel, contribution, 0, {});
+    const std::optional<std::size_t> tasked = factorByTasks(m_options, m_kind, panel, contribution);
     if (tasked)
         eliminated = *tasked;
     else if (family.isBlocked)
@@ -499,60 +492,6 @@ LdltOutcome DenseKernels::factorFrontWithoutPivoting(DenseMatrixView panel, Dens
             SplitLdltOperands{panel.data, panel.leadingDimension, contribution.data,
                               std::max<std::size_t>(contribution.leadingDimension, 1), columns, contribution.rows});
 
-    LdltOutcome outcome;
-    outcome.eliminatedCount = eliminated;
-    outcome.isComplete = eliminated == columns;
-    outcome.inertia = inertiaOf(BlockDiagonalView{panel.data, panel.leadingDimension + 1, nullptr, eliminated});
-    return outcome;
-}
-
-LdltOutcome DenseKernels::factorFrontWithoutPivoting(DenseMatrixView panel, DenseMatrixView contribution,
-                                                     std::int64_t contributionBlockColumns,
-                                                     std::span<double> packing) const
-{
-    const std::size_t rowsBelow = panel.rows >= panel.columns ? panel.rows - panel.columns : 0;
-    const UpdateLayout layout{static_cast<std::int64_t>(rowsBelow), contributionBlockColumns};
-    if (!layout.isBlocked())
-        return factorFrontWithoutPivoting(panel, contribution);
-    requireValidView("factorFrontWithoutPivoting", "of the panel", panel);
-    if (panel.rows < panel.columns || contribution.rows != rowsBelow || contribution.columns != rowsBelow)
-        throwShapeError("factorFrontWithoutPivoting", "of the trailing block (by blocks)",
-                        describeShape(rowsBelow, rowsBelow).append(" (the panel's rows below its diagonal block)"),
-                        contribution.rows, contribution.columns);
-    throwIfCancelled(m_options);
-    const std::size_t columns = panel.columns;
-    std::size_t eliminated = 0;
-    const std::optional<std::size_t> tasked =
-        factorByTasks(m_options, m_kind, panel, contribution, contributionBlockColumns, packing);
-    if (tasked)
-        eliminated = *tasked;
-    else
-    {
-        eliminated = factorPanelWithoutPivoting(panel).eliminatedCount;
-        if (eliminated == columns)
-        {
-            // F_rr − L_r·D·L_rᵀ block by block: the diagonal block of each (its lower triangle), then the rows below
-            // it.
-            const ConstDenseMatrixView rowsBelowPanel = panel.block(columns, 0, rowsBelow, columns);
-            const BlockDiagonalView pivots = blockDiagonalOf(panel.block(0, 0, columns, columns));
-            const auto width = static_cast<std::size_t>(contributionBlockColumns);
-            for (std::size_t first = 0; first < rowsBelow; first += width)
-            {
-                const std::size_t columnsOfBlock = std::min(width, rowsBelow - first);
-                const std::size_t rowsOfBlock = rowsBelow - first;
-                const DenseMatrixView block{
-                    contribution.data + layout.blockOffset(static_cast<std::int64_t>(first / width)), rowsOfBlock,
-                    columnsOfBlock, rowsOfBlock};
-                updateSymmetric(block.block(0, 0, columnsOfBlock, columnsOfBlock),
-                                rowsBelowPanel.block(first, 0, columnsOfBlock, columns), pivots);
-                if (rowsOfBlock > columnsOfBlock)
-                    updateRectangular(
-                        block.block(columnsOfBlock, 0, rowsOfBlock - columnsOfBlock, columnsOfBlock),
-                        rowsBelowPanel.block(first + columnsOfBlock, 0, rowsOfBlock - columnsOfBlock, columns),
-                        rowsBelowPanel.block(first, 0, columnsOfBlock, columns), pivots);
-            }
-        }
-    }
     LdltOutcome outcome;
     outcome.eliminatedCount = eliminated;
     outcome.isComplete = eliminated == columns;

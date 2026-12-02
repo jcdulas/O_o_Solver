@@ -1,16 +1,16 @@
 #pragma once
 
 // Internal to linalg/supernodal: the backward sweep by regions of a factorisation that keeps no factor, shared
-// by the recovery of a unit (PartialFactor::recoverWithoutFactor) and the complete solve (StreamedSolve), and the
+// by the recovery of a unit (PartialFactor::recoverWithoutFactor) and the complete solve (SolveWithoutFactor), and the
 // plan of its regions from the symbolic structure alone (the estimates).
 
-#include "StreamedFactorisation.hpp"
+#include "ReleasingFactorisation.hpp"
 
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 #include "oos/linalg/dense/DenseMatrixView.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/SolveWithoutFactor.hpp"
 
 #include <cstdint>
 #include <utility>
@@ -66,13 +66,13 @@ void forEach(std::int32_t top, std::int64_t regionValues, ValuesOf valuesOf, Sub
     }
 }
 
-// The forward sweep of `loadsToSolution` while `streamed` factorises (the columns with a nonzero row of the eliminated
+// The forward sweep of `loadsToSolution` while `releasing` factorises (the columns with a nonzero row of the eliminated
 // part only: the others are left as they are), the top kept; the trailing rows set to trailingValues (none without a
 // trailing set); the diagonal from the pivots; the backward sweep of the top, then of each region factorised again.
 // K* assembled into schurComplement when given (a partial factorisation). The bits of FactorSolve's forward, diagonal
 // and backward sweeps over the eliminated part. Returns the regions swept (the factorisation's diagnostics are
-// streamed's). Throws as StreamedFactorisation::run.
-RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSolution,
+// releasing's). Throws as ReleasingFactorisation::run.
+RegionSweepCost sweep(ReleasingFactorisation& releasing, DenseMatrixView loadsToSolution,
                       ConstDenseMatrixView trailingValues, const DenseKernels& kernels, const FactorOptions& options,
                       base::MemoryBudget& budget, std::int64_t regionValues, DenseMatrix* schurComplement);
 

@@ -86,6 +86,15 @@ public:
                                                    const reduction::PlanRequest& request,
                                                    bool absorbsClusters = true) const;
 
+    // The factorisation of the whole model on the full path, which needs no unit: the estimate of a plan that keeps
+    // every unit full (reduction::InterfaceEstimate on every point with a free DOF), for a caller that has no unit to
+    // plan with (a model read without its component tables). Each point counts the DOFs the full path factorises:
+    // its free DOFs that an element stiffens, and every free DOF of a point a relation reaches (the others are held
+    // by AutoSingularityConstr in the analysis: the rotations of a grid point of solids alone; with all six the
+    // memory of the factorisation of a block of 3 375 SolidHexa was estimated at 4.3 GB for 1.1 GB). Throws
+    // MemoryBudgetError.
+    [[nodiscard]] reduction::InterfaceEstimate fullPathEstimate() const;
+
     // The automatic units of the model (reduction::DissectionUnits): the node graph of the stiffness with its
     // relations ordered by nested dissection, the units the largest subtrees of its elimination tree whose recovery
     // takes at most the bound of `request`, the elements of `units` placed in them. The FreeBodySupport points stay
@@ -148,6 +157,7 @@ private:
     base::BudgetedBuffer<base::EntityId> m_nodeIds;
     base::BudgetedBuffer<std::int32_t> m_unconstrainedDofCounts;
     base::BudgetedBuffer<std::int32_t> m_freeDofCounts;
+    base::BudgetedBuffer<std::int32_t> m_stiffenedDofCounts; // the free DOFs the full path factorises
     base::BudgetedBuffer<base::Vec3> m_positions;
     std::unique_ptr<reduction::PlanGraph> m_planGraph;
     std::vector<base::EntityId> m_partiallyConstrainedNodes; // bounded by the constrained points

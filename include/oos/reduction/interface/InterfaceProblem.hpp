@@ -153,8 +153,8 @@ struct InterfaceInputs
     const elements::NodalDisplacements* preload = nullptr;
     bool factorises = true;
     // Whether the factor of the stiffness is kept (true: made
-    // here, every solve a sweep of it) or not (false: each solve factorises the stiffness again, streamed, each panel
-    // released once used, linalg::StreamedSolve), its backward sweep by regions of at most regionValues panel values
+    // here, every solve a sweep of it) or not (false: each solve factorises the stiffness again, each panel
+    // released once used, linalg::SolveWithoutFactor), its backward sweep by regions of at most regionValues panel values
     // (every panel kept from the forward run when the factor fits it: the factor made for the solve and released after
     // it). A static analysis whose interface factor does not fit its memory budget beside the rest (the memory plan's
     // strategy, reduction::MemoryStrategy::isInterfaceWithoutFactor).
@@ -208,8 +208,9 @@ inline constexpr double FASTENER_FACTOR_TOLERANCE = 1.0e-8;
 //    assembly::RigidElimination (a cycle or a DOF dependent twice is its error, reported before).
 // 4. Constraints: the held DOFs (the s and r sets of the full path, the AutoSingularityConstr of step 2) removed, their
 //    enforced values loads −K_ls·u_s; their rows kept for their reactions (heldReactions).
-// 5. Ordering: a nested dissection on the quotient graph of the units (each condensed unit's boundary one vertex,
-//    InterfaceEstimate::orderOnUnits, the rule of the plan's estimate), the symbolic factor, the SymmetricCsc and the
+// 5. Ordering: the order of least work among the order on the quotient graph of the units (each condensed unit's
+//    boundary one vertex) and the orders of its points one by one (InterfaceEstimate::orderOfLeastWork, the rule of
+//    the plan's estimate), the symbolic factor, the SymmetricCsc and the
 //    supernodal factorisation (positive definite, MaxDiagonalRatio: a mechanism of the assembly is a SingularityError
 //    naming its points; a generated fastener point is named by its fastener's ID).
 //
@@ -221,7 +222,7 @@ inline constexpr double FASTENER_FACTOR_TOLERANCE = 1.0e-8;
 // stiffness's; without factorisation the pencil is symbolic(), matrix(), secondMatrix().
 //
 // Without its factor (InterfaceInputs::keepsFactor false): steps 1 to 5 but the factorisation; each
-// solve factorises the stiffness streamed (linalg::StreamedSolve: the forward sweep while the panels are made, the
+// solve factorises the stiffness again (linalg::SolveWithoutFactor: the forward sweep while the panels are made, the
 // backward sweep by regions of the elimination tree, each region factorised again), with the bits of the solve with
 // the kept factor; the pivot diagnostics and a mechanism come with the first solve. The interface problem of the
 // units of the dissection is the separators above them, so this is the substructuring of the units carried up the
@@ -313,7 +314,7 @@ public:
     void equationLoads(linalg::ConstDenseMatrixView reducedLocal, linalg::ConstDenseMatrixView enforcedLocal,
                        linalg::DenseMatrixView equationValues) const;
     // B ← K_ll⁻¹·B (B of equationCount() rows). Throws OperationCancelledError between blocks, std::logic_error when
-    // the stiffness was not factorised (InterfaceInputs::factorises). Without the factor: a factorisation streamed
+    // the stiffness was not factorised (InterfaceInputs::factorises). Without the factor: a releasing factorisation
     // for these columns (put every column of the analysis in one call), MemoryBudgetError before any numeric work,
     // SingularityError for a mechanism.
     void solve(linalg::DenseMatrixView rightHandSides, const base::CancellationToken* cancellation = nullptr) const;
@@ -349,7 +350,7 @@ public:
     // Without the factor: those of the first solve's factorisation (empty before it; read them after it).
     [[nodiscard]] const linalg::PivotDiagnostics& pivotDiagnostics() const noexcept
     {
-        return m_isStreamed ? m_streamedDiagnostics : m_factor.pivotDiagnostics();
+        return m_isWithoutFactor ? m_withoutFactorDiagnostics : m_factor.pivotDiagnostics();
     }
     // The name of a local DOF for the messages: its point ID and component (a generated fastener point named by its
     // fastener's ID).
@@ -358,17 +359,17 @@ public:
     // the memory budget (the same bits either way). Without the factor: its last solve's.
     [[nodiscard]] std::size_t factorisationThreadCount() const noexcept
     {
-        return m_isStreamed ? m_streamedThreadCount : m_factorisationThreadCount;
+        return m_isWithoutFactor ? m_withoutFactorThreadCount : m_factorisationThreadCount;
     }
     // The values of its factor's panels (the interface factor of the report; without the factor, those it would have).
     [[nodiscard]] std::int64_t factorValueCount() const noexcept
     {
-        return m_isStreamed ? m_symbolic.panelValueCount() : m_factor.allocatedPanelValueCount();
+        return m_isWithoutFactor ? m_symbolic.panelValueCount() : m_factor.allocatedPanelValueCount();
     }
     // Step 10.25: whether its factor is kept (InterfaceInputs::keepsFactor), and without it the region bound and what
     // its solves did: their count, the subtrees factorised again for their regions and their flops, the most panel
     // values a region kept.
-    [[nodiscard]] bool isFactorKept() const noexcept { return !m_isStreamed; }
+    [[nodiscard]] bool isFactorKept() const noexcept { return !m_isWithoutFactor; }
     [[nodiscard]] std::int64_t regionValues() const noexcept { return m_regionValues; }
     [[nodiscard]] InterfaceSolveFigures solveFigures() const;
 
@@ -401,7 +402,7 @@ private:
                base::ThreadPool* pool, const base::CancellationToken* cancellation);
     void keepHeldRows(base::MemoryBudget& budget);
     // A solve without the factor.
-    void solveStreamed(linalg::DenseMatrixView rightHandSides, const linalg::DenseKernels& kernels,
+    void solveWithoutFactor(linalg::DenseMatrixView rightHandSides, const linalg::DenseKernels& kernels,
                        const base::CancellationToken* cancellation) const;
 
     // The contributions of the interface elements on the local DOFs, run by run of the element list (facet: stiffness
@@ -453,14 +454,14 @@ private:
     std::size_t m_factorisationThreadCount = 1;
     // Without the factor: the bound, the options of its factorisations, the budget its solves reserve in,
     // and, under the lock, the diagnostics of the first solve and the figures of every solve.
-    bool m_isStreamed = false;
+    bool m_isWithoutFactor = false;
     std::int64_t m_regionValues = 0;
     linalg::PivotPolicy m_pivotPolicy;
     base::MemoryBudget* m_budget = nullptr;
-    mutable std::mutex m_streamMutex;
-    mutable linalg::PivotDiagnostics m_streamedDiagnostics;
+    mutable std::mutex m_withoutFactorMutex;
+    mutable linalg::PivotDiagnostics m_withoutFactorDiagnostics;
     mutable InterfaceSolveFigures m_solveFigures;
-    mutable std::size_t m_streamedThreadCount = 1;
+    mutable std::size_t m_withoutFactorThreadCount = 1;
     const linalg::DenseKernels* m_kernels = nullptr;
     linalg::DenseMatrix m_rigidBodyModes;
     base::MatN<6> m_rigidBodyMass{};

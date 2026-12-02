@@ -1,7 +1,7 @@
 #pragma once
 
 #include "oos/linalg/dense/DenseMatrixView.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 
 #include <cstdint>
 #include <span>

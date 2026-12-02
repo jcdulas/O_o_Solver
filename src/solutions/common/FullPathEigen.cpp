@@ -9,7 +9,6 @@
 #include "oos/linalg/eigen/OutOfCorePencil.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
 #include "oos/linalg/supernodal/MatrixFrontSource.hpp"
-#include "oos/linalg/supernodal/UpdateLayout.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -21,6 +20,10 @@ namespace oos::solutions
 {
 namespace
 {
+
+// The most columns of a supernode of the ordering of multilevel substructuring: the pencils of its separators are
+// dense, of this order at most (a wider separator is cut into a chain of supernodes, without fill).
+constexpr std::int64_t SUBSTRUCTURING_SUPERNODE_COLUMNS = 256;
 
 // the multilevel substructuring's options from the solver's (the analysis's default cut-off: SOL 105's on the vibration
 // basis higher).
@@ -156,7 +159,7 @@ linalg::AmalgamationThresholds orderingThresholdsOf(const EigenSolverOptions& op
 {
     linalg::AmalgamationThresholds thresholds;
     if (options.solver == EigenSolver::Substructuring)
-        thresholds.maxColumns = linalg::UpdateLayout::STREAMED_BLOCK_COLUMNS;
+        thresholds.maxColumns = SUBSTRUCTURING_SUPERNODE_COLUMNS;
     return thresholds;
 }
 

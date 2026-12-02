@@ -105,10 +105,8 @@ public:
 
     // Reports every load of the set the solver cannot apply (the problems addLoads would report), without computing
     // the load vector of the distributed loads: the check of every case when the load basis makes only some of them.
-    // `checksInertial` false (the full path streamed, which makes the inertial loads from the elements'
-    // masses and checks their rows itself): the inertial loads left unchecked, no mass needed.
     void checkLoads(base::EntityId loadSetId, const linalg::BlockSparseMatrix* mass, base::MemoryBudget& budget,
-                    base::DiagnosticSink& sink, bool checksInertial = true) const;
+                    base::DiagnosticSink& sink) const;
 
     // Whether forces at grid points of the set are read as tractions along the edges of the shells of the element
     // formulation (docs/mixed-hybrid-formulation-spec.md section 7): its concentrated loads then change with the
@@ -228,16 +226,6 @@ public:
     [[nodiscard]] ElementDistributedLoads elementDistributedLoads(base::EntityId loadSetId,
                                                                   base::DiagnosticSink& sink) const;
 
-    // Step 10.27 (the full path streamed, which loads each element at its front): the rows of pressureTable under a
-    // set's own SID (not its terms), increasing (the rows of the default form: PressureRows numbers the fields' so);
-    // and the pressure of each of `rows` with the factor 1, as addLoads makes it (its element's place in `locations`,
-    // elementId 0 for a row on the faces of grid points or on an element no batch holds, which addLoads reports).
-    [[nodiscard]] base::BudgetedBuffer<std::int64_t> pressureRowsOf(base::EntityId setId,
-                                                                    base::MemoryBudget& budget) const;
-    void pressuresOfRows(std::span<const std::int64_t> rows, std::vector<ElementLocation>& locations,
-                         std::vector<elements::ElementPressure>& pressures) const;
-    // The rows of pressureTable in its form (PressureRows: the rows, or O_o_Model's fields).
-    [[nodiscard]] const PressureRows& pressureRows() const noexcept { return m_pressures; }
 
 private:
     void addConcentratedLoads(base::EntityId loadSetId, std::span<double> loadsG, base::DiagnosticSink& sink) const;
@@ -274,7 +262,7 @@ private:
     // forEachGridPressureValue).
     [[nodiscard]] std::vector<std::vector<elements::ElementPressure>> collectPressures(
         base::EntityId loadSetId, base::DiagnosticSink& sink) const;
-    // The pressure of one row on its element (`location`) with the factor 1 (collectPressures, pressuresOfRows).
+    // The pressure of one row on its element (`location`) with the factor 1 (collectPressures).
     [[nodiscard]] elements::ElementPressure elementPressureOf(const PressureRow& row,
                                                               const ElementLocation& location) const;
     void addLineLoads(base::EntityId loadSetId, std::span<double> loadsG, base::DiagnosticSink& sink) const;

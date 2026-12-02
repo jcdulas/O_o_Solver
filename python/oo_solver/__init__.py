@@ -6,7 +6,8 @@ from oo_model import card_columns
 
 from ._native import (AeroModalBasis, AeroStaticPreload, AeroTransfer, CondensationCache, DesignPoint, Model,
                       OptimizationProblem, _Builder, _run_superelements, condensation_cache, element_formulations,
-                      kept_memory, release_kept_memory, set_kept_memory_limit, version)
+                      kept_memory, release_kept_memory, set_kept_memory_beyond_peak, set_kept_memory_limit,
+                      version)
 
 
 
@@ -275,4 +276,5 @@ optimization_from_reader = prepare_optimization
 __all__ = ["AeroModalBasis", "AeroStaticPreload", "AeroTransfer", "CondensationCache", "DesignPoint", "Model",
            "OptimizationProblem", "SolverInformation", "SolverWarning", "condensation_cache", "element_formulations",
            "kept_memory", "model_from_reader", "optimization_from_reader", "prepare_optimization",
-           "release_kept_memory", "run_superelements", "set_kept_memory_limit", "version"]
+           "release_kept_memory", "run_superelements", "set_kept_memory_beyond_peak", "set_kept_memory_limit",
+           "version"]

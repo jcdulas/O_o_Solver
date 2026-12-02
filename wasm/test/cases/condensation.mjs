@@ -10,6 +10,20 @@ import { product, label, real } from "../helpers/static-models.mjs";
 const SAME_RESULT = 1e-9;
 
 // Runs `action(model)` on a model read with its component tables.
+// A model read without its units.
+function withModelOf(text, action) {
+  oor.writeFile("/work/condensation.oos", text);
+  const deck = oor.readModel("/work/condensation.oos", { strict: true });
+  let model;
+  try {
+    model = solver.modelFromReader(oor, deck);
+    return action(model);
+  } finally {
+    model?.delete();
+    deck.delete();
+  }
+}
+
 function withComponents(text, action) {
   oor.writeFile("/work/condensation.oos", text);
   const deck = oor.readModel("/work/condensation.oos", { strict: true });
@@ -198,8 +212,7 @@ test("condensed statics needs the component tables", () => {
   }
 });
 
-// Normal modes and buckling condense their units by Craig-Bampton (eigenPlatePair, CRAIG_BAMPTON_MODES below); the
-// streamed path is a path of statics only.
+// Normal modes and buckling condense their units by Craig-Bampton (eigenPlatePair, CRAIG_BAMPTON_MODES below).
 for (const analysis of ["modes", "buckling"]) {
   test(`Craig-Bampton ${analysis} of two plates are those of the full path`, () => {
     withComponents(eigenPlatePair(analysis, PLATE_DIVISIONS), (model) => {
@@ -209,11 +222,6 @@ for (const analysis of ["modes", "buckling"]) {
       assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
       const difference = eigenvalueDifference(full, condensed);
       assert.ok(difference < CRAIG_BAMPTON_DIFFERENCE, `roots ${difference}`);
-    });
-  });
-  test(`the streamed path is refused for ${analysis}`, () => {
-    withComponents(eigenPlatePair(analysis, PLATE_DIVISIONS), (model) => {
-      assert.throws(() => solver.run(model, analysis, { streamed: true }), /streamed path is offered for statics/);
     });
   });
 }
@@ -644,6 +652,22 @@ test("a condensed trim of a wing of two mixed hybrid plates is the full path's",
   });
 });
 
+test("the estimate of a trim gives its full path, names the path its condensation takes and what it leaves out", () => {
+  withMixedComponents(twoPlateWing(), (model) => {
+    const estimate = solver.estimate(model, "aeroelastic");
+    assert.equal(estimate.path, "full");
+    assert.equal(estimate.fits, true);
+    assert.match(estimate.full.note, /aerodynamic matrices .* are not counted/);
+    assert.equal(estimate.condensed.estimated, false);
+    assert.ok(solver.run(model, "aeroelastic", { memoryBytes: estimate.full.memoryBytes }).report.peakBudgetBytes > 0);
+    // With a condensation the run takes the condensed path, which has no estimate: no verdict.
+    const condensed = solver.estimate(model, "aeroelastic", { condensation: "all" });
+    assert.equal(condensed.path, "condensed");
+    assert.equal(condensed.fits, null);
+    assert.match(condensed.advice, /^the condensed path of this run has no estimate: .*statics only/);
+  });
+});
+
 // The grid point forces of a model of the mixed hybrid formulation (docs/mixed-hybrid-formulation-spec.md section
 // 10.1) on the condensed path: the table of the full path, row by row. `connection` joins the plates: springs (on the
 // rotations: observer relations, the formulation's rows) or a fastener (a relation of a card on the shells' unknowns).
@@ -954,6 +978,113 @@ test("the solver left the choice takes the condensed path when the full factor d
     assert.ok(chosen.condensation.condensedUnits.length > 1);
     assert.ok(chosen.report.peakBudgetBytes <= TIGHT_MEMORY_BYTES);
     assertSameResults(solver.run(model, "statics"), chosen);
+  });
+});
+
+// The estimate of a run (solver.estimate): whether it fits the memory it may use, found without running it. The
+// estimate of a path is the smallest budget it is estimated to pass in: a run given that budget passes, and a run
+// given half of it does not, so the estimate bounds the need from above without being loose.
+const sumOf = (terms) => terms.reduce((sum, term) => sum + term.bytes, 0);
+test("the estimate of a static run bounds the smallest memory its full path passes in", () => {
+  withModelOf(onePlate(TIGHT_PLATE_DIVISIONS), (model) => {
+    const estimate = solver.estimate(model, "statics");
+    assert.equal(estimate.path, "full");
+    assert.equal(estimate.pathChoice, "");
+    assert.equal(estimate.fits, true);
+    assert.match(estimate.advice, /^the run fits: the full path needs about /);
+    assert.ok(estimate.solvedDofs > 0 && estimate.solvedDofs < estimate.dofs);
+    assert.ok(estimate.full.estimated && estimate.full.fits);
+    assert.equal(sumOf(estimate.full.terms), estimate.full.memoryBytes);
+    assert.deepEqual(estimate.full.terms.map((term) => term.bytes),
+      estimate.full.terms.map((term) => term.bytes).sort((a, b) => b - a), "the terms largest first");
+    assert.ok(estimate.full.terms.some((term) => term.name === "factor"));
+    const within = solver.run(model, "statics", { memoryBytes: estimate.full.memoryBytes });
+    assert.ok(within.report.peakBudgetBytes <= estimate.full.memoryBytes);
+    assert.equal(estimate.dofs, within.report.dofs);
+    assert.equal(estimate.solvedDofs, within.report.solvedDofs);
+    assert.throws(() => solver.run(model, "statics", { memoryBytes: estimate.full.memoryBytes / 2 }),
+      /memory budget exceeded/);
+    // The same estimate on any number of threads: the smallest budget is that of one thread.
+    assert.equal(solver.estimate(model, "statics", { threads: 1 }).full.memoryBytes, estimate.full.memoryBytes);
+  });
+});
+
+// A grid point of solids alone has no stiffness on its rotations: a run holds them, and the estimate leaves them out
+// of the equations it counts. Two SolidHexa of eight grid points each, four of them held: 3 × 12 equations.
+const SOLID_PAIR_EQUATIONS = 36;
+test("the estimate of a model of solids counts the equations its run factorises", () => {
+  withModelOf(solidBlockPair().text, (model) => {
+    const estimate = solver.estimate(model, "statics");
+    assert.equal(estimate.solvedDofs, SOLID_PAIR_EQUATIONS);
+    const run = solver.run(model, "statics", { memoryBytes: estimate.full.memoryBytes });
+    assert.equal(run.report.solvedDofs, SOLID_PAIR_EQUATIONS);
+  });
+});
+
+test("the estimate of a run that does not fit names the path that does, and a run agrees", () => {
+  withAutomaticUnits(onePlate(TIGHT_PLATE_DIVISIONS), MANY_UNITS_BYTES, (model) => {
+    // The full path within 15 MB: refused by the estimate as by the run; the condensed path of the memory mode
+    // "auto" fits, which the advice says.
+    const condensation = { units: "automatic", memoryMode: "auto" };
+    const full = solver.estimate(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES });
+    assert.equal(full.budgetBytes, TIGHT_MEMORY_BYTES);
+    assert.equal(full.path, "full");
+    assert.equal(full.fits, false);
+    assert.equal(full.full.fits, false);
+    assert.match(full.advice, /^the run does not fit: the full path needs about .* above the 15 MB it may use/);
+    // The solver left the choice: the estimate names the path the run takes, with the reason the run gives.
+    const chosen = solver.estimate(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES, condensation });
+    assert.equal(chosen.path, "condensed");
+    assert.equal(chosen.fits, true);
+    assert.ok(chosen.condensed.estimated && chosen.condensed.fits);
+    assert.ok(chosen.condensed.memoryBytes <= TIGHT_MEMORY_BYTES);
+    assert.ok(chosen.condensed.terms.length > 0);
+    assert.match(chosen.advice, /^the run fits: the condensed path needs about /);
+    const run = solver.run(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES, condensation });
+    assert.equal(run.condensation.path, chosen.path);
+    assert.equal(run.condensation.pathChoice, chosen.pathChoice);
+  });
+});
+
+test("the estimate of the condensed path is the memory its run requires before it condenses", () => {
+  withAutomaticUnits(onePlate(TIGHT_PLATE_DIVISIONS), MANY_UNITS_BYTES, (model) => {
+    // The memory mode "speed" keeps every recovery; "auto" comes down to the strategy that keeps the least.
+    const speed = solver.estimate(model, "statics", { condensation: "all" });
+    assert.equal(speed.path, "condensed");
+    assert.match(speed.condensed.note, /the memory modes auto and low_memory need at least /);
+    const auto = solver.estimate(model, "statics", { condensation: { units: "all", memoryMode: "auto" } });
+    assert.ok(auto.condensed.memoryBytes < speed.condensed.memoryBytes);
+    assert.ok(solver.run(model, "statics",
+      { condensation: "all", memoryBytes: speed.condensed.memoryBytes }).report.peakBudgetBytes > 0);
+    assert.throws(() => solver.run(model, "statics",
+      { condensation: "all", memoryBytes: speed.condensed.memoryBytes - 1 }), /memory budget exceeded/);
+  });
+});
+
+test("the estimate says what it has no figure for, and refuses what a run refuses", () => {
+  // A model read without its units: no condensed path to estimate.
+  withModelOf(onePlate(), (model) => {
+    const estimate = solver.estimate(model);
+    assert.equal(estimate.full.estimated, true);
+    assert.equal(estimate.condensed.estimated, false);
+    assert.equal(estimate.condensed.fits, null);
+    assert.match(estimate.condensed.note, /read without its component tables/);
+    // A budget below the model itself is an answer, not an error.
+    const tiny = solver.estimate(model, "statics", { memoryBytes: 1000 });
+    assert.equal(tiny.fits, false);
+    assert.match(tiny.advice, /^the run does not fit: the model of the analysis alone needs more than /);
+    assert.throws(() => solver.estimate(model, "statics", { memory: 1000 }),
+      (error) => error instanceof TypeError && /unknown key 'memory'/.test(error.message));
+    assert.throws(() => solver.estimate(model, "statics", { condensation: "all" }), /component tables/);
+    assert.throws(() => solver.estimate(model, "statics", { eigenSolver: "substructuring" }),
+      /chosen for normal modes and buckling only/);
+  });
+  // A model of one unit: nothing to condense.
+  withComponents(onePlate(), (model) => {
+    const estimate = solver.estimate(model, "statics", { condensation: "all" });
+    assert.equal(estimate.path, "full");
+    assert.equal(estimate.condensed.estimated, false);
+    assert.match(estimate.condensed.note, /^no unit to condense: .*one unit/);
   });
 });
 

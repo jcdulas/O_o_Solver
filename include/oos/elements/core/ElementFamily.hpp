@@ -196,18 +196,6 @@ struct ElementLoadContext
 // The displacements of the whole model a recovery facet reads from: six values per grid point row (translations then
 // rotations, in the displacement system CD of the grid point), one per scalar point row; and the temperatures of the
 // subcase when it has a thermal load (the recovery subtracts the thermal strains: σ = E (ε − α ΔT)).
-//
-// With `slots` (the streamed path: the displacements of some points only, a region's), `grid` holds six
-// values per grid slot and `scalar` one per scalar slot, a point row's slot given by `slots` (−1: a point the caller
-// did not give, which no element recovered reads); `entity` holds the values of the entities the region gives, each
-// entity's DOFs in a block of their own at the offset `slots` gives (−1: an entity the caller did not give).
-struct DisplacementSlots
-{
-    std::span<const std::int32_t> gridSlots;     // per grid point row of the model
-    std::span<const std::int32_t> scalarSlots;   // per scalar point row of the model
-    std::span<const std::int64_t> entityOffsets; // per entity row of the layout (empty: no entity)
-};
-
 // The acceleration field of the inertial loads of a case where it is affine in the position: a(x) = gradient·x +
 // constant, x and a in the basic system, times the mass factor of the model, so that the body force of a material of
 // density ρ is ρ·a(x). A uniform acceleration (GravityLoad) is its constant; a rotation about an axis
@@ -230,16 +218,14 @@ struct BodyAcceleration
 
 struct NodalDisplacements
 {
-    std::span<const double> grid;                      // 6 · NodeTable::rowCount() values (6 per grid slot)
-    std::span<const double> scalar;                    // one per scalar point row (per scalar slot)
+    std::span<const double> grid;                      // 6 · NodeTable::rowCount() values (6 per grid point row)
+    std::span<const double> scalar;                    // one per scalar point row
     const ElementTemperatures* temperatures = nullptr; // null: no thermal load; not owned
-    const DisplacementSlots* slots = nullptr;          // null: the rows of the model; not owned
     // Optional line loads for recovery, with batch row indices. Families select the loads of each recovered row.
     // They change the affine part of a linear output; its displacement slopes keep the ordinary output layout.
     std::span<const ElementLineLoad> lineLoads{};
-    // The values of the entities of the formulation (EntityLayout::totalDofCount() values, in the layout's order; with
-    // `slots`, the blocks of the entities the region gives, at DisplacementSlots::entityOffsets), and the layout; empty
-    // and null for a model without entities.
+    // The values of the entities of the formulation (EntityLayout::totalDofCount() values, in the layout's order), and
+    // the layout; empty and null for a model without entities.
     std::span<const double> entity{};
     const EntityLayout* entityLayout = nullptr; // not owned
     // The acceleration field of the inertial loads of the case (BodyAcceleration), or null: none; not owned. Read by
@@ -267,26 +253,16 @@ struct NodalDisplacements
             // The displacements of a model with entities are made by ofGSet, with the layout; without it, the entity
             // values were left out (a bug of the caller, not a zero displacement).
             OOS_ASSERT(entityLayout != nullptr);
-            const std::int64_t first = slots != nullptr && !slots->entityOffsets.empty()
-                                           ? slots->entityOffsets[static_cast<std::size_t>(dof.row)]
-                                           : entityLayout->dofOffset(dof.row);
+            const std::int64_t first = entityLayout->dofOffset(dof.row);
             OOS_ASSERT(first >= 0);
             const std::size_t at = static_cast<std::size_t>(first) + static_cast<std::size_t>(dof.component);
             OOS_ASSERT(at < entity.size());
             return entity[at];
         }
+        const auto row = static_cast<std::size_t>(dof.row);
         if (dof.kind == input::PointKind::Scalar)
-            return scalar[slotOf(dof)];
-        return grid[slotOf(dof) * 6 + static_cast<std::size_t>(dof.component) - 1];
-    }
-    // The grid or scalar slot of a DOF's point (its row without slots).
-    [[nodiscard]] std::size_t slotOf(const ElementDof& dof) const
-    {
-        if (slots == nullptr)
-            return static_cast<std::size_t>(dof.row);
-        const std::span<const std::int32_t> of =
-            dof.kind == input::PointKind::Scalar ? slots->scalarSlots : slots->gridSlots;
-        return static_cast<std::size_t>(of[static_cast<std::size_t>(dof.row)]);
+            return scalar[row];
+        return grid[row * 6 + static_cast<std::size_t>(dof.component) - 1];
     }
 };
 

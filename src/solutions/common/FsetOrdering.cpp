@@ -16,9 +16,8 @@ namespace oos::solutions
 FsetOrdering::FsetOrdering(const linalg::NodeGraph& graph, const assembly::DofMap& dofMap,
                            const assembly::DofSets& sets, assembly::DofSet keptSet, linalg::OrderingMethod ordering,
                            base::MemoryBudget& budget, base::ThreadPool* pool,
-                           const base::CancellationToken* cancellation, std::span<const std::int32_t> lastNodes,
-                           const linalg::AmalgamationThresholds& thresholds, linalg::ComponentCuts cuts,
-                           std::span<const std::int32_t> componentOfNode)
+                           const base::CancellationToken* cancellation,
+                           const linalg::AmalgamationThresholds& thresholds)
 {
     base::Stopwatch watch;
     const base::BudgetedBuffer<std::uint8_t> dofCounts = dofMap.nodeDofCounts(budget);
@@ -74,24 +73,8 @@ FsetOrdering::FsetOrdering(const linalg::NodeGraph& graph, const assembly::DofMa
     const std::span<const std::int32_t> nodes = keptNodes.span().first(kept);
     const std::span<const std::int32_t> nodeWeights = weights.span().first(kept);
     const linalg::NodeGraph subgraph = graph.inducedSubgraph(nodes, budget);
-    // The nodes ordered last, as positions in the kept nodes (sorted: a binary search).
-    std::vector<std::int32_t> trailing; // bounded by lastNodes
-    for (const std::int32_t node : lastNodes)
-    {
-        const auto found = std::lower_bound(nodes.begin(), nodes.end(), node);
-        if (found != nodes.end() && *found == node)
-            trailing.push_back(static_cast<std::int32_t>(found - nodes.begin()));
-    }
-    // The components of the kept nodes, for the dissection's cuts.
-    base::BudgetedBuffer<std::int32_t> components(budget, componentOfNode.empty() ? 0 : kept, "f-set node components");
-    for (std::size_t k = 0; k < components.size(); ++k)
-        components[k] = componentOfNode[static_cast<std::size_t>(nodes[k])];
-    linalg::DissectionOptions dissection;
-    dissection.componentCuts = cuts;
-    dissection.componentOfNode = components.span();
-    const linalg::NodePermutation order =
-        linalg::ConstrainedOrdering(dissection)
-            .order(subgraph, nodeWeights, coordinates.span().first(kept), trailing, ordering, budget, pool, control);
+    const linalg::NodePermutation order = linalg::ConstrainedOrdering().order(
+        subgraph, nodeWeights, coordinates.span().first(kept), {}, ordering, budget, pool, control);
     m_timings.ordering = watch.lap();
     m_symbolic = linalg::SymbolicFactor::analyse(subgraph, nodeWeights, order, 0, thresholds, budget, control);
 

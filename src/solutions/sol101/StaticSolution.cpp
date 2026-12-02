@@ -73,9 +73,9 @@ constexpr double EXTERNAL_WORK_FACTOR = 0.5;
 // The share of the memory budget left at the start that the result tables may take when the caller gives no limit:
 // the other half for the factorisation and the recovery.
 constexpr double OUTPUT_BUDGET_FRACTION = 0.5;
-// The subcases whose tables a streamed run holds at once: the one being recovered and those the destination has not
+// The subcases whose tables a run that sends them to a sink holds at once: the one being recovered and those the destination has not
 // taken yet (a caller queues up to four).
-constexpr std::uint64_t STREAMED_SUBCASES_IN_FLIGHT = 5;
+constexpr std::uint64_t SINK_SUBCASES_IN_FLIGHT = 5;
 // The fewest cases of a constraint set that share a thermal case's temperature sets for its element tables to be
 // recovered by blocks: each set of temperatures costs the rows at rest of the
 // block once more (a recovery at zero displacements), which these cases share. Calibrated on a thermal plate
@@ -1085,32 +1085,16 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             "StaticSolution: the load basis is kept without sections, zones, envelopes, MonitorNodeForceSum3, external "
             "units or a "
             "staged run; ask for those in another run (a bug of the caller that gave them: report it)");
-    // The full path streamed keeps a load basis only with declared quantities or the fixed rows of declared cuts
-    // its regions are gone after the solve.
-    const bool isStreamedBasis = m_options.isStreamed && m_options.keepsLoadBasis &&
-                                 (m_options.basisQuantities != nullptr || m_options.basisFixedRows.isRequested);
-    if (m_options.isStreamed &&
-        ((m_options.condensation && !m_options.condensation->isFullPath()) || m_options.keepsSystems ||
-         (m_options.keepsLoadBasis && !isStreamedBasis) || !m_options.sectionLoads.isEmpty() ||
-         !m_options.zones.isEmpty() || !m_options.monitorPoints3.empty() || !m_options.externalUnits.empty() ||
-         !m_options.keptDisplacements.empty() || isStagedRun))
-        throw std::invalid_argument(
-            "StaticSolution: the full path streamed takes no condensation plan, kept systems, load basis handed over, "
-            "sections, zones, MonitorNodeForceSum3, external units or kept displacements (its regions keep nothing "
-            "after the "
-            "solve); ask for those on the full path or the condensed path");
     // The loads the caller adds to one case (StaticOptions::appliedLoads) enter the load basis of the full path alone:
-    // the units of the condensed path and the fronts of the streamed path make their loads from the model's cards, and
-    // would solve the case without them.
-    if (!m_options.appliedLoads.entries.empty() &&
-        (m_options.isStreamed || (m_options.condensation && !m_options.condensation->isFullPath())))
+    // the units of the condensed path make their loads from the model's cards, and would solve the case without them.
+    if (!m_options.appliedLoads.entries.empty() && m_options.condensation && !m_options.condensation->isFullPath())
         throw std::invalid_argument(
             "StaticSolution: the loads added to a case (StaticOptions::appliedLoads) are taken on the full path only, "
-            "not streamed nor condensed; run that case on the full path");
-    if (m_options.keepsThermalUnits && (!m_options.keepsLoadBasis || m_options.isStreamed ||
-                                        (m_options.condensation && !m_options.condensation->isFullPath())))
+            "not condensed; run that case on the full path");
+    if (m_options.keepsThermalUnits &&
+        (!m_options.keepsLoadBasis || (m_options.condensation && !m_options.condensation->isFullPath())))
         throw std::invalid_argument(
-            "StaticSolution: the thermal units of a load basis are kept on the full path only, not streamed nor "
+            "StaticSolution: the thermal units of a load basis are kept on the full path only, not "
             "condensed (a bug of the caller that asked it: report it)");
     std::vector<base::EntityId> excludedCases; // with keepsLoadBasis: the subcases left out (a thermal load)
 
@@ -1250,10 +1234,10 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         const std::uint64_t limit = m_options.outputLimitBytes.value_or(
             static_cast<std::uint64_t>(OUTPUT_BUDGET_FRACTION * static_cast<double>(budget.available())));
         // Tables that do not fit in memory go to the result sink, when there is one, within what it can take.
-        results.areTablesStreamed = !isStagedRun && m_options.resultSink && estimate.totalBytes() > limit;
-        if (results.areTablesStreamed && m_options.sinkLimitBytes)
+        results.areTablesSentToSink = !isStagedRun && m_options.resultSink && estimate.totalBytes() > limit;
+        if (results.areTablesSentToSink && m_options.sinkLimitBytes)
             estimate.requireWithinDestination(*m_options.sinkLimitBytes);
-        else if (!results.areTablesStreamed && !isStagedRun && !m_options.keepsLoadBasis)
+        else if (!results.areTablesSentToSink && !isStagedRun && !m_options.keepsLoadBasis)
             estimate.requireWithin(limit);
         // The section and cut loads: their definitions checked with the model, before any
         // factorisation, and their rows made.
@@ -1279,11 +1263,11 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         // point).
         for (const output::MonitorPoint3Definition& definition : m_options.monitorPoints3)
             monitors3.emplace_back(definition, snapshot, elementSet, dofMap);
-        // What the tables hold in memory until the end: all of them, or the subcases a streaming sink has in flight.
-        resultTableBytes = results.areTablesStreamed
+        // What the tables hold in memory until the end: all of them, or the subcases a sink has in flight.
+        resultTableBytes = results.areTablesSentToSink
                                ? estimate.totalBytes() /
                                      static_cast<std::uint64_t>(std::max<std::int64_t>(estimate.caseCount(), 1)) *
-                                     STREAMED_SUBCASES_IN_FLIGHT
+                                     SINK_SUBCASES_IN_FLIGHT
                                : estimate.totalBytes();
         progress = beginStage(m_options.monitor, "connectivity", 1);
     };
@@ -1294,8 +1278,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     // The condensed path assembles no Kgg (each unit computes its own matrices): nothing is kept for it, so that the
     // memory plan of the condensation does not start with element matrices no one reads.
     const bool isCondensedPath = m_options.condensation && !m_options.condensation->isFullPath();
-    modelOptions.keptStiffnessBudgetFraction =
-        isCondensedPath || m_options.isStreamed ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
+    modelOptions.keptStiffnessBudgetFraction = isCondensedPath ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
     if (!m_options.externalUnits.empty())
     {
         // On the condensed path an external unit is a unit of the interface problem (CondensedStatics).
@@ -1342,8 +1325,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         const bool isPlainRun = !m_options.keepsSystems && !m_options.keepsLoadBasis &&
                                 m_options.condensation == nullptr &&
                                 (m_options.snapshotIndex == nullptr || m_options.isIndexOfThisRun) &&
-                                !m_options.observeDisplacements && !m_options.isStreamed &&
-                                m_options.externalUnits.empty() &&
+                                !m_options.observeDisplacements && m_options.externalUnits.empty() &&
                                 m_options.sectionLoads.isEmpty() && m_options.zones.isEmpty() &&
                                 m_options.envelopes.empty() && m_options.analysis == AnalysisKind::Statics;
         return !isPlainRun || std::any_of(plans.begin(), plans.end(), asks) ||
@@ -1578,8 +1560,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     // The load basis handed over: the basis of each constraint set chosen now, before any factorisation
     // or condensation, and the memory its units keep checked against the budget (planLoadBasis).
     LoadBasisPlan basisPlan;
-    // (On the full path streamed the basis of each set is chosen by StreamedStatics, its memory in the streamed plan.)
-    if (results.loadBasis && !m_options.isStreamed)
+    if (results.loadBasis)
     {
         basisPlan = planLoadBasis(snapshot, m_options, model, loadBuilder, subcases, spcSets, groups, reliefModes,
                                   budget, sink);
@@ -1931,7 +1912,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         check.spcForces = output::LoadResultant::of(dofMap, state.spcForces, referencePoint);
         addResultant(check.spcForces, state.unrecoveredReactions, referencePoint);
         tables.check = std::move(check);
-        if (results.areTablesStreamed)
+        if (results.areTablesSentToSink)
         {
             // The tables leave as soon as they are made: nothing of them stays for the next cases.
             output::ResultArrays batch;
@@ -2115,7 +2096,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     };
 
     // The grid point weight generator (PARAM WeightReferenceNode) and the UserDofSet table (PARAM DofSetPrint) are made
-    // from the mass and the solved sets of the full path, which the condensed and streamed paths do not form: an
+    // from the mass and the solved sets of the full path, which the condensed path does not form: an
     // information diagnostic says so (the weight once per run, the table per constraint set that asks for it), as the
     // condensed eigenvalue solution does.
     bool isWeightNoteMade = false;
@@ -2194,101 +2175,6 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                         "inertia relief with enforced displacements (SinglePointConstr D, EnforcedMotionConstr) is not "
                         "supported by this version of O_o_Solver; remove one of them"));
         results.timings.setup += watch.lap();
-
-        if (m_options.isStreamed)
-        {
-            // The full path streamed: the set solved without its factor, its outputs made region
-            // by region (StreamedStatics).
-            for (const std::size_t s : group)
-                if (isCombined[s] != 0 && !results.loadBasis)
-                    sink.report(
-                        subcaseProblem(subcases[s].label, base::Severity::Error, "streamed-unsupported",
-                                       "expected no SubcaseCombination on the full path streamed (its regions keep no "
-                                       "case's vectors to combine); solve it on the full path "
-                                       "(not streamed) or the condensed path"));
-            stopOnErrors(sink, "the assembly");
-            reportFullPathOutputs(first, "the full path streamed", "run the full path (not streamed)");
-            // The load basis: no output of the cases, the declared quantities and cuts of the vectors.
-            const std::vector<output::OutputPlan> noOutputs(results.loadBasis ? subcases.size() : 0);
-            StreamedStatics::GroupInputs streamedInputs;
-            streamedInputs.model = &model;
-            streamedInputs.loads = &loadBuilder;
-            streamedInputs.elementTables = &elementTableBuilder;
-            streamedInputs.nodalTables = &tableBuilder;
-            streamedInputs.subcases = subcases;
-            streamedInputs.cases = group;
-            std::vector<std::optional<elements::BodyAcceleration>> streamedAccelerations; // per case of the set
-            for (const std::size_t s : group)
-                streamedAccelerations.push_back(bodyAccelerations(subcases[s]));
-            streamedInputs.bodyAccelerations = streamedAccelerations;
-            streamedInputs.plans = plans;
-            streamedInputs.spc = &groupSpc;
-            streamedInputs.spcSets = spcSets;
-            streamedInputs.supports = userSupports;
-            streamedInputs.relief = reliefMode;
-            streamedInputs.selection =
-                ConstraintSelection{first.label, first.spc, first.mpc, first.load, first.contact};
-            streamedInputs.pivotPolicy = pivotPolicyOf(params, paramSubcase, sink);
-            streamedInputs.envelopes = envelopes.isEmpty() ? nullptr : &envelopes;
-            streamedInputs.keepsCaseTables = m_options.keepsCaseTables;
-            streamedInputs.resultBytes = resultTableBytes;
-            streamedInputs.constraintSet = static_cast<std::int32_t>(groupIndex);
-            streamedInputs.kernels = &kernels;
-            streamedInputs.pool = pool;
-            streamedInputs.cancellation = cancellation;
-            streamedInputs.tolerance = m_options.loadBasisTolerance;
-            streamedInputs.kernel = m_options.kernel;
-            if (results.loadBasis)
-            {
-                streamedInputs.plans = noOutputs;
-                // No result table either: the deck's output requests are not made for the cases of a basis.
-                streamedInputs.resultBytes = 0;
-                streamedInputs.keepsLoadBasis = true;
-                streamedInputs.basisQuantities = m_options.basisQuantities.get();
-                streamedInputs.basisSelection = m_options.basisSelection;
-                streamedInputs.basisFixedRows = basisFixedRows;
-                std::int32_t unitsBefore = 0;
-                for (const KeptLoadBasisSet& kept : results.loadBasis->sets)
-                    unitsBefore += static_cast<std::int32_t>(kept.units.size());
-                streamedInputs.firstUnit = unitsBefore + 1;
-            }
-            // The partial factor retention: none under MemoryMode::LowMemory unless it is given.
-            StreamedOptions streamedOptions = m_options.streamed;
-            if (streamedOptions.retention == StreamedRetention::Auto &&
-                m_options.memoryMode == reduction::MemoryMode::LowMemory)
-                streamedOptions.retention = StreamedRetention::None;
-            StreamedStatics::GroupResult streamed =
-                StreamedStatics::solveGroup(streamedInputs, streamedOptions, budget, sink);
-            if (!streamed.singularityTable.empty())
-                results.singularityTables.push_back(streamed.singularityTable);
-            if (results.loadBasis)
-            {
-                // The set's units, coefficients and what its vectors gave (no displacement).
-                recordLoadBases(groupIndex, group, *streamed.loadCases);
-                KeptLoadBasisSet kept = keptBasisSetOf(groupIndex, group, *streamed.loadCases);
-                kept.streamed = streamed.basis;
-                kept.fixedRows = streamed.fixedRows;
-                results.loadBasis->sets.push_back(std::move(kept));
-                streamed.loadCases.reset();
-            }
-            for (std::size_t c = 0; c < group.size(); ++c)
-            {
-                SubcaseTables& tables = tablesOfSubcase[group[c]];
-                for (output::NodalResultTable& table : streamed.nodal[c])
-                    tables.nodal.push_back(std::move(table));
-                for (output::ElementResultTable& table : streamed.element[c])
-                    tables.element.push_back(std::move(table));
-            }
-            results.largestFsetSize = std::max(results.largestFsetSize, streamed.record.equations);
-            results.largestPivotRatio = std::max(results.largestPivotRatio, streamed.record.largestPivotRatio);
-            results.solvedVectorCount += streamed.record.basisVectors;
-            results.loadCaseCount += static_cast<std::int64_t>(group.size());
-            ++results.constraintSetCount;
-            results.streamed.push_back(std::move(streamed.record));
-            results.path = AnalysisPath::Streamed;
-            results.timings.solve += watch.lap();
-            continue;
-        }
 
         if (condensed)
         {
@@ -2416,14 +2302,14 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             }
             const std::vector<output::OutputPlan>& casePlans = isUnitByUnit ? unitByUnitPlans : condensedPlans;
             // The element tables of the block cases of each batch (blockCasesOf), made when the batch's displacements
-            // are known (GroupInputs::visitBatch) and taken by each case's recovery; not in a streamed run, whose batch
+            // are known (GroupInputs::visitBatch) and taken by each case's recovery; not in a run that sends its tables to a sink, whose batch
             // of cases would hold the tables of every case of the batch at once.
             // PERFORMANCE: the condensed path's cases recovered by blocks rather than each alone from the g-set vector
             // of its batch.
             // Measured: 400 plates, 32 cases, 40 recovered, 5.1 → 1.9 s of recovery.
             const BlockCases condensedBlocks =
                 blockCasesOf(group, subcases, casePlans, loadBuilder, snapshot, index.points(),
-                             m_options.isRecoveredCaseByCase || results.areTablesStreamed, budget, bodyAccelerations);
+                             m_options.isRecoveredCaseByCase || results.areTablesSentToSink, budget, bodyAccelerations);
             // The rows of each recovered unit (unit by unit): its element tables, made as the batches make the cases'
             // (by blocks of cases, or case by case), and its interior points' displacements, offered to the envelopes
             // in the order of the cases. The plan of a unit made at its first batch.
@@ -3078,8 +2964,9 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         // The cases whose element tables are recovered by blocks (blockCasesOf).
         const BlockCases blockCases = blockCasesOf(group, subcases, plans, loadBuilder, snapshot, index.points(),
                                                    m_options.isRecoveredCaseByCase, budget, bodyAccelerations);
-        // A streamed run holds the tables of STREAMED_SUBCASES_IN_FLIGHT subcases: its blocks stay within them.
-        const std::size_t blockLimit = results.areTablesStreamed ? STREAMED_SUBCASES_IN_FLIGHT - 1 : batch;
+        // A run that sends its tables to a sink holds those of SINK_SUBCASES_IN_FLIGHT subcases: its blocks stay
+        // within them.
+        const std::size_t blockLimit = results.areTablesSentToSink ? SINK_SUBCASES_IN_FLIGHT - 1 : batch;
         std::vector<linalg::DenseMatrix> combined; // per quantity, g × batch
         for (std::size_t q = 0; q < QUANTITY_COUNT; ++q)
             combined.emplace_back(budget, gSize, isUsed[q] ? batch : 0, "combined case results");
@@ -3501,8 +3388,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                 results.loadBases.push_back(std::move(record));
             }
     }
-    // The full path streamed's memory plan alone (stage "memory_plan") stops before any output: no envelope.
-    if (!envelopes.isEmpty() && !(m_options.isStreamed && m_options.streamed.isMemoryPlanOnly))
+    if (!envelopes.isEmpty())
         results.envelopes = envelopes.tables();
     if (sectionRun)
     {

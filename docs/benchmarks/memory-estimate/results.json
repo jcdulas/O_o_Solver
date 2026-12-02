@@ -1,0 +1,1439 @@
+{
+ "format_version": 1,
+ "date": "2026-12-02T18:34:07+00:00",
+ "machine": {
+  "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
+  "physical_cores": 6,
+  "logical_cores": 12,
+  "memory_bytes": 34164101120,
+  "os": "Windows-11-10.0.26200-SP0"
+ },
+ "software": {
+  "oo_solver": "0.2.12",
+  "oo_model": "0.2.4",
+  "python": "3.13.3"
+ },
+ "note": "the sources that follow version 0.2.12 (a development build of the package)",
+ "runs": [
+  {
+   "model": "plate",
+   "target_dofs": 6000.0,
+   "dofs": 6534,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 6240,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 16909599,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 8429340
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 3519464
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 2844468
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 1127164
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 805219
+    },
+    {
+     "name": "model",
+     "bytes": 126227
+    },
+    {
+     "name": "result tables",
+     "bytes": 57717
+    }
+   ],
+   "smallest_budget_bytes": 15435337,
+   "peak_budget_bytes": 17961121,
+   "estimate_s": 0.019492600113153458,
+   "run_s": 0.04866980004590005,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 329529618,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 207112896
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 56690024
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 30195704
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 15691886
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    },
+    {
+     "name": "result tables",
+     "bytes": 881973
+    }
+   ],
+   "smallest_budget_bytes": 304165994,
+   "peak_budget_bytes": 381698503,
+   "estimate_s": 0.35160289995837957,
+   "run_s": 1.0966239999979734,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 329529618,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 207112896
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 56690024
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 30195704
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 15691886
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    },
+    {
+     "name": "result tables",
+     "bytes": 881973
+    }
+   ],
+   "smallest_budget_bytes": 303020615,
+   "peak_budget_bytes": 391784231,
+   "estimate_s": 0.15283789997920394,
+   "run_s": 0.44867499999236315,
+   "eigen_solver": null
+  },
+  {
+   "model": "cylinder",
+   "target_dofs": 100000.0,
+   "dofs": 99864,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 98724,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 356181176,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 216596668
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 56708168
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 46071132
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16993264
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 16961008
+    },
+    {
+     "name": "model",
+     "bytes": 1968804
+    },
+    {
+     "name": "result tables",
+     "bytes": 882132
+    }
+   ],
+   "smallest_budget_bytes": 321912428,
+   "peak_budget_bytes": 388724443,
+   "estimate_s": 0.38106529996730387,
+   "run_s": 1.0432644999818876,
+   "eigen_solver": null
+  },
+  {
+   "model": "wingbox",
+   "target_dofs": 100000.0,
+   "dofs": 100560,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 100200,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 366847114,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 245452248
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 59110808
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 24793940
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 17468910
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 17111584
+    },
+    {
+     "name": "model",
+     "bytes": 2021344
+    },
+    {
+     "name": "result tables",
+     "bytes": 888280
+    }
+   ],
+   "smallest_budget_bytes": 338344635,
+   "peak_budget_bytes": 492137653,
+   "estimate_s": 0.34510779997799546,
+   "run_s": 1.0210373000008985,
+   "eigen_solver": null
+  },
+  {
+   "model": "block",
+   "target_dofs": 100000.0,
+   "dofs": 185856,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 92160,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 862558082,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 523109904
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 156655448
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 102517696
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 41074194
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 31611904
+    },
+    {
+     "name": "model",
+     "bytes": 5947208
+    },
+    {
+     "name": "result tables",
+     "bytes": 1641728
+    }
+   ],
+   "smallest_budget_bytes": 793436035,
+   "peak_budget_bytes": 1238534301,
+   "estimate_s": 1.1404290000209585,
+   "run_s": 2.9331958999391645,
+   "eigen_solver": null
+  },
+  {
+   "model": "assembly",
+   "target_dofs": 100000.0,
+   "dofs": 104544,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 103752,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 563751858,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 218772840
+    },
+    {
+     "name": "vectors of the load cases",
+     "bytes": 175633920
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 57745160
+    },
+    {
+     "name": "result tables",
+     "bytes": 33244992
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 31559100
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 26845326
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 17788864
+    },
+    {
+     "name": "model",
+     "bytes": 2161656
+    }
+   ],
+   "smallest_budget_bytes": 552546603,
+   "peak_budget_bytes": 631481832,
+   "estimate_s": 0.14666560001205653,
+   "run_s": 2.492767699994147,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 1000000.0,
+   "dofs": 1003686,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 1000008,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 4033185660,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 2759382572
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 576881864
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 305491896
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 192056460
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 170643004
+    },
+    {
+     "name": "model",
+     "bytes": 19863971
+    },
+    {
+     "name": "result tables",
+     "bytes": 8865893
+    }
+   ],
+   "smallest_budget_bytes": 3764887423,
+   "peak_budget_bytes": 4546279154,
+   "estimate_s": 1.2747156999539584,
+   "run_s": 5.257865899940953,
+   "eigen_solver": null
+  },
+  {
+   "model": "block",
+   "target_dofs": 300000.0,
+   "dofs": 639360,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 317952,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 4351822658,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 2932231152
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 555522776
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 521501408
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 207229650
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 108707584
+    },
+    {
+     "name": "model",
+     "bytes": 20982408
+    },
+    {
+     "name": "result tables",
+     "bytes": 5647680
+    }
+   ],
+   "smallest_budget_bytes": 4002996174,
+   "peak_budget_bytes": 6485867221,
+   "estimate_s": 1.3037370999809355,
+   "run_s": 6.369438499910757,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 20000.0,
+   "dofs": 308798,
+   "analysis": "statics",
+   "threads": 1,
+   "formulation": "MixedHybridFormulation",
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 296265,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 1549278246,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 733164520
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 586754116
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 92169900
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 73775154
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 52512044
+    },
+    {
+     "name": "model",
+     "bytes": 10718019
+    },
+    {
+     "name": "result tables",
+     "bytes": 184493
+    }
+   ],
+   "smallest_budget_bytes": 1439111057,
+   "peak_budget_bytes": 1674601958,
+   "estimate_s": 1.697602300089784,
+   "run_s": 7.613552299910225,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "modes",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 565938190,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 207112896
+    },
+    {
+     "name": "stiffness, mass and shifted matrices",
+     "bytes": 157312474
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 101054208
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 37744630
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 26949437
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "result tables",
+     "bytes": 8819730
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 7987680
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    }
+   ],
+   "smallest_budget_bytes": 504187908,
+   "peak_budget_bytes": 645360523,
+   "estimate_s": 0.39634430001024157,
+   "run_s": 3.7907893999945372,
+   "eigen_solver": null
+  },
+  {
+   "model": "block",
+   "target_dofs": 100000.0,
+   "dofs": 185856,
+   "analysis": "modes",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 92160,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 1243575918,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 523109904
+    },
+    {
+     "name": "stiffness, mass and shifted matrices",
+     "bytes": 369573242
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 128147120
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 94682880
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 59217900
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 31611904
+    },
+    {
+     "name": "result tables",
+     "bytes": 16417280
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 14868480
+    },
+    {
+     "name": "model",
+     "bytes": 5947208
+    }
+   ],
+   "smallest_budget_bytes": 1121373746,
+   "peak_budget_bytes": 1888629469,
+   "estimate_s": 1.4260775999864563,
+   "run_s": 8.11349350004457,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 400000.0,
+   "dofs": 402486,
+   "analysis": "modes",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 400158,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 2443603442,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 994764200
+    },
+    {
+     "name": "stiffness, mass and shifted matrices",
+     "bytes": 640405994
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 395290880
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 152633715
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 116362068
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 68439004
+    },
+    {
+     "name": "result tables",
+     "bytes": 35552930
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 32198880
+    },
+    {
+     "name": "model",
+     "bytes": 7955771
+    }
+   ],
+   "smallest_budget_bytes": 2199140440,
+   "peak_budget_bytes": 2759705651,
+   "estimate_s": 0.5819696000544354,
+   "run_s": 8.234023900004104,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 20000.0,
+   "dofs": 308798,
+   "analysis": "modes",
+   "threads": 6,
+   "formulation": "MixedHybridFormulation",
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 296265,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 2982537921,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "stiffness, mass and shifted matrices",
+     "bytes": 1608460386
+    },
+    {
+     "name": "factor",
+     "bytes": 733164520
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 293896192
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 142025615
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 115212375
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 52512044
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 24703840
+    },
+    {
+     "name": "model",
+     "bytes": 10718019
+    },
+    {
+     "name": "result tables",
+     "bytes": 1844930
+    }
+   ],
+   "smallest_budget_bytes": 2812118538,
+   "peak_budget_bytes": 3213849758,
+   "estimate_s": 0.625866899965331,
+   "run_s": 7.603448499925435,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "buckling",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 508767360,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 207112896
+    },
+    {
+     "name": "stiffness, differential stiffness and shifted matrices",
+     "bytes": 146329368
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 71833600
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 37744630
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 24227017
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    },
+    {
+     "name": "result tables",
+     "bytes": 1763946
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 798768
+    }
+   ],
+   "smallest_budget_bytes": 449013739,
+   "peak_budget_bytes": 592512976,
+   "estimate_s": 0.4683691000100225,
+   "run_s": 4.203776999958791,
+   "eigen_solver": null
+  },
+  {
+   "model": "cylinder",
+   "target_dofs": 400000.0,
+   "dofs": 402192,
+   "analysis": "buckling",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "status": "ok",
+   "solved_dofs": 399912,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 2330156410,
+   "estimate_note": "",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 1028373440
+    },
+    {
+     "name": "stiffness, differential stiffness and shifted matrices",
+     "bytes": 595189464
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 276665920
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 232302685
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 110959829
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 68389024
+    },
+    {
+     "name": "model",
+     "bytes": 7953120
+    },
+    {
+     "name": "result tables",
+     "bytes": 7105392
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 3217536
+    }
+   ],
+   "smallest_budget_bytes": 2060155048,
+   "peak_budget_bytes": 2636998462,
+   "estimate_s": 0.6090051999781281,
+   "run_s": 18.078563300077803,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "automatic",
+   "condensation": "recommended",
+   "memory_mode": "speed",
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 501871941,
+   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 155 MB",
+   "terms": [
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 313654418
+    },
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 124947565
+    },
+    {
+     "name": "what 12 units keep (their equations, patterns and K*)",
+     "bytes": 101728666
+    },
+    {
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 6996912
+    },
+    {
+     "name": "one load case of a batch",
+     "bytes": 4284032
+    }
+   ],
+   "smallest_budget_bytes": 506734111,
+   "peak_budget_bytes": 432413109,
+   "estimate_s": 0.3728427999885753,
+   "run_s": 0.7445086999796331,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "automatic",
+   "condensation": "recommended",
+   "memory_mode": "auto",
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 155218923,
+   "estimate_note": "auto: everything kept, every recovery at once (502 MB fit the budget of 14.6 GB); the terms are those of this strategy (502 MB), and with less memory the run recovers its units in sequence and keeps fewer factors, down to 155 MB",
+   "terms": [
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 313654418
+    },
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 124947565
+    },
+    {
+     "name": "what 12 units keep (their equations, patterns and K*)",
+     "bytes": 101728666
+    },
+    {
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 6996912
+    },
+    {
+     "name": "one load case of a batch",
+     "bytes": 4284032
+    }
+   ],
+   "smallest_budget_bytes": 155319248,
+   "peak_budget_bytes": 432192693,
+   "estimate_s": 0.3509685000171885,
+   "run_s": 0.7395614000270143,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "dofs": 99846,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "automatic",
+   "condensation": "recommended",
+   "memory_mode": "low_memory",
+   "status": "ok",
+   "solved_dofs": 98688,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 155218923,
+   "estimate_note": "low_memory: the units recovered in sequence, condensed without their factor, their equations released after their condensation and built again at their recovery, their interiors factorised again whole at their recovery; the interface problem without its factor (its factor of 35.4 MB made in its solve and released after it) (every recovery at once would need 502 MB); the terms are those of this strategy (183 MB), and with less memory the run recovers its units in sequence and keeps fewer factors, down to 155 MB",
+   "terms": [
+    {
+     "name": "the solve of the interface problem (its factor made in it, its fronts)",
+     "bytes": 91325685
+    },
+    {
+     "name": "the recovery of the largest unit in sequence (its equations built again when released, its factor and its recovery)",
+     "bytes": 61038420
+    },
+    {
+     "name": "the interface problem without its factor (its matrix)",
+     "bytes": 56480000
+    },
+    {
+     "name": "what 12 units whose equations are released keep (their boundary data, patterns and K*)",
+     "bytes": 49720761
+    },
+    {
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 6996912
+    }
+   ],
+   "smallest_budget_bytes": 155545963,
+   "peak_budget_bytes": 375658176,
+   "estimate_s": 0.3392813999671489,
+   "run_s": 0.9816754000494257,
+   "eigen_solver": null
+  },
+  {
+   "model": "block",
+   "target_dofs": 100000.0,
+   "dofs": 185856,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "automatic",
+   "condensation": "recommended",
+   "memory_mode": "speed",
+   "status": "ok",
+   "solved_dofs": 92160,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 3430856233,
+   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 2.05 GB",
+   "terms": [
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 1389559158
+    },
+    {
+     "name": "what 13 units keep (their equations, patterns and K*)",
+     "bytes": 1124821708
+    },
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 941014014
+    },
+    {
+     "name": "one load case of a batch",
+     "bytes": 8650808
+    },
+    {
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 7503492
+    }
+   ],
+   "smallest_budget_bytes": 3469654603,
+   "peak_budget_bytes": 3000782360,
+   "estimate_s": 1.0563685999950394,
+   "run_s": 5.539743599947542,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 400000.0,
+   "dofs": 402486,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "automatic",
+   "condensation": "all",
+   "memory_mode": "auto",
+   "status": "ok",
+   "solved_dofs": 400158,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 621880402,
+   "estimate_note": "auto: everything kept, every recovery at once (2.21 GB fit the budget of 14.3 GB); the terms are those of this strategy (2.21 GB), and with less memory the run recovers its units in sequence and keeps fewer factors, down to 622 MB",
+   "terms": [
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 1466194006
+    },
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 517837045
+    },
+    {
+     "name": "what 12 units keep (their equations, patterns and K*)",
+     "bytes": 398838702
+    },
+    {
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 28322632
+    },
+    {
+     "name": "one load case of a batch",
+     "bytes": 16659536
+    }
+   ],
+   "smallest_budget_bytes": 622199117,
+   "peak_budget_bytes": 1873917345,
+   "estimate_s": 1.613897699979134,
+   "run_s": 3.369500699918717,
+   "eigen_solver": null
+  },
+  {
+   "model": "assembly",
+   "target_dofs": 100000.0,
+   "dofs": 104544,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "components",
+   "condensation": "recommended",
+   "memory_mode": "speed",
+   "status": "ok",
+   "solved_dofs": 103752,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 643905315,
+   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 335 MB",
+   "terms": [
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 254535270
+    },
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 253415241
+    },
+    {
+     "name": "what 36 units keep (their equations, patterns and K*)",
+     "bytes": 118284401
+    },
+    {
+     "name": "the boundary basis of the interface",
+     "bytes": 65881728
+    },
+    {
+     "name": "the result tables",
+     "bytes": 33244992
+    }
+   ],
+   "smallest_budget_bytes": 649466672,
+   "peak_budget_bytes": 716652880,
+   "estimate_s": 0.34138599992729723,
+   "run_s": 3.59982400003355,
+   "eigen_solver": null
+  },
+  {
+   "model": "assembly",
+   "target_dofs": 100000.0,
+   "dofs": 104544,
+   "analysis": "statics",
+   "threads": 6,
+   "formulation": null,
+   "units": "components",
+   "condensation": "recommended",
+   "memory_mode": "auto",
+   "status": "ok",
+   "solved_dofs": 103752,
+   "path": "condensed",
+   "estimated_path": "condensed",
+   "estimate_bytes": 335048446,
+   "estimate_note": "auto: everything kept, every recovery at once (644 MB fit the budget of 14.2 GB); the terms are those of this strategy (644 MB), and with less memory the run recovers its units in sequence and keeps fewer factors, down to 335 MB",
+   "terms": [
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 254535270
+    },
+    {
+     "name": "the recoveries of the recovered units, all at once",
+     "bytes": 253415241
+    },
+    {
+     "name": "what 36 units keep (their equations, patterns and K*)",
+     "bytes": 118284401
+    },
+    {
+     "name": "the boundary basis of the interface",
+     "bytes": 65881728
+    },
+    {
+     "name": "the result tables",
+     "bytes": 33244992
+    }
+   ],
+   "smallest_budget_bytes": 336717277,
+   "peak_budget_bytes": 718330192,
+   "estimate_s": 0.358327699941583,
+   "run_s": 3.464709599968046,
+   "eigen_solver": null
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "analysis": "modes",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "eigen_solver": "out_of_core",
+   "status": "ok",
+   "dofs": 99846,
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 194599884,
+   "estimate_note": "the factor (205 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
+   "terms": [
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 93159168
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 37744630
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "blocks of the scratch spool",
+     "bytes": 16777216
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 9266661
+    },
+    {
+     "name": "result tables",
+     "bytes": 8819730
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 7987680
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    },
+    {
+     "name": "rows of the factor (its panels are on the scratch disk)",
+     "bytes": 1887664
+    }
+   ],
+   "smallest_budget_bytes": 119191126,
+   "peak_budget_bytes": 299146359,
+   "estimate_s": 0.325514700030908,
+   "run_s": 12.300030699931085
+  },
+  {
+   "model": "plate",
+   "target_dofs": 400000.0,
+   "analysis": "modes",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "eigen_solver": "out_of_core",
+   "status": "ok",
+   "dofs": 402486,
+   "solved_dofs": 400158,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 763067218,
+   "estimate_note": "the factor (987 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
+   "terms": [
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 363278080
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 152633715
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 68439004
+    },
+    {
+     "name": "blocks of the scratch spool",
+     "bytes": 58720256
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 36336534
+    },
+    {
+     "name": "result tables",
+     "bytes": 35552930
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 32198880
+    },
+    {
+     "name": "model",
+     "bytes": 7955771
+    },
+    {
+     "name": "rows of the factor (its panels are on the scratch disk)",
+     "bytes": 7952048
+    }
+   ],
+   "smallest_budget_bytes": 484217522,
+   "peak_budget_bytes": 1215291039,
+   "estimate_s": 0.5240845999214798,
+   "run_s": 19.731248900061473
+  },
+  {
+   "model": "block",
+   "target_dofs": 100000.0,
+   "analysis": "modes",
+   "threads": 6,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "eigen_solver": "out_of_core",
+   "status": "ok",
+   "dofs": 185856,
+   "solved_dofs": 92160,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 362902402,
+   "estimate_note": "the factor (521 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
+   "terms": [
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 128147120
+    },
+    {
+     "name": "Lanczos basis and eigenvectors",
+     "bytes": 87310080
+    },
+    {
+     "name": "blocks of the scratch spool",
+     "bytes": 58720256
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 31611904
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 17281066
+    },
+    {
+     "name": "result tables",
+     "bytes": 16417280
+    },
+    {
+     "name": "eigenvectors on the g set",
+     "bytes": 14868480
+    },
+    {
+     "name": "model",
+     "bytes": 5947208
+    },
+    {
+     "name": "rows of the factor (its panels are on the scratch disk)",
+     "bytes": 2599008
+    }
+   ],
+   "smallest_budget_bytes": 229091859,
+   "peak_budget_bytes": 1066318477,
+   "estimate_s": 0.37276549998205155,
+   "run_s": 8.7753539000405
+  },
+  {
+   "model": "plate",
+   "target_dofs": 100000.0,
+   "analysis": "buckling",
+   "threads": 1,
+   "formulation": null,
+   "units": null,
+   "condensation": null,
+   "memory_mode": null,
+   "eigen_solver": "out_of_core",
+   "status": "ok",
+   "dofs": 99846,
+   "solved_dofs": 98688,
+   "path": "full",
+   "estimated_path": "full",
+   "estimate_bytes": 328603546,
+   "estimate_note": "the factor (205 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
+   "terms": [
+    {
+     "name": "factor",
+     "bytes": 207112896
+    },
+    {
+     "name": "stiffness matrices",
+     "bytes": 56690024
+    },
+    {
+     "name": "fronts and update matrices of the factorisation",
+     "bytes": 30195704
+    },
+    {
+     "name": "DOF sets, pattern, ordering and work vectors",
+     "bytes": 16990204
+    },
+    {
+     "name": "margin of the estimate",
+     "bytes": 15647787
+    },
+    {
+     "name": "model",
+     "bytes": 1966931
+    }
+   ],
+   "smallest_budget_bytes": 304415880,
+   "peak_budget_bytes": 382012086,
+   "estimate_s": 0.3226258000358939,
+   "run_s": 33.10849050001707
+  }
+ ]
+}

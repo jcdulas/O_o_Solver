@@ -61,8 +61,8 @@ struct InterfaceFootprintInputs
 //
 // Without its factor (InterfaceInputs::keepsFactor false): problemWithoutFactorBytes the problem
 // made without its factorisation (its assembly, then its conversion), heldWithoutFactorBytes what it holds (heldBytes
-// but the factor, its rows and its solve plan), and the solve of the boundary basis's columns streamed
-// (solveBytes: linalg::StreamedSolveEstimate on the plan's symbolic factor, within the factor's margin), whose regions
+// but the factor, its rows and its solve plan), and the solve of the boundary basis's columns without the factor
+// (solveBytes: linalg::SolveWithoutFactorEstimate on the plan's symbolic factor, within the factor's margin), whose regions
 // keep at most a bound of bytes (factorBytes, its panels: every panel kept, nothing factorised again; leastRegionBytes,
 // its largest panel: a region holds one); the solve is made before the recoveries, the results of the constraint sets
 // before it kept beside it.
@@ -79,7 +79,7 @@ struct InterfaceFootprint
     std::uint64_t heldWithoutFactorBytes = 0;
     std::uint64_t factorBytes = 0;
     std::uint64_t leastRegionBytes = 0;
-    linalg::StreamedSolveEstimate streamedSolve;
+    linalg::SolveWithoutFactorEstimate solveWithoutFactor;
     std::vector<linalg::RegionSweepCost> regionCosts; // the plan's (InterfaceEstimate::regionCosts)
 
     // The peak of the interface phase beside `after`, what the phase adds once the interface problem is factorised

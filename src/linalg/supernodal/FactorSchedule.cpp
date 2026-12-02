@@ -227,7 +227,7 @@ void FactorSchedule::boundWorkspace(const SymbolicFactor& symbolic, std::size_t 
     }
     if (topOrder == TopOrder::Serial)
     {
-        // PERFORMANCE: the top part one supernode after the other in increasing order (the streamed factorisation):
+        // PERFORMANCE: the top part one supernode after the other in increasing order (the releasing factorisation):
         // its update matrix made beside the ones alive (and, not in place, its front), its children's released after
         // it; the waves of TaskGraph would count every supernode of a wave at once.
         // Measured: the interface problem of a large model's dissection units.

@@ -152,17 +152,6 @@ bool FrontAssembler::isCut() const noexcept
     return !m_maps->hasDelayedRows;
 }
 
-std::pair<std::size_t, std::size_t> FrontAssembler::childColumnsIn(std::size_t child, std::size_t first,
-                                                                   std::size_t end) const
-{
-    const std::vector<std::int32_t>& positions = m_maps->maps[child].positions;
-    const auto begin = static_cast<std::size_t>(
-        std::lower_bound(positions.begin(), positions.end(), static_cast<std::int32_t>(first)) - positions.begin());
-    const auto stop = static_cast<std::size_t>(
-        std::lower_bound(positions.begin(), positions.end(), static_cast<std::int32_t>(end)) - positions.begin());
-    return {begin, stop};
-}
-
 void FrontAssembler::assembleColumns(std::size_t first, std::size_t end, AssemblyPhase phase) const
 {
     const FrontLayout& layout = m_layout;
@@ -173,23 +162,15 @@ void FrontAssembler::assembleColumns(std::size_t first, std::size_t end, Assembl
     const auto order = static_cast<std::size_t>(layout.order());
     const auto candidates = static_cast<std::size_t>(layout.candidateCount());
     const std::size_t rowCount = order - candidates;
-    // The update matrix's columns: square of its view's leading dimension, or by blocks of columns (UpdateLayout).
-    const UpdateLayout ownLayout{static_cast<std::int64_t>(rowCount), front.contributionBlockColumns};
+    // The update matrix's columns: square of its view's leading dimension.
     const auto contributionColumn = [&](std::size_t t) -> double*
-    {
-        if (!ownLayout.isBlocked())
-            return front.contribution.data + t * front.contribution.leadingDimension;
-        return front.contribution.data + ownLayout.columnOffset(static_cast<std::int64_t>(t));
-    };
+    { return front.contribution.data + t * front.contribution.leadingDimension; };
     // Element (i, j) of the front, i >= j: in the panel when j is a candidate, else in the update matrix.
     const auto element = [&](std::size_t i, std::size_t j) -> double&
     { return j < candidates ? front.panel(i, j) : contributionColumn(j - candidates)[i - candidates]; };
     // Column j of a child's update matrix (element i at [i], i >= j).
     const auto childColumn = [](const UpdateMatrix& child, std::size_t j) -> const double*
-    {
-        const UpdateLayout layout{child.order, child.blockColumns};
-        return child.values + layout.columnOffset(static_cast<std::int64_t>(j));
-    };
+    { return child.values + j * static_cast<std::size_t>(child.order); };
 
     const std::int32_t endColumn = layout.firstColumn + layout.columnCount;
     const bool clears = phase != AssemblyPhase::ChildrenOnly;
@@ -347,40 +328,6 @@ void assembleFrontInPhases(const FrontLayout& layout, std::span<const UpdateMatr
     if (addOwnTerms)
         addOwnTerms();
     assembleFrontPieces(layout, nullptr, children, front, pool, cancellation, AssemblyPhase::ChildrenOnly);
-}
-
-void clearRightHandSides(DenseMatrixView columns, DenseMatrixView rows)
-{
-    for (std::size_t j = 0; j < columns.columns; ++j)
-        std::fill_n(&columns(0, j), columns.rows, 0.0);
-    for (std::size_t j = 0; j < rows.columns; ++j)
-        std::fill_n(&rows(0, j), rows.rows, 0.0);
-}
-
-void addChildRightHandSides(const FrontLayout& layout, std::span<const UpdateRightHandSides> children,
-                            DenseMatrixView columns, DenseMatrixView rows)
-{
-    OOS_ASSERT(layout.delayedEquations.empty());
-    std::vector<std::int32_t> positions; // per row of a child, bounded by the front
-    const auto candidates = static_cast<std::size_t>(layout.columnCount);
-    for (const UpdateRightHandSides& child : children)
-    {
-        const UpdateMatrix asMatrix{child.values, static_cast<std::int32_t>(child.rows.size()), {}, child.rows};
-        mapChildRows(layout, asMatrix, layout.columnCount, positions);
-        const std::size_t childRows = child.rows.size();
-        for (std::size_t j = 0; j < columns.columns; ++j)
-        {
-            const double* source = child.values + j * childRows;
-            for (std::size_t i = 0; i < childRows; ++i)
-            {
-                const auto position = static_cast<std::size_t>(positions[i]);
-                if (position < candidates)
-                    columns(position, j) += source[i];
-                else
-                    rows(position - candidates, j) += source[i];
-            }
-        }
-    }
 }
 
 } // namespace oos::linalg

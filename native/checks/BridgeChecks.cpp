@@ -10,6 +10,7 @@
 #include "oor/api/ControlEdits.hpp"
 #include "oos/api/Analyses.hpp"
 #include "oos/api/ModelFromDeck.hpp"
+#include "oos/api/RunEstimate.hpp"
 #include "oos/base/errors/SolverError.hpp"
 
 #include <algorithm>
@@ -461,6 +462,67 @@ CHECK_CASE("bridge: automaticUnitsOf cuts a plate into units that give the full 
                   runner.expect(whole.condensation.has_value() &&
                                     whole.condensation->note.find("one unit") != std::string::npos,
                                 "the plate as one component takes the full path");
+              });
+}
+
+CHECK_CASE("bridge: estimateRun gives the memory the runs of a plate pass in, on both paths")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = staticsDeck(plateCards(PLATE_DIVISIONS));
+                  oos::api::DeckOptions options;
+                  options.condensation = true;
+                  const auto model = oos::api::modelFromDeck(deck, options);
+                  oos::api::AutomaticUnitSettings bound;
+                  bound.maxUnitBytes = PLATE_UNIT_BYTES;
+                  const auto units = oos::api::automaticUnitsOf(deck, *model, bound);
+
+                  // The full path: an estimate whose terms sum to it, and a run that passes in it.
+                  const oos::api::RunEstimate full =
+                      oos::api::estimateRun(*model, oos::api::Analysis::Statics, {});
+                  runner.expect(!full.isCondensedPath && full.fits.value_or(false) && full.full.fits,
+                                "the full path fits the memory of the machine: " + full.advice);
+                  std::uint64_t sum = 0;
+                  for (const oos::api::MemoryTerm& term : full.full.terms)
+                      sum += term.bytes;
+                  runner.expect(full.full.isEstimated && sum == full.full.memoryBytes,
+                                "the terms of the full path sum to its estimate");
+                  oos::api::AnalysisSettings within;
+                  within.memoryBytes = full.full.memoryBytes;
+                  const auto run = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, within);
+                  runner.expect(run.report.peakBudgetBytes <= full.full.memoryBytes,
+                                "a run given the estimate of the full path passes in it");
+                  runner.expect(run.report.dofs == full.dofs && run.report.solvedDofs == full.solvedDofs,
+                                "the estimate counts the equations the run factorises");
+
+                  // The condensed path on the automatic units: the plan a condensed run enforces, to the byte.
+                  oos::api::AnalysisSettings settings;
+                  settings.condensation.unitSet = units;
+                  settings.condensation.units = oos::api::CondensedUnits::All;
+                  const oos::api::RunEstimate condensed =
+                      oos::api::estimateRun(*model, oos::api::Analysis::Statics, settings);
+                  runner.expect(condensed.isCondensedPath && condensed.condensed.isEstimated &&
+                                    condensed.fits.value_or(false),
+                                "the condensed path estimated on the automatic units: " + condensed.advice);
+                  settings.memoryBytes = condensed.condensed.memoryBytes;
+                  runner.expect(
+                      oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings).condensation.has_value(),
+                      "a condensed run given its estimate passes");
+                  settings.memoryBytes = condensed.condensed.memoryBytes - 1;
+                  bool isRefused = false;
+                  try
+                  {
+                      (void)oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings);
+                  }
+                  catch (const oos::base::SolverError&)
+                  {
+                      isRefused = true;
+                  }
+                  runner.expect(isRefused, "a condensed run one byte below its estimate is refused");
+                  const oos::api::RunEstimate below =
+                      oos::api::estimateRun(*model, oos::api::Analysis::Statics, settings);
+                  runner.expect(below.fits.has_value() && !*below.fits, "and its estimate says so: " + below.advice);
               });
 }
 

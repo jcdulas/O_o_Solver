@@ -268,6 +268,14 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
     m_nodeIds = base::BudgetedBuffer<base::EntityId>(budget, nodeCount, "plan: point IDs");
     m_unconstrainedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: unconstrained DOFs");
     m_freeDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: free DOFs");
+    m_stiffenedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: stiffened DOFs");
+    // The points a relation reaches keep every free DOF (a relation may give a rotation its stiffness); the others
+    // those an element stiffens (ElementConnectivity::stiffenedComponents: bit c of a grid point's component c + 1,
+    // bit 0 of a scalar point).
+    base::BudgetedBuffer<std::uint8_t> isRelated(budget, nodeCount, "plan: points of relations");
+    for (const std::int32_t node : couplings.groups().nodes)
+        isRelated[static_cast<std::size_t>(node)] = 1;
+    const std::span<const std::uint8_t> stiffenedComponents = m_model->connectivity().stiffenedComponents();
     m_positions = base::BudgetedBuffer<base::Vec3>(budget, nodeCount, "plan: point positions");
     base::BudgetedBuffer<std::uint8_t> isDependent(budget, gSize, "plan: dependent DOFs");
     for (const base::DofIndex dof : gm.mDofs())
@@ -282,7 +290,9 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
         const assembly::DofMap::NodeDofs nodeDofs = dofMap.dofsOfNode(static_cast<std::int32_t>(node));
         std::int32_t unconstrained = 0;
         std::int32_t free = 0;
+        std::int32_t stiffened = 0;
         bool isPartial = false;
+        const bool keepsEveryDof = isEntity || isRelated[node] != 0;
         for (int component = 0; component < nodeDofs.count; ++component)
         {
             const auto dof = static_cast<std::size_t>(nodeDofs.first + component);
@@ -291,10 +301,14 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
                 continue;
             ++unconstrained;
             isPartial = isPartial || count > 0;
-            free += isDependent[dof] == 0 ? 1 : 0;
+            if (isDependent[dof] != 0)
+                continue;
+            ++free;
+            stiffened += keepsEveryDof || ((stiffenedComponents[node] >> component) & 1U) != 0 ? 1 : 0;
         }
         m_unconstrainedDofCounts[node] = unconstrained;
         m_freeDofCounts[node] = free;
+        m_stiffenedDofCounts[node] = stiffened;
         if (isPartial && isEntity)
             varyingEntityNodes.push_back(static_cast<std::int32_t>(node));
         else if (isPartial)
@@ -519,6 +533,20 @@ GlueUnitCheck CondensationPlanner::glueUnitCheck(const reduction::UnitSet& units
     const assembly::DofMap& dofMap = m_model->dofMap();
     const base::BudgetedBuffer<std::int64_t> unitOf = unitOfGridRows(units, *m_snapshot, dofMap, *m_budget);
     return checkGlueAgainstUnits(*m_glue, dofMap, unitOf.span());
+}
+
+reduction::InterfaceEstimate CondensationPlanner::fullPathEstimate() const
+{
+    // One part kept full that holds every point: the interface problem is then the whole model.
+    std::vector<base::EntityId> nodeIds(m_nodeIds.span().begin(), m_nodeIds.span().end()); // bounded by the points
+    std::sort(nodeIds.begin(), nodeIds.end());
+    const reduction::InterfacePart whole{false, nodeIds, {}};
+    // The plan graph with the DOFs the full path factorises as the free DOFs of each point.
+    const reduction::PlanGraph graph(
+        *m_graph, m_nodeIds.span(), m_unconstrainedDofCounts.span(), m_stiffenedDofCounts.span(), m_positions.span(),
+        std::vector<reduction::DependentPoint>(m_planGraph->dependents().begin(), m_planGraph->dependents().end()),
+        m_planGraph->sharedEntityNodes());
+    return reduction::InterfaceEstimate::estimate(graph, {&whole, 1}, {}, {}, *m_budget, m_pool);
 }
 
 reduction::DissectionUnits CondensationPlanner::dissect(const reduction::UnitSet& units,

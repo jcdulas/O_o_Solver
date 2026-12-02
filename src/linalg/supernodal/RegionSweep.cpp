@@ -1,6 +1,6 @@
 #include "RegionSweep.hpp"
 
-#include "ForwardStream.hpp"
+#include "ReleasingForwardSweep.hpp"
 #include "SolveSweeps.hpp"
 #include "WorkspacePool.hpp"
 
@@ -16,22 +16,22 @@
 namespace oos::linalg::regions
 {
 
-RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSolution,
+RegionSweepCost sweep(ReleasingFactorisation& releasing, DenseMatrixView loadsToSolution,
                       ConstDenseMatrixView trailingValues, const DenseKernels& kernels, const FactorOptions& options,
                       base::MemoryBudget& budget, std::int64_t regionValues, DenseMatrix* schurComplement)
 {
-    const auto dimension = static_cast<std::size_t>(streamed.factor().dimension());
-    const auto interior = static_cast<std::size_t>(streamed.factor().eliminatedCount());
+    const auto dimension = static_cast<std::size_t>(releasing.factor().dimension());
+    const auto interior = static_cast<std::size_t>(releasing.factor().eliminatedCount());
     const std::size_t trailing = dimension - interior;
     const std::size_t columnCount = loadsToSolution.columns;
-    const std::int32_t count = streamed.supernodeCount();
+    const std::int32_t count = releasing.supernodeCount();
     base::BudgetedBuffer<std::uint8_t> isKept(budget, static_cast<std::size_t>(count), "regions: panels kept");
-    const auto valuesOf = [&](std::int32_t s) { return WorkspacePool::classSize(streamed.panelValueCount(s)); };
+    const auto valuesOf = [&](std::int32_t s) { return WorkspacePool::classSize(releasing.panelValueCount(s)); };
     // The flops of the subtrees factorised again: prefix sums over the postorder (a subtree is a range of it).
     base::BudgetedBuffer<double> flopsBefore(budget, static_cast<std::size_t>(count) + 1, "regions: flops");
     for (std::int32_t s = 0; s < count; ++s)
         flopsBefore[static_cast<std::size_t>(s) + 1] =
-            flopsBefore[static_cast<std::size_t>(s)] + streamed.supernodeFlops(s);
+            flopsBefore[static_cast<std::size_t>(s)] + releasing.supernodeFlops(s);
 
     // The forward sweep, on the columns with a nonzero eliminated row (by their bits, a −0 counting, as FactorSolve's
     // active supernodes test them): no supernode visits the others, which FactorSolve leaves as they are but their
@@ -58,8 +58,8 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
     cost.keptValues = cost.topValues;
     if (swept.size() == columnCount)
     {
-        ForwardStream forward(streamed, loadsToSolution, kernels, budget, options.cancellation);
-        streamed.run(&forward, isKept.span(), schurComplement);
+        ReleasingForwardSweep forward(releasing, loadsToSolution, kernels, budget, options.cancellation);
+        releasing.run(&forward, isKept.span(), schurComplement);
     }
     else
     {
@@ -67,8 +67,8 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
         for (std::size_t k = 0; k < swept.size(); ++k)
             std::copy_n(&loadsToSolution(0, swept[k]), dimension, &work(0, k));
         {
-            ForwardStream forward(streamed, work.view(), kernels, budget, options.cancellation);
-            streamed.run(&forward, isKept.span(), schurComplement);
+            ReleasingForwardSweep forward(releasing, work.view(), kernels, budget, options.cancellation);
+            releasing.run(&forward, isKept.span(), schurComplement);
         }
         for (std::size_t k = 0; k < swept.size(); ++k)
             std::copy_n(&work(0, k), dimension, &loadsToSolution(0, swept[k]));
@@ -77,7 +77,7 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
     // sweep.
     for (std::size_t j = 0; j < columnCount && trailing > 0; ++j)
         std::copy_n(trailingValues.pointer(0, j), trailing, &loadsToSolution(interior, j));
-    const std::span<const double> pivots = streamed.pivots();
+    const std::span<const double> pivots = releasing.pivots();
     for (std::size_t j = 0; j < columnCount; ++j)
     {
         double* column = &loadsToSolution(0, j);
@@ -86,11 +86,11 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
     }
     if (columnCount == 0 || count == 0)
     {
-        streamed.releaseKept();
+        releasing.releaseKept();
         return cost;
     }
-    const SolvePlan& plan = streamed.plan();
-    const sweeps::SweepContext context{streamed.factor(),    plan, kernels, kernels.options().pool,
+    const SolvePlan& plan = releasing.plan();
+    const sweeps::SweepContext context{releasing.factor(),    plan, kernels, kernels.options().pool,
                                        options.cancellation, false};
     std::vector<sweeps::Tile> tiles; // bounded by the columns over a tile's width
     for (std::size_t first = 0; first < columnCount; first += FactorSolve::RHS_TILE_COLUMNS)
@@ -114,7 +114,7 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
         }
     };
     substitute(top, count - 1);
-    streamed.releaseKept();
+    releasing.releaseKept();
     for (std::int32_t s = top; s < count; ++s)
         isKept[static_cast<std::size_t>(s)] = 0;
 
@@ -122,19 +122,19 @@ RegionSweepCost sweep(StreamedFactorisation& streamed, DenseMatrixView loadsToSo
     // factorised again with the largest suffix of its supernodes that fits regionValues (at least its root) kept,
     // swept, released.
     forEach(
-        top, regionValues, valuesOf, [&](std::int32_t s) { return streamed.subtreeFirst(s); },
+        top, regionValues, valuesOf, [&](std::int32_t s) { return releasing.subtreeFirst(s); },
         [&](std::int32_t kept, std::int32_t root, std::int64_t values)
         {
             for (std::int32_t s = kept; s <= root; ++s)
                 isKept[static_cast<std::size_t>(s)] = 1;
-            streamed.runSubtreeOf(root, isKept.span());
+            releasing.runSubtreeOf(root, isKept.span());
             substitute(kept, root);
-            streamed.releaseKept();
+            releasing.releaseKept();
             for (std::int32_t s = kept; s <= root; ++s)
                 isKept[static_cast<std::size_t>(s)] = 0;
             ++cost.regionRunCount;
             cost.keptValues = std::max(cost.keptValues, values);
-            const std::int32_t first = streamed.subtreeFirst(root);
+            const std::int32_t first = releasing.subtreeFirst(root);
             cost.recomputedFlops +=
                 flopsBefore[static_cast<std::size_t>(root) + 1] - flopsBefore[static_cast<std::size_t>(first)];
         });

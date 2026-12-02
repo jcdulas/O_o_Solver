@@ -9,6 +9,8 @@
 //                                    .condensationUnitTable()
 //   runAnalysis(model, analysis, settings) -> { nodalTables, elementTables, gridPointForces, eigenvalues, diagnostics,
 //                                               condensation }
+//   estimateRun(model, analysis, settings) -> { budgetBytes, full, condensed, path, fits, advice, ... }: whether that
+//                                       run fits its memory, without running it
 //   condensationCache(settings)      -> CondensationCache .statistics() .info() .clear(filter) .verify() .folder(),
 //                                       for settings.condensation.cache
 //   runSuperelements(residual, parts, analysis, settings) -> { superelements, diagnostics }
@@ -25,6 +27,7 @@
 #include "oos/api/Capabilities.hpp"
 #include "oos/api/ModelInput.hpp"
 #include "oos/api/Optimization.hpp"
+#include "oos/api/RunEstimate.hpp"
 #include "oos/api/Threading.hpp"
 
 #include <emscripten/bind.h>
@@ -994,43 +997,94 @@ api::EigenSolverSettings eigenSolverSettingsOf(const val& given)
 }
 
 // runAnalysis(model, analysis, settings): settings is { subcases?: number[], memoryBytes?: number, threads?: number,
-// condensation?: see condensationSettingsOf, streamed?: boolean, eigenSolver?: see eigenSolverSettingsOf,
+// condensation?: see condensationSettingsOf, eigenSolver?: see eigenSolverSettingsOf,
 // externalUnits?: see externalUnitsOf, envelopes?: see envelopesOf, keepsCaseTables?: boolean }.
+api::AnalysisSettings analysisSettingsOf(const Model& model, const val& settings)
+{
+    api::AnalysisSettings chosen;
+    if (!settings.isNull() && !settings.isUndefined())
+    {
+        if (const val subcases = settings["subcases"]; !subcases.isUndefined() && !subcases.isNull())
+            chosen.subcases = emscripten::convertJSArrayToNumberVector<std::int32_t>(subcases);
+        if (const val bytes = settings["memoryBytes"]; !bytes.isUndefined() && !bytes.isNull())
+            chosen.memoryBytes = static_cast<std::uint64_t>(bytes.as<double>());
+        chosen.condensation = wasm::condensationSettings(settings["condensation"], model);
+        if (const val corners = settings["cornerResults"]; !corners.isUndefined() && !corners.isNull())
+            chosen.cornerResults = corners.as<bool>();
+        chosen.eigenSolver = eigenSolverSettingsOf(settings["eigenSolver"]);
+        chosen.externalUnits = externalUnitsOf(settings["externalUnits"]);
+        chosen.envelopes = envelopesOf(settings["envelopes"]);
+        if (const val keeps = settings["keepsCaseTables"]; !keeps.isUndefined() && !keeps.isNull())
+            chosen.keepsCaseTables = keeps.as<bool>();
+    }
+    if (const val threads = settings.isUndefined() || settings.isNull() ? val::undefined() : settings["threads"];
+        !threads.isUndefined() && !threads.isNull())
+    {
+        const double count = threads.as<double>();
+        if (!std::isfinite(count) || count < 1 || count > 64 || std::floor(count) != count)
+            throw std::invalid_argument("threads must be an integer from 1 to 64");
+        chosen.threads = static_cast<std::size_t>(count);
+    }
+    return chosen;
+}
+
 val runAnalysis(Model& model, const std::string& analysis, const val& settings)
 {
     return guarded(
         [&]
         {
-            api::AnalysisSettings chosen;
-            if (!settings.isNull() && !settings.isUndefined())
-            {
-                if (const val subcases = settings["subcases"]; !subcases.isUndefined() && !subcases.isNull())
-                    chosen.subcases = emscripten::convertJSArrayToNumberVector<std::int32_t>(subcases);
-                if (const val bytes = settings["memoryBytes"]; !bytes.isUndefined() && !bytes.isNull())
-                    chosen.memoryBytes = static_cast<std::uint64_t>(bytes.as<double>());
-                chosen.condensation = wasm::condensationSettings(settings["condensation"], model);
-                if (const val streamed = settings["streamed"]; !streamed.isUndefined() && !streamed.isNull())
-                    chosen.isStreamed = streamed.as<bool>();
-                if (const val corners = settings["cornerResults"]; !corners.isUndefined() && !corners.isNull())
-                    chosen.cornerResults = corners.as<bool>();
-                chosen.eigenSolver = eigenSolverSettingsOf(settings["eigenSolver"]);
-                chosen.externalUnits = externalUnitsOf(settings["externalUnits"]);
-                chosen.envelopes = envelopesOf(settings["envelopes"]);
-                if (const val keeps = settings["keepsCaseTables"]; !keeps.isUndefined() && !keeps.isNull())
-                    chosen.keepsCaseTables = keeps.as<bool>();
-            }
-            if (const val threads =
-                    settings.isUndefined() || settings.isNull() ? val::undefined() : settings["threads"];
-                !threads.isUndefined() && !threads.isNull())
-            {
-                const double count = threads.as<double>();
-                if (!std::isfinite(count) || count < 1 || count > 64 || std::floor(count) != count)
-                    throw std::invalid_argument("threads must be an integer from 1 to 64");
-                chosen.threads = static_cast<std::size_t>(count);
-            }
+            const api::AnalysisSettings chosen = analysisSettingsOf(model, settings);
             const api::AnalysisOutput output = api::runAnalysis(*model.snapshot, analysisNamed(analysis), chosen);
 
             return analysisObject(output);
+        });
+}
+
+// One path of an estimate (api::PathEstimate): { estimated, memoryBytes, fits (null without an estimate), terms:
+// [{ name, bytes }], note }.
+val pathEstimateObject(const api::PathEstimate& path)
+{
+    val terms = val::array();
+    for (const api::MemoryTerm& term : path.terms)
+    {
+        val entry = val::object();
+        entry.set("name", term.name);
+        entry.set("bytes", static_cast<double>(term.bytes));
+        terms.call<void>("push", entry);
+    }
+    val result = val::object();
+    result.set("estimated", path.isEstimated);
+    result.set("memoryBytes", static_cast<double>(path.memoryBytes));
+    result.set("fits", path.isEstimated ? val(path.fits) : val::null());
+    result.set("terms", terms);
+    result.set("note", path.note);
+    return result;
+}
+
+// estimateRun(model, analysis, settings): whether runAnalysis with the same settings fits its memory, without running
+// it (api::estimateRun). Gives { budgetBytes, dofs, solvedDofs, full, condensed (pathEstimateObject), path ("full" or
+// "condensed": the path the run takes), pathChoice, fits (that path's; null without an estimate), advice,
+// diagnostics, seconds }.
+val estimateRun(Model& model, const std::string& analysis, const val& settings)
+{
+    return guarded(
+        [&]
+        {
+            const api::AnalysisSettings chosen = analysisSettingsOf(model, settings);
+            const api::RunEstimate estimate = api::estimateRun(*model.snapshot, analysisNamed(analysis), chosen);
+            val result = val::object();
+            result.set("budgetBytes", static_cast<double>(estimate.budgetBytes));
+            result.set("dofs", static_cast<double>(estimate.dofs));
+            result.set("solvedDofs", static_cast<double>(estimate.solvedDofs));
+            result.set("full", pathEstimateObject(estimate.full));
+            result.set("condensed", pathEstimateObject(estimate.condensed));
+            result.set("path", std::string(estimate.isCondensedPath ? "condensed" : "full"));
+            result.set("pathChoice", estimate.pathChoice);
+            result.set("fits", estimate.fits ? val(*estimate.fits) : val::null());
+            result.set("advice", estimate.advice);
+            result.set("diagnostics", diagnosticArray(estimate.diagnostics));
+            result.set("seconds", estimate.seconds);
+            return result;
         });
 }
 
@@ -1274,6 +1328,7 @@ EMSCRIPTEN_BINDINGS(oos_solver)
     function("automaticUnits", &automaticUnits);
 
     function("runAnalysis", &runAnalysis);
+    function("estimateRun", &estimateRun);
     function("runSuperelements", &runSuperelements);
 
     class_<reduction::CondensationCache>("CondensationCache")

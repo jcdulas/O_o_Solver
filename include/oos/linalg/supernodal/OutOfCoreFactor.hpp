@@ -6,8 +6,8 @@
 #include "oos/linalg/dense/DenseMatrixView.hpp"
 #include "oos/linalg/dense/Inertia.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/linalg/supernodal/ScratchSpool.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
 #include "oos/linalg/supernodal/SupernodalFactor.hpp"
 #include "oos/linalg/symbolic/SymbolicFactor.hpp"
 

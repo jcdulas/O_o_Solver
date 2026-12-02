@@ -1,7 +1,7 @@
 #pragma once
 
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/linalg/symbolic/SymbolicFactor.hpp"
 
 #include <cstdint>

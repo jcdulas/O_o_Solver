@@ -1,7 +1,7 @@
 #pragma once
 
 // Internal to linalg/supernodal: the steps of the sweeps of FactorSolve (forward, diagonal and backward steps on the
-// blocks of the solve plan's units), shared with the streamed factorisation (StreamedFactorisation), whose
+// blocks of the solve plan's units), shared with the releasing factorisation (ReleasingFactorisation), whose
 // forward sweep runs while the panels are made and whose backward sweep runs by regions of the tree. Every step keeps
 // the chains of terms of FactorSolve's class comment: the same bits wherever it is called from.
 
@@ -181,7 +181,7 @@ void canonicalizeTrailingRows(const SweepContext& context, const Tile& tile);
 // subtrees skipped (isActive: activeSupernodes of the tile).
 void addAccumulators(const SweepContext& context, const Tile& tile, const double* accumulators,
                      std::span<const std::uint8_t> isActive);
-// The backward step of supernode s alone (the regions of a recovery, StreamedFactorisation): its panel's rows gathered
+// The backward step of supernode s alone (the regions of a recovery, ReleasingFactorisation): its panel's rows gathered
 // into `block` (block row k is panel row k), swept as backwardUnit or backwardLarge sweep it (its rows shared between
 // the threads when large), its eliminated rows written back: the same bits as the sweep by units.
 void backwardAlone(const SweepContext& context, const Tile& tile, std::int32_t s, double* block);

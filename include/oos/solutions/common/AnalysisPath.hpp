@@ -13,8 +13,6 @@ enum class AnalysisPath : std::uint8_t
 {
     Full,
     Condensed,
-    // The full path streamed: the full path's equations solved without the factor, no matrix of the model assembled.
-    Streamed,
     // The full path's matrices solved by multilevel substructuring: approximate to its cut-off.
     Substructuring,
     // The full path with its factor out of core.
@@ -29,8 +27,6 @@ enum class AnalysisPath : std::uint8_t
         return "full";
     case AnalysisPath::Condensed:
         return "condensed";
-    case AnalysisPath::Streamed:
-        return "streamed";
     case AnalysisPath::Substructuring:
         return "substructuring";
     case AnalysisPath::OutOfCore:

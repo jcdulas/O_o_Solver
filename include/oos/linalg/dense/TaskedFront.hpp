@@ -16,8 +16,8 @@ namespace oos::linalg
 class KernelWorkspace;
 
 // The LDLᵀ without pivoting of a front as tasks of a base::TaskFlow: the front's c panel columns over its n = c + r
-// rows (`panel`, n × c) and its trailing block (`contribution`, r × r: square of its leading dimension, or by blocks of
-// columns as UpdateLayout says), eliminated right-looking by panel blocks of at most KERNEL_INNER_BLOCK columns (one
+// rows (`panel`, n × c) and its trailing block (`contribution`, r × r: square of its leading dimension),
+// eliminated right-looking by panel blocks of at most KERNEL_INNER_BLOCK columns (one
 // inner block of terms of the micro-kernel), the rows cut on the same grid:
 //   F(k)       the diagonal block of panel block k eliminated (BlockedLdlt's recursion, on one thread);
 //   S(k, m)    the rows of row block m below it solved against it (the panel kernel);
@@ -53,31 +53,27 @@ public:
     // threads).
     static constexpr std::size_t TRAILING_GROUP_BLOCKS = 1;
 
-    // The packed panels' values for a front of `columns` panel columns and `rowsBelow` rows below them, its trailing
-    // block by blocks of contributionBlockColumns (0: square).
-    [[nodiscard]] static std::size_t packingValues(std::size_t columns, std::size_t rowsBelow,
-                                                   std::int64_t contributionBlockColumns) noexcept;
+    // The packed panels' values for a front of `columns` panel columns and `rowsBelow` rows below them.
+    [[nodiscard]] static std::size_t packingValues(std::size_t columns, std::size_t rowsBelow) noexcept;
     // The multiply-adds of the front's elimination (its panel and its trailing block).
     [[nodiscard]] static double multiplyAdds(std::size_t columns, std::size_t rowsBelow) noexcept;
     // The largest order of a front of more than one block of terms the tasks take. Beyond it the recursion's updates of
     // up to half the panel's columns at once read the trailing block fewer times than the tasks' block after block of
     // 256 terms. Measured: on six threads the LDLᵀ of 12 000 61 %
     // of the peak with the tasks against 59 % without, of 16 000 and 20 000 60 against 62 and 63 %, a front of 20 000
-    // rows and 5 000 columns 62 against 65 %; a front of one block of terms (the streamed links) faster with the tasks
+    // rows and 5 000 columns 62 against 65 %; a front of one block of terms faster with the tasks
     // at every order measured (60 against 54 % at 20 000).
     static constexpr std::size_t MAXIMUM_MULTIBLOCK_ORDER = 12000;
     // Whether the tasks are taken for a front: its multiply-adds at least `minimumMultiplyAdds`, and one block of
     // terms or an order of at most MAXIMUM_MULTIBLOCK_ORDER.
     [[nodiscard]] static bool isWorthTasks(std::size_t columns, std::size_t rowsBelow,
                                            double minimumMultiplyAdds) noexcept;
-    // The trailing block's blocks of columns, their first columns and rowsBelow: those of its storage when it is stored
-    // by blocks (UpdateLayout), else of SQUARE_BLOCK_COLUMNS.
-    [[nodiscard]] static std::vector<std::size_t> trailingBlockFirsts(std::size_t rowsBelow,
-                                                                      std::int64_t contributionBlockColumns);
+    // The trailing block's blocks of SQUARE_BLOCK_COLUMNS columns: their first columns and rowsBelow.
+    [[nodiscard]] static std::vector<std::size_t> trailingBlockFirsts(std::size_t rowsBelow);
 
     // The kind must be a blocked family (avx2, avx512). packing holds at least packingValues() values.
-    TaskedFront(KernelKind kind, DenseMatrixView panel, DenseMatrixView contribution,
-                std::int64_t contributionBlockColumns, std::span<double> packing, KernelWorkspace* workspace);
+    TaskedFront(KernelKind kind, DenseMatrixView panel, DenseMatrixView contribution, std::span<double> packing,
+                KernelWorkspace* workspace);
     TaskedFront(const TaskedFront&) = delete;
     TaskedFront& operator=(const TaskedFront&) = delete;
     ~TaskedFront();

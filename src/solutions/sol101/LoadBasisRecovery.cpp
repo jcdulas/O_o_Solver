@@ -230,8 +230,6 @@ output::ResultArrays LoadBasisRecovery::recover(std::span<const std::int32_t> un
                                                 const output::OutputRequestPlan* gridPointForces) const
 {
     output::ResultArrays arrays;
-    if (isStreamed())
-        return recoverStreamed(units, withDisplacements, selection, gridPointForces, budget);
     const output::NodalResultBuilder nodal(*m_basis->dofMap);
     const output::ElementResultBuilder elements(*m_set, *m_basis->dofMap);
     const bool hasElementTables =
@@ -533,66 +531,6 @@ bool LoadBasisRecovery::hasThermalUnit(std::span<const std::int32_t> units) cons
                        });
 }
 
-bool LoadBasisRecovery::isStreamed() const noexcept
-{
-    return std::any_of(m_basis->sets.begin(), m_basis->sets.end(),
-                       [](const KeptLoadBasisSet& set) { return set.streamed != nullptr; });
-}
-
-output::ResultArrays LoadBasisRecovery::recoverStreamed(std::span<const std::int32_t> units, bool withDisplacements,
-                                                        const output::ElementOutputSelection& selection,
-                                                        const output::OutputRequestPlan* gridPointForces,
-                                                        base::MemoryBudget& budget) const
-{
-    const bool asksTables = withDisplacements || selection.stress.isRequested || selection.strain.isRequested ||
-                            selection.forces.isRequested;
-    if (asksTables || gridPointForces == nullptr || !gridPointForces->isRequested)
-        throw base::SolverError(
-            "the load basis of the full path streamed keeps its declared quantities alone (its regions are gone after "
-            "the solve): no unit's displacements nor element tables; declare what is read before the solve "
-            "(the quantities of the load basis request), or make the basis on the full or condensed path");
-    output::ResultArrays arrays;
-    for (const std::int32_t unit : units)
-    {
-        const UnitPlace place = placeOf(unit);
-        const std::shared_ptr<const KeptStreamedBasis>& kept = m_basis->sets[place.set].streamed;
-        if (!kept || place.column >= kept->gridPointForces.size())
-            throw base::SolverError(
-                "the load basis of the full path streamed keeps the grid point forces of the declared cuts' points "
-                "alone, and none were declared; declare the cuts (BasisQuantities(cuts=...))");
-        const output::GridPointForceTable& from = kept->gridPointForces[place.column];
-        // The rows of the points asked (every kept point when the request takes all).
-        std::vector<std::size_t> rows; // bounded by the kept rows
-        for (std::size_t r = 0; r < from.rowCount(); ++r)
-            if (gridPointForces->isAll ||
-                std::binary_search(gridPointForces->members.begin(), gridPointForces->members.end(), from.nodeIds[r]))
-                rows.push_back(r);
-        output::GridPointForceTable table;
-        table.subcase = unit;
-        table.analysis = from.analysis;
-        table.names = from.names;
-        table.nodeIds =
-            base::BudgetedBuffer<std::int32_t>(budget, rows.size(), "load basis grid point force grid points");
-        table.elementIds =
-            base::BudgetedBuffer<std::int32_t>(budget, rows.size(), "load basis grid point force elements");
-        table.nameIndices =
-            base::BudgetedBuffer<std::int32_t>(budget, rows.size(), "load basis grid point force names");
-        table.values = base::BudgetedBuffer<double>(budget, rows.size() * output::GridPointForceTable::COMPONENT_COUNT,
-                                                    "load basis grid point force values");
-        for (std::size_t k = 0; k < rows.size(); ++k)
-        {
-            table.nodeIds[k] = from.nodeIds[rows[k]];
-            table.elementIds[k] = from.elementIds[rows[k]];
-            table.nameIndices[k] = from.nameIndices[rows[k]];
-            std::copy_n(from.values.data() + rows[k] * output::GridPointForceTable::COMPONENT_COUNT,
-                        output::GridPointForceTable::COMPONENT_COUNT,
-                        table.values.data() + k * output::GridPointForceTable::COMPONENT_COUNT);
-        }
-        arrays.gridPointForceTables.push_back(std::move(table));
-    }
-    return arrays;
-}
-
 base::BudgetedBuffer<double> LoadBasisRecovery::quantities(std::span<const std::int32_t> units,
                                                            const output::QuantityMap& map,
                                                            const output::ElementOutputSelection& selection,
@@ -602,21 +540,6 @@ base::BudgetedBuffer<double> LoadBasisRecovery::quantities(std::span<const std::
         refuseThermalUnits("declared quantities");
     const std::size_t count = map.quantityCount();
     base::BudgetedBuffer<double> values(budget, units.size() * count, "load basis declared quantities");
-    if (isStreamed())
-    {
-        // The full path streamed made the quantities of the declared map in its downward pass: the same map only.
-        for (std::size_t j = 0; j < units.size(); ++j)
-        {
-            const UnitPlace place = placeOf(units[j]);
-            const std::shared_ptr<const KeptStreamedBasis>& kept = m_basis->sets[place.set].streamed;
-            if (!kept || kept->quantityCount != count || kept->termCount != map.termCount())
-                throw base::SolverError(
-                    "the load basis of the full path streamed keeps the quantities declared with it alone (its regions "
-                    "are gone after the solve); declare these with the load basis request");
-            std::copy_n(kept->quantities.data() + place.column * count, count, values.data() + j * count);
-        }
-        return values;
-    }
     if (map.elements().empty())
         return values;
     // The forces of the map's elements alone (their IDs sorted: QuantityMap::elements).

@@ -4,7 +4,7 @@
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
-#include "oos/linalg/supernodal/StreamedSolve.hpp"
+#include "oos/linalg/supernodal/FrontSource.hpp"
 #include "oos/linalg/symbolic/SymbolicFactor.hpp"
 
 #include <cstdint>

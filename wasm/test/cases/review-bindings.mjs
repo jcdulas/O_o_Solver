@@ -68,9 +68,9 @@ test("run refuses a setting it does not have and keeps every setting it has", ()
   try {
     refuses(() => solver.run(model, "statics", { subcase: 1 }), "subcase", "subcases");
     refuses(() => solver.run(model, "statics", { condensation: { unit: [1] } }), "unit", "units");
-    refuses(() => solver.runSuperelements(model, [], "statics", { streamed: true }), "streamed", "subcases");
+    refuses(() => solver.runSuperelements(model, [], "statics", { condensation: "all" }), "condensation", "subcases");
     const run = solver.run(model, "statics", { subcases: [1], memoryBytes: undefined, threads: 1,
-      condensation: undefined, streamed: false, externalUnits: [], envelopes: [], keepsCaseTables: true });
+      condensation: undefined, externalUnits: [], envelopes: [], keepsCaseTables: true });
     assert.ok(Array.isArray(run.nodalTables) && Array.isArray(run.envelopes));
     assert.equal(run.diagnostics.filter(diagnostic => diagnostic.severity === "error").length, 0);
   } finally { model.delete(); deck.delete(); }

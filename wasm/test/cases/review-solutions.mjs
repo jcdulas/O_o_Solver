@@ -27,7 +27,7 @@ const deckOf = (solution, control, bulk) =>
 const hasNoError = (run) =>
   assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
 
-// --- 1. The streamed path and the enforced displacements ----------------------------------------------------------
+// --- 1. The enforced displacements of the subcases of a constraint set --------------------------------------------
 
 // A chain of two rods 1-2-3 along x, node 1 held, node 3 held by the SPC set too. Load set 2 is a force of 10 on node
 // 2: u2 = 10 / (2 k) = 0.0025. Load set 3 moves node 3 by 0.06 (an enforced displacement) and pulls node 2 by 4:
@@ -52,15 +52,6 @@ test("the full path gives each subcase of a constraint set its own enforced disp
     near(displacement(run, 2, 0, 2), 0.031, "node 2 between the support and the moved end");
   });
 });
-
-// The streamed path takes no enforced displacement: it must say so whichever subcase of the constraint set has it
-// (it read the enforced values of the first subcase for every one, and solved a later one with its DOF at zero).
-for (const [order, loadSets] of [["last", [2, 3]], ["first", [3, 2]]])
-  test(`the streamed path refuses an enforced displacement of the ${order} subcase of a constraint set`, () => {
-    withModel(enforcedChain(loadSets), (model) => {
-      assert.throws(() => solver.run(model, "statics", { streamed: true }), /streamed-load-unsupported/);
-    });
-  });
 
 // --- 2. The constraint sets of the residual structure of a superelement run ---------------------------------------
 
@@ -229,13 +220,12 @@ test("a trim subcase whose load set brings an enforced displacement is refused, 
 // --- 7. The outputs only the full path makes -----------------------------------------------------------------------
 
 // The grid point weight generator (Parameter WeightReferenceNode) and the UserDofSet table (Parameter DofSetPrint)
-// come from the mass and the DOF sets of the full path: the condensed and streamed paths say that they are not made.
+// come from the mass and the DOF sets of the full path: the condensed path says that they are not made.
 const isNoteOf = (parameter) => (d) =>
   d.code === "output-not-produced" && d.severity === "information" && d.message.includes(parameter);
 
 // (The condensed path needs the component tables of the reader: the model option `condensation`.)
-for (const [path, settings, modelOptions] of [["streamed", { streamed: true }, {}],
-  ["condensed", { condensation: "all" }, { condensation: true }]])
+for (const [path, settings, modelOptions] of [["condensed", { condensation: "all" }, { condensation: true }]])
   test(`statics on the ${path} path says that the grid point weight and the DOF set table are not produced`, () => {
     const text = platePair("springs") + "Parameter;WeightReferenceNode;0\nParameter;DofSetPrint;0\n";
     withModel(text, (model) => {
