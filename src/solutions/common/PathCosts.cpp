@@ -11,9 +11,9 @@ namespace oos::solutions
 namespace
 {
 
-// The copies of the stiffness the full path holds beside its factor: Kgg, Knn and the copy the factorisation reads
-// (StaticPreflightReport::stiffnessBytes).
-constexpr std::uint64_t FULL_PATH_STIFFNESS_COPIES = 3;
+// The copies of the stiffness the full path holds beside its factor: Kgg and Knn, which the factorisation reads in
+// their node blocks (linalg::BlockFrontSource).
+constexpr std::uint64_t FULL_PATH_STIFFNESS_COPIES = 2;
 
 constexpr std::array<output::OutputKind, 5> NODAL_KINDS{
     output::OutputKind::Displacement, output::OutputKind::SpcForces, output::OutputKind::MpcForces,

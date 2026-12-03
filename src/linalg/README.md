@@ -60,7 +60,10 @@ the folders in that order, which is the order in which the pieces depend on one 
 - `sparse/SparsePattern`: the lower triangle of the node blocks (6 × 6 for a grid point, 1 × 1 for a scalar point),
   built once from the node graph and shared by every matrix on it; `sparse/BlockSparseMatrix`: the values, diagonal
   blocks complete; its product with a block of vectors shares groups of columns between the threads, each column with
-  the bits of its own product.
+  the bits of its own product. `sparse/SavedBlocks` and `sparse/OriginalMatrix`: a matrix read as it was before a
+  change made in place, from the changed matrix and a copy of the blocks the change touched, taken before it (Kgg once
+  Knn is written over it); the values and the products of a copy of the whole matrix, to the bit, at the cost of the
+  changed blocks.
 - `sparse/ContributionBlock` and `NodeDof`: the neutral form in which the assembly module hands over element matrices
   (DOFs as node and component from 0, dense symmetric matrix, row-major); linalg includes no element header.
 - `sparse/SparseAssembler`: element matrices formed in parallel by pieces of consecutive elements, then accumulated by
@@ -71,9 +74,25 @@ the folders in that order, which is the order in which the pieces depend on one 
   `sparse/SymmetricCsc` (the scalar lower triangle, `int32` rows and `int64` offsets, structural pattern: the stored
   zeros of a block are kept so that the pattern depends on the graph and the selection only). `fromBlocks` gathers the
   terms by the node that owns their columns on the pool (the kept DOFs of a node are consecutive equations), each
-  column sorted by row: the serial conversion's result. `DenseMatrix` and `BlockSparseMatrix` take a pool to zero their
-  values on it (`base::fillOnPool`). A small dense product over a long inner dimension is cut into tiles down to the
-  granule (`LONG_PRODUCT_TILES`): every element one chain whatever its tile.
+  column sorted by row: the serial conversion's result. `sparse/OwnedBlocks` is that sorting of the blocks by owner,
+  which the conversion and `supernodal/BlockFrontSource` share: the front source of a matrix in node blocks, through
+  which the factorisation of the free set reads the stiffness as the assembler left it, each front taking the terms of
+  its columns from the blocks, with the bits of the factorisation of the scalar copy and without that copy (12 bytes a
+  term while the matrix was factorised). Given two matrices and a scale it is the source of S·(α·A + β·B)·S, the
+  shifted matrix of an eigenvalue pencil read from the blocks of K and M; `eigen/ShiftedMatrixSource` is the same
+  source on two scalar matrices. The pencils (`SparsePencil`, `BucklingPencil`, `OutOfCorePencil`) factorise from
+  them: no shifted matrix is formed, with the bits of the factorisation of the matrix formed whole. `SparsePencil` on
+  blocks (the full path of normal modes) makes no scalar copy of K, and keeps of M its diagonal, or its terms that are
+  not zero when a coupled mass stores mostly zeros; the products of any other coupled mass read its blocks.
+  `sparse/BlockProduct` is the product of a matrix in node blocks with vectors on the equations, the blocks read in
+  the order they are stored in (the matrix from one end to the other, the same bits whatever the threads; not the
+  order of the product of the scalar copy, from which it differs by rounding). `BucklingPencil` on blocks (the full
+  path of buckling) makes no scalar copy of K nor of K_d: its factorisations and its products read the blocks.
+  `sparse/LeadingBlock` is the leading principal block of a scalar matrix read where it is (the matrix with an end for
+  each column, 8 bytes a column): the pencil of the interior of a unit, for its fixed-interface modes, without the
+  copies of K_oo and M_oo. `DenseMatrix` and `BlockSparseMatrix` take a pool to zero their values on it
+  (`base::fillOnPool`). A small dense product over a long inner dimension is cut into tiles down to the granule
+  (`LONG_PRODUCT_TILES`): every element one chain whatever its tile.
 
 ## Orderings and symbolic analysis
 
@@ -197,7 +216,8 @@ the folders in that order, which is the order in which the pieces depend on one 
 - `eigen/BorderedEigenSystem`: the sparse linearisation `[K-lambda M, M phi; (M phi)^T, 0]` of a simple
   eigenpair, with a balanced border eliminated last. One indefinite factor serves modal response adjoints,
   eigenvector tangents and differentiated adjoints. The original pencil order is retained before its postorder;
-  no dense model matrix or modal projector is formed.
+  no dense model matrix or modal projector is formed. The pencil is two scalar matrices, or two matrices in node
+  blocks read from their blocks (the design sensitivities of modes and of buckling: no scalar copy of K, M or K_d).
 
 ## Buckling eigenproblem
 

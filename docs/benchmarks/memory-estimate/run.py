@@ -279,6 +279,11 @@ def write_report(results: dict, path: Path) -> None:
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
+def save(results: dict, path: Path) -> None:
+    """The results so far, so that an interrupted benchmark keeps what it measured."""
+    path.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--output", type=Path, default=HERE / "results.json")
@@ -310,10 +315,11 @@ def main() -> None:
         spec = dict(zip(CASE_KEYS, case))
         if case in measured:
             results["runs"].append(measured[case])
+            save(results, arguments.output)
             continue
         measurement = run_child(spec)
         results["runs"].append({**spec, **measurement})
-        arguments.output.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
+        save(results, arguments.output)
         print(" ".join(str(value) for value in case), "->",
               measurement.get("error") or f"estimate {megabytes(measurement['estimate_bytes'])} MB, smallest budget "
               f"{megabytes(measurement['smallest_budget_bytes'])} MB", flush=True)

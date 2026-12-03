@@ -1,14 +1,17 @@
 // The checks of the products of a symmetric sparse matrix (linalg::SymmetricCsc): the product of a block of vectors,
 // made by groups of columns in one pass over the terms, and the product by the matrix without its zero terms, have the
-// bits of the product of one vector.
+// bits of the product of one vector. And of a leading block read in the matrix (linalg::LeadingBlock): what the copy
+// of the block gives.
 
 #include "CheckRunner.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
+#include "oos/linalg/sparse/LeadingBlock.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
 #include <random>
 #include <string>
@@ -27,6 +30,8 @@ constexpr std::int32_t DIMENSION = 157;
 // (the zero terms a structural pattern stores).
 constexpr double TERM_CHANCE = 0.08;
 constexpr double ZERO_CHANCE = 0.6;
+// The equations of the leading block of the last check.
+constexpr std::int32_t LEADING_SIZE = 101;
 
 double uniform(std::mt19937& random)
 {
@@ -108,4 +113,53 @@ CHECK_CASE("symmetric CSC: the matrix without its zero terms gives the bits of t
     compact.multiply(x.view(), y.view());
     for (std::size_t c = 0; c < columns; ++c)
         runner.expect(hasBitsOfColumnProduct(matrix, x, y, c), "column " + std::to_string(c));
+}
+
+namespace
+{
+
+// Whether two matrices hold the same columns, rows and values, bit by bit.
+bool areSame(const SymmetricCsc& a, const SymmetricCsc& b)
+{
+    return a.hasSameStructure(b) &&
+           std::memcmp(a.values().data(), b.values().data(), a.values().size() * sizeof(double)) == 0;
+}
+
+} // namespace
+
+CHECK_CASE("leading block: read in the matrix, it gives what its copy gives")
+{
+    oos::base::MemoryBudget budget(BUDGET_BYTES);
+    const SymmetricCsc matrix = randomMatrix(budget);
+    const SymmetricCsc copy = SymmetricCsc::leadingBlock(matrix, LEADING_SIZE, budget);
+    const auto ends = matrix.leadingColumnEnds(LEADING_SIZE, budget);
+    const oos::linalg::LeadingBlock block(matrix, ends.span());
+    runner.expect(block.dimension() == LEADING_SIZE, "the equations of the block");
+    runner.expect(block.termCount() == copy.nonZeroCount() && block.termCount() < matrix.nonZeroCount(),
+                  "the terms of the copy, fewer than those of the matrix");
+    runner.expect(block.zeroTermCount() == copy.zeroTermCount(), "the zero terms of the copy");
+    runner.expect(block.hasSameStructure(copy), "the structure of the copy");
+    runner.expect(areSame(SymmetricCsc::withoutZeroTerms(block, budget), SymmetricCsc::withoutZeroTerms(copy, budget)),
+                  "the same terms that are not zero");
+
+    // The products: one vector, then more columns than a group.
+    const auto size = static_cast<std::size_t>(LEADING_SIZE);
+    const std::size_t columns = SymmetricCsc::MULTIPLY_GROUP_COLUMNS + 3;
+    const DenseMatrix whole = randomBlock(columns, budget);
+    DenseMatrix x(budget, size, columns, "check: leading rows");
+    for (std::size_t c = 0; c < columns; ++c)
+        std::copy_n(whole.view().pointer(0, c), size, &x(0, c));
+    std::vector<double> ofCopy(size);
+    std::vector<double> ofBlock(size);
+    copy.multiply({&x(0, 0), size}, ofCopy);
+    block.multiply({&x(0, 0), size}, ofBlock);
+    runner.expect(std::memcmp(ofCopy.data(), ofBlock.data(), size * sizeof(double)) == 0, "the product of a vector");
+    DenseMatrix y(budget, size, columns, "check: product");
+    block.multiply(x.view(), y.view());
+    for (std::size_t c = 0; c < columns; ++c)
+    {
+        copy.multiply({&x(0, c), size}, ofCopy);
+        runner.expect(std::memcmp(ofCopy.data(), &y(0, c), size * sizeof(double)) == 0,
+                      "column " + std::to_string(c) + " of a block product");
+    }
 }

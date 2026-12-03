@@ -82,7 +82,7 @@ base::BudgetedBuffer<double> ModeRecovery::expand(const linalg::DenseMatrix& vec
 }
 
 void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan, std::span<const double> modeG,
-                           std::int32_t step, double eigenvalue, const linalg::BlockSparseMatrix* second,
+                           std::int32_t step, double eigenvalue, const linalg::OriginalMatrix* second,
                            double secondFactor, base::MemoryBudget& budget, base::ThreadPool* pool,
                            const base::CancellationToken* cancellation, output::ResultArrays& arrays,
                            std::vector<output::ElementResultTable>* strainEnergies,

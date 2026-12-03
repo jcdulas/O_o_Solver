@@ -3,7 +3,9 @@
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
 #include "oos/base/ids/EntityId.hpp"
-#include "oos/linalg/sparse/SymmetricCsc.hpp"
+#include "oos/linalg/sparse/BlockProduct.hpp"
+#include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OwnedBlocks.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/ConstrainedSystem.hpp"
 #include "oos/solutions/common/FsetOrdering.hpp"
@@ -27,6 +29,12 @@ namespace oos::design::detail
 // It borrows the analysis model and budget. Dependent DOFs use the same Gm reduction as the eigensolution, and the
 // mass carries the non-structural mass set the subcase selects (NonStructMassSelection), as the eigensolution's does:
 // K − λ·M is then the pencil the modes of the analysis satisfy.
+//
+// The matrices stay in the node blocks the assembly left them in: their products and the bordered systems made from
+// them read the blocks on the solved equations (linalg::BlockProduct, linalg::BorderedEigenSystem); the scalar copies
+// are not made.
+// PERFORMANCE: the scalar copies of K and of M held 12 bytes a term each beside the blocks of K, where the mass now
+// holds the 8 bytes a term of its blocks alone.
 class ModalSystem
 {
 public:
@@ -35,8 +43,17 @@ public:
 
     [[nodiscard]] const solutions::ConstrainedSystem& constraints() const noexcept { return *m_constraints; }
     [[nodiscard]] const linalg::DofSelection& selection() const noexcept { return m_ordering->selection(); }
-    [[nodiscard]] const linalg::SymmetricCsc& stiffness() const noexcept { return m_stiffness; }
-    [[nodiscard]] const linalg::SymmetricCsc& mass() const noexcept { return m_mass; }
+    // The stiffness and the mass of the n set in their node blocks, and the index of the blocks of their pattern
+    // on the solved equations (those of selection()). The mass is not to be read of a system made without it.
+    [[nodiscard]] const linalg::BlockSparseMatrix& stiffness() const noexcept { return m_constraints->knn(); }
+    [[nodiscard]] const linalg::BlockSparseMatrix& mass() const noexcept { return *m_mass; }
+    [[nodiscard]] const linalg::OwnedBlocks& blocks() const noexcept { return *m_blocks; }
+    // y = K·x and y = M·x on the solved equations.
+    void multiplyStiffness(std::span<const double> x, std::span<double> y) const;
+    void multiplyMass(std::span<const double> x, std::span<double> y) const;
+    // A matrix of the g set assembled on the pattern of the system (a differential stiffness), brought to the n set
+    // in place: itself when the model has no dependent DOF.
+    [[nodiscard]] linalg::BlockSparseMatrix toAnalysisSet(linalg::BlockSparseMatrix gg) const;
     [[nodiscard]] const assembly::MassAssemblyOptions& massOptions() const noexcept { return m_massOptions; }
     // The non-structural mass set the subcase selects, or nothing.
     [[nodiscard]] std::optional<base::EntityId> selectedNonStructuralMass() const noexcept { return m_selectedMass; }
@@ -51,8 +68,11 @@ public:
 private:
     std::unique_ptr<solutions::ConstrainedSystem> m_constraints;
     std::unique_ptr<solutions::FsetOrdering> m_ordering;
-    linalg::SymmetricCsc m_stiffness;
-    linalg::SymmetricCsc m_mass;
+    std::optional<linalg::OwnedBlocks> m_blocks;
+    std::optional<linalg::BlockSparseMatrix> m_mass;
+    // The products with K and with M (the second when the system has its mass).
+    std::optional<linalg::BlockProduct> m_stiffnessProduct;
+    std::optional<linalg::BlockProduct> m_massProduct;
     assembly::MassAssemblyOptions m_massOptions;
     std::optional<base::EntityId> m_selectedMass;
     std::optional<assembly::NonStructuralMassShares> m_shares; // of the selected set, made with the mass

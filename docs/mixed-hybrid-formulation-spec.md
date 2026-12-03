@@ -360,7 +360,8 @@ The memory, counted on the plate of 32 × 64 cells (181 504 free unknowns), in G
 | 4 096 `ShellTria3` | 0.082, 0.045 | 0.366, 0.308 | 0.040 |
 | 12 288 `SolidTetra`, normal modes (495 360 unknowns) | 0.365, 0.336 | 2.92, 2.94 | 0.029 |
 
-A static analysis holds three copies of its stiffness beside its factor: its memory budget, 0.87 GiB measured on
+A static analysis held three copies of its stiffness beside its factor when this was measured (two since its
+factorisation reads the node blocks, in December 2026): its memory budget, 0.87 GiB measured on
 the quadrilaterals and 0.72 GiB on the triangles, would lose 0.37 and 0.17 GiB (0.27 and 0.13 GiB when a result
 needs the interiors back). The factor gains less as the model grows, its upper fronts being those of the grid
 points and edges: 1.65, 1.5 and 1.4 times smaller on 512, 2 048 and 8 192 quadrilaterals, 1.25 to 1.2 times on the

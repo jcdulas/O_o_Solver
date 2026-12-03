@@ -8,6 +8,7 @@
 #include "oos/assembly/singularities/GridPointSingularities.hpp"
 #include "oos/assembly/singularities/NodeDiagonalBlockSet.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
 
 #include <algorithm>
@@ -135,33 +136,24 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
             m_pattern = std::make_shared<const linalg::SparsePattern>(*m_graph, model.nodeDofCounts(), budget);
         }
         m_timings.graph = watch.lap();
-        // PERFORMANCE: Kgg and Knn zeroed on the pool (their 2 × 345 MB at 1 M DOFs took 0.09 s of first touches on one
-        // thread).
-        m_kgg = std::make_shared<linalg::BlockSparseMatrix>(*m_pattern, budget, "stiffness Kgg", pool);
+        // PERFORMANCE: the stiffness zeroed on the pool (measured when a second matrix was held for Knn: their
+        // 2 × 345 MB at 1 M DOFs took 0.09 s of first touches on one thread).
+        m_stiffness = std::make_shared<linalg::BlockSparseMatrix>(*m_pattern, budget, "stiffness", pool);
         assembly::StiffnessAssembler(model.elementSet(), dofMap)
-            .assemble(*m_kgg, pool, cancellation, options.keptStiffness);
+            .assemble(*m_stiffness, pool, cancellation, options.keptStiffness);
         if (options.keptStiffness != nullptr && options.releasesKeptStiffness)
             options.keptStiffness->release();
         if (options.addStiffness)
-            options.addStiffness(*m_kgg);
-        if (hasMset())
-        {
-            auto knn = std::make_shared<linalg::BlockSparseMatrix>(*m_pattern, budget, "stiffness Knn", pool);
-            assembly::MsetElimination::reduce(*m_kgg, *m_graph, *m_gm, dofMap, *knn);
-            m_knn = std::move(knn);
-        }
-        else
-        {
-            // PERFORMANCE: no m set, so Knn would be a copy of Kgg (MsetElimination::reduce copies, then eliminates
-            // nothing): one matrix for both. Measured: 345 MB less at 1 M shell DOFs, 1.3 GB at 1 M solid DOFs.
-            m_knn = m_kgg;
-        }
+            options.addStiffness(*m_stiffness);
+        // Knn over Kgg; without an m set the two are one matrix and nothing is saved.
+        m_savedStiffness = std::make_shared<const linalg::SavedBlocks>(
+            reduceSaving(*m_stiffness, budget, "stiffness Kgg (blocks the elimination changed)"));
         m_timings.stiffness = watch.lap();
     }
 
     // The grid point singularity processor on Knn (always on the stiffness, whatever the analysis).
     const assembly::NodeDiagonalBlockSet diagonalBlocks =
-        givenBlocks ? std::move(*givenBlocks) : assembly::NodeDiagonalBlockSet(*m_knn, dofMap, budget);
+        givenBlocks ? std::move(*givenBlocks) : assembly::NodeDiagonalBlockSet(*m_stiffness, dofMap, budget);
     const assembly::GridPointSingularities singularities(
         dofMap, *m_sets, diagonalBlocks.blocks(),
         assembly::SingularityOptions::fromParams(model.params(), selection.subcase, sink), budget, sink);
@@ -207,12 +199,16 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
     m_timings.singularities = watch.lap();
 }
 
-linalg::BlockSparseMatrix ConstrainedSystem::reduce(const linalg::BlockSparseMatrix& gg, base::MemoryBudget& budget,
+void ConstrainedSystem::reduce(linalg::BlockSparseMatrix& matrix) const
+{
+    if (hasMset())
+        assembly::MsetElimination::reduce(matrix, *m_graph, *m_gm, m_model->dofMap());
+}
+
+linalg::SavedBlocks ConstrainedSystem::reduceSaving(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget,
                                                     const char* label) const
 {
-    linalg::BlockSparseMatrix nn(*m_pattern, budget, label);
-    assembly::MsetElimination::reduce(gg, *m_graph, *m_gm, m_model->dofMap(), nn);
-    return nn;
+    return assembly::MsetElimination::reduceSaving(matrix, *m_graph, *m_gm, m_model->dofMap(), budget, label);
 }
 
 } // namespace oos::solutions

@@ -8,6 +8,7 @@
 #include "oos/assembly/loads/TemperatureField.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/linalg/eigen/BorderedEigenSystem.hpp"
+#include "oos/linalg/sparse/BlockProduct.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -169,11 +170,14 @@ public:
             if (!differential.prepare(preload))
                 return std::nullopt;
             const detail::ModalSystem pencil(model, solve.subcase, m_budget, m_pool, false);
-            linalg::BlockSparseMatrix dgg(pencil.constraints().pattern(), m_budget, "buckling Hessian Kdgg");
-            assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                .assemble(preload, temperatures, dgg, m_pool);
-            const auto dnn = pencil.constraints().reduce(dgg, m_budget, "buckling Hessian Kdnn");
-            const auto d = linalg::SymmetricCsc::fromBlocks(dnn, pencil.selection(), m_budget, m_pool);
+            // The differential stiffness of the n set, in its node blocks as the stiffness of the pencil is.
+            const linalg::BlockSparseMatrix d = [&]
+            {
+                linalg::BlockSparseMatrix dgg(pencil.constraints().pattern(), m_budget, "buckling Hessian Kdgg");
+                assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
+                    .assemble(preload, temperatures, dgg, m_pool);
+                return pencil.toAnalysisSet(std::move(dgg));
+            }();
             for (const auto& [key, weight] : weights)
                 if (key.first == s)
                     addRoot(solve, key.second, weight, preload, effectiveMotion, pencil, d, matrices, differential,
@@ -229,7 +233,7 @@ private:
     // buckling factors. The simple symmetric eigenpair formula then applies with K as its metric matrix.
     void addRoot(const solutions::BucklingSolve& solve, std::size_t mode, double weight,
                  std::span<const double> preload, std::span<const double> effectiveMotion,
-                 const detail::ModalSystem& pencil, const linalg::SymmetricCsc& differentialMatrix,
+                 const detail::ModalSystem& pencil, const linalg::BlockSparseMatrix& differentialMatrix,
                  const detail::SizingMatrixRates& matrices, const detail::DifferentialMatrixRates& differential,
                  std::span<const double> directions, std::size_t count, std::vector<double>& values)
     {
@@ -255,9 +259,10 @@ private:
         base::BudgetedBuffer<double> metricShape(m_budget, n, "buckling Hessian metric shape");
         for (std::size_t i = 0; i < n; ++i)
             freeShape[i] = shape[static_cast<std::size_t>(selection.dofOfEquation(static_cast<std::int32_t>(i)))];
-        pencil.stiffness().multiply(freeShape.span(), metricShape.span());
+        pencil.multiplyStiffness(freeShape.span(), metricShape.span());
         base::BudgetedBuffer<double> residual(m_budget, n, "buckling Hessian eigenpair residual");
-        differentialMatrix.multiply(freeShape.span(), residual.span());
+        linalg::BlockProduct(differentialMatrix, selection, m_budget)
+            .multiply(freeShape.span(), residual.span());
         double error = 0.0, residualScale = 0.0;
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -276,8 +281,8 @@ private:
             freeShape[i] /= std::sqrt(norm);
             metricShape[i] /= std::sqrt(norm);
         }
-        const linalg::BorderedEigenSystem bordered(differentialMatrix, pencil.stiffness(), mu, freeShape.span(),
-                                                    m_kernels, m_budget);
+        const linalg::BorderedEigenSystem bordered(differentialMatrix, pencil.stiffness(), pencil.blocks(), mu,
+                                                    freeShape.span(), m_kernels, m_budget);
         ++m_report.factorisations;
         base::BudgetedBuffer<double> stiffness(m_budget, g, "buckling Hessian stiffness action");
         base::BudgetedBuffer<double> work(m_budget, g, "buckling Hessian geometric action");

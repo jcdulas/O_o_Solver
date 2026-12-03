@@ -102,7 +102,7 @@ for (const [analysis, deck] of [["modes", modesDeck], ["buckling", bucklingDeck]
       assert.equal(lanczos.path, "full");
       assert.equal(lanczos.fits, true);
       assert.ok(lanczos.full.terms.some((term) => term.name === "Lanczos basis and eigenvectors"));
-      assert.ok(lanczos.full.terms.some((term) => /shifted matrices$/.test(term.name)));
+      assert.ok(lanczos.full.terms.some((term) => /^stiffness and .*matrices$/.test(term.name)));
       assert.equal(lanczos.condensed.estimated, false);
       assert.match(lanczos.condensed.note, /estimated for statics only/);
       const run = solver.run(model, analysis, { memoryBytes: lanczos.full.memoryBytes });

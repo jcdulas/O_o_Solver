@@ -13,6 +13,8 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 #include "oos/output/arrays/OutputPlan.hpp"
 #include "oos/output/diagnostics/SubcaseChecks.hpp"
@@ -32,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace oos::solutions
@@ -632,23 +635,23 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         const ConstrainedSystem& system = isFromElements ? elementSystem->system() : *assembledSystem;
         if (!system.singularityTable().empty())
             results.singularityTables.push_back(system.singularityTable());
-        std::optional<linalg::BlockSparseMatrix> mgg;
-        std::optional<linalg::BlockSparseMatrix> mnn;
+        // The mass: assembled on the g set, read by the grid point weight generator, then brought to the n set in
+        // place, the blocks its reduction changes saved first: the pencil reads Mnn, the inertia forces of the
+        // recovery Mgg (the reduced matrix with its saved blocks), and one matrix holds both.
+        std::optional<linalg::BlockSparseMatrix> mass;
+        linalg::SavedBlocks savedMass;
         if (!isFromElements)
         {
-            mgg.emplace(system.pattern(), budget, "mass Mgg");
+            mass.emplace(system.pattern(), budget, "mass Mgg");
             // With the non-structural mass set the subcases of the group select (isSameSolve), if any.
             const assembly::NonStructuralMassShares shares(model.elementSet(), first.subcase.nonStructuralMass, budget,
                                                            sink);
             stopOnErrors(sink, "the selected non-structural mass");
             assembly::MassAssembler(model.elementSet(), dofMap, shares,
                                     assembly::MassAssemblyOptions::fromParams(params, first.subcase.label, sink))
-                .assemble(*mgg, pool, cancellation);
-            // Without an m set Mnn is Mgg (ConstrainedSystem::hasMset): no second matrix.
-            if (system.hasMset())
-                mnn.emplace(system.reduce(*mgg, budget, "mass Mnn"));
+                .assemble(*mass, pool, cancellation);
         }
-        if (weightReferenceNode != NO_WEIGHT_REFERENCE_NODE && !results.gridPointWeight && mgg)
+        if (weightReferenceNode != NO_WEIGHT_REFERENCE_NODE && !results.gridPointWeight && mass)
         {
             // PARAM WeightReferenceNode: the rigid-body mass properties, in the units of the input masses (WeightToMass
             // removed).
@@ -663,11 +666,18 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             const double weightToMass =
                 assembly::findRealParam(params, "WeightToMass", first.subcase.label, sink).value_or(1.0);
             const assembly::RigidBodyModes rigid(dofMap, referencePoint, budget);
-            base::MatN<6> rigidMass = rigid.rigidBodyMass(*mgg, budget);
+            base::MatN<6> rigidMass = rigid.rigidBodyMass(*mass, budget);
             if (weightToMass != 0.0)
                 rigidMass *= 1.0 / weightToMass;
             results.gridPointWeight = assembly::GridPointWeight::fromRigidBodyMass(
                 rigidMass, std::max(weightReferenceNode, 0), referencePoint);
+        }
+        // Mnn over Mgg (nothing changes without an m set, ConstrainedSystem::hasMset).
+        std::optional<linalg::OriginalMatrix> mgg;
+        if (mass)
+        {
+            savedMass = system.reduceSaving(*mass, budget, "mass Mgg (blocks the elimination changed)");
+            mgg.emplace(*mass, savedMass);
         }
         // multilevel substructuring orders with supernodes of at most 256 columns (its separators' dense pencils): an
         // ordering of its own.
@@ -701,14 +711,15 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         else
         {
             const linalg::DofSelection& dofs = ordering.selection();
+            // The block Lanczos solver in memory reads K and M in their node blocks (SparsePencil): no scalar copy of
+            // them is made for it. The assembled pencil of the other solvers takes scalar copies.
+            const bool isInBlocks = !isFromElements && m_options.eigenSolver.solver == EigenSolver::Lanczos;
             std::optional<linalg::SymmetricCsc> stiffness;
-            std::optional<linalg::SymmetricCsc> mass;
-            if (!isFromElements)
+            std::optional<linalg::SymmetricCsc> scalarMass;
+            if (!isFromElements && !isInBlocks)
             {
                 stiffness.emplace(linalg::SymmetricCsc::fromBlocks(system.knn(), dofs, budget, pool));
-                mass.emplace(linalg::SymmetricCsc::fromBlocks(mnn ? *mnn : *mgg, dofs, budget, pool));
-                // The analysis set's mass is made: the n-set one is not read again, and the solve needs the room.
-                mnn.reset();
+                scalarMass.emplace(linalg::SymmetricCsc::fromBlocks(*mass, dofs, budget, pool));
             }
             linalg::FactorOptions factorOptions;
             factorOptions.equationNamer = [&dofMap, &dofs](std::int32_t equation)
@@ -726,9 +737,22 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                          elementSystem->productBytes(lanczos.blockSize),
                                          linalg::SpectralTransform::Vibration, request, lanczos, factorOptions, kernels,
                                          budget)
-                    : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness, *mass,
-                                         linalg::SpectralTransform::Vibration, request, lanczos, factorOptions, kernels,
-                                         budget);
+                    : isInBlocks
+                          ? solveFullPathModes(ordering.symbolic(), system.knn(), *mass, dofs, request, lanczos,
+                                               factorOptions, kernels, budget)
+                          : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness, *scalarMass,
+                                               linalg::SpectralTransform::Vibration, request, lanczos, factorOptions,
+                                               kernels, budget);
+            if (isInBlocks)
+            {
+                // The modal effective mass multiplies the mass of the analysis set: its scalar copy is made for it
+                // alone, now that the factor is gone.
+                const bool asksEffectiveMass =
+                    std::any_of(group.begin(), group.end(), [&](std::size_t s)
+                                { return subcases[s].plan.modalEffectiveMass().isRequested; });
+                if (asksEffectiveMass)
+                    scalarMass.emplace(linalg::SymmetricCsc::fromBlocks(*mass, dofs, budget, pool));
+            }
             results.eigenPencil = isFromElements ? "elements" : "assembled";
             solution = std::move(eigen.solution);
             if (eigen.substructuring)
@@ -811,7 +835,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 result.solve = results.solves.size();
                 result.eigenvalues = eigenvalueTableOf(modal.subcase.label, solution.eigenvalues, solve.scales);
                 const output::ModalEffectiveMassRequest& meff = modal.plan.modalEffectiveMass();
-                if (meff.isRequested && mass)
+                if (meff.isRequested && scalarMass)
                 {
                     base::Vec3 referencePosition{};
                     std::int32_t referencePoint = 0;
@@ -831,9 +855,9 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                      "): no such grid point; the reference point is the origin of the "
                                      "basic system"})));
                     }
-                    result.modalEffectiveMass =
-                        modalEffectiveMassOf(modal.subcase.label, referencePoint, referencePosition, model, dofs, *mass,
-                                             solution.eigenvectors, solution.eigenvalues, solve.scales, budget, pool);
+                    result.modalEffectiveMass = modalEffectiveMassOf(
+                        modal.subcase.label, referencePoint, referencePosition, model, dofs, *scalarMass,
+                        solution.eigenvectors, solution.eigenvalues, solve.scales, budget, pool);
                 }
                 results.subcases.push_back(std::move(result));
             }

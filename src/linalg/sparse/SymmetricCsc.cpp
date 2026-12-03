@@ -3,6 +3,8 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/InternalError.hpp"
 #include "oos/base/threading/ParallelFor.hpp"
+#include "oos/linalg/sparse/LeadingBlock.hpp"
+#include "oos/linalg/sparse/OwnedBlocks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,23 +20,8 @@ namespace
 
 // The owners of columns per piece of the parallel conversion (fromBlocks), some 6 equations each.
 constexpr std::size_t OWNERS_PER_PIECE = 1024;
-// A node without a kept DOF (fromBlocks).
-constexpr std::int32_t NO_EQUATION = -1;
 // The most DOFs of a node (a grid point's six).
 constexpr std::size_t MAX_NODE_DOFS = 6;
-
-void requireMatchingSelection(const SparsePattern& pattern, const DofSelection& selection)
-{
-    bool isMatching = selection.nodeCount() == pattern.nodeCount();
-    for (std::int32_t node = 0; isMatching && node <= pattern.nodeCount(); ++node)
-        isMatching =
-            selection.firstDof(node) == (node < pattern.nodeCount() ? pattern.firstDof(node) : pattern.dofCount());
-    if (!isMatching)
-        throw std::invalid_argument(base::concatenate(
-            {"SymmetricCsc::fromBlocks: the DOF selection (", std::to_string(selection.nodeCount()),
-             " nodes) was not made for the pattern of the matrix (", std::to_string(pattern.nodeCount()),
-             " nodes, other DOF counts); build it from the same node DOF counts"}));
-}
 
 } // namespace
 
@@ -42,115 +29,26 @@ SymmetricCsc SymmetricCsc::fromBlocks(const BlockSparseMatrix& matrix, const Dof
                                       base::MemoryBudget& budget, base::ThreadPool* pool,
                                       const base::OperationControl& control)
 {
-    requireMatchingSelection(matrix.pattern(), selection);
     const SparsePattern& pattern = matrix.pattern();
     SymmetricCsc result;
     result.m_dimension = selection.keptDofCount();
     const auto dimension = static_cast<std::size_t>(result.m_dimension);
-    const auto nodeCount = static_cast<std::size_t>(pattern.nodeCount());
-    // PERFORMANCE: the terms gathered by the node that owns their columns, on the pool: the kept DOFs of a node are
-    // consecutive equations (DofSelection), so the lower-triangle terms of a node block (R, C) all fall in the columns
-    // of the node with the lower equations (C on the diagonal), and each column is written by its owner alone; every
-    // column is then sorted by row, so the result is the serial conversion's whatever the threads (each (row, column)
-    // appears once). The two passes over the blocks ran on one thread: 0.15 of the 0.18 s of the conversion of the
-    // 1 M DOF plate.
+    // PERFORMANCE: the terms gathered by the node that owns their columns (OwnedBlocks), on the pool: each column is
+    // written by its owner alone; every column is then sorted by row, so the result is the serial conversion's
+    // whatever the threads (each (row, column) appears once). The two passes over the blocks ran on one thread: 0.15
+    // of the 0.18 s of the conversion of the 1 M DOF plate.
     // Measured on the 1 M DOF plate.
-    base::BudgetedBuffer<std::int32_t> firstEquation(budget, nodeCount, "symmetric CSC: node equations",
-                                                     base::FOR_OVERWRITE);
-    base::BudgetedBuffer<std::int32_t> nodeOfEquation(budget, dimension, "symmetric CSC: node equations",
-                                                      base::FOR_OVERWRITE);
-    std::fill(nodeOfEquation.data(), nodeOfEquation.data() + dimension, NO_EQUATION);
-    for (std::size_t node = 0; node < nodeCount; ++node)
-    {
-        firstEquation[node] = NO_EQUATION;
-        for (int c = 0; c < pattern.nodeDofCount(static_cast<std::int32_t>(node)); ++c)
-            if (const std::int32_t q = selection.equation(static_cast<std::int32_t>(node), c);
-                q != DofSelection::ELIMINATED)
-            {
-                firstEquation[node] = q;
-                nodeOfEquation[static_cast<std::size_t>(q)] = static_cast<std::int32_t>(node);
-                break;
-            }
-    }
-    // The owners in the order of their equations.
-    std::size_t ownerCount = 0;
-    for (std::size_t q = 0; q < dimension; ++q)
-        if (nodeOfEquation[q] != NO_EQUATION)
-            nodeOfEquation[ownerCount++] = nodeOfEquation[q];
-    // The blocks of each owner, in block order.
-    base::BudgetedBuffer<std::int64_t> blockStart(budget, nodeCount + 1, "symmetric CSC: blocks by owner");
-    const auto ownerOf = [&](std::int32_t row, std::int32_t column)
-    {
-        const std::int32_t rowFirst = firstEquation[static_cast<std::size_t>(row)];
-        const std::int32_t columnFirst = firstEquation[static_cast<std::size_t>(column)];
-        if (rowFirst == NO_EQUATION || columnFirst == NO_EQUATION)
-            return NO_EQUATION;
-        return row == column || columnFirst < rowFirst ? column : row;
-    };
-    for (std::int32_t column = 0; column < pattern.nodeCount(); ++column)
-        for (std::int64_t block = pattern.columnBegin(column); block < pattern.columnBegin(column + 1); ++block)
-            if (const std::int32_t owner = ownerOf(pattern.blockRow(block), column); owner != NO_EQUATION)
-                ++blockStart[static_cast<std::size_t>(owner) + 1];
-    for (std::size_t node = 0; node < nodeCount; ++node)
-        blockStart[node + 1] += blockStart[node];
-    base::BudgetedBuffer<std::int64_t> blocksOf(budget, static_cast<std::size_t>(blockStart[nodeCount]),
-                                                "symmetric CSC: blocks by owner", base::FOR_OVERWRITE);
-    base::BudgetedBuffer<std::int32_t> columnsOf(budget, static_cast<std::size_t>(blockStart[nodeCount]),
-                                                 "symmetric CSC: blocks by owner", base::FOR_OVERWRITE);
-    {
-        base::BudgetedBuffer<std::int64_t> next(budget, nodeCount, "symmetric CSC: blocks by owner",
-                                                base::FOR_OVERWRITE);
-        std::copy_n(blockStart.data(), nodeCount, next.data());
-        for (std::int32_t column = 0; column < pattern.nodeCount(); ++column)
-            for (std::int64_t block = pattern.columnBegin(column); block < pattern.columnBegin(column + 1); ++block)
-                if (const std::int32_t owner = ownerOf(pattern.blockRow(block), column); owner != NO_EQUATION)
-                {
-                    const auto at = static_cast<std::size_t>(next[static_cast<std::size_t>(owner)]++);
-                    blocksOf[at] = block;
-                    columnsOf[at] = column;
-                }
-    }
-    // Calls visit(row equation, column equation, value) for the kept terms of the lower triangle of the blocks of
-    // `owner` (their columns its equations).
-    const auto forEachTermOf = [&](std::int32_t owner, auto&& visit)
-    {
-        for (std::int64_t k = blockStart[static_cast<std::size_t>(owner)];
-             k < blockStart[static_cast<std::size_t>(owner) + 1]; ++k)
-        {
-            const std::int64_t block = blocksOf[static_cast<std::size_t>(k)];
-            const std::int32_t row = pattern.blockRow(block);
-            const std::int32_t column = columnsOf[static_cast<std::size_t>(k)];
-            const int columnDofs = pattern.nodeDofCount(column);
-            const int rowDofs = pattern.nodeDofCount(row);
-            const std::span<const double> values = matrix.blockValues(block);
-            for (int c = 0; c < columnDofs; ++c)
-            {
-                const std::int32_t q = selection.equation(column, c);
-                if (q == DofSelection::ELIMINATED)
-                    continue;
-                // In a diagonal block, the lower triangle of the node (the DOFs of a node keep their order).
-                for (int r = row == column ? c : 0; r < rowDofs; ++r)
-                {
-                    const std::int32_t p = selection.equation(row, r);
-                    if (p == DofSelection::ELIMINATED)
-                        continue;
-                    const double value = values[static_cast<std::size_t>(c * rowDofs + r)];
-                    if (p >= q)
-                        visit(p, q, value);
-                    else
-                        visit(q, p, value);
-                }
-            }
-        }
-    };
+    const OwnedBlocks owned(pattern, selection, budget);
+    const std::span<const std::int32_t> owners = owned.owners();
+    const std::size_t ownerCount = owners.size();
     result.m_columnOffsets = base::BudgetedBuffer<std::int64_t>(budget, dimension + 1, "symmetric CSC: offsets");
     base::parallelFor(
         pool, ownerCount, OWNERS_PER_PIECE,
         [&](std::size_t first, std::size_t end)
         {
             for (std::size_t k = first; k < end; ++k)
-                forEachTermOf(nodeOfEquation[k], [&](std::int32_t, std::int32_t column, double)
-                              { ++result.m_columnOffsets[static_cast<std::size_t>(column) + 1]; });
+                owned.forEachTerm(matrix, owners[k], [&](std::int32_t, std::int32_t column, double)
+                                  { ++result.m_columnOffsets[static_cast<std::size_t>(column) + 1]; });
         },
         control.cancellation);
     for (std::size_t j = 0; j < dimension; ++j)
@@ -165,8 +63,8 @@ SymmetricCsc SymmetricCsc::fromBlocks(const BlockSparseMatrix& matrix, const Dof
             std::vector<std::pair<std::int32_t, double>> column; // bounded by a column
             for (std::size_t k = first; k < end; ++k)
             {
-                const std::int32_t owner = nodeOfEquation[k];
-                const auto firstColumn = static_cast<std::size_t>(firstEquation[static_cast<std::size_t>(owner)]);
+                const std::int32_t owner = owners[k];
+                const auto firstColumn = static_cast<std::size_t>(owned.firstEquation(owner));
                 // The owner's columns: its consecutive equations (at most a node's DOFs).
                 std::array<std::int64_t, MAX_NODE_DOFS> cursor{};
                 std::size_t columns = 0;
@@ -174,14 +72,14 @@ SymmetricCsc SymmetricCsc::fromBlocks(const BlockSparseMatrix& matrix, const Dof
                     columns += selection.equation(owner, c) != DofSelection::ELIMINATED ? 1 : 0;
                 for (std::size_t j = 0; j < columns; ++j)
                     cursor[j] = result.m_columnOffsets[firstColumn + j];
-                forEachTermOf(owner,
-                              [&](std::int32_t row, std::int32_t columnEquation, double value)
-                              {
-                                  const auto at = static_cast<std::size_t>(
-                                      cursor[static_cast<std::size_t>(columnEquation) - firstColumn]++);
-                                  result.m_rows[at] = row;
-                                  result.m_values[at] = value;
-                              });
+                owned.forEachTerm(matrix, owner,
+                                  [&](std::int32_t row, std::int32_t columnEquation, double value)
+                                  {
+                                      const auto at = static_cast<std::size_t>(
+                                          cursor[static_cast<std::size_t>(columnEquation) - firstColumn]++);
+                                      result.m_rows[at] = row;
+                                      result.m_values[at] = value;
+                                  });
                 // Each (row, column) appears once (one block per node pair, one term per DOF pair): sorting by row is
                 // total.
                 for (std::size_t j = firstColumn; j < firstColumn + columns; ++j)
@@ -322,12 +220,37 @@ SymmetricCsc SymmetricCsc::fromCompressedColumns(std::int32_t dimension, std::sp
     return result;
 }
 
+base::BudgetedBuffer<std::int64_t> SymmetricCsc::leadingColumnEnds(std::int32_t size,
+                                                                   base::MemoryBudget& budget) const
+{
+    if (size < 0 || size > m_dimension)
+        throw std::invalid_argument(
+            base::concatenate({"SymmetricCsc::leadingColumnEnds: expected a size in [0, ",
+                               std::to_string(m_dimension), "], found ", std::to_string(size)}));
+    const auto columns = static_cast<std::size_t>(size);
+    base::BudgetedBuffer<std::int64_t> ends(budget, columns, "symmetric CSC: leading column ends",
+                                            base::FOR_OVERWRITE);
+    const std::int32_t* rows = m_rows.data();
+    for (std::size_t j = 0; j < columns; ++j)
+        ends[j] = std::lower_bound(rows + m_columnOffsets[j], rows + m_columnOffsets[j + 1], size) - rows;
+    return ends;
+}
+
 SymmetricCsc SymmetricCsc::withoutZeroTerms(const SymmetricCsc& matrix, base::MemoryBudget& budget)
 {
-    const auto columns = static_cast<std::size_t>(matrix.m_dimension);
-    const auto kept = static_cast<std::size_t>(matrix.nonZeroCount() - matrix.zeroTermCount());
+    return withoutZeroTerms(LeadingBlock(matrix), budget);
+}
+
+SymmetricCsc SymmetricCsc::withoutZeroTerms(const LeadingBlock& block, base::MemoryBudget& budget)
+{
+    const auto columns = static_cast<std::size_t>(block.dimension());
+    const auto kept = static_cast<std::size_t>(block.termCount() - block.zeroTermCount());
+    const std::span<const std::int64_t> begins = block.columnBegins();
+    const std::span<const std::int64_t> ends = block.columnEnds();
+    const std::span<const std::int32_t> rows = block.rowIndices();
+    const std::span<const double> values = block.values();
     SymmetricCsc result;
-    result.m_dimension = matrix.m_dimension;
+    result.m_dimension = block.dimension();
     result.m_columnOffsets =
         base::BudgetedBuffer<std::int64_t>(budget, columns + 1, "symmetric CSC: offsets", base::FOR_OVERWRITE);
     result.m_rows = base::BudgetedBuffer<std::int32_t>(budget, kept, "symmetric CSC: rows", base::FOR_OVERWRITE);
@@ -336,13 +259,12 @@ SymmetricCsc SymmetricCsc::withoutZeroTerms(const SymmetricCsc& matrix, base::Me
     result.m_columnOffsets[0] = 0;
     for (std::size_t j = 0; j < columns; ++j)
     {
-        for (auto k = static_cast<std::size_t>(matrix.m_columnOffsets[j]);
-             k < static_cast<std::size_t>(matrix.m_columnOffsets[j + 1]); ++k)
+        for (auto k = static_cast<std::size_t>(begins[j]); k < static_cast<std::size_t>(ends[j]); ++k)
         {
-            if (matrix.m_values[k] == 0.0)
+            if (values[k] == 0.0)
                 continue;
-            result.m_rows[next] = matrix.m_rows[k];
-            result.m_values[next] = matrix.m_values[k];
+            result.m_rows[next] = rows[k];
+            result.m_values[next] = values[k];
             ++next;
         }
         result.m_columnOffsets[j + 1] = static_cast<std::int64_t>(next);
@@ -373,107 +295,8 @@ void SymmetricCsc::multiply(ConstDenseMatrixView x, DenseMatrixView y, base::Thr
             {"SymmetricCsc::multiply: expected blocks of ", std::to_string(dimension),
              " rows with the same columns, found ", std::to_string(x.rows), " × ", std::to_string(x.columns), " and ",
              std::to_string(y.rows), " × ", std::to_string(y.columns)}));
-    // PERFORMANCE: the columns of a group in one pass over the terms. A pass per column reads the whole matrix for
-    // each (12 bytes per term, far more than the caches hold) and makes one sum after the other; a pass per group
-    // reads it once, and the sums of its columns, independent of each other, go side by side. The bits of a column do
-    // not depend on its group. Measured on one thread: the mass products of the eigenvalue solve of 1 024 shells of
-    // the mixed hybrid formulation (89 859 equations, 8.1 M terms, blocks of 7 columns), 15.8 s by column and 6.3 s
-    // by groups, of a solve of 36.5 s then 26.5 s.
-    const std::size_t threads = pool != nullptr ? std::max<std::size_t>(pool->threadCount(), 1) : 1;
-    const std::size_t groupColumns =
-        std::clamp<std::size_t>(base::pieceCount(x.columns, threads), 1, MULTIPLY_GROUP_COLUMNS);
-    base::parallelFor(
-        pool, base::pieceCount(x.columns, groupColumns), 1,
-        [&](std::size_t firstGroup, std::size_t endGroup)
-        {
-            for (std::size_t group = firstGroup; group < endGroup; ++group)
-            {
-                const std::size_t first = group * groupColumns;
-                multiplyGroup(x, y, first, std::min(groupColumns, x.columns - first));
-            }
-        },
-        cancellation);
-}
-
-namespace
-{
-
-// Columns [first, first + Width) of Y = A·X in one pass over the terms of A (its lower triangle by columns: offsets,
-// rows, values). Each column of Y gets the sums SymmetricCsc::multiply(span, span) makes, in the same order: a value
-// of row j is first added to by the columns before j (their term of row j), then by column j.
-template <std::size_t Width>
-void multiplyColumnsTogether(std::span<const std::int64_t> offsets, std::span<const std::int32_t> rows,
-                             std::span<const double> values, ConstDenseMatrixView x, DenseMatrixView y,
-                             std::size_t first)
-{
-    std::array<const double*, Width> xColumns;
-    std::array<double*, Width> yColumns;
-    for (std::size_t c = 0; c < Width; ++c)
-    {
-        xColumns[c] = x.pointer(0, first + c);
-        yColumns[c] = &y(0, first + c);
-        std::fill_n(yColumns[c], y.rows, 0.0);
-    }
-    for (std::size_t j = 0; j + 1 < offsets.size(); ++j)
-    {
-        // Row j of X, and row j of Y while column j adds to it (no other row of this column is row j).
-        std::array<double, Width> xOfColumn;
-        std::array<double, Width> yOfColumn;
-        for (std::size_t c = 0; c < Width; ++c)
-        {
-            xOfColumn[c] = xColumns[c][j];
-            yOfColumn[c] = yColumns[c][j];
-        }
-        for (auto k = static_cast<std::size_t>(offsets[j]); k < static_cast<std::size_t>(offsets[j + 1]); ++k)
-        {
-            const auto i = static_cast<std::size_t>(rows[k]);
-            const double value = values[k];
-            if (i == j)
-            {
-                for (std::size_t c = 0; c < Width; ++c)
-                    yOfColumn[c] += value * xOfColumn[c];
-                continue;
-            }
-            for (std::size_t c = 0; c < Width; ++c)
-            {
-                yColumns[c][i] += value * xOfColumn[c];
-                yOfColumn[c] += value * xColumns[c][i];
-            }
-        }
-        for (std::size_t c = 0; c < Width; ++c)
-            yColumns[c][j] = yOfColumn[c];
-    }
-}
-
-} // namespace
-
-void SymmetricCsc::multiplyGroup(ConstDenseMatrixView x, DenseMatrixView y, std::size_t first,
-                                 std::size_t count) const
-{
-    const std::span<const std::int64_t> offsets = columnOffsets();
-    const std::span<const std::int32_t> rows = rowIndices();
-    const std::span<const double> terms = values();
-    // One function per width, so that the sums of the columns of a group are written side by side.
-    switch (count)
-    {
-    case 1:
-        return multiplyColumnsTogether<1>(offsets, rows, terms, x, y, first);
-    case 2:
-        return multiplyColumnsTogether<2>(offsets, rows, terms, x, y, first);
-    case 3:
-        return multiplyColumnsTogether<3>(offsets, rows, terms, x, y, first);
-    case 4:
-        return multiplyColumnsTogether<4>(offsets, rows, terms, x, y, first);
-    case 5:
-        return multiplyColumnsTogether<5>(offsets, rows, terms, x, y, first);
-    case 6:
-        return multiplyColumnsTogether<6>(offsets, rows, terms, x, y, first);
-    case 7:
-        return multiplyColumnsTogether<7>(offsets, rows, terms, x, y, first);
-    default:
-        OOS_ASSERT(count == MULTIPLY_GROUP_COLUMNS);
-        return multiplyColumnsTogether<8>(offsets, rows, terms, x, y, first);
-    }
+    // The whole matrix is its own leading block: the product by groups of columns is there.
+    LeadingBlock(*this).multiply(x, y, pool, cancellation);
 }
 
 void SymmetricCsc::multiply(std::span<const double> x, std::span<double> y) const

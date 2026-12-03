@@ -62,12 +62,15 @@ struct FullPathMemory
 // The sum of what the full path holds, each part sized as the run sizes it:
 // - the model (FullPathRequest::modelBytes);
 // - what the setup builds and the vectors of one load case, a measured share per DOF of the g set;
-// - its matrices: Kgg in node blocks on the g set (the lower triangle of the blocks of the stiffness pattern:
-//   linalg::SparsePattern), Knn beside it when a relation makes DOFs dependent (ConstrainedSystem: without an m set
-//   Knn is Kgg), and the scalar copy the factorisation reads (linalg::SymmetricCsc: 8 bytes a value and 4 a row);
-//   normal modes hold the mass the same way, buckling the differential stiffness, and both the shifted matrix; a
-//   static run holds the mass in node blocks when it forms it (an inertial load, inertia relief, the grid point
-//   weight), a trim always;
+// - its matrices: the stiffness in node blocks on the g set (the lower triangle of the blocks of the stiffness
+//   pattern: linalg::SparsePattern), Knn written over Kgg when a relation makes DOFs dependent, with the blocks of
+//   Kgg the elimination changes (ConstrainedSystem; a bound of them from the relations and the couplings of their
+//   nodes, at most a second matrix); a static factorisation reads these blocks as they are
+//   (linalg::BlockFrontSource), and so do normal modes, which hold the blocks of the mass too and, for its products,
+//   its diagonal and at most a third of a scalar copy of it (linalg::SymmetricCsc: 8 bytes a value and 4 a row), and
+//   buckling, which holds the blocks of K_d too (its products read the blocks: linalg::BlockProduct). No analysis
+//   forms a shifted matrix: it goes to the factorisation front by front; a static run holds the mass in node blocks
+//   when it forms it (an inertial load, inertia relief, the grid point weight), a trim always;
 // - the factor: its panels and their rows, as the symbolic analysis counts them;
 // - the fronts and update matrices of the factorisation in the order of one thread (the peak of Liu's stack,
 //   linalg::SymbolicFactor::memoryPeakBytes). On several threads a run takes the parallel order of the factorisation
@@ -80,9 +83,11 @@ struct FullPathMemory
 //   basis vectors as solved subcases (an upper bound: cases that share their loads share a vector);
 // - the result tables (output::OutputVolumeEstimate), which the run refuses above half of the memory left once the
 //   model is built: the budget is at least the model and twice the tables.
-// A buckling analysis is the larger of its static preload (a static solve of its own, its factor in memory whatever
-// the eigenvalue solver) and of its eigenvalue solve.
-// The parts are summed, though the fronts are released before the result tables are filled: an upper bound. A margin
+// A static solve is the larger of its two phases: its factorisation (the stiffness, the factor and its working
+// storage), or its solve and recovery (the stiffness, the mass, the factor, the vectors and the tables), the working
+// storage of the factorisation being released between them. A buckling analysis is the larger of its static preload
+// (a static solve of its own, its factor in memory whatever the eigenvalue solver) and of its eigenvalue solve, whose
+// parts are summed. A margin
 // of 5 % of the sum is added, the spread of the sums around the smallest budgets measured.
 //
 // The estimate is the smallest budget the run passes in, not what it uses when it is given more: with memory to

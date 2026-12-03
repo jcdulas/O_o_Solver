@@ -3,6 +3,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
+#include "oos/linalg/eigen/ShiftedMatrixSource.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,7 +79,7 @@ OutOfCorePencil::OutOfCorePencil(const SymbolicFactor& symbolic, PencilSource& s
 
 ShiftFactorisation OutOfCorePencil::factorise(double shift)
 {
-    // The previous factor, its spool and the shifted matrix given back first: one factor alive at a time.
+    // The previous factor and its spool given back first: one factor alive at a time.
     if (m_hasFactor)
     {
         const OutOfCoreTraffic traffic = m_factor.traffic();
@@ -89,7 +90,6 @@ ShiftFactorisation OutOfCorePencil::factorise(double shift)
     }
     m_hasFactor = false;
     m_factor = OutOfCoreFactor();
-    m_shifted = SymmetricCsc();
     if (m_source != nullptr)
     {
         ScaledFrontSource scaled(m_source->shiftedSource(shift), m_scale.span(), m_symbolic);
@@ -97,12 +97,11 @@ ShiftFactorisation OutOfCorePencil::factorise(double shift)
     }
     else
     {
-        // SparsePencil's K − σM, BucklingPencil's K + σK_d: the same matrix to the bit.
-        m_shifted = m_transform == SpectralTransform::Buckling
-                        ? SymmetricCsc::combine(1.0, *m_stiffness, shift, *m_rightHand, m_budget)
-                        : SymmetricCsc::combine(1.0, *m_stiffness, -shift, *m_rightHand, m_budget);
-        m_shifted.scaleSymmetric(m_scale.span());
-        m_factor = OutOfCoreFactor::factorise(m_symbolic, m_shifted, m_kernels, m_options, m_spool, m_budget);
+        // SparsePencil's K − σM, BucklingPencil's K + σK_d, given front by front as they give it: the same terms to
+        // the bit, the shifted matrix not formed.
+        const double beta = m_transform == SpectralTransform::Buckling ? shift : -shift;
+        ShiftedMatrixSource shifted(1.0, *m_stiffness, beta, *m_rightHand, m_scale.span(), m_symbolic);
+        m_factor = OutOfCoreFactor::factorise(m_symbolic, shifted, m_kernels, m_options, m_spool, m_budget);
     }
     m_largestSpoolBytes = std::max(m_largestSpoolBytes, m_factor.spooledBytes());
     m_hasFactor = true;

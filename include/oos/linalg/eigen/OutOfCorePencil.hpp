@@ -28,9 +28,9 @@ namespace oos::linalg
 // source's fronts (OutOfCoreFactor of a FrontSource), the products and the diagonals of the Rayleigh bound the
 // source's; no matrix of the pencil is held. The bits then follow the source's sums.
 //
-// Memory: the shifted matrix (of the matrices) and the factor's arrays in the budget; the panels on the spool (one
-// factor's at a time: the previous spool is removed before the next factorisation). Thread-safety and ownership: as
-// SparsePencil (the matrices or the source, the symbolic factor and the kernels outlive it).
+// Memory: the factor's arrays in the budget (the shifted matrix is given front by front, not formed); the panels on
+// the spool (one factor's at a time: the previous spool is removed before the next factorisation). Thread-safety
+// and ownership: as SparsePencil (the matrices or the source, the symbolic factor and the kernels outlive it).
 class OutOfCorePencil final : public ShiftedPencil
 {
 public:
@@ -83,7 +83,6 @@ private:
     // The scale of each equation for the factorisations (PencilScaling): S·(K − σB)·S is factorised, and a solve
     // scales its right-hand sides and its solutions by S.
     base::BudgetedBuffer<double> m_scale;
-    SymmetricCsc m_shifted;
     mutable OutOfCoreFactor m_factor;
     bool m_hasFactor = false;
     std::size_t m_factorisationCount = 0;

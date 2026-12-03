@@ -6,6 +6,7 @@
 #include "oos/linalg/dense/DenseMatrix.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/ordering/NodePermutation.hpp"
+#include "oos/linalg/sparse/BlockProduct.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
 
 #include <algorithm>
@@ -20,27 +21,100 @@ namespace oos::linalg
 namespace
 {
 
-NodeGraph borderedGraph(const SymmetricCsc& matrix, base::MemoryBudget& budget)
+// The two matrices of a pencil as the bordered system reads them: their equations, their stored terms of the lower
+// triangle, each once with the value it has in both (forEachTerm calls visit(row, column, first, second), in any
+// order), and the products with the second.
+
+// Two scalar matrices of one structure.
+class ScalarTerms
 {
-    const auto n = static_cast<std::size_t>(matrix.dimension());
+public:
+    ScalarTerms(const SymmetricCsc& first, const SymmetricCsc& second) : m_first(first), m_second(second) {}
+
+    [[nodiscard]] std::size_t dimension() const { return static_cast<std::size_t>(m_first.dimension()); }
+    [[nodiscard]] std::size_t termCount() const { return static_cast<std::size_t>(m_first.nonZeroCount()); }
+    template <typename Visit>
+    void forEachTerm(Visit&& visit) const
+    {
+        const auto starts = m_first.columnOffsets();
+        const auto rows = m_first.rowIndices();
+        for (std::size_t j = 0; j + 1 < starts.size(); ++j)
+            for (auto k = static_cast<std::size_t>(starts[j]); k < static_cast<std::size_t>(starts[j + 1]); ++k)
+                visit(rows[k], static_cast<std::int32_t>(j), m_first.values()[k], m_second.values()[k]);
+    }
+    void multiplySecond(std::span<const double> x, std::span<double> y) const { m_second.multiply(x, y); }
+
+private:
+    const SymmetricCsc& m_first;
+    const SymmetricCsc& m_second;
+};
+
+// Two matrices in node blocks on one pattern, on the equations of the index of their blocks.
+class BlockTerms
+{
+public:
+    BlockTerms(const BlockSparseMatrix& first, const BlockSparseMatrix& second, const OwnedBlocks& blocks,
+               base::MemoryBudget& budget)
+        : m_first(first), m_second(second), m_blocks(blocks), m_secondProduct(second, blocks.selection(), budget)
+    {
+    }
+
+    [[nodiscard]] std::size_t dimension() const
+    {
+        return static_cast<std::size_t>(m_blocks.selection().keptDofCount());
+    }
+    [[nodiscard]] std::size_t termCount() const
+    {
+        std::size_t count = 0;
+        forEachTerm([&](std::int32_t, std::int32_t, double, double) { ++count; });
+        return count;
+    }
+    template <typename Visit>
+    void forEachTerm(Visit&& visit) const
+    {
+        std::span<const double> first;
+        std::span<const double> second;
+        for (const std::int32_t owner : m_blocks.owners())
+            m_blocks.forEachPlace(
+                owner,
+                [&](std::int64_t block)
+                {
+                    first = m_first.blockValues(block);
+                    second = m_second.blockValues(block);
+                },
+                [&](std::int32_t row, std::int32_t column, std::size_t at)
+                { visit(row, column, first[at], second[at]); });
+    }
+    void multiplySecond(std::span<const double> x, std::span<double> y) const { m_secondProduct.multiply(x, y); }
+
+private:
+    const BlockSparseMatrix& m_first;
+    const BlockSparseMatrix& m_second;
+    const OwnedBlocks& m_blocks;
+    BlockProduct m_secondProduct;
+};
+
+// The graph of the bordered matrix: the equations of the pencil, each next to those of its terms and to the border.
+template <typename Terms>
+NodeGraph borderedGraph(const Terms& terms, base::MemoryBudget& budget)
+{
+    const std::size_t n = terms.dimension();
     base::BudgetedBuffer<std::int64_t> offsets(budget, n + 2, "eigenvector border graph offsets");
     std::fill(offsets.span().begin(), offsets.span().end(), 0);
-    const auto starts = matrix.columnOffsets();
-    const auto rows = matrix.rowIndices();
     for (std::size_t j = 0; j < n; ++j)
     {
         ++offsets[j + 1];
         ++offsets[n + 1];
-        for (std::int64_t k = starts[j]; k < starts[j + 1]; ++k)
-        {
-            const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(k)]);
-            if (i != j)
-            {
-                ++offsets[i + 1];
-                ++offsets[j + 1];
-            }
-        }
     }
+    terms.forEachTerm(
+        [&](std::int32_t row, std::int32_t column, double, double)
+        {
+            if (row != column)
+            {
+                ++offsets[static_cast<std::size_t>(row) + 1];
+                ++offsets[static_cast<std::size_t>(column) + 1];
+            }
+        });
     for (std::size_t j = 1; j < offsets.size(); ++j)
         offsets[j] += offsets[j - 1];
     base::BudgetedBuffer<std::int32_t> neighbours(budget, static_cast<std::size_t>(offsets[n + 1]),
@@ -51,16 +125,16 @@ NodeGraph borderedGraph(const SymmetricCsc& matrix, base::MemoryBudget& budget)
     {
         neighbours[static_cast<std::size_t>(next[j]++)] = static_cast<std::int32_t>(n);
         neighbours[static_cast<std::size_t>(next[n]++)] = static_cast<std::int32_t>(j);
-        for (std::int64_t k = starts[j]; k < starts[j + 1]; ++k)
-        {
-            const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(k)]);
-            if (i != j)
-            {
-                neighbours[static_cast<std::size_t>(next[j]++)] = static_cast<std::int32_t>(i);
-                neighbours[static_cast<std::size_t>(next[i]++)] = static_cast<std::int32_t>(j);
-            }
-        }
     }
+    terms.forEachTerm(
+        [&](std::int32_t row, std::int32_t column, double, double)
+        {
+            if (row != column)
+            {
+                neighbours[static_cast<std::size_t>(next[static_cast<std::size_t>(column)]++)] = row;
+                neighbours[static_cast<std::size_t>(next[static_cast<std::size_t>(row)]++)] = column;
+            }
+        });
     for (std::size_t j = 0; j <= n; ++j)
         std::sort(neighbours.data() + offsets[j], neighbours.data() + offsets[j + 1]);
     return NodeGraph::fromAdjacency(static_cast<std::int32_t>(n + 1), offsets.span(), neighbours.span(), budget);
@@ -103,69 +177,69 @@ bool hasUnresolvedPivot(const SupernodalFactor& factor, std::span<const double> 
     return false;
 }
 
-base::BudgetedBuffer<double> pivotScales(const SymmetricCsc& stiffness, const SymmetricCsc& mass, double root,
-                                        const NodePermutation& order, double borderScale, base::MemoryBudget& budget)
+// The scale of each pivot: the diagonal term |K_ii| + |lambda·M_ii| of its equation, the border's for the border and
+// for an equation without one.
+template <typename Terms>
+base::BudgetedBuffer<double> pivotScales(const Terms& terms, double root, const NodePermutation& order,
+                                         double borderScale, base::MemoryBudget& budget)
 {
-    const auto n = static_cast<std::size_t>(stiffness.dimension());
-    base::BudgetedBuffer<double> scales(budget, n + 1, "modal derivative pivot scales");
+    base::BudgetedBuffer<double> scales(budget, terms.dimension() + 1, "modal derivative pivot scales");
     std::fill(scales.span().begin(), scales.span().end(), borderScale);
-    const auto starts = stiffness.columnOffsets();
-    for (std::size_t j = 0; j < n; ++j)
-        for (std::int64_t k = starts[j]; k < starts[j + 1]; ++k)
+    terms.forEachTerm(
+        [&](std::int32_t row, std::int32_t column, double first, double second)
         {
-            const auto index = static_cast<std::size_t>(k);
-            if (stiffness.rowIndices()[index] == static_cast<std::int32_t>(j))
-            {
-                const double value = std::abs(stiffness.values()[index]) + std::abs(root * mass.values()[index]);
-                if (value > 0.0)
-                    scales[static_cast<std::size_t>(order.positionOf(static_cast<std::int32_t>(j)))] = value;
-                break;
-            }
-        }
+            if (row != column)
+                return;
+            const double value = std::abs(first) + std::abs(root * second);
+            if (value > 0.0)
+                scales[static_cast<std::size_t>(order.positionOf(column))] = value;
+        });
     return scales;
 }
 
-SymmetricCsc borderedMatrix(const SymmetricCsc& stiffness, const SymmetricCsc& mass, double root,
-                           std::span<const double> border, const NodePermutation& order, base::MemoryBudget& budget)
+// [K − lambda·M, b; bᵀ, 0] in the order of the symbolic factor, its columns sorted by row.
+template <typename Terms>
+SymmetricCsc borderedMatrix(const Terms& terms, double root, std::span<const double> border,
+                            const NodePermutation& order, base::MemoryBudget& budget)
 {
-    const auto n = static_cast<std::size_t>(stiffness.dimension());
-    const auto count = static_cast<std::size_t>(stiffness.nonZeroCount()) + n + 1;
+    const std::size_t n = terms.dimension();
+    const std::size_t count = terms.termCount() + n + 1;
     base::BudgetedBuffer<std::int64_t> offsets(budget, n + 2, "eigenvector border column offsets");
-    base::BudgetedBuffer<Entry> entries(budget, count, "eigenvector border entries");
+    base::BudgetedBuffer<std::int32_t> rows(budget, count, "eigenvector border rows");
+    base::BudgetedBuffer<double> values(budget, count, "eigenvector border values");
     std::fill(offsets.span().begin(), offsets.span().end(), 0);
     const auto visit = [&](const auto& add)
     {
-        const auto starts = stiffness.columnOffsets();
-        for (std::size_t j = 0; j < n; ++j)
-        {
-            const auto column = order.positionOf(static_cast<std::int32_t>(j));
-            for (std::int64_t k = starts[j]; k < starts[j + 1]; ++k)
+        terms.forEachTerm(
+            [&](std::int32_t row, std::int32_t column, double first, double second)
             {
-                const auto index = static_cast<std::size_t>(k);
-                const auto row = order.positionOf(stiffness.rowIndices()[index]);
-                const double value = stiffness.values()[index] - root * mass.values()[index];
-                add(std::min(row, column), std::max(row, column), value);
-            }
-            add(column, static_cast<std::int32_t>(n), border[j]);
-        }
+                const std::int32_t r = order.positionOf(row);
+                const std::int32_t c = order.positionOf(column);
+                add(std::min(r, c), std::max(r, c), first - root * second);
+            });
+        for (std::size_t j = 0; j < n; ++j)
+            add(order.positionOf(static_cast<std::int32_t>(j)), static_cast<std::int32_t>(n), border[j]);
         add(static_cast<std::int32_t>(n), static_cast<std::int32_t>(n), 0.0);
     };
     visit([&](std::int32_t column, std::int32_t, double) { ++offsets[static_cast<std::size_t>(column) + 1]; });
     for (std::size_t j = 1; j < offsets.size(); ++j)
         offsets[j] += offsets[j - 1];
-    base::BudgetedBuffer<std::int64_t> next(budget, n + 1, "eigenvector border column cursors");
-    std::copy_n(offsets.data(), n + 1, next.data());
-    visit([&](std::int32_t column, std::int32_t row, double value)
-          { entries[static_cast<std::size_t>(next[static_cast<std::size_t>(column)]++)] = {row, value}; });
-    for (std::size_t j = 0; j <= n; ++j)
-        std::sort(entries.data() + offsets[j], entries.data() + offsets[j + 1],
-                  [](const Entry& a, const Entry& b) { return a.row < b.row; });
-    base::BudgetedBuffer<std::int32_t> rows(budget, count, "eigenvector border rows");
-    base::BudgetedBuffer<double> values(budget, count, "eigenvector border values");
-    for (std::size_t k = 0; k < count; ++k)
     {
-        rows[k] = entries[k].row;
-        values[k] = entries[k].value;
+        // The entries of each column, then sorted by row (each row comes once in a column). They are given back
+        // before the matrix is made.
+        base::BudgetedBuffer<Entry> entries(budget, count, "eigenvector border entries");
+        base::BudgetedBuffer<std::int64_t> next(budget, n + 1, "eigenvector border column cursors");
+        std::copy_n(offsets.data(), n + 1, next.data());
+        visit([&](std::int32_t column, std::int32_t row, double value)
+              { entries[static_cast<std::size_t>(next[static_cast<std::size_t>(column)]++)] = {row, value}; });
+        for (std::size_t j = 0; j <= n; ++j)
+            std::sort(entries.data() + offsets[j], entries.data() + offsets[j + 1],
+                      [](const Entry& a, const Entry& b) { return a.row < b.row; });
+        for (std::size_t k = 0; k < count; ++k)
+        {
+            rows[k] = entries[k].row;
+            values[k] = entries[k].value;
+        }
     }
     return SymmetricCsc::fromCompressedColumns(static_cast<std::int32_t>(n + 1), offsets.span(), rows.span(),
                                                values.span(), budget);
@@ -178,34 +252,53 @@ BorderedEigenSystem::BorderedEigenSystem(const SymmetricCsc& stiffness, const Sy
                                        base::MemoryBudget& budget)
     : m_kernels(kernels), m_budget(budget)
 {
-    const auto n = static_cast<std::size_t>(stiffness.dimension());
-    if (!stiffness.hasSameStructure(mass) || shape.size() != n || n == 0 ||
-        n >= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+    if (!stiffness.hasSameStructure(mass))
+        throw std::invalid_argument("eigenvector derivatives require matching nonempty stiffness, mass and shape");
+    build(ScalarTerms(stiffness, mass), root, shape);
+}
+
+BorderedEigenSystem::BorderedEigenSystem(const BlockSparseMatrix& stiffness, const BlockSparseMatrix& mass,
+                                         const OwnedBlocks& blocks, double root, std::span<const double> shape,
+                                         const DenseKernels& kernels, base::MemoryBudget& budget)
+    : m_kernels(kernels), m_budget(budget)
+{
+    if (&stiffness.pattern() != &blocks.pattern() || &mass.pattern() != &blocks.pattern())
+        throw std::invalid_argument("eigenvector derivatives require the stiffness and the mass on the pattern "
+                                    "their blocks were indexed on");
+    build(BlockTerms(stiffness, mass, blocks, budget), root, shape);
+}
+
+template <typename Terms>
+void BorderedEigenSystem::build(const Terms& terms, double root, std::span<const double> shape)
+{
+    base::MemoryBudget& budget = m_budget;
+    const std::size_t n = terms.dimension();
+    if (shape.size() != n || n == 0 || n >= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
         throw std::invalid_argument("eigenvector derivatives require matching nonempty stiffness, mass and shape");
     base::BudgetedBuffer<double> border(budget, n, "eigenvector normalisation border");
-    mass.multiply(shape, border.span());
+    terms.multiplySecond(shape, border.span());
     double largestBorder = 0.0, largestMatrix = 0.0;
     for (const double value : border.span())
         largestBorder = std::max(largestBorder, std::abs(value));
-    for (std::size_t k = 0; k < stiffness.values().size(); ++k)
-        largestMatrix = std::max(largestMatrix, std::abs(stiffness.values()[k]) + std::abs(root * mass.values()[k]));
+    terms.forEachTerm([&](std::int32_t, std::int32_t, double first, double second)
+                      { largestMatrix = std::max(largestMatrix, std::abs(first) + std::abs(root * second)); });
     if (!(largestBorder > 0.0))
         throw std::invalid_argument("eigenvector derivatives require a mode with positive generalised mass");
     // Balance the border against the pencil to avoid a small mass pivot beside a large stiffness pivot.
     m_borderScale = std::max(largestMatrix, largestBorder) / largestBorder;
     for (double& value : border.span())
         value *= m_borderScale;
-    const NodeGraph graph = borderedGraph(stiffness, budget);
+    const NodeGraph graph = borderedGraph(terms, budget);
     base::BudgetedBuffer<std::int32_t> weights(budget, n + 1, "eigenvector border node weights");
     std::fill(weights.span().begin(), weights.span().end(), 1);
     m_symbolic = SymbolicFactor::analyse(graph, weights.span(), NodePermutation::identity(
         static_cast<std::int32_t>(n + 1), budget), 1, {}, budget);
-    const SymmetricCsc matrix = borderedMatrix(stiffness, mass, root, border.span(), m_symbolic.nodeOrder(), budget);
+    const SymmetricCsc matrix = borderedMatrix(terms, root, border.span(), m_symbolic.nodeOrder(), budget);
     FactorOptions options;
     options.pivoting = PivotingMode::Indefinite;
-    m_factor = SupernodalFactor::factorise(m_symbolic, matrix, kernels, options, budget);
-    const auto scales = pivotScales(stiffness, mass, root, m_symbolic.nodeOrder(),
-                                     std::max(largestMatrix, largestBorder), budget);
+    m_factor = SupernodalFactor::factorise(m_symbolic, matrix, m_kernels, options, budget);
+    const auto scales =
+        pivotScales(terms, root, m_symbolic.nodeOrder(), std::max(largestMatrix, largestBorder), budget);
     if (m_factor.isSingular() || hasUnresolvedPivot(m_factor, scales.span()))
         throw base::SingularityError(
             "modal derivative border is numerically singular: the selected root is repeated or the pencil "

@@ -128,8 +128,6 @@ void ModalItems::prepare()
         const auto& options = pencil.massOptions();
         const auto& selection = pencil.selection();
         const auto n = static_cast<std::size_t>(selection.keptDofCount());
-        const auto& stiffness = pencil.stiffness();
-        const auto& mass = pencil.mass();
         // The selected non-structural mass of the pencil, per element of the set the designed elements are numbered
         // in, for the rates of their masses (the analysis reported the problems of the set).
         if (pencil.selectedNonStructuralMass())
@@ -148,8 +146,8 @@ void ModalItems::prepare()
             base::BudgetedBuffer<double> massShape(budget, n, "modal derivative mass product");
             for (std::size_t i = 0; i < n; ++i)
                 freeShape[i] = shape[static_cast<std::size_t>(selection.dofOfEquation(static_cast<std::int32_t>(i)))];
-            stiffness.multiply(freeShape.span(), work.span());
-            mass.multiply(freeShape.span(), massShape.span());
+            pencil.multiplyStiffness(freeShape.span(), work.span());
+            pencil.multiplyMass(freeShape.span(), massShape.span());
             double residual = 0.0, scale = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
@@ -159,7 +157,8 @@ void ModalItems::prepare()
             if (residual > RESIDUAL_TOLERANCE * std::max(scale, 1e-20))
                 throw base::OptimisationError("modal field derivatives require a converged full-model eigenvector");
             const auto pivot = modalNormalisationPivot(solve.method, shape, selection, model.dofMap());
-            const linalg::BorderedEigenSystem bordered(stiffness, mass, root, freeShape.span(), m_kernels, budget);
+            const linalg::BorderedEigenSystem bordered(pencil.stiffness(), pencil.mass(), pencil.blocks(), root,
+                                                       freeShape.span(), m_kernels, budget);
             for (Item& item : m_items)
             {
                 if (item.mode != modeIndex)

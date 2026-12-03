@@ -102,10 +102,13 @@ folders in that order, which is the order in which the pieces depend on one anot
   (ElementDof → NodeDof); the mass lumped or coupled (Parameter CoupledMass), times Parameter WeightToMass once assembled, with the
   non-structural mass of an NonStructMass set (`assemble/NonStructuralMassShares`: NonStructMass and NonStructMass1 per unit length or area;
   NonStructMassLumped and NonStructMassLumped1 refused). `assemble/ParamLookup` reads the PARAMs: a value that is not what a PARAM expects stops the run (`bad-param`).
-- `constraints/MsetCouplings`: the node couplings the m-set elimination adds (each element group touching a
-  dependent point, extended with the points of its Gm rows; each dependent point with its Gm points), so that Kgg
-  and Knn share one pattern. `constraints/MsetElimination`: Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm on the
-  block structure, serial.
+- `constraints/MsetCouplings`: the node couplings the m-set elimination adds (each element group touching a dependent
+  point, extended with the points of its Gm rows; each dependent point with its Gm points), so that Kgg and Knn share
+  one pattern. `constraints/MsetElimination`: Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm on the block structure,
+  serial, in place: Knn is written over Kgg (the terms read are in the columns of the dependent DOFs, the terms
+  written are of two independent DOFs, so the sums are those of a reduction into a copy). What reads Kgg afterwards
+  reads Knn with the blocks the elimination changed, saved before it (`changedBlocks`, `reduceSaving`, linalg's
+  `SavedBlocks` and `OriginalMatrix`): the forces of constraint keep their bits, and no second matrix is held.
 - `singularities/NodeDiagonalBlockSet`: the 3 × 3 blocks of Knn for `GridPointSingularities`.
 - `loads/LoadVectorBuilder`: Pg of a load set from loadsTable (PointForceLoad, PointForceLoad1, PointForceLoad2, PointMomentLoad, PointMomentLoad1, PointMomentLoad2 in
   basic turned into CD; ScalarPointLoad; GravityLoad as Mgg·r), pressureTable (ShellPressureLoad, FacePressureLoad through the pressure facet; PointsPressureLoad on the

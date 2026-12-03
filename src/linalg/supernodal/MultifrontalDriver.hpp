@@ -39,9 +39,9 @@ class FrontSource;
 // that starts while threadCount are running reserves its own front and stack in the budget instead (admission: the
 // bound stays an upper bound of what the reservation covers, whatever calls the pool).
 //
-// The matrix is a SymmetricCsc, or a FrontSource (the pencils from the elements: each front's own terms
-// added by the source, assembleFrontInPhases, in indefinite mode only: its MaxDiagonalRatio diagonal is not read
-// here).
+// The matrix is a SymmetricCsc, or a FrontSource (the pencils from the elements, a matrix in node blocks: each
+// front's own terms added by the source, assembleFrontInPhases; its diagonal gives the a_jj of the MaxDiagonalRatio
+// test in positive definite mode).
 //
 // Thread-safety: run() once; the tasks it starts write only the supernodes they own. Ownership: references its
 // arguments, which outlive it.
@@ -50,8 +50,7 @@ class MultifrontalDriver
 public:
     MultifrontalDriver(const SymbolicFactor& symbolic, const SymmetricCsc& matrix, const DenseKernels& kernels,
                        const FactorOptions& options, bool excludesTrailing, base::MemoryBudget& budget);
-    // Throws std::invalid_argument for options that are not of indefinite mode. The source's addTerms() is called
-    // concurrently for distinct supernodes (the subtrees' tasks).
+    // The source's addTerms() is called concurrently for distinct supernodes (the subtrees' tasks).
     MultifrontalDriver(const SymbolicFactor& symbolic, FrontSource& source, const DenseKernels& kernels,
                        const FactorOptions& options, base::MemoryBudget& budget);
 

@@ -351,7 +351,8 @@ analysis uses them:
 
 - `condense/UnitSystem` with `UnitModel::keepsMass`: the unit's mass on its equations (relations eliminated, spiders
   transformed: `transformSpiders`), `interiorSymbolic` (the interior's own symbolic factor), and
-  `differentialStiffness` from a preload (SOL 105). `linalg::SymmetricCsc::leadingBlock` cuts `K_oo` and `M_oo`.
+  `differentialStiffness` from a preload (SOL 105). `linalg::LeadingBlock` reads `K_oo` and `M_oo` where they are,
+  the leading blocks of the matrices of the unit: no copy of either is made.
 - `condense/CraigBampton`: `computeModes` (the block Lanczos solver on `(K_oo, M_oo)`, a count or a cut-off:
   `ModeRequest`), `projectOnBoundary` (`Ψ̃ᵀ·A·Ψ̃`: `M_aa`), `reduceModes` (`K_qq`, `M_aq`, `M_qq`: `ModalReduction`),
   `project` (`T_CBᵀ·A·T_CB`: the reduced differential stiffness), `recover`; `Ψ` is formed by blocks of

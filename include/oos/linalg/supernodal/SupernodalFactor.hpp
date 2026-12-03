@@ -24,6 +24,7 @@ namespace oos::linalg
 {
 
 class DenseMatrix;
+class FrontSource;
 class MultifrontalDriver;
 class OutOfCoreFactor;
 class PartialFactor;
@@ -179,6 +180,12 @@ public:
     // in positive definite mode (a mechanism, with its DOFs), or when the ratio test fails and the policy stops
     // (SingularityBailOut >= 0); OperationCancelledError when cancelled.
     [[nodiscard]] static SupernodalFactor factorise(const SymbolicFactor& symbolic, const SymmetricCsc& matrix,
+                                                    const DenseKernels& kernels, const FactorOptions& options,
+                                                    base::MemoryBudget& budget);
+    // The same factorisation of a matrix given front by front (FrontSource: a matrix in node blocks through
+    // BlockFrontSource, with the bits of the factorisation of its scalar copy). The source's addTerms() is called
+    // concurrently for distinct supernodes. Throws as above, and what the source throws.
+    [[nodiscard]] static SupernodalFactor factorise(const SymbolicFactor& symbolic, FrontSource& source,
                                                     const DenseKernels& kernels, const FactorOptions& options,
                                                     base::MemoryBudget& budget);
 

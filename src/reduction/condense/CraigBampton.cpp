@@ -4,6 +4,7 @@
 #include "oos/linalg/eigen/BlockLanczos.hpp"
 #include "oos/linalg/eigen/EigenRequest.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
+#include "oos/linalg/sparse/LeadingBlock.hpp"
 #include "oos/linalg/symbolic/SymbolicFactor.hpp"
 
 #include <algorithm>
@@ -22,16 +23,17 @@ namespace
 // The interior DOFs with mass: the positive diagonal terms of M_oo (each column of a SymmetricCsc starts with its
 // diagonal). For a lumped mass they are its rank, the number of finite roots of (K_oo, M_oo); a coupled mass has at
 // most as many finite roots as its rank, never more than the DOFs.
-std::size_t massiveDofCount(const linalg::SymmetricCsc& mass)
+std::size_t massiveDofCount(const linalg::LeadingBlock& mass)
 {
-    const std::span<const std::int64_t> offsets = mass.columnOffsets();
+    const std::span<const std::int64_t> begins = mass.columnBegins();
+    const std::span<const std::int64_t> ends = mass.columnEnds();
     const std::span<const std::int32_t> rows = mass.rowIndices();
     const std::span<const double> values = mass.values();
     std::size_t count = 0;
     for (std::int32_t j = 0; j < mass.dimension(); ++j)
     {
-        const auto first = static_cast<std::size_t>(offsets[static_cast<std::size_t>(j)]);
-        if (first < static_cast<std::size_t>(offsets[static_cast<std::size_t>(j) + 1]) && rows[first] == j &&
+        const auto first = static_cast<std::size_t>(begins[static_cast<std::size_t>(j)]);
+        if (first < static_cast<std::size_t>(ends[static_cast<std::size_t>(j)]) && rows[first] == j &&
             values[first] > 0.0)
             ++count;
     }
@@ -104,9 +106,13 @@ FixedInterfaceModes CraigBampton::computeModes(const UnitSystem& system, const M
     const bool isAnyAsked = request.isCount() || request.cutoffEigenvalue > 0.0;
     if (interior == 0 || !isAnyAsked)
         return none();
-    const linalg::SymmetricCsc stiffnessInterior =
-        linalg::SymmetricCsc::leadingBlock(system.matrix(), interior, budget);
-    const linalg::SymmetricCsc massInterior = linalg::SymmetricCsc::leadingBlock(mass, interior, budget);
+    // K_oo and M_oo are read where they are, the leading blocks of the matrices of the unit (its interior
+    // equations come first): no copy of either. Each matrix has its own column ends (8 bytes an interior equation):
+    // the pencil checks that the two blocks have one structure.
+    const base::BudgetedBuffer<std::int64_t> stiffnessEnds = system.matrix().leadingColumnEnds(interior, budget);
+    const base::BudgetedBuffer<std::int64_t> massEnds = mass.leadingColumnEnds(interior, budget);
+    const linalg::LeadingBlock stiffnessInterior(system.matrix(), stiffnessEnds.span());
+    const linalg::LeadingBlock massInterior(mass, massEnds.span());
     const std::size_t massive = massiveDofCount(massInterior);
     if (massive == 0)
         return none();

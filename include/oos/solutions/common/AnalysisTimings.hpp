@@ -16,7 +16,7 @@ struct AnalysisPartTimings
     double singularities = 0.0; // the grid point singularity processor (AutoSingularityConstr) and the solved sets
     double ordering = 0.0;      // the fill-reducing ordering of the solved set's nodes
     double symbolic = 0.0;      // the symbolic factor and the numbering of the equations
-    double conversion = 0.0;    // Knn to the SymmetricCsc of the equations
+    double conversion = 0.0;    // the index the factorisation reads the blocks of Knn through
     double numeric = 0.0;       // the numeric factorisation and its solve plan
 
     AnalysisPartTimings& operator+=(const AnalysisPartTimings& other) noexcept

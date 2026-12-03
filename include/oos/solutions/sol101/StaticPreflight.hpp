@@ -47,7 +47,7 @@ struct StaticPreflightReport
     std::int64_t factorEntryCount = 0;
     double factorFlopCount = 0.0;
     std::uint64_t factorMemoryBytes = 0; // panels, update stack and indices (SymbolicFactor::memoryPeakBytes)
-    std::uint64_t stiffnessBytes = 0;    // the values of Kgg, Knn and the scalar copy the factorisation reads
+    std::uint64_t stiffnessBytes = 0;    // the values of Kgg and Knn
 };
 
 // The pre-flight check of a static run: the steps of StaticSolution that come

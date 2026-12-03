@@ -294,7 +294,7 @@ public:
     // The symbolic factor of the interior equations alone (the leading interiorDofCount() equations of matrix()),
     // whose equations are numbered as those of matrix(): the interior part of the unit's elimination order is a
     // postorder of the interior's own elimination tree, so the analysis keeps it (checked: base::InternalError
-    // otherwise). With SymmetricCsc::leadingBlock of matrix() and mass(), the pencil (K_oo, M_oo) of the
+    // otherwise). With the leading blocks of matrix() and mass() (linalg::LeadingBlock), the pencil (K_oo, M_oo) of the
     // fixed-interface modes. Throws MemoryBudgetError.
     [[nodiscard]] linalg::SymbolicFactor interiorSymbolic(base::MemoryBudget& budget) const;
     // The differential stiffness K_d of the unit's elements under a preload (SOL 105: the differential stiffness of a

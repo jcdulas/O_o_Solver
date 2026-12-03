@@ -11,6 +11,8 @@
 #include "oos/linalg/dense/DenseMatrixView.hpp"
 #include "oos/linalg/kernels/KernelKind.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
 #include "oos/solutions/common/FsetSolver.hpp"
 #include "oos/solutions/common/KeptRelief.hpp"
@@ -30,8 +32,10 @@ struct FactorisedSetParts
     std::shared_ptr<const assembly::DofMap> dofMap;
     std::shared_ptr<const assembly::RigidElimination> gm;
     std::shared_ptr<const assembly::DofSets> solveSets;
-    std::shared_ptr<const linalg::SparsePattern> pattern; // Kgg's
-    std::shared_ptr<const linalg::BlockSparseMatrix> kgg;
+    std::shared_ptr<const linalg::SparsePattern> pattern; // the stiffness's
+    // Kgg, as ConstrainedSystem holds it: the stiffness (Knn written over Kgg) and the blocks of Kgg saved before.
+    std::shared_ptr<const linalg::BlockSparseMatrix> stiffness;
+    std::shared_ptr<const linalg::SavedBlocks> savedStiffness;
     std::unique_ptr<const FsetSolver> solver; // the l-set factor of the run
     linalg::KernelKind kernel = linalg::KernelKind::Reference;
     std::vector<base::EntityId> subcases; // the subcases solved on it, in solve order
@@ -65,7 +69,11 @@ public:
     [[nodiscard]] const assembly::RigidElimination& gm() const noexcept { return *m_parts.gm; }
     [[nodiscard]] const assembly::DofSets& solveSets() const noexcept { return *m_parts.solveSets; }
     [[nodiscard]] const linalg::SparsePattern& pattern() const noexcept { return *m_parts.pattern; }
-    [[nodiscard]] const linalg::BlockSparseMatrix& kgg() const noexcept { return *m_parts.kgg; }
+    // Kgg, read from the stiffness and its saved blocks: a view that lives as long as the set.
+    [[nodiscard]] linalg::OriginalMatrix kgg() const noexcept
+    {
+        return {*m_parts.stiffness, *m_parts.savedStiffness};
+    }
     [[nodiscard]] linalg::KernelKind kernel() const noexcept { return m_parts.kernel; }
     [[nodiscard]] const std::vector<base::EntityId>& subcases() const noexcept { return m_parts.subcases; }
     // The inertia relief of the set (null without one).

@@ -61,8 +61,8 @@ void solveSubstructuring(const EigenSolverOptions& options, const linalg::Symbol
 }
 
 // The plan of the factor out of core: the disk for one factor's panels with their delays, beside the margin; in memory
-// the factorisation's working storage and the factor's arrays, `matrixBytes` (the shifted matrix of the assembled
-// pencil; the element products' work of a pencil from the elements), the Lanczos workspace and as many converged
+// the factorisation's working storage and the factor's arrays, `matrixBytes` (the element products' work of a
+// pencil from the elements; nothing for the assembled pencil), the Lanczos workspace and as many converged
 // vectors as the rest allows (the others spooled). Throws ScratchSpaceError when the disk is short.
 struct OutOfCorePlan
 {
@@ -186,11 +186,8 @@ FullPathEigen solveFullPathEigen(const EigenSolverOptions& options, const linalg
     }
     if (options.solver == EigenSolver::OutOfCore)
     {
-        // The shifted matrix K − σB beside the factor (its rows and values, its column offsets).
-        const std::uint64_t shifted =
-            static_cast<std::uint64_t>(stiffness.nonZeroCount()) * (sizeof(std::int32_t) + sizeof(double)) +
-            (static_cast<std::uint64_t>(symbolic.dofCount()) + 1) * sizeof(std::int64_t);
-        OutOfCorePlan plan = planOutOfCore(options, symbolic, shifted, request, lanczos, kernels, budget);
+        // The assembled pencil holds nothing beside the factor: K − σB is given to it front by front.
+        OutOfCorePlan plan = planOutOfCore(options, symbolic, 0, request, lanczos, kernels, budget);
         linalg::OutOfCorePencil pencil(symbolic, stiffness, rightHand, transform, kernels, factorOptions, plan.spool,
                                        budget);
         solveOutOfCore(std::move(plan), pencil, request, lanczos, kernels, budget, result);
@@ -206,6 +203,32 @@ FullPathEigen solveFullPathEigen(const EigenSolverOptions& options, const linalg
         linalg::SparsePencil pencil(symbolic, stiffness, rightHand, kernels, factorOptions, budget);
         result.solution = linalg::BlockLanczos(lanczos).solve(pencil, request, kernels, budget);
     }
+    return result;
+}
+
+FullPathEigen solveFullPathModes(const linalg::SymbolicFactor& symbolic, const linalg::BlockSparseMatrix& stiffness,
+                                 const linalg::BlockSparseMatrix& mass, const linalg::DofSelection& selection,
+                                 const linalg::EigenRequest& request, const linalg::LanczosOptions& lanczos,
+                                 const linalg::FactorOptions& factorOptions, const linalg::DenseKernels& kernels,
+                                 base::MemoryBudget& budget)
+{
+    FullPathEigen result;
+    linalg::SparsePencil pencil(symbolic, stiffness, mass, selection, kernels, factorOptions, budget);
+    result.solution = linalg::BlockLanczos(lanczos).solve(pencil, request, kernels, budget);
+    return result;
+}
+
+FullPathEigen solveFullPathBuckling(const linalg::SymbolicFactor& symbolic,
+                                    const linalg::BlockSparseMatrix& stiffness,
+                                    const linalg::BlockSparseMatrix& differentialStiffness,
+                                    const linalg::DofSelection& selection, const linalg::EigenRequest& request,
+                                    const linalg::LanczosOptions& lanczos, const linalg::FactorOptions& factorOptions,
+                                    const linalg::DenseKernels& kernels, base::MemoryBudget& budget)
+{
+    FullPathEigen result;
+    linalg::BucklingPencil pencil(symbolic, stiffness, differentialStiffness, selection, kernels, factorOptions,
+                                  budget);
+    result.solution = linalg::BlockLanczos(lanczos).solve(pencil, request, kernels, budget);
     return result;
 }
 

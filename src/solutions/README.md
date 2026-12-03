@@ -33,8 +33,9 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
 - `StaticOptions::appliedLoads` (loads the caller adds to one case) is taken on the full path only: refused
   (`std::invalid_argument`) with a condensation plan that condenses a unit.
 - `common/FsetSolver`: the ordering, symbolic analysis, l-set numbering (the f set without the r set of FreeBodySupport),
-  conversion and positive definite factorisation of Knn (MaxDiagonalRatio, SingularityBailOut), and the solves; reusable by every sequence
-  that factorises Kff.
+  and positive definite factorisation of Knn (MaxDiagonalRatio, SingularityBailOut), read in its node blocks front by
+  front (`linalg::BlockFrontSource`: no scalar copy of the stiffness is made), and the solves; reusable by every
+  sequence that factorises Kff.
 - `common/RunCatalog`: the support catalog of a static run (the element registry, the constraint, load and rigid
   cards the assembly applies), and the cards a static run ignores with a warning (damping, frequency-dependent
   properties, thermal-only materials, plot elements, eigenvalue methods; `checkStaticSupport`). An unsupported card
@@ -53,11 +54,11 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
 
 - `common/FullPathMemory`: the memory the full path of an analysis needs, estimated before any matrix exists from the
   planner's symbolic analysis of the whole model (`CondensationPlanner::fullPathEstimate`, which counts the DOFs an
-  element stiffens): the model, the matrices in node blocks and as scalar copies, the factor and the fronts of one
-  thread, the Lanczos basis, the vectors of the load cases and the result tables, summed with a margin. It is the
-  smallest budget the run passes in; `api::estimateRun` gives it beside the memory plan of the condensed path
-  (`CondensedStage::MemoryPlan`). [docs/memory-estimate.md](../../docs/memory-estimate.md) compares it with the
-  smallest budgets measured.
+  element stiffens): the model, the matrices in node blocks (with the diagonal of the mass, or its few terms that are
+  not zero, which the products of normal modes read), the factor and the fronts of one thread, the Lanczos basis, the
+  vectors of the load cases and the result tables, summed with a margin. It is the smallest budget the run passes in;
+  `api::estimateRun` gives it beside the memory plan of the condensed path (`CondensedStage::MemoryPlan`).
+  [docs/memory-estimate.md](../../docs/memory-estimate.md) compares it with the smallest budgets measured.
 - `sol101/StaticPreflight`: the steps of the static solution before any computation (support check, element check,
   subcases and output plans, output volume), every problem kept, and the estimates of the full path (ordering and
   symbolic analysis of the unconstrained stiffness pattern: factor entries, flops, memory). The caller may complete it
@@ -85,16 +86,20 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   support check of the analysis (`RunCatalog::checkSupport` with `AnalysisKind`: SOL 103 reads LanczosEigenMethod and RealEigenMethod, SOL 105
   LanczosEigenMethod and BucklingEigenMethod), the element check, the DOF map, the connectivity; per constraint set Gm, the sets, the pattern, Kgg,
   Knn, AutoSingularityConstr, and `reduce()` for the other g-set matrices on the pattern (the mass, the differential stiffness).
+  One matrix holds the stiffness: Knn is written over Kgg and the blocks the elimination changes are saved before it,
+  so `knn()` is the matrix and `kgg()` reads it with the saved blocks (`linalg::OriginalMatrix`, the bits of the
+  assembled Kgg); `reduce()` works in place too, and `reduceSaving()` keeps the changed blocks of a matrix that is
+  read on the g set afterwards (the mass of normal modes, for the inertia forces of the recovery).
   The static solution uses them too, with the same bits: it adds the checks of its subcases and output plans and its
   output volume estimate to the model (`AnalysisModelOptions`; `expectsElementRecovery` tells the model of an element
   formulation whether a result of the elements will be read), the r set of FreeBodySupport or the supports of Parameter
   InertiaRelief = −2 and the element matrices kept by the connectivity pass to the constraint set
   (`ConstrainedSystemOptions`). `common/RunChecks` (`stopOnErrors`, `reportSupport`) is shared by all.
 - `common/FactorisedSet`: a constraint set of a static run kept with its factor (`StaticOptions::keepsSystems`,
-  `StaticResults::systems`): the DOF map, Gm, the solved sets, Kgg and the l-set factor, shared with the parts of the
-  run, budgeted until the results are dropped. The static sensitivities of a design point solve on it
-  (`design/sensitivity/SensitivitySystem`): `DesignProblem::evaluateStatics` asks for it when gradients are wanted,
-  and `gradients()` then makes no factorisation.
+  `StaticResults::systems`): the DOF map, Gm, the solved sets, Kgg (the stiffness and its saved blocks) and the l-set
+  factor, shared with the parts of the run, budgeted until the results are dropped. The static sensitivities of a
+  design point solve on it (`design/sensitivity/SensitivitySystem`): `DesignProblem::evaluateStatics` asks for it when
+  gradients are wanted, and `gradients()` then makes no factorisation.
 - `common/FsetOrdering`: the ordering, the symbolic factor and the equation numbering of a DOF set, shared by
   `FsetSolver` (the static factorisation) and the pencils of the eigenvalue solutions (one symbolic factor for K and
   for every shift).

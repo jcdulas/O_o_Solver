@@ -19,6 +19,8 @@
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/ordering/NodeGroupList.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/AnalysisTimings.hpp"
@@ -60,8 +62,8 @@ struct ConstrainedSystemOptions
     bool choosesSupports = false;
     base::Vec3 referencePoint{};
     // The element stiffness matrices the connectivity pass kept (AnalysisModel::keptStiffness()), read by the assembly
-    // of Kgg and released right after it when releasesKeptStiffness (the last constraint set of a run): before Knn is
-    // allocated, so that the peak of the budget does not hold both.
+    // of Kgg and released right after it when releasesKeptStiffness (the last constraint set of a run): before the
+    // blocks the elimination changes are saved, so that the peak of the budget does not hold both.
     assembly::ElementMatrixStore* keptStiffness = nullptr;
     bool releasesKeptStiffness = false;
     // The external units of the analysis (solutions/sol101/ExternalUnitPath): the interior DOFs of their zones, held as
@@ -94,13 +96,22 @@ struct ConstrainedSystemOptions
 // PivotZeroThreshold, PrintSingularities), and the solved sets. reduce() brings any other g-set matrix assembled on the
 // pattern (the mass, the differential stiffness) to the n set the same way; hasMset() says whether that changes it.
 //
+// One matrix holds the stiffness: Knn is written over Kgg, in place, and the blocks the elimination changes are saved
+// before it. knn() is that matrix; kgg() reads it with the saved blocks (linalg::OriginalMatrix: the values and the
+// products of the Kgg that was assembled, to the bit). Without an m set nothing is changed nor saved.
+// PERFORMANCE: a second matrix was held for Knn. Measured on a square plate of ShellQuad4 of 100 000 DOFs with 36
+// rigid stars on 3 × 3 grid points, whose elimination changes 0.7 % of the blocks, the smallest budget a run passes
+// in: a static run from 292 MB to 268 MB (from 1 390 MB to 1 277 MB at 400 000 DOFs with 144 stars), normal modes,
+// whose mass is held the same way, from 447 MB to 398 MB, buckling from 393 MB to 367 MB; the results keep their
+// bits, the forces of constraint included.
+//
 // The eigenvalue solutions give no r set: in SOL 103 the rigid-body modes of a free structure are found by the
 // Lanczos solver from the free stiffness (a warning says so); in SOL 105 the stiffness must be positive definite. The
 // static solution gives the r set of FreeBodySupport, or asks for the supports of PARAM InertiaRelief = −2.
 //
-// Thread-safety: immutable once built. Ownership: owns its parts (budgeted); Gm, the solved sets, the pattern and Kgg
-// are shared with what outlives the system (a FactorisedSet kept by the static solution); borrows the model, which
-// must outlive it. Not movable.
+// Thread-safety: immutable once built. Ownership: owns its parts (budgeted); Gm, the solved sets, the pattern, the
+// stiffness and its saved blocks are shared with what outlives the system (a FactorisedSet kept by the static
+// solution); borrows the model, which must outlive it. Not movable.
 class ConstrainedSystem
 {
 public:
@@ -142,10 +153,12 @@ public:
     }
     [[nodiscard]] const linalg::NodeGraph& graph() const noexcept { return *m_graph; }
     [[nodiscard]] const linalg::SparsePattern& pattern() const noexcept { return *m_pattern; }
-    [[nodiscard]] const linalg::BlockSparseMatrix& kgg() const noexcept { return *m_kgg; }
-    [[nodiscard]] const linalg::BlockSparseMatrix& knn() const noexcept { return *m_knn; }
+    // Kgg: the stiffness as it was assembled, read from knn() and the blocks saved before the elimination. A view: it
+    // lives as long as the system (or as the parts shared from it).
+    [[nodiscard]] linalg::OriginalMatrix kgg() const noexcept { return {*m_stiffness, *m_savedStiffness}; }
+    [[nodiscard]] const linalg::BlockSparseMatrix& knn() const noexcept { return *m_stiffness; }
     // Whether the model has dependent DOFs to eliminate (Gm has rows). Without them a matrix of the g set is its own
-    // reduction to the n set: Knn is Kgg, and a caller need not reduce() its mass or its differential stiffness.
+    // reduction to the n set: Knn is Kgg, and reduce() leaves a mass or a differential stiffness as it is.
     [[nodiscard]] bool hasMset() const noexcept { return m_gm->rowCount() > 0; }
     // The table of the singular components as text (empty when nothing was constrained or listed).
     [[nodiscard]] const std::string& singularityTable() const noexcept { return m_singularityTable; }
@@ -157,14 +170,26 @@ public:
     // Whether its pattern came from the structure cache of its options, built by an earlier analysis.
     [[nodiscard]] bool isPatternReused() const noexcept { return m_isPatternReused; }
 
-    // The parts a FactorisedSet keeps (Kgg refers to the pattern).
+    // The parts a FactorisedSet keeps: Kgg is read from the stiffness and its saved blocks (the stiffness refers to
+    // the pattern).
     [[nodiscard]] std::shared_ptr<const assembly::RigidElimination> sharedGm() const noexcept { return m_gm; }
     [[nodiscard]] std::shared_ptr<const assembly::DofSets> sharedSolveSets() const noexcept { return m_solveSets; }
     [[nodiscard]] std::shared_ptr<const linalg::SparsePattern> sharedPattern() const noexcept { return m_pattern; }
-    [[nodiscard]] std::shared_ptr<const linalg::BlockSparseMatrix> sharedKgg() const noexcept { return m_kgg; }
+    [[nodiscard]] std::shared_ptr<const linalg::BlockSparseMatrix> sharedStiffness() const noexcept
+    {
+        return m_stiffness;
+    }
+    [[nodiscard]] std::shared_ptr<const linalg::SavedBlocks> sharedSavedStiffness() const noexcept
+    {
+        return m_savedStiffness;
+    }
 
-    // The n-set matrix of a g-set matrix assembled on pattern() (MsetElimination::reduce).
-    [[nodiscard]] linalg::BlockSparseMatrix reduce(const linalg::BlockSparseMatrix& gg, base::MemoryBudget& budget,
+    // Brings a g-set matrix assembled on pattern() to the n set, in place (MsetElimination::reduce): the matrix is
+    // the n-set one on return. Nothing without an m set.
+    void reduce(linalg::BlockSparseMatrix& matrix) const;
+    // The same, the blocks the reduction changes saved before it (none without an m set): the g-set matrix is then
+    // read as linalg::OriginalMatrix(matrix, the saved blocks). Throws MemoryBudgetError.
+    [[nodiscard]] linalg::SavedBlocks reduceSaving(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget,
                                                    const char* label) const;
 
 private:
@@ -185,9 +210,10 @@ private:
     std::shared_ptr<assembly::DofSets> m_solveSets;
     std::unique_ptr<linalg::NodeGraph> m_graph;
     std::shared_ptr<const linalg::SparsePattern> m_pattern;
-    std::shared_ptr<linalg::BlockSparseMatrix> m_kgg;
-    // Knn; Kgg itself when the model has no m set (no relation to eliminate: the two matrices are the same).
-    std::shared_ptr<const linalg::BlockSparseMatrix> m_knn;
+    // Kgg as it is assembled, then Knn written over it, and the blocks of Kgg the elimination changed (none without
+    // an m set: the two matrices are the same).
+    std::shared_ptr<linalg::BlockSparseMatrix> m_stiffness;
+    std::shared_ptr<const linalg::SavedBlocks> m_savedStiffness;
     std::string m_singularityTable;
     base::BudgetedBuffer<std::uint8_t> m_isConstrained;
     AnalysisPartTimings m_timings;

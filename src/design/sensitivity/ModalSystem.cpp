@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace oos::design::detail
 {
@@ -54,7 +55,8 @@ ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t sub
     m_constraints = std::make_unique<solutions::ConstrainedSystem>(model, selection, budget, pool, nullptr, sink);
     m_ordering = std::make_unique<solutions::FsetOrdering>(m_constraints->graph(), model.dofMap(),
         m_constraints->solveSets(), assembly::DofSet::F, linalg::OrderingMethod::Automatic, budget, pool);
-    m_stiffness = linalg::SymmetricCsc::fromBlocks(m_constraints->knn(), m_ordering->selection(), budget, pool);
+    m_blocks.emplace(m_constraints->pattern(), m_ordering->selection(), budget);
+    m_stiffnessProduct.emplace(m_constraints->knn(), m_ordering->selection(), budget);
     if (needsMass)
     {
         m_massOptions = assembly::MassAssemblyOptions::fromParams(model.params(), subcase, sink);
@@ -63,9 +65,26 @@ ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t sub
         // of one solve select the same set): without it K − λ·M would not be the pencil of the modes.
         m_shares.emplace(model.elementSet(), m_selectedMass, budget, sink);
         assembly::MassAssembler(model.elementSet(), model.dofMap(), *m_shares, m_massOptions).assemble(mgg, pool);
-        const auto mnn = m_constraints->reduce(mgg, budget, "modal derivative mass Mnn");
-        m_mass = linalg::SymmetricCsc::fromBlocks(mnn, m_ordering->selection(), budget, pool);
+        m_mass.emplace(toAnalysisSet(std::move(mgg)));
+        m_massProduct.emplace(*m_mass, m_ordering->selection(), budget);
     }
+}
+
+void ModalSystem::multiplyStiffness(std::span<const double> x, std::span<double> y) const
+{
+    m_stiffnessProduct->multiply(x, y);
+}
+
+void ModalSystem::multiplyMass(std::span<const double> x, std::span<double> y) const
+{
+    m_massProduct->multiply(x, y);
+}
+
+linalg::BlockSparseMatrix ModalSystem::toAnalysisSet(linalg::BlockSparseMatrix gg) const
+{
+    // In place: the g-set matrix is not read again (nothing changes without dependent DOFs).
+    m_constraints->reduce(gg);
+    return gg;
 }
 
 } // namespace oos::design::detail

@@ -39,8 +39,8 @@ namespace
 
 // The bytes of one double value.
 constexpr std::uint64_t VALUE_BYTES = sizeof(double);
-// Kgg, Knn and the scalar copy of Knn the factorisation reads (SymmetricCsc) are held together (StaticSolution step 4).
-constexpr std::uint64_t STIFFNESS_COPIES = 3;
+// Kgg and Knn are held together (StaticSolution step 4); the factorisation reads Knn in its node blocks.
+constexpr std::uint64_t STIFFNESS_COPIES = 2;
 
 // The couplings the elimination of the m set adds to the element connectivity: the rigid elements,
 // the constraints of the fasteners' piercing points and the MPC equations of the first solved subcase, as the full

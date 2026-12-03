@@ -7,6 +7,8 @@
 #include "oos/linalg/eigen/MultilevelSubstructuring.hpp"
 #include "oos/linalg/eigen/PencilSource.hpp"
 #include "oos/linalg/eigen/ShiftedPencil.hpp"
+#include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/DofSelection.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 #include "oos/linalg/supernodal/SupernodalFactor.hpp"
 #include "oos/linalg/symbolic/Amalgamation.hpp"
@@ -105,6 +107,29 @@ inline constexpr std::uint64_t SCRATCH_MARGIN_BYTES = std::uint64_t{1} << 30;
     const linalg::LanczosOptions& lanczos, const linalg::FactorOptions& factorOptions,
     const linalg::DenseKernels& kernels, base::MemoryBudget& budget, const linalg::SymmetricCsc* mass = nullptr);
 
+// The normal modes of the analysis set by the block Lanczos solver in memory, K and M read in their node blocks on
+// the equations of `selection`, those of `symbolic` (linalg::SparsePencil on blocks): no scalar copy of the stiffness
+// is made, and of the mass the pencil keeps what its products take. The results have the bits of the solve on the
+// scalar copies. Throws what the solver throws.
+[[nodiscard]] FullPathEigen solveFullPathModes(const linalg::SymbolicFactor& symbolic,
+                                               const linalg::BlockSparseMatrix& stiffness,
+                                               const linalg::BlockSparseMatrix& mass,
+                                               const linalg::DofSelection& selection,
+                                               const linalg::EigenRequest& request,
+                                               const linalg::LanczosOptions& lanczos,
+                                               const linalg::FactorOptions& factorOptions,
+                                               const linalg::DenseKernels& kernels, base::MemoryBudget& budget);
+// The buckling modes of the analysis set by the block Lanczos solver in memory, K and K_d read in their node blocks
+// on the equations of `selection`, those of `symbolic` (linalg::BucklingPencil on blocks): no scalar copy of either
+// is made. The results have the bits of the solve on the scalar copies. Throws what the solver throws.
+[[nodiscard]] FullPathEigen solveFullPathBuckling(const linalg::SymbolicFactor& symbolic,
+                                                  const linalg::BlockSparseMatrix& stiffness,
+                                                  const linalg::BlockSparseMatrix& differentialStiffness,
+                                                  const linalg::DofSelection& selection,
+                                                  const linalg::EigenRequest& request,
+                                                  const linalg::LanczosOptions& lanczos,
+                                                  const linalg::FactorOptions& factorOptions,
+                                                  const linalg::DenseKernels& kernels, base::MemoryBudget& budget);
 // The same on a pencil given by its sources and products, no matrix of the analysis set assembled (the pencils from the
 // elements): multilevel substructuring on its K, B and (buckling) mass sources, or the block Lanczos solver with the
 // factor out of core of its K − σB; `productBytes` the products' work memory beside the factor (the out-of-core

@@ -469,7 +469,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             FsetSolverOptions solverOptions;
             solverOptions.pivotPolicy = pivotPolicyOf(params, first.label, sink);
             solverOptions.cancellation = cancellation;
-            solverOptions.unreducedStiffness = &system->kgg();
+            solverOptions.unreducedStiffness = system->kgg();
             solver.emplace(system->knn(), system->graph(), dofMap, system->solveSets(), kernels, solverOptions, budget,
                            pool);
             results.largestLsetSize = std::max<std::int64_t>(results.largestLsetSize, solver->equationCount());

@@ -12,6 +12,7 @@
 #include "oos/linalg/supernodal/ScratchSpool.hpp"
 #include "oos/output/arrays/OutputPlan.hpp"
 #include "oos/output/volume/OutputVolumeEstimate.hpp"
+#include "oos/reduction/plan/PlanGraph.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 #include "oos/solutions/common/EigenMethod.hpp"
@@ -30,10 +31,13 @@ namespace
 constexpr std::uint64_t VALUE_BYTES = sizeof(double);
 constexpr std::uint64_t ROW_BYTES = sizeof(std::int32_t);
 constexpr std::uint64_t OFFSET_BYTES = sizeof(std::int64_t);
-// The quantities a basis vector and a case hold on the g set (StaticSolution's Quantity: the displacements, the
-// applied loads, the SPC forces, the reduced loads and the residuals; the MPC forces with an m set), and the
-// right-hand side of a basis vector on its equations, counted as one more.
-constexpr std::uint64_t CASE_QUANTITIES = 5;
+// The vectors of the g set a solved subcase beyond the first adds to the solve and the recovery (StaticSolution steps
+// 5 and 6): the quantities of its basis vector (the displacements, the applied loads, the SPC forces, the reduced
+// loads, the residuals, the enforced displacements), its right-hand side, and its share of the products and of the
+// combined cases; one more with an m set (the MPC forces).
+// Measured: an assembly of 36 panels with a load case each (104 544 DOFs, the displacements of every grid point
+// asked) passes in 553 MB, which is 8.8 vectors a case beyond its model, its stiffness, its factor and its tables.
+constexpr std::uint64_t CASE_VECTORS = 9;
 // What a run holds per DOF of the g set beside its model, its matrices and its factor: its DOF sets and selections,
 // the node graph, the pattern and the ordering, the plan of its solves, and the vectors of one load case with the
 // work vectors of its solve (StaticSolution steps 4 and 5).
@@ -51,7 +55,7 @@ constexpr std::uint64_t PENCIL_MATRICES = 2;
 // Measured, the working storage the factorisation of one thread reserved against Liu's stack: 36 MB for 30 MB on a
 // plate of 16 384 ShellQuad4, 105 MB for 92 MB on 3 364 shells of the mixed hybrid formulation.
 constexpr double INDEFINITE_FRONT_FACTOR = 1.25;
-// The margin of an estimate, a share of its sum: the sums were 0.97 to 1.08 of the smallest budgets measured on
+// The margin of an estimate, a share of its sum: the sums were 1.00 to 1.09 of the smallest budgets measured on
 // sixteen runs (docs/memory-estimate.md), themselves found within 2 %, so that every estimate is at or above the
 // budget measured.
 constexpr double MARGIN_SHARE = 0.05;
@@ -65,8 +69,12 @@ struct ModelSizes
     std::uint64_t gSetSize = 0;
     std::uint64_t equations = 0;
     std::uint64_t massMatrixBytes = 0;   // one matrix in node blocks on the g set
-    std::uint64_t blockMatrixBytes = 0;  // one matrix in node blocks on the g set, and Knn beside it with an m set
+    std::uint64_t blockMatrixBytes = 0;  // one matrix in node blocks on the g set
+    // The blocks of a matrix the elimination of the dependent DOFs changes, saved before it when the matrix is read
+    // on the g set afterwards (linalg::SavedBlocks: the stiffness, the mass of normal modes); nothing without an m set.
+    std::uint64_t savedBlockBytes = 0;
     std::uint64_t scalarMatrixBytes = 0; // one linalg::SymmetricCsc of the equations
+    std::uint64_t blockIndexBytes = 0;   // the index a factorisation reads the blocks through (linalg::OwnedBlocks)
     std::uint64_t panelBytes = 0;        // the panels of the factor
     std::uint64_t keptFactorBytes = 0;   // the panels and their rows: what a factor holds once made
     bool hasMset = false;
@@ -89,6 +97,59 @@ std::uint64_t blockValueCount(const linalg::NodeGraph& graph, std::span<const st
     return values;
 }
 
+// The blocks of the lower triangle of a matrix on the g set: one per node and one per coupling.
+std::uint64_t blockCount(const linalg::NodeGraph& graph)
+{
+    return static_cast<std::uint64_t>(graph.nodeCount()) + static_cast<std::uint64_t>(graph.adjacencySize()) / 2;
+}
+
+// The DOFs of the nodes the relations of a node read (the terms of the rows of its dependent DOFs).
+std::uint64_t relationDofsOf(const reduction::PlanGraph& plan, std::span<const std::uint8_t> dofCounts,
+                             std::int32_t node)
+{
+    std::uint64_t dofs = 0;
+    for (const reduction::DependentPoint& entry : plan.dependentsOf(node))
+        for (const std::int32_t independent : entry.independentNodes)
+            dofs += dofCounts[static_cast<std::size_t>(independent)];
+    return dofs;
+}
+
+// A bound of what linalg::SavedBlocks holds of a matrix on the g set: the blocks the elimination of the dependent
+// DOFs changes (assembly::MsetElimination::changedBlocks), their values and, per block, its index and the place of
+// its values. For a node D with dependent DOFs, T(D) the nodes its relations read: the blocks of T(D) with D, with
+// the nodes coupled to D, with T(D) and with T(E) for each node E coupled to D. A block several nodes change is
+// counted for each of them, a block of two nodes of T for both: the bound is at most the matrix with an entry per
+// block.
+std::uint64_t savedBlockBytesBound(const reduction::PlanGraph& plan, std::span<const std::uint8_t> dofCounts,
+                                   std::uint64_t matrixBytes)
+{
+    const linalg::NodeGraph& graph = plan.graph();
+    const std::uint64_t entryBytes = 2 * OFFSET_BYTES;
+    std::uint64_t bytes = 0;
+    std::int32_t lastNode = -1;
+    for (const reduction::DependentPoint& entry : plan.dependents())
+    {
+        // The dependents come sorted by node: a node with several relations is taken once.
+        if (entry.node == lastNode)
+            continue;
+        lastNode = entry.node;
+        std::uint64_t relationNodes = 0;
+        for (const reduction::DependentPoint& own : plan.dependentsOf(entry.node))
+            relationNodes += own.independentNodes.size();
+        const std::uint64_t relationDofs = relationDofsOf(plan, dofCounts, entry.node);
+        std::uint64_t otherNodes = 1 + relationNodes + graph.neighbours(entry.node).size();
+        std::uint64_t otherDofs = dofCounts[static_cast<std::size_t>(entry.node)] + relationDofs;
+        for (const std::int32_t neighbour : graph.neighbours(entry.node))
+        {
+            otherDofs += dofCounts[static_cast<std::size_t>(neighbour)] + relationDofsOf(plan, dofCounts, neighbour);
+            for (const reduction::DependentPoint& coupled : plan.dependentsOf(neighbour))
+                otherNodes += coupled.independentNodes.size();
+        }
+        bytes += VALUE_BYTES * relationDofs * otherDofs + entryBytes * relationNodes * otherNodes;
+    }
+    return std::min(bytes, matrixBytes + entryBytes * blockCount(graph));
+}
+
 ModelSizes sizesOf(const CondensationPlanner& planner, const reduction::InterfaceEstimate& factor)
 {
     const AnalysisModel& model = planner.analysisModel();
@@ -99,9 +160,15 @@ ModelSizes sizesOf(const CondensationPlanner& planner, const reduction::Interfac
     const std::uint64_t blockBytes =
         VALUE_BYTES * blockValueCount(planner.planGraph().graph(), model.nodeDofCounts());
     sizes.massMatrixBytes = blockBytes;
-    sizes.blockMatrixBytes = sizes.hasMset ? 2 * blockBytes : blockBytes;
+    sizes.blockMatrixBytes = blockBytes;
+    sizes.savedBlockBytes = savedBlockBytesBound(planner.planGraph(), model.nodeDofCounts(), blockBytes);
     sizes.scalarMatrixBytes = static_cast<std::uint64_t>(factor.matrixValueCount) * (VALUE_BYTES + ROW_BYTES) +
                               (sizes.equations + 1) * OFFSET_BYTES;
+    // Per block its index and its column node, per node its first equation, its place among the owners and the start
+    // of its blocks.
+    sizes.blockIndexBytes = blockCount(planner.planGraph().graph()) * (OFFSET_BYTES + ROW_BYTES) +
+                            static_cast<std::uint64_t>(planner.planGraph().graph().nodeCount()) *
+                                (OFFSET_BYTES + 2 * ROW_BYTES);
     sizes.panelBytes = static_cast<std::uint64_t>(factor.factorValueCount) * VALUE_BYTES;
     sizes.keptFactorBytes = sizes.panelBytes + static_cast<std::uint64_t>(factor.factorRowCount) * ROW_BYTES;
     return sizes;
@@ -223,13 +290,17 @@ struct Terms
     }
 };
 
-// What every analysis holds whatever it solves: its model, what its setup builds, the factor of its matrix and the
-// working storage of its factorisation.
-void addCommonTerms(Terms& terms, const ModelSizes& sizes, const reduction::InterfaceEstimate& factor,
-                    std::uint64_t modelBytes, bool isIndefinite, bool isFactorOnDisk)
+// What a run holds from its setup to its end: its model and what the setup builds.
+void addModelTerms(Terms& terms, const ModelSizes& sizes, std::uint64_t modelBytes)
 {
     terms.add("model", modelBytes);
     terms.add("DOF sets, pattern, ordering and work vectors", FIXED_BYTES + sizes.gSetSize * SETUP_BYTES_PER_DOF);
+}
+
+// A factorisation: the factor (its rows alone when its panels go to the scratch disk) and the working storage.
+void addFactorisationTerms(Terms& terms, const ModelSizes& sizes, const reduction::InterfaceEstimate& factor,
+                           bool isIndefinite, bool isFactorOnDisk)
+{
     const std::uint64_t onDisk = isFactorOnDisk ? sizes.panelBytes : 0;
     terms.add(isFactorOnDisk ? "rows of the factor (its panels are on the scratch disk)" : "factor",
               sizes.keptFactorBytes - onDisk);
@@ -242,44 +313,79 @@ void addCommonTerms(Terms& terms, const ModelSizes& sizes, const reduction::Inte
                            : stackBytes);
 }
 
-// A static solve: its stiffness, its mass when it forms one, the vectors of the basis vectors beyond the first (whose
-// vectors the setup term counts) and its result tables.
-void addStaticTerms(Terms& terms, const ModelSizes& sizes, bool hasMass, std::size_t solvedCount,
-                    std::uint64_t outputBytes)
+// What a static solve asks beside its stiffness and its factor.
+struct StaticNeeds
 {
-    terms.add("stiffness matrices", sizes.blockMatrixBytes + sizes.scalarMatrixBytes);
-    terms.add("mass matrix", hasMass ? sizes.massMatrixBytes : 0);
-    const std::uint64_t quantities = CASE_QUANTITIES + (sizes.hasMset ? 1 : 0);
-    const std::uint64_t moreVectors = solvedCount > 1 ? solvedCount - 1 : 0;
-    terms.add("vectors of the load cases", sizes.gSetSize * VALUE_BYTES * moreVectors * (quantities + 1));
-    terms.add("result tables", outputBytes);
+    bool hasMass = false;           // it forms the mass in node blocks
+    bool isMassFormedFirst = false; // before the factorisation (a trim), not after it (a static run)
+    std::size_t solvedCount = 1;    // the solved subcases
+    std::uint64_t outputBytes = 0;  // its result tables
+};
+
+// The phase of a static solve that holds the most. Its factorisation: the stiffness in node blocks (Knn written over
+// Kgg, with the blocks of Kgg the elimination changed), which the factorisation reads as they are through the index
+// of linalg::BlockFrontSource, the factor and its working storage.
+// Or its solve and recovery: the stiffness, the mass when it forms one, the factor, the vectors of the load cases
+// beyond the first (whose vectors the setup term counts) and the result tables; the working storage of the
+// factorisation is released by then.
+Terms staticTerms(const ModelSizes& sizes, const reduction::InterfaceEstimate& factor, std::uint64_t modelBytes,
+                  const StaticNeeds& needs)
+{
+    Terms factorisation;
+    addModelTerms(factorisation, sizes, modelBytes);
+    factorisation.add("stiffness matrix", sizes.blockMatrixBytes + sizes.savedBlockBytes + sizes.blockIndexBytes);
+    factorisation.add("mass matrix", needs.hasMass && needs.isMassFormedFirst ? sizes.massMatrixBytes : 0);
+    addFactorisationTerms(factorisation, sizes, factor, false, false);
+
+    Terms recovery;
+    addModelTerms(recovery, sizes, modelBytes);
+    recovery.add("stiffness matrix", sizes.blockMatrixBytes + sizes.savedBlockBytes);
+    recovery.add("mass matrix", needs.hasMass ? sizes.massMatrixBytes : 0);
+    recovery.add("factor", sizes.keptFactorBytes);
+    const std::uint64_t moreCases = needs.solvedCount > 1 ? needs.solvedCount - 1 : 0;
+    recovery.add("vectors of the load cases",
+                 sizes.gSetSize * VALUE_BYTES * moreCases * (CASE_VECTORS + (sizes.hasMset ? 1 : 0)));
+    recovery.add("result tables", needs.outputBytes);
+    return recovery.total() > factorisation.total() ? recovery : factorisation;
 }
 
-// An eigenvalue solve: the two matrices of its pencil and the shifted matrix, the Lanczos basis with the eigenvectors,
-// the eigenvectors on the g set for the recovery, and its result tables.
+// An eigenvalue solve: the matrices of its pencil, the Lanczos basis with the eigenvectors, the eigenvectors on the
+// g set for the recovery, and its result tables. The shifted matrix is not formed (it goes to the factorisation
+// front by front).
+// - Normal modes read K and M in their node blocks (linalg::SparsePencil on blocks): the blocks of both and their
+//   index, the blocks of both the elimination changed (the recovery reads Kgg and Mgg), and for the products of the
+//   mass its diagonal and at most linalg::SparsePencil::COMPACT_MASS_SHARE of a scalar copy (the terms that are not
+//   zero of a lumped mass with offsets, or of a coupled mass that stores mostly zeros; the products of any other
+//   coupled mass read its blocks).
+// - Buckling reads K and K_d in their node blocks (linalg::BucklingPencil on blocks), factorisations and products:
+//   the blocks of both and their index, and the blocks of K the elimination changed (nothing reads K_d on the g set
+//   once it is reduced).
+// - The out-of-core solver assembles none: it reads the elements, and writes its panels through the blocks of its
+//   spool.
 void addEigenTerms(Terms& terms, const ModelSizes& sizes, const FullPathRequest& request, const LanczosNeed& lanczos,
                    std::uint64_t outputBytes)
 {
     const bool isModes = request.analysis == AnalysisKind::Modes;
-    // The stiffness and the second matrix of the pencil (the mass, or the differential stiffness) in node blocks and
-    // as scalar copies, and the shifted matrix; normal modes keep the non-zero terms of a coupled mass too
-    // (linalg::SparsePencil::COMPACT_MASS_SHARE of a scalar copy at most; a lumped mass keeps its diagonal, less).
-    // The out-of-core solver assembles none: it reads the elements.
-    const auto compactMassBytes = static_cast<std::uint64_t>(linalg::SparsePencil::COMPACT_MASS_SHARE *
-                                                             static_cast<double>(sizes.scalarMatrixBytes));
-    if (request.eigenSolver != EigenSolver::OutOfCore)
+    if (request.eigenSolver == EigenSolver::OutOfCore)
     {
-        terms.add(isModes ? "stiffness, mass and shifted matrices"
-                          : "stiffness, differential stiffness and shifted matrices",
-                  PENCIL_MATRICES * sizes.blockMatrixBytes + (PENCIL_MATRICES + 1) * sizes.scalarMatrixBytes +
-                      (isModes ? compactMassBytes : 0));
+        // Each thread that writes panels appends them through a block of its own, and the converged vectors beyond
+        // the memory go through one more.
+        terms.add("blocks of the scratch spool",
+                  (request.threadCount + 1) * linalg::ScratchSpool::DEFAULT_BLOCK_BYTES);
+    }
+    else if (isModes)
+    {
+        const auto compactMassBytes = static_cast<std::uint64_t>(linalg::SparsePencil::COMPACT_MASS_SHARE *
+                                                                 static_cast<double>(sizes.scalarMatrixBytes));
+        const std::uint64_t massProducts = sizes.equations * VALUE_BYTES + compactMassBytes;
+        terms.add("stiffness and mass matrices",
+                  PENCIL_MATRICES * (sizes.blockMatrixBytes + sizes.savedBlockBytes) + sizes.blockIndexBytes +
+                      massProducts);
     }
     else
     {
-        // The spool of the factor in scratch files: each thread that writes panels appends them through a block of
-        // its own, and the converged vectors beyond the memory go through one more.
-        terms.add("blocks of the scratch spool",
-                  (request.threadCount + 1) * linalg::ScratchSpool::DEFAULT_BLOCK_BYTES);
+        terms.add("stiffness and differential stiffness matrices",
+                  PENCIL_MATRICES * sizes.blockMatrixBytes + sizes.savedBlockBytes + sizes.blockIndexBytes);
     }
     terms.add("Lanczos basis and eigenvectors", lanczos.bytes);
     terms.add("eigenvectors on the g set", sizes.gSetSize * VALUE_BYTES * lanczos.modeCount);
@@ -311,19 +417,21 @@ FullPathMemory estimateFullPathMemory(const input::ModelSnapshot& snapshot, cons
     Terms terms;
     std::uint64_t outputBytes = 0;
     const bool isOutOfCore = isEigen && request.eigenSolver == EigenSolver::OutOfCore;
-    addCommonTerms(terms, sizes, factor, request.modelBytes, isEigen, isOutOfCore);
     if (!isEigen)
     {
         // Every case gives its tables, a combination too.
         outputBytes = outputBytesOf(snapshot, model, request, cases, 1, sizes.hasMset);
-        // A trim forms the mass for its inertial loads whatever its subcases select.
+        // A trim forms the mass for its inertial loads whatever its subcases select, before it factorises.
         const bool isTrim = request.analysis == AnalysisKind::StaticAeroelastic;
-        addStaticTerms(terms, sizes, isTrim || needsMass(model, subcases, budget), subcases.size(), outputBytes);
+        const StaticNeeds needs{isTrim || needsMass(model, subcases, budget), isTrim, subcases.size(), outputBytes};
+        terms = staticTerms(sizes, factor, request.modelBytes, needs);
         if (isTrim)
             estimate.note = "the aerodynamic matrices and the flexibility solves of the trim are not counted";
     }
     else
     {
+        addModelTerms(terms, sizes, request.modelBytes);
+        addFactorisationTerms(terms, sizes, factor, true, isOutOfCore);
         // The out-of-core solver keeps in memory as many converged vectors as the rest allows: none counted.
         const LanczosNeed lanczos =
             lanczosNeedOf(snapshot, request.analysis, subcases, sizes.equations, !isOutOfCore);
@@ -334,9 +442,8 @@ FullPathMemory estimateFullPathMemory(const input::ModelSnapshot& snapshot, cons
         {
             // The static preload of a buckling analysis is a static solve of its own, made before the eigenvalues with
             // its stiffness assembled and its factor in memory whatever the eigenvalue solver: the larger of the two.
-            Terms preload;
-            addCommonTerms(preload, sizes, factor, request.modelBytes, false, false);
-            addStaticTerms(preload, sizes, needsMass(model, subcases, budget), 1, 0);
+            Terms preload =
+                staticTerms(sizes, factor, request.modelBytes, {needsMass(model, subcases, budget), false, 1, 0});
             if (preload.total() > terms.total())
                 terms = std::move(preload);
         }

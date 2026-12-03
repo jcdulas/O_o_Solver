@@ -38,7 +38,7 @@ struct PathCostEstimate
 // The costs of both paths from a condensation plan, whose symbolic analyses count the operations of every
 // factorisation before any matrix exists:
 // - the full path: the factorisation of the whole model (CondensationPlan::fullPathEstimate), its memory peak with
-//   the three copies of the stiffness the full path holds (Kgg, Knn and the copy the factorisation reads);
+//   the two copies of the stiffness the full path holds (Kgg and Knn);
 // - the condensed path: the condensation of every condensed unit, the interface problem, and for each unit an output
 //   request reaches (`outputs`, one plan per subcase: a point or an element of the unit in a requested table) its
 //   recovery, RECOVERY_FLOP_SHARE of its condensation.

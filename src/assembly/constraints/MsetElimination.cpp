@@ -1,9 +1,11 @@
 #include "oos/assembly/constraints/MsetElimination.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/InternalError.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,21 +22,23 @@ namespace
 class FullMatrixAccess
 {
 public:
-    FullMatrixAccess(const linalg::SparsePattern& pattern, const DofMap& dofMap)
-        : m_pattern(&pattern), m_dofMap(&dofMap)
+    // `changedBlocks`: the blocks a term may be added to (one flag per block), or empty for any block.
+    FullMatrixAccess(const linalg::SparsePattern& pattern, const DofMap& dofMap,
+                     std::span<const std::uint8_t> changedBlocks)
+        : m_pattern(&pattern), m_dofMap(&dofMap), m_changedBlocks(changedBlocks)
     {
     }
 
-    // The position of term (i, j) in the values, or -1 when the nodes are not coupled; `isStored` is false for a term
-    // of the upper triangle of two different nodes (its value is that of (j, i)).
-    [[nodiscard]] std::int64_t positionOf(base::DofIndex i, base::DofIndex j, bool& isStored) const
+    // The position of term (i, j) in the values, or -1 when the nodes are not coupled, and its block; `isStored` is
+    // false for a term of the upper triangle of two different nodes (its value is that of (j, i)).
+    [[nodiscard]] std::int64_t positionOf(base::DofIndex i, base::DofIndex j, bool& isStored, std::int64_t& block) const
     {
         const linalg::NodeDof a = m_dofMap->nodeDofOf(i);
         const linalg::NodeDof b = m_dofMap->nodeDofOf(j);
         isStored = a.node >= b.node;
         const linalg::NodeDof row = isStored ? a : b;
         const linalg::NodeDof column = isStored ? b : a;
-        const std::int64_t block = m_pattern->findBlock(row.node, column.node);
+        block = m_pattern->findBlock(row.node, column.node);
         if (block < 0)
             return -1;
         return m_pattern->blockValueOffset(block) + row.component +
@@ -44,7 +48,8 @@ public:
     [[nodiscard]] double read(std::span<const double> values, base::DofIndex i, base::DofIndex j) const
     {
         bool isStored = false;
-        const std::int64_t position = positionOf(i, j, isStored);
+        std::int64_t block = -1;
+        const std::int64_t position = positionOf(i, j, isStored, block);
         return position < 0 ? 0.0 : values[static_cast<std::size_t>(position)];
     }
 
@@ -53,13 +58,16 @@ public:
     void add(std::span<double> values, base::DofIndex i, base::DofIndex j, double value) const
     {
         bool isStored = false;
-        const std::int64_t position = positionOf(i, j, isStored);
+        std::int64_t block = -1;
+        const std::int64_t position = positionOf(i, j, isStored, block);
         if (position < 0)
             throw std::invalid_argument(base::concatenate(
                 {"MsetElimination: the term (", std::to_string(i), ", ", std::to_string(j),
                  ") of Knn is outside the pattern of the stiffness; build the node graph with MsetCouplings"}));
-        if (isStored)
-            values[static_cast<std::size_t>(position)] += value;
+        if (!isStored)
+            return;
+        requireChanged(block);
+        values[static_cast<std::size_t>(position)] += value;
     }
 
     // add() for two DOFs given by their node and component (the terms of the rows of Gm, looked up once per row), with
@@ -79,14 +87,27 @@ public:
             throw std::invalid_argument(base::concatenate(
                 {"MsetElimination: a term of nodes ", std::to_string(a.node), " and ", std::to_string(b.node),
                  " of Knn is outside the pattern of the stiffness; build the node graph with MsetCouplings"}));
+        requireChanged(m_lastBlock);
         values[static_cast<std::size_t>(m_pattern->blockValueOffset(m_lastBlock) + a.component +
                                         static_cast<std::int64_t>(m_pattern->nodeDofCount(a.node)) * b.component)] +=
             value;
     }
 
 private:
+    // Refuses a term written in a block that was not flagged as one the elimination changes: the blocks saved from
+    // the flags would not give the matrix before the elimination back.
+    void requireChanged(std::int64_t block) const
+    {
+        if (!m_changedBlocks.empty() && m_changedBlocks[static_cast<std::size_t>(block)] == 0)
+            throw base::InternalError(
+                base::concatenate({"MsetElimination: the elimination of the dependent DOFs writes in block ",
+                                   std::to_string(block),
+                                   " of the matrix, which was not saved (a bug of O_o_Solver, report it)"}));
+    }
+
     const linalg::SparsePattern* m_pattern;
     const DofMap* m_dofMap;
+    std::span<const std::uint8_t> m_changedBlocks;
     std::int32_t m_lastRowNode = -1;
     std::int32_t m_lastColumnNode = -1;
     std::int64_t m_lastBlock = -1;
@@ -100,17 +121,108 @@ void appendNodeDofs(const DofMap& dofMap, std::int32_t node, std::vector<base::D
         dofs.push_back(nodeDofs.first + c);
 }
 
+// The nodes of the terms of the rows of Gm of the dependent DOFs of a node, each once, added to `nodes`; `isListed`
+// (one flag per node) says which are there already.
+void appendRowNodes(const RigidElimination& gm, const DofMap& dofMap, std::int32_t node,
+                    std::vector<std::uint8_t>& isListed, std::vector<std::int32_t>& nodes)
+{
+    const DofMap::NodeDofs nodeDofs = dofMap.dofsOfNode(node);
+    for (int c = 0; c < nodeDofs.count; ++c)
+    {
+        const std::optional<std::size_t> row = gm.findRow(nodeDofs.first + c);
+        if (!row)
+            continue;
+        for (const ConstraintTerm& term : gm.row(*row))
+        {
+            const std::int32_t termNode = dofMap.nodeDofOf(term.dof).node;
+            if (isListed[static_cast<std::size_t>(termNode)] != 0)
+                continue;
+            isListed[static_cast<std::size_t>(termNode)] = 1;
+            nodes.push_back(termNode);
+        }
+    }
+}
+
+// Empties a list of nodes and clears their flags (the flags of the other nodes are zero already).
+void clearListed(std::vector<std::uint8_t>& isListed, std::vector<std::int32_t>& nodes)
+{
+    for (const std::int32_t node : nodes)
+        isListed[static_cast<std::size_t>(node)] = 0;
+    nodes.clear();
+}
+
+// Flags the block of two nodes, when the pattern couples them.
+void flagBlock(const linalg::SparsePattern& pattern, std::int32_t a, std::int32_t b, std::span<std::uint8_t> flags)
+{
+    const std::int64_t block = pattern.findBlock(std::max(a, b), std::min(a, b));
+    if (block >= 0)
+        flags[static_cast<std::size_t>(block)] = 1;
+}
+
 } // namespace
 
-void MsetElimination::reduce(const linalg::BlockSparseMatrix& kgg, const linalg::NodeGraph& graph,
-                             const RigidElimination& gm, const DofMap& dofMap, linalg::BlockSparseMatrix& knn)
+// The terms reduce() writes, seen node by node. For a dependent DOF d of node D, with T(D) the nodes of the rows of
+// the dependent DOFs of D:
+// - K(i, j) and K(j, i), i a DOF of D or of a node coupled to D, j a term of the row of d: the blocks of T(D) with D
+//   and with the nodes coupled to D;
+// - K(j, k), j a term of the row of d, k a term of the row of a dependent DOF e of D or of a node E coupled to D: the
+//   blocks of T(D) with T(D) and with T(E).
+base::BudgetedBuffer<std::uint8_t> MsetElimination::changedBlocks(const linalg::SparsePattern& pattern,
+                                                                  const linalg::NodeGraph& graph,
+                                                                  const RigidElimination& gm, const DofMap& dofMap,
+                                                                  base::MemoryBudget& budget)
 {
-    if (&kgg.pattern() != &knn.pattern())
-        throw std::invalid_argument("MsetElimination: Kgg and Knn must share one pattern; make Knn on Kgg's pattern");
-    const std::span<const double> k = kgg.values();
-    const std::span<double> out = knn.values();
-    std::copy(k.begin(), k.end(), out.begin());
-    FullMatrixAccess access(kgg.pattern(), dofMap);
+    base::BudgetedBuffer<std::uint8_t> flags(budget, static_cast<std::size_t>(pattern.blockCount()),
+                                             "blocks changed by the elimination of the dependent DOFs");
+    const std::span<std::uint8_t> isChanged = flags.span();
+    std::fill(isChanged.begin(), isChanged.end(), std::uint8_t{0});
+    const auto nodeCount = static_cast<std::size_t>(pattern.nodeCount());
+    std::vector<std::uint8_t> isRowNode(nodeCount, 0);   // one per node
+    std::vector<std::uint8_t> isOtherNode(nodeCount, 0); // one per node
+    std::vector<std::int32_t> rowNodes;   // T(D): bounded by the terms of the rows of a node
+    std::vector<std::int32_t> otherNodes; // D, its neighbours and their T: bounded by the rows coupled to a node
+    std::int32_t lastNode = -1;
+    for (const base::DofIndex d : gm.mDofs())
+    {
+        // The dependent DOFs come by increasing DOF: those of a node follow one another.
+        const std::int32_t node = dofMap.nodeDofOf(d).node;
+        if (node == lastNode)
+            continue;
+        lastNode = node;
+        appendRowNodes(gm, dofMap, node, isRowNode, rowNodes);
+        const auto addOther = [&](std::int32_t other)
+        {
+            if (isOtherNode[static_cast<std::size_t>(other)] != 0)
+                return;
+            isOtherNode[static_cast<std::size_t>(other)] = 1;
+            otherNodes.push_back(other);
+        };
+        addOther(node);
+        for (const std::int32_t neighbour : graph.neighbours(node))
+            addOther(neighbour);
+        // The nodes of the rows of the dependent DOFs of D and of its neighbours (those of D are T(D) itself).
+        const std::size_t coupledCount = otherNodes.size();
+        for (std::size_t n = 0; n < coupledCount; ++n)
+            appendRowNodes(gm, dofMap, otherNodes[n], isOtherNode, otherNodes);
+        for (const std::int32_t rowNode : rowNodes)
+            for (const std::int32_t other : otherNodes)
+                flagBlock(pattern, rowNode, other, isChanged);
+        clearListed(isRowNode, rowNodes);
+        clearListed(isOtherNode, otherNodes);
+    }
+    return flags;
+}
+
+void MsetElimination::reduce(linalg::BlockSparseMatrix& matrix, const linalg::NodeGraph& graph,
+                             const RigidElimination& gm, const DofMap& dofMap,
+                             std::span<const std::uint8_t> changedBlocks)
+{
+    if (!changedBlocks.empty() && changedBlocks.size() != static_cast<std::size_t>(matrix.pattern().blockCount()))
+        throw std::invalid_argument("MsetElimination: expected one flag per block of the matrix");
+    // Read and written in place: the terms read are in the columns of the m DOFs, those written are of two n DOFs.
+    const std::span<double> out = matrix.values();
+    const std::span<const double> k = out;
+    FullMatrixAccess access(matrix.pattern(), dofMap, changedBlocks);
     // The node and component of every term of Gm, by row (bounded by Gm's terms).
     std::vector<std::size_t> termOffsets(gm.rowCount() + 1, 0);
     for (std::size_t r = 0; r < gm.rowCount(); ++r)
@@ -190,6 +302,19 @@ void MsetElimination::reduce(const linalg::BlockSparseMatrix& kgg, const linalg:
         }
         reached.clear();
     }
+}
+
+linalg::SavedBlocks MsetElimination::reduceSaving(linalg::BlockSparseMatrix& matrix, const linalg::NodeGraph& graph,
+                                                  const RigidElimination& gm, const DofMap& dofMap,
+                                                  base::MemoryBudget& budget, const std::string& label)
+{
+    if (gm.rowCount() == 0)
+        return {};
+    // The flags live through the elimination, which checks every term it writes against them.
+    const base::BudgetedBuffer<std::uint8_t> isChanged = changedBlocks(matrix.pattern(), graph, gm, dofMap, budget);
+    linalg::SavedBlocks saved(matrix, isChanged.span(), budget, label);
+    reduce(matrix, graph, gm, dofMap, isChanged.span());
+    return saved;
 }
 
 } // namespace oos::assembly

@@ -16,6 +16,16 @@ SupernodalFactor SupernodalFactor::factorise(const SymbolicFactor& symbolic, con
     return factoriseSupernodes(symbolic, matrix, kernels, options, false, nullptr, budget);
 }
 
+SupernodalFactor SupernodalFactor::factorise(const SymbolicFactor& symbolic, FrontSource& source,
+                                             const DenseKernels& kernels, const FactorOptions& options,
+                                             base::MemoryBudget& budget)
+{
+    SupernodalFactor factor;
+    MultifrontalDriver driver(symbolic, source, kernels, options, budget);
+    driver.run(factor, nullptr);
+    return factor;
+}
+
 SupernodalFactor SupernodalFactor::factoriseSupernodes(const SymbolicFactor& symbolic, const SymmetricCsc& matrix,
                                                        const DenseKernels& kernels, const FactorOptions& options,
                                                        bool excludesTrailing, DenseMatrix* schurComplement,

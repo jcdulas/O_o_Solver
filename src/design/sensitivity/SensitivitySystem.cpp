@@ -15,6 +15,7 @@
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
 
 #include <algorithm>
@@ -239,7 +240,7 @@ SensitivitySystem::SensitivitySystem(std::shared_ptr<const solutions::Factorised
     m_formulationView = m_kept->formulation();
     m_gmView = &m_kept->gm();
     m_setsView = &m_kept->solveSets();
-    m_kggView = &m_kept->kgg();
+    m_kggView = m_kept->kgg();
     m_patternView = &m_kept->pattern();
 }
 
@@ -307,11 +308,13 @@ SensitivitySystem::SensitivitySystem(const assembly::ElementSet& elementSet, con
     m_graph = std::make_unique<linalg::NodeGraph>(dofMap.nodeCount(), groupLists, budget, pool);
     const base::BudgetedBuffer<std::uint8_t> nodeDofCounts = dofMap.nodeDofCounts(budget);
     m_pattern = std::make_unique<linalg::SparsePattern>(*m_graph, nodeDofCounts.span(), budget);
-    m_kgg = std::make_unique<linalg::BlockSparseMatrix>(*m_pattern, budget, "sensitivity stiffness Kgg");
-    assembly::StiffnessAssembler(elementSet, dofMap).assemble(*m_kgg, pool, nullptr);
-    m_knn = std::make_unique<linalg::BlockSparseMatrix>(*m_pattern, budget, "sensitivity stiffness Knn");
-    assembly::MsetElimination::reduce(*m_kgg, *m_graph, *m_gm, dofMap, *m_knn);
-    const assembly::NodeDiagonalBlockSet diagonalBlocks(*m_knn, dofMap, budget);
+    m_stiffness = std::make_unique<linalg::BlockSparseMatrix>(*m_pattern, budget, "sensitivity stiffness Kgg");
+    assembly::StiffnessAssembler(elementSet, dofMap).assemble(*m_stiffness, pool, nullptr);
+    // Knn over Kgg, the blocks the elimination changes saved first, as solutions::ConstrainedSystem holds them.
+    m_savedStiffness = assembly::MsetElimination::reduceSaving(
+        *m_stiffness, *m_graph, *m_gm, dofMap, budget, "sensitivity stiffness Kgg (blocks the elimination changed)");
+    m_kggView.emplace(*m_stiffness, m_savedStiffness);
+    const assembly::NodeDiagonalBlockSet diagonalBlocks(*m_stiffness, dofMap, budget);
     const assembly::GridPointSingularities singularities(
         dofMap, sets, diagonalBlocks.blocks(), assembly::SingularityOptions::fromParams(params, first.label, sink),
         budget, sink);
@@ -320,13 +323,12 @@ SensitivitySystem::SensitivitySystem(const assembly::ElementSet& elementSet, con
 
     solutions::FsetSolverOptions options;
     options.pivotPolicy = pivotPolicyOf(params, first.label, sink);
-    options.unreducedStiffness = m_kgg.get();
-    m_solver = std::make_unique<solutions::FsetSolver>(*m_knn, *m_graph, dofMap, *m_solveSets, *m_kernels, options,
-                                                       budget, pool);
+    options.unreducedStiffness = m_kggView;
+    m_solver = std::make_unique<solutions::FsetSolver>(*m_stiffness, *m_graph, dofMap, *m_solveSets, *m_kernels,
+                                                       options, budget, pool);
     m_gmView = m_gm.get();
     m_formulationView = m_formulation.get();
     m_setsView = m_solveSets.get();
-    m_kggView = m_kgg.get();
     m_patternView = m_pattern.get();
 }
 
@@ -393,7 +395,7 @@ void SensitivitySystem::assembleStiffness() const
         placement->addStiffnessTo(*m_lazyKgg, dofMap);
 }
 
-const linalg::BlockSparseMatrix& SensitivitySystem::kgg() const
+linalg::OriginalMatrix SensitivitySystem::kgg() const
 {
     if (!m_condensed)
         return *m_kggView;

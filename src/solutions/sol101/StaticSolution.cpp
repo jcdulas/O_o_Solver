@@ -28,6 +28,7 @@
 #include "oos/linalg/dense/IterativeRefinement.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
 #include "oos/output/arrays/ElementResultBuilder.hpp"
 #include "oos/output/arrays/NodalResultBuilder.hpp"
@@ -684,7 +685,7 @@ std::array<double, assembly::MAX_SUPPORT_DOFS> supportAccelerationsOf(
 struct RelievedSystem
 {
     const FsetSolver* solver = nullptr;              // K_ll on the conditioned supports
-    const linalg::BlockSparseMatrix* kgg = nullptr;  // Kgg, for the residuals
+    const linalg::OriginalMatrix* kgg = nullptr;     // Kgg, for the residuals
     const assembly::RigidElimination* gm = nullptr;  // u_m = Gm·u_n, and the products reduced to the n set
     const assembly::InertiaRelief* relief = nullptr; // Φ and M·Φ: the gauge of the residuals
     linalg::ConstDenseMatrixView relievedLoads;      // equations × k: the relieved loads P'_l
@@ -764,7 +765,7 @@ std::vector<double> refineRelievedSolution(const RelievedSystem& system, linalg:
 // accelerations of its cases (their basis vectors' combined with their coefficients, as the checks give them) and how
 // far D is from rigid-body motions (the largest support reaction of D over the largest stiffness of a support DOF).
 std::shared_ptr<const KeptRelief> keptReliefOf(
-    const assembly::InertiaRelief& relief, const linalg::BlockSparseMatrix& kgg, std::span<const std::uint8_t> isHeld,
+    const assembly::InertiaRelief& relief, const linalg::OriginalMatrix& kgg, std::span<const std::uint8_t> isHeld,
     const std::vector<base::DofIndex>& supports, const linalg::DenseMatrix& coefficients,
     const std::vector<std::array<double, assembly::MAX_SUPPORT_DOFS>>& basisAccelerations, base::MemoryBudget& budget)
 {
@@ -2454,7 +2455,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             ++(system.isPatternReused() ? results.structureReuse.patternsReused : results.structureReuse.patternsBuilt);
         const assembly::RigidElimination& gm = system.gm();
         const assembly::DofSets& solveSets = system.solveSets();
-        const linalg::BlockSparseMatrix& kgg = system.kgg();
+        const linalg::OriginalMatrix kgg = system.kgg();
         const linalg::BlockSparseMatrix& knn = system.knn();
         const std::vector<base::DofIndex>& rSet = system.supportDofs();
         // The fixed rows of the units' grid point forces the load basis keeps, chosen before any solve.
@@ -2530,7 +2531,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         solverOptions.cancellation = cancellation;
         solverOptions.structures = m_options.structures;
         // The ratio test of the entity DOFs of an element formulation reads the stiffness of their own elements.
-        solverOptions.unreducedStiffness = &kgg;
+        solverOptions.unreducedStiffness = kgg;
         const auto lSetSize = static_cast<std::uint64_t>(factorSets.count(assembly::DofSet::L));
         solverOptions.progress = beginStage(m_options.monitor, "factorisation", lSetSize);
         std::unique_ptr<FsetSolver> factorised =
@@ -3146,7 +3147,8 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             parts.gm = system.sharedGm();
             parts.solveSets = system.sharedSolveSets();
             parts.pattern = system.sharedPattern();
-            parts.kgg = system.sharedKgg();
+            parts.stiffness = system.sharedStiffness();
+            parts.savedStiffness = system.sharedSavedStiffness();
             parts.formulation = system.sharedFormulationConstraints();
             parts.solver = std::move(factorised);
             if (relief)

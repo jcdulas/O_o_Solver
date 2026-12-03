@@ -17,6 +17,8 @@
 #include "oos/linalg/eigen/BlockLanczos.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
 #include "oos/linalg/ordering/NodeGroupList.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 #include "oos/output/arrays/ElementResultBuilder.hpp"
 #include "oos/output/arrays/NodalResultBuilder.hpp"
@@ -794,7 +796,7 @@ void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels
         FsetSolverOptions solverOptions;
         solverOptions.pivotPolicy = pivotPolicyOf(model.params(), sink);
         solverOptions.cancellation = options.cancellation;
-        solverOptions.unreducedStiffness = &system.kgg();
+        solverOptions.unreducedStiffness = system.kgg();
         const FsetSolver solver(system.knn(), system.graph(), dofMap, system.solveSets(), kernels, solverOptions,
                                 budget, options.pool);
         results.largestAnalysisSetSize = std::max<std::int64_t>(results.largestAnalysisSetSize, solver.equationCount());
@@ -1042,18 +1044,22 @@ void solveModes(const SuperelementOptions& options, const linalg::DenseKernels& 
                                        budget, options.pool, options.cancellation, sink, systemOptions);
         if (!system.singularityTable().empty())
             results.singularityTables.push_back(system.singularityTable());
-        // Mgg: the residual's elements and the superelements' reduced masses M_CB.
-        linalg::BlockSparseMatrix mgg(system.pattern(), budget, "residual mass Mgg");
+        // The mass: the residual's elements and the superelements' reduced masses M_CB, assembled on the g set, then
+        // brought to the n set in place, the blocks the reduction changes saved first (the inertia forces of the
+        // recovery read Mgg: the reduced matrix with its saved blocks).
+        linalg::BlockSparseMatrix mnn(system.pattern(), budget, "residual mass Mgg");
         {
             const assembly::NonStructuralMassShares shares(model.elementSet());
             assembly::MassAssembler(
                 model.elementSet(), dofMap, shares,
                 assembly::MassAssemblyOptions::fromParams(model.params(), first.subcase.label, sink))
-                .assemble(mgg, options.pool, options.cancellation);
+                .assemble(mnn, options.pool, options.cancellation);
             for (const std::unique_ptr<PlacedSuperelement>& placed : residual.placed)
-                placed->addMassTo(mgg, dofMap);
+                placed->addMassTo(mnn, dofMap);
         }
-        const linalg::BlockSparseMatrix mnn = system.reduce(mgg, budget, "residual mass Mnn");
+        const linalg::SavedBlocks savedMass =
+            system.reduceSaving(mnn, budget, "residual mass Mgg (blocks the elimination changed)");
+        const linalg::OriginalMatrix mgg(mnn, savedMass);
         const FsetOrdering ordering(system.graph(), dofMap, system.solveSets(), assembly::DofSet::F,
                                     linalg::OrderingMethod::Automatic, budget, options.pool, options.cancellation);
         results.largestAnalysisSetSize =
@@ -1076,14 +1082,12 @@ void solveModes(const SuperelementOptions& options, const linalg::DenseKernels& 
         else
         {
             const linalg::DofSelection& dofs = ordering.selection();
-            const linalg::SymmetricCsc stiffness =
-                linalg::SymmetricCsc::fromBlocks(system.knn(), dofs, budget, options.pool);
-            const linalg::SymmetricCsc mass = linalg::SymmetricCsc::fromBlocks(mnn, dofs, budget, options.pool);
             linalg::FactorOptions factorOptions;
             factorOptions.equationNamer = [&dofMap, &dofs](std::int32_t equation)
             { return equationName(dofMap, static_cast<base::DofIndex>(dofs.dofOfEquation(equation))); };
             factorOptions.cancellation = options.cancellation;
-            linalg::SparsePencil pencil(ordering.symbolic(), stiffness, mass, kernels, factorOptions, budget);
+            // The pencil reads Knn and Mnn in their node blocks: no scalar copy of the stiffness is made.
+            linalg::SparsePencil pencil(ordering.symbolic(), system.knn(), mnn, dofs, kernels, factorOptions, budget);
             linalg::EigenRequest request = eigenRequestOf(method, AnalysisKind::Modes);
             // A request of more roots than the analysis set has (a LanczosEigenMethod ND above the size of the reduced
             // residual): every root there is, without an error.
@@ -1186,6 +1190,10 @@ void solveModes(const SuperelementOptions& options, const linalg::DenseKernels& 
                 assembly::MassAssemblyOptions::fromParams(part->model().params(), std::nullopt, sink))
                 .assemble(*partMass, options.pool, options.cancellation);
         }
+        // The mass of the part stays on its g set: it is its own original.
+        std::optional<linalg::OriginalMatrix> partMgg;
+        if (partMass)
+            partMgg.emplace(*partMass);
         const std::unique_ptr<ModeRecovery> recovery =
             partSystem ? std::make_unique<ModeRecovery>(part->model(), *partSystem, "modes")
                        : std::make_unique<ModeRecovery>(part->model(), "modes");
@@ -1231,9 +1239,9 @@ void solveModes(const SuperelementOptions& options, const linalg::DenseKernels& 
             for (std::size_t mode = 0; mode < count; ++mode)
                 recovery->recover(subcase.label, entry.plan,
                                   std::span<const double>(shapes.data() + mode * shapes.leadingDimension(), partSize),
-                                  static_cast<std::int32_t>(mode + 1), source->eigenvalues[mode], partMass.get(),
-                                  -source->eigenvalues[mode], budget, options.pool, options.cancellation,
-                                  output.arrays);
+                                  static_cast<std::int32_t>(mode + 1), source->eigenvalues[mode],
+                                  partMgg ? &*partMgg : nullptr, -source->eigenvalues[mode], budget, options.pool,
+                                  options.cancellation, output.arrays);
             output.eigenvalues.push_back(eigenvalueTableOf(subcase.label, source->eigenvalues, source->scales));
         }
         results.outputs.push_back(std::move(output));

@@ -1,7 +1,8 @@
 #include "oos/solutions/common/FsetSolver.hpp"
 
-#include "oos/base/threading/OperationControl.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/supernodal/BlockFrontSource.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
 
 #include <algorithm>
@@ -14,7 +15,7 @@ namespace
 {
 
 // The diagonal term of a stiffness matrix at a g-set DOF (0 when the node of the DOF has no block).
-double diagonalOf(const linalg::BlockSparseMatrix& matrix, const assembly::DofMap& dofMap, base::DofIndex dof)
+double diagonalOf(const linalg::OriginalMatrix& matrix, const assembly::DofMap& dofMap, base::DofIndex dof)
 {
     const linalg::NodeDof at = dofMap.nodeDofOf(dof);
     const linalg::SparsePattern& pattern = matrix.pattern();
@@ -48,7 +49,7 @@ constexpr double ENTITY_RATIO_ALLOWANCE = 10.0;
 // reference / pivot > maxRatio, also fails a pivot below the diagonal of Knn over PIVOT_PRECISION_RATIO: under a
 // very stiff relation the round-off of the elimination (a fraction of the diagonal of Knn) may exceed the stiffness
 // of the elements over maxRatio, and a mechanism would pass the test against that stiffness alone.
-base::BudgetedBuffer<double> entityReferenceDiagonal(const linalg::BlockSparseMatrix& kgg,
+base::BudgetedBuffer<double> entityReferenceDiagonal(const linalg::OriginalMatrix& kgg,
                                                      const linalg::BlockSparseMatrix& knn,
                                                      const assembly::DofMap& dofMap,
                                                      const linalg::DofSelection& selection, double maxRatio,
@@ -103,16 +104,14 @@ FsetSolver::FsetSolver(const linalg::BlockSparseMatrix& knn, const linalg::NodeG
     }
     if (m_ordering->equationCount() == 0)
         return;
-    // The steps before the numeric factorisation are cancellable; their progress units (nodes, equations) differ from
-    // the counter's (the columns eliminated), so only the factorisation advances it.
-    const base::OperationControl control{options.cancellation, nullptr};
-    const linalg::SymmetricCsc matrix =
-        linalg::SymmetricCsc::fromBlocks(knn, m_ordering->selection(), budget, pool, control);
+    // The factorisation reads Knn in its node blocks, front by front: no scalar copy of it is made.
+    const linalg::OwnedBlocks blocks(knn.pattern(), m_ordering->selection(), budget);
+    linalg::BlockFrontSource matrix(knn, blocks, m_ordering->symbolic());
     // The reference of the ratio test at the entity DOFs; none (the test as it is) for a model without entity DOFs.
     base::BudgetedBuffer<double> referenceDiagonal;
     if (dofMap.hasEntities())
         referenceDiagonal = entityReferenceDiagonal(
-            options.unreducedStiffness != nullptr ? *options.unreducedStiffness : knn, knn, dofMap,
+            options.unreducedStiffness ? *options.unreducedStiffness : linalg::OriginalMatrix(knn), knn, dofMap,
             m_ordering->selection(), options.pivotPolicy.maxRatio, budget);
     m_timings.conversion = watch.lap();
     linalg::FactorOptions factorOptions;

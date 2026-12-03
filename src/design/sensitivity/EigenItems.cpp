@@ -4,6 +4,7 @@
 #include "FormulationShape.hpp"
 #include "ModalSystem.hpp"
 #include "oos/linalg/eigen/BorderedEigenSystem.hpp"
+#include "oos/linalg/sparse/BlockProduct.hpp"
 #include "oos/assembly/assemble/DifferentialStiffnessAssembler.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
@@ -224,12 +225,16 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
         ModalSystem pencil(model, solve.subcase, budget, m_in.pool, false);
         const auto& selection = pencil.selection();
         const auto n = static_cast<std::size_t>(selection.keptDofCount());
-        linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
-        assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-            .assemble(m_preloadVectors.at(solve.preloadSubcase), m_preloads.at(solve.preloadSubcase).temperatures, gg,
-                      m_in.pool);
-        const auto reduced = pencil.constraints().reduce(gg, budget, "buckling shape reduced geometric stiffness");
-        const auto geometric = linalg::SymmetricCsc::fromBlocks(reduced, selection, budget, m_in.pool);
+        // The geometric stiffness of the n set, in its node blocks as the stiffness of the pencil is.
+        const linalg::BlockSparseMatrix geometric = [&]
+        {
+            linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
+            assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
+                .assemble(m_preloadVectors.at(solve.preloadSubcase),
+                          m_preloads.at(solve.preloadSubcase).temperatures, gg, m_in.pool);
+            return pencil.toAnalysisSet(std::move(gg));
+        }();
+        const linalg::BlockProduct geometricProduct(geometric, selection, budget);
         for (auto& [mode, items] : requested)
         {
             const double lambda = solve.eigenvalues.rows.at(mode).eigenvalue;
@@ -248,8 +253,8 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
             std::vector<double> freeShape(n), kgPhi(n), kPhi(n);
             for (std::size_t i = 0; i < n; ++i)
                 freeShape[i] = shape[selection.dofOfEquation(static_cast<std::int32_t>(i))];
-            geometric.multiply(freeShape, kgPhi);
-            pencil.stiffness().multiply(freeShape, kPhi);
+            geometricProduct.multiply(freeShape, kgPhi);
+            pencil.multiplyStiffness(freeShape, kPhi);
             double residual = 0.0, scale = 0.0;
             for (std::size_t i = 0; i < n; ++i)
             {
@@ -259,8 +264,8 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
             if (residual > 1e-6 * std::max(scale, 1e-20))
                 throw base::OptimisationError("buckling displacement requires a converged eigenpair");
             const auto pivot = modalNormalisationPivot(solve.method, shape, selection, model.dofMap());
-            const linalg::BorderedEigenSystem bordered(geometric, pencil.stiffness(), -1.0 / lambda, freeShape, kernels,
-                                                       budget);
+            const linalg::BorderedEigenSystem bordered(geometric, pencil.stiffness(), pencil.blocks(), -1.0 / lambda,
+                                                       freeShape, kernels, budget);
             ++m_shapeFactorisations;
             for (ShapeItem* item : items)
             {

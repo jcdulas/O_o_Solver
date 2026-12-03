@@ -461,8 +461,8 @@ private:
         system.constraints().gm().reduceToN(massRate.span());
         base::BudgetedBuffer<double> massAdjoint(m_budget, n, "modal mass times adjoint");
         base::BudgetedBuffer<double> borderRate(m_budget, n, "modal free border derivative");
-        system.mass().multiply(state.freeAdjoint.span(), massAdjoint.span());
-        system.mass().multiply(freeTangent, borderRate.span());
+        system.multiplyMass(state.freeAdjoint.span(), massAdjoint.span());
+        system.multiplyMass(freeTangent, borderRate.span());
         base::BudgetedBuffer<double> right(m_budget, n, "modal adjoint derivative load");
         base::BudgetedBuffer<double> freeRate(m_budget, n, "modal free adjoint derivative");
         double constraintRate = 0.0;
@@ -514,10 +514,10 @@ private:
         base::BudgetedBuffer<double> massShape(m_budget, n, "modal Hessian mass product");
         for (std::size_t i = 0; i < n; ++i)
             freeShape[i] = shape[static_cast<std::size_t>(selection.dofOfEquation(static_cast<std::int32_t>(i)))];
-        system.mass().multiply(freeShape.span(), massShape.span());
+        system.multiplyMass(freeShape.span(), massShape.span());
         {
             base::BudgetedBuffer<double> stiffnessShape(m_budget, n, "modal Hessian stiffness product");
-            system.stiffness().multiply(freeShape.span(), stiffnessShape.span());
+            system.multiplyStiffness(freeShape.span(), stiffnessShape.span());
             requireEigenpair(weight, solve.subcases.front(), root, stiffnessShape.span(), massShape.span());
         }
         double norm = 0.0;
@@ -545,8 +545,8 @@ private:
             gradient[entry.quantity] += product(entry.stiffness, shape.span(), shape.span()) - root * mass;
         }
         std::map<std::pair<std::size_t, std::size_t>, double> mixed;
-        const linalg::BorderedEigenSystem bordered(system.stiffness(), system.mass(), root, freeShape.span(),
-                                                    m_kernels, m_budget);
+        const linalg::BorderedEigenSystem bordered(system.stiffness(), system.mass(), system.blocks(), root,
+                                                    freeShape.span(), m_kernels, m_budget);
         ++m_report.factorisations;
         FieldState fields;
         if (!prepareFieldState(weight, system, shape.span(), norm, bordered, fields) ||

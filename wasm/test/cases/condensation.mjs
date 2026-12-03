@@ -963,11 +963,12 @@ test("the solver left the choice of the path of a model of one unit takes the fu
   });
 });
 
-// A plate of 32 × 32 ShellQuad4 whose full path is estimated at 16.8 MB (its run holds 19 MB) and whose condensed
-// path recovered in sequence is planned at 13.6 MB (its run holds 10 MB): within 15 MB the full path is refused, and
-// the solver left the choice takes the condensed path, which gives the results of the full path with all the memory.
+// A plate of 32 × 32 ShellQuad4 whose full path is estimated at 15.5 MB by the choice of the path (it passes in
+// 14.9 MB) and whose condensed path recovered in sequence is planned at 13.6 MB (its run holds 9.9 MB): within 14 MB
+// the full path is refused, and the solver left the choice takes the condensed path, which gives the results of the
+// full path with all the memory.
 const TIGHT_PLATE_DIVISIONS = 32;
-const TIGHT_MEMORY_BYTES = 15e6;
+const TIGHT_MEMORY_BYTES = 14e6;
 test("the solver left the choice takes the condensed path when the full factor does not fit the memory", () => {
   withAutomaticUnits(onePlate(TIGHT_PLATE_DIVISIONS), MANY_UNITS_BYTES, (model) => {
     assert.throws(() => solver.run(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES }), /memory budget exceeded/);
@@ -1023,7 +1024,7 @@ test("the estimate of a model of solids counts the equations its run factorises"
 
 test("the estimate of a run that does not fit names the path that does, and a run agrees", () => {
   withAutomaticUnits(onePlate(TIGHT_PLATE_DIVISIONS), MANY_UNITS_BYTES, (model) => {
-    // The full path within 15 MB: refused by the estimate as by the run; the condensed path of the memory mode
+    // The full path within 14 MB: refused by the estimate as by the run; the condensed path of the memory mode
     // "auto" fits, which the advice says.
     const condensation = { units: "automatic", memoryMode: "auto" };
     const full = solver.estimate(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES });
@@ -1031,7 +1032,7 @@ test("the estimate of a run that does not fit names the path that does, and a ru
     assert.equal(full.path, "full");
     assert.equal(full.fits, false);
     assert.equal(full.full.fits, false);
-    assert.match(full.advice, /^the run does not fit: the full path needs about .* above the 15 MB it may use/);
+    assert.match(full.advice, /^the run does not fit: the full path needs about .* above the 14 MB it may use/);
     // The solver left the choice: the estimate names the path the run takes, with the reason the run gives.
     const chosen = solver.estimate(model, "statics", { memoryBytes: TIGHT_MEMORY_BYTES, condensation });
     assert.equal(chosen.path, "condensed");

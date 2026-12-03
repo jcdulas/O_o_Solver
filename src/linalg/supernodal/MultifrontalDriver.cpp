@@ -117,10 +117,7 @@ MultifrontalDriver::MultifrontalDriver(const SymbolicFactor& symbolic, FrontSour
       m_plannedConcurrency(threadCountOf(kernels)),
       m_pool(m_schedule.workspaceValues())
 {
-    if (options.pivoting != PivotingMode::Indefinite)
-        throw std::invalid_argument(
-            "supernodal factorisation: a front source is factorised in indefinite mode only; give "
-            "PivotingMode::Indefinite");
+    requireReferenceDiagonal(options.referenceDiagonal, symbolic.dofCount());
     const auto count = static_cast<std::size_t>(symbolic.supernodeCount());
     m_status = base::BudgetedBuffer<Status>(budget, count, "factorisation: supernode status");
     m_zeroPivotAt = base::BudgetedBuffer<std::int32_t>(budget, count, "factorisation: zero pivots");
@@ -742,9 +739,17 @@ void MultifrontalDriver::finish(SupernodalFactor& factor)
     double largestRatio = 0.0;
     std::int32_t equationOfLargest = -1;
     const double maxRatio = m_options.pivotPolicy.maxRatio;
+    // A front source gives the diagonal of the matrix supernode by supernode (the a_jj of the ratio test).
+    const bool readsSourceDiagonal = m_source != nullptr && m_options.pivoting == PivotingMode::PositiveDefinite;
+    std::vector<double> sourceDiagonal; // bounded by the columns of a supernode
     for (std::int32_t s = 0; s < factor.supernodeCount(); ++s)
     {
         const FactorPanel panel = factor.panel(s);
+        if (readsSourceDiagonal)
+        {
+            sourceDiagonal.resize(static_cast<std::size_t>(m_symbolic.columnCount(s)));
+            m_source->diagonal(s, sourceDiagonal);
+        }
         delayed += m_delayedOut[static_cast<std::size_t>(s)];
         largestPanelRows = std::max(largestPanelRows, static_cast<std::int32_t>(panel.rows.size()));
         if (m_spool != nullptr)
@@ -791,9 +796,13 @@ void MultifrontalDriver::finish(SupernodalFactor& factor)
             {
                 // The ratio a_jj / d_j that PARAM MaxDiagonalRatio bounds (a_jj the reference of the equation when the
                 // options give one).
+                // (no pivot is delayed in this mode: the equations of a panel are the columns of its supernode)
                 const std::int32_t equation = panel.rows[k];
-                const double diagonal =
-                    ratioTestDiagonal(m_options.referenceDiagonal, equation, matrixDiagonal(*m_matrix, equation));
+                const double ofMatrix =
+                    readsSourceDiagonal
+                        ? sourceDiagonal[static_cast<std::size_t>(equation - m_symbolic.firstColumn(s))]
+                        : matrixDiagonal(*m_matrix, equation);
+                const double diagonal = ratioTestDiagonal(m_options.referenceDiagonal, equation, ofMatrix);
                 const double ratio = diagonal / pivot;
                 if (equationOfLargest < 0 || ratio > largestRatio)
                 {

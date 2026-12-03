@@ -622,10 +622,12 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         std::optional<linalg::BlockSparseMatrix> kdnn;
         if (!isFromElements)
         {
-            linalg::BlockSparseMatrix kdgg(system.pattern(), budget, "differential stiffness Kdgg");
-            differential.assemble(kept->values.span(), temperatures ? &temperatures->temperatures() : nullptr, kdgg,
+            // Assembled on the g set, then brought to the n set in place: nothing reads Kdgg afterwards (the forces
+            // of a buckling shape are those of Kgg·φ alone), so no block of it is saved.
+            kdnn.emplace(system.pattern(), budget, "differential stiffness");
+            differential.assemble(kept->values.span(), temperatures ? &temperatures->temperatures() : nullptr, *kdnn,
                                   pool, cancellation);
-            kdnn.emplace(system.reduce(kdgg, budget, "differential stiffness Kdnn"));
+            system.reduce(*kdnn);
         }
         // multilevel substructuring orders with supernodes of at most 256 columns (its separators' dense pencils): an
         // ordering of its own.
@@ -663,9 +665,12 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             continue;
         }
         const linalg::DofSelection& dofs = ordering.selection();
+        // The block Lanczos solver in memory reads K and K_d in their node blocks (BucklingPencil): no scalar copy
+        // of either is made. The other solvers on the assembled pencil take the scalar matrices.
+        const bool isInBlocks = !isFromElements && m_options.eigenSolver.solver == EigenSolver::Lanczos;
         std::optional<linalg::SymmetricCsc> stiffness;
         std::optional<linalg::SymmetricCsc> differentialStiffness;
-        if (!isFromElements)
+        if (!isFromElements && !isInBlocks)
         {
             stiffness.emplace(linalg::SymmetricCsc::fromBlocks(system.knn(), dofs, budget, pool));
             differentialStiffness.emplace(linalg::SymmetricCsc::fromBlocks(*kdnn, dofs, budget, pool));
@@ -679,7 +684,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         const bool hasNoMass = isSubstructuring && isFromElements && !elementSystem->pencil()->hasMassSource();
         if (isSubstructuring && !isFromElements)
         {
-            linalg::BlockSparseMatrix mgg(system.pattern(), budget, "mass Mgg");
+            linalg::BlockSparseMatrix mnn(system.pattern(), budget, "mass");
             {
                 // The mass of the basis of the substructuring, with the set the subcase selects, if any.
                 const assembly::NonStructuralMassShares shares(model.elementSet(), subcase.nonStructuralMass, budget,
@@ -687,9 +692,9 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
                 stopOnErrors(sink, "the selected non-structural mass");
                 assembly::MassAssembler(model.elementSet(), dofMap, shares,
                                         assembly::MassAssemblyOptions::fromParams(model.params(), subcase.label, sink))
-                    .assemble(mgg, pool, cancellation);
+                    .assemble(mnn, pool, cancellation);
             }
-            const linalg::BlockSparseMatrix mnn = system.reduce(mgg, budget, "mass Mnn");
+            system.reduce(mnn);
             mass.emplace(linalg::SymmetricCsc::fromBlocks(mnn, dofs, budget, pool));
             const std::span<const double> values = mass->values();
             if (std::all_of(values.begin(), values.end(), [](double value) { return value == 0.0; }))
@@ -719,9 +724,13 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
                                                 elementSystem->productBytes(lanczos.blockSize),
                                                 linalg::SpectralTransform::Buckling, request, lanczos, factorOptions,
                                                 kernels, budget)
-                           : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness,
-                                                *differentialStiffness, linalg::SpectralTransform::Buckling, request,
-                                                lanczos, factorOptions, kernels, budget, mass ? &*mass : nullptr);
+            : isInBlocks ? solveFullPathBuckling(ordering.symbolic(), system.knn(), *kdnn, dofs, request, lanczos,
+                                                 factorOptions, kernels, budget)
+                         : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness,
+                                              *differentialStiffness, linalg::SpectralTransform::Buckling, request,
+                                              lanczos, factorOptions, kernels, budget, mass ? &*mass : nullptr);
+        // The differential stiffness is not read again (the recovery of the shapes takes Kgg alone).
+        kdnn.reset();
         if (isSubstructuring || m_options.eigenSolver.solver == EigenSolver::OutOfCore)
             results.eigenPencil = isFromElements ? "elements" : "assembled";
         linalg::EigenSolution solution = std::move(eigen.solution);

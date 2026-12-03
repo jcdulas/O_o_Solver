@@ -12,6 +12,7 @@
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
 #include "oos/linalg/sparse/DofSelection.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 #include "oos/linalg/supernodal/PivotDiagnostics.hpp"
 #include "oos/linalg/supernodal/SupernodalFactor.hpp"
@@ -42,8 +43,8 @@ struct FsetSolverOptions
     StructureCache* structures = nullptr;
     // The stiffness before the relations of the model are eliminated (Kgg, on the DOF map of the solver), for the
     // ratio test of the entity DOFs of an element formulation (the class comment says why); read by the constructor
-    // only. Null: the test of the entity DOFs reads the diagonal of Knn. Not owned.
-    const linalg::BlockSparseMatrix* unreducedStiffness = nullptr;
+    // only. None: the test of the entity DOFs reads the diagonal of Knn. A view: what it reads is not owned.
+    std::optional<linalg::OriginalMatrix> unreducedStiffness;
 };
 
 // What a factorisation took from the structure cache (FsetSolverOptions::structures): whether its ordering and its
@@ -56,8 +57,9 @@ struct FsetReuse
 };
 
 // The factorisation of the f-set stiffness Kff and the solves with it, on the full model: the free DOFs are ordered and
-// numbered by FsetOrdering, Knn converted to the SymmetricCsc of those DOFs, and factorised by SupernodalFactor in
-// positive definite mode with the MaxDiagonalRatio test.
+// numbered by FsetOrdering, and Knn factorised by SupernodalFactor in positive definite mode with the
+// MaxDiagonalRatio test, read in its node blocks front by front (linalg::BlockFrontSource: no scalar copy of it is
+// made).
 //
 // A mechanism or a failed ratio test is a SingularityError naming the grid point (or scalar point) ID and component of
 // each DOF (the EquationNamer maps an equation to its g-set DOF and point). An f set without DOFs (every DOF

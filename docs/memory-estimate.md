@@ -6,7 +6,7 @@ takes the arguments of a run, builds the model of the analysis and analyses its 
 assembles and factorises nothing. It gives the smallest memory each path of the analysis needs, whether the run fits
 the memory it may use, and what to do when it does not.
 
-It costs the first stage of a run: 1.3 s where the run takes 5.3 s for the statics of a plate of a million degrees of
+It costs the first stage of a run: 1.2 s where the run takes 5.5 s for the statics of a plate of a million degrees of
 freedom on six threads.
 
 ## Asking
@@ -76,7 +76,7 @@ some of it to go faster: the full path keeps element matrices between its passes
 order, whose working storage is larger. Given no more than its estimate, it takes the order of one thread and
 recomputes what it did not keep, with the same results. The largest memory a run reports
 (`report["peak_budget_bytes"]`) is therefore above the estimate when the run had memory to spare:
-1.1 to 1.7 times the smallest budget on the models of the benchmark below.
+1.1 to 1.8 times the smallest budget on the models of the benchmark below.
 
 **The same on any number of threads.** The smallest budget is that of the factorisation in the order of one thread,
 which a run on several threads falls back to when the memory is short.
@@ -84,8 +84,14 @@ which a run on several threads falls back to when the memory is short.
 **The full path** is the sum of what the run holds at its peak, each part sized as the run sizes it:
 
 - the model of the analysis, measured on the model the estimate builds;
-- the stiffness in node blocks and the scalar copy the factorisation reads; for normal modes the mass and the shifted
-  matrix beside them, for buckling the differential stiffness;
+- the stiffness in node blocks, which the factorisation reads as they are (with dependent degrees of freedom, those of
+  rigid elements or of multipoint constraints, one matrix still: the reduced stiffness is written over the assembled
+  one, and the blocks the elimination changes are kept beside it for the forces of constraint, a small share of the
+  matrix when the relations are those of rigid elements; the estimate bounds them from the relations); for normal
+  modes the blocks of the mass too, with its diagonal for its products or, of a mass that is not diagonal, its terms
+  that are not zero when they are few (at most a third of a scalar copy; the products of any other mass read its
+  blocks); for buckling the blocks of the differential stiffness, which the products of the solve read as they read
+  those of the stiffness. No scalar copy of a whole matrix is made, and no shifted matrix is formed;
 - the factor, counted exactly by the symbolic analysis, and the fronts and update matrices of the factorisation;
 - the basis of the Lanczos solver and the eigenvectors, for normal modes and buckling;
 - the vectors of the load cases and the result tables;
@@ -106,26 +112,26 @@ The [memory estimate benchmark](benchmarks/memory-estimate/README.md) compares e
 memory the same run was measured to pass in, found by bisection within 2 %
 ([results](benchmarks/memory-estimate/results.md)). On the full path, over 16 runs (linear statics, normal modes and
 buckling; shells in both formulations and solids; 6 500 to a million degrees of freedom; one and six threads), the
-estimate is 1.02 to 1.13 times the smallest budget: never below it, and at most 13 % above.
+estimate is 1.05 to 1.14 times the smallest budget: never below it, and at most 14 % above.
 
 | Model | Analysis | Threads | DOF | Estimate (MB) | Smallest budget measured (MB) | Estimate / budget |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Square plate, ShellQuad4 | statics | 1 | 6,534 | 17 | 15 | 1.10 |
-| Square plate, ShellQuad4 | statics | 1 | 99,846 | 330 | 304 | 1.08 |
-| Square plate, ShellQuad4 | statics | 6 | 99,846 | 330 | 303 | 1.09 |
-| Cylinder, ShellQuad4 | statics | 1 | 99,864 | 356 | 322 | 1.11 |
-| Wing box, ShellQuad4 | statics | 1 | 100,560 | 367 | 338 | 1.08 |
-| Block, SolidHexa | statics | 1 | 185,856 | 863 | 793 | 1.09 |
-| Assembly of 36 panels, 36 load cases | statics | 6 | 104,544 | 564 | 553 | 1.02 |
-| Square plate, ShellQuad4 | statics | 6 | 1,003,686 | 4,033 | 3,765 | 1.07 |
-| Block, SolidHexa | statics | 6 | 639,360 | 4,352 | 4,003 | 1.09 |
-| Square plate, ShellQuad4, mixed hybrid formulation | statics | 1 | 308,798 | 1,549 | 1,439 | 1.08 |
-| Square plate, ShellQuad4 | modes | 1 | 99,846 | 566 | 504 | 1.12 |
-| Block, SolidHexa | modes | 1 | 185,856 | 1,244 | 1,121 | 1.11 |
-| Square plate, ShellQuad4 | modes | 6 | 402,486 | 2,444 | 2,199 | 1.11 |
-| Square plate, ShellQuad4, mixed hybrid formulation | modes | 6 | 308,798 | 2,983 | 2,812 | 1.06 |
-| Square plate, ShellQuad4 | buckling | 1 | 99,846 | 509 | 449 | 1.13 |
-| Cylinder, ShellQuad4 | buckling | 6 | 402,192 | 2,330 | 2,060 | 1.13 |
+| Square plate, ShellQuad4 | statics | 1 | 6,534 | 15 | 14 | 1.10 |
+| Square plate, ShellQuad4 | statics | 1 | 99,846 | 295 | 273 | 1.08 |
+| Square plate, ShellQuad4 | statics | 6 | 99,846 | 295 | 273 | 1.08 |
+| Cylinder, ShellQuad4 | statics | 1 | 99,864 | 322 | 290 | 1.11 |
+| Wing box, ShellQuad4 | statics | 1 | 100,560 | 331 | 305 | 1.09 |
+| Block, SolidHexa | statics | 1 | 185,856 | 822 | 760 | 1.08 |
+| Assembly of 36 panels, 36 load cases | statics | 6 | 104,544 | 588 | 553 | 1.06 |
+| Square plate, ShellQuad4 | statics | 6 | 1,003,686 | 3,684 | 3,497 | 1.05 |
+| Block, SolidHexa | statics | 6 | 639,360 | 4,208 | 3,915 | 1.07 |
+| Square plate, ShellQuad4, mixed hybrid formulation | statics | 1 | 308,798 | 1,220 | 1,127 | 1.08 |
+| Square plate, ShellQuad4 | modes | 1 | 99,846 | 464 | 407 | 1.14 |
+| Block, SolidHexa | modes | 1 | 185,856 | 1,117 | 1,008 | 1.11 |
+| Square plate, ShellQuad4 | modes | 6 | 402,486 | 2,029 | 1,790 | 1.13 |
+| Square plate, ShellQuad4, mixed hybrid formulation | modes | 6 | 308,798 | 1,971 | 1,827 | 1.08 |
+| Square plate, ShellQuad4 | buckling | 1 | 99,846 | 406 | 377 | 1.08 |
+| Cylinder, ShellQuad4 | buckling | 6 | 402,192 | 1,912 | 1,752 | 1.09 |
 
 With the factor of the Lanczos solver in scratch files (`"out_of_core"`), the estimate is looser, and still above:
 1.1 to 1.6 times the smallest budget on four runs, the vectors that solver holds in memory being counted at their

@@ -10,6 +10,7 @@
 #include "oos/elements/shells/LaminateRate.hpp"
 #include "oos/elements/shells/ShellSectionRate.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
 
 #include <algorithm>
 #include <array>
@@ -806,7 +807,7 @@ public:
         const auto equations = static_cast<std::size_t>(system.equationCount());
         // The lower triangle of Kgg, block by block (BlockSparseMatrix: the lower blocks, column-major values, the
         // diagonal blocks complete), on the g-set DOFs of the pattern (node-major: the g set's order).
-        const linalg::BlockSparseMatrix& kgg = system.kgg();
+        const linalg::OriginalMatrix kgg = system.kgg();
         const linalg::SparsePattern& pattern = kgg.pattern();
         set.stiffness.rows = set.stiffness.columns = g;
         for (std::int32_t column = 0; column < pattern.nodeCount(); ++column)

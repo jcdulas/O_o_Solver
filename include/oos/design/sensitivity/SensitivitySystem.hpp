@@ -18,6 +18,8 @@
 #include "oos/linalg/dense/DenseMatrixView.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
 #include "oos/solutions/common/FactorisedSet.hpp"
 #include "oos/solutions/common/FsetSolver.hpp"
@@ -101,9 +103,11 @@ public:
     // The DOF sets of the factor; precondition: not on the condensed path (isCondensed()), which has no set of the
     // whole model (isConstrained() answers there).
     [[nodiscard]] const assembly::DofSets& sets() const noexcept { return *m_setsView; }
-    // Kgg of the design point (every element), for the products K·w of the SPC force responses; on the condensed path
-    // assembled at the first call (with the external units' K*). Throws MemoryBudgetError there.
-    [[nodiscard]] const linalg::BlockSparseMatrix& kgg() const;
+    // Kgg of the design point (every element), for the products K·w of the SPC force responses: read from the
+    // stiffness of the factor and the blocks saved before the elimination of its dependent DOFs (a view, which lives
+    // as long as the system); on the condensed path assembled at the first call (with the external units' K*).
+    // Throws MemoryBudgetError there.
+    [[nodiscard]] linalg::OriginalMatrix kgg() const;
     [[nodiscard]] const linalg::SparsePattern& pattern() const;
     [[nodiscard]] std::int32_t equationCount() const noexcept
     {
@@ -183,7 +187,7 @@ private:
     // The parts in use, those of the kept set or those below (not owned).
     const assembly::RigidElimination* m_gmView = nullptr;
     const assembly::DofSets* m_setsView = nullptr;
-    const linalg::BlockSparseMatrix* m_kggView = nullptr;
+    std::optional<linalg::OriginalMatrix> m_kggView;
     const linalg::SparsePattern* m_patternView = nullptr;
     std::unique_ptr<assembly::MpcEquations> m_mpc;
     std::unique_ptr<assembly::FastenerConstraints> m_fasteners;
@@ -199,8 +203,9 @@ private:
     std::unique_ptr<assembly::MsetCouplings> m_couplings;
     std::unique_ptr<linalg::NodeGraph> m_graph;
     std::unique_ptr<linalg::SparsePattern> m_pattern;
-    std::unique_ptr<linalg::BlockSparseMatrix> m_kgg;
-    std::unique_ptr<linalg::BlockSparseMatrix> m_knn;
+    // Kgg as assembled, then Knn written over it, and the blocks of Kgg the elimination changed.
+    std::unique_ptr<linalg::BlockSparseMatrix> m_stiffness;
+    linalg::SavedBlocks m_savedStiffness;
     std::unique_ptr<solutions::FsetSolver> m_solver;
     mutable std::int64_t m_solveCount = 0;
 };

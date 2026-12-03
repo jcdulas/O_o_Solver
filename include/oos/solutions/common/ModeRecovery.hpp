@@ -6,6 +6,7 @@
 #include "oos/base/threading/ThreadPool.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
+#include "oos/linalg/sparse/OriginalMatrix.hpp"
 #include "oos/linalg/sparse/DofSelection.hpp"
 #include "oos/output/arrays/ElementResultBuilder.hpp"
 #include "oos/output/arrays/NodalResultBuilder.hpp"
@@ -59,11 +60,12 @@ public:
                                                       base::MemoryBudget& budget) const;
 
     // Appends the tables of one mode of `subcase` to `arrays`. second, secondFactor: c·Bgg of the residual (see the
-    // class comment; null for none). `strainEnergies`: the mode's ESE tables made beforehand by strainEnergyTables()
-    // (moved from), or null to make them here; `elementTables`: its STRESS, STRAIN and FORCE tables made beforehand by
-    // elementTables() (moved from), or null to make them here.
+    // class comment; null for none; Bgg on the g set: a mass reduced in place is given with its saved blocks).
+    // `strainEnergies`: the mode's ESE tables made beforehand by strainEnergyTables() (moved from), or null to make
+    // them here; `elementTables`: its STRESS, STRAIN and FORCE tables made beforehand by elementTables() (moved
+    // from), or null to make them here.
     void recover(std::int32_t subcase, const output::OutputPlan& plan, std::span<const double> modeG, std::int32_t step,
-                 double eigenvalue, const linalg::BlockSparseMatrix* second, double secondFactor,
+                 double eigenvalue, const linalg::OriginalMatrix* second, double secondFactor,
                  base::MemoryBudget& budget, base::ThreadPool* pool, const base::CancellationToken* cancellation,
                  output::ResultArrays& arrays, std::vector<output::ElementResultTable>* strainEnergies = nullptr,
                  std::vector<output::ElementResultTable>* elementTables = nullptr) const;

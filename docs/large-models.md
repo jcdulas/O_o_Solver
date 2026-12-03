@@ -40,14 +40,17 @@ path is the path of an analysis by default; the condensed path is taken when the
   Its shifted matrices are scaled by the diagonal of the stiffness before they are factorised, so that the pivots do
   not depend on the units of the model. Two other solvers take less memory
   ([below](#modes-and-buckling-of-a-model-whose-factor-does-not-fit)).
-- **Memory.** Every large array is reserved in a memory budget (by default the memory the machine has left): a run that
-  would exceed it stops with a message instead of swapping, and the factorisation reserves its storage before it
-  eliminates the first column. When the memory left is short for the parallel order of the factorisation, the solver
-  takes a postorder of the elimination tree, whose working storage is several times smaller, and runs longer with the
-  same results. The element kernels that the solids of `MixedHybridFormulation` keep between the passes of a run are
-  counted in the budget: at most 3 GB and a quarter of the memory left, so a run with less memory builds more of them
-  again, with the same results. `estimate` gives the memory a run needs before it runs, path by path, and says
-  whether it fits ([will a run fit the memory?](memory-estimate.md)).
+- **Memory.** Every large array is reserved in a memory budget (by default the memory the machine has left): a run
+  that would exceed it stops with a message instead of swapping, and the factorisation reserves its storage before it
+  eliminates the first column. A factorisation reads its matrix in the node blocks the assembly left it in, front by
+  front: no second copy of the stiffness is held while it is factorised, and the shifted matrix K − σM of an
+  eigenvalue analysis is never formed. The products of a buckling solve read the same blocks. When the memory left
+  is short for the parallel order of the factorisation, the solver takes a postorder of the elimination tree, whose
+  working storage is several times smaller, and runs longer with the same results. The element kernels that the solids
+  of `MixedHybridFormulation` keep between the passes of a run are counted in the budget: at most 3 GB and a quarter
+  of the memory left, so a run with less memory builds more of them again, with the same results. `estimate` gives the
+  memory a run needs before it runs, path by path, and says whether it fits ([will a run fit the
+  memory?](memory-estimate.md)).
 
 The algorithms and their sources are described in the [linear algebra guide](../src/linalg/README.md).
 
