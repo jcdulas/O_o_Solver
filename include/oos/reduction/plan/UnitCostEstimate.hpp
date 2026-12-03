@@ -65,7 +65,8 @@ struct UnitCostEstimate
 
     // nodes: the unit's points (sorted); boundary: its boundary points (sorted, a subset of nodes);
     // interfaceRelations: the relations of the connection system (sorted), whose dependent DOFs stay in the unit as
-    // boundary DOFs (PlanGraph::unitDofCount). Points with no DOF for the unit are left out. Throws
+    // boundary DOFs (PlanGraph::unitDofCount); an interior point counts the DOFs that something stiffens
+    // (PlanGraph::interiorDofCount). Points with no equation for the unit are left out. Throws
     // std::invalid_argument for a point the graph does not hold, MemoryBudgetError when the analysis does not fit.
     [[nodiscard]] static UnitCostEstimate estimate(const PlanGraph& graph, std::span<const base::EntityId> nodes,
                                                    std::span<const base::EntityId> boundary,

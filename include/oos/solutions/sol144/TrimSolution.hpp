@@ -59,6 +59,9 @@ struct TrimOptions
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
     // The aerodynamic configuration (Case Control AECONFIG; AEROSG2D by default).
     std::string configuration = "AEROSG2D";
+    // The condensed path: stop after its memory plan (CondensedStatics::Inputs::plansOnly), nothing condensed nor
+    // solved: the results hold the record of the condensed path alone (its memory: the estimate of a run).
+    bool plansCondensedMemory = false;
     // The condensed path (static condensation with the spline nodes retained): a plan of the snapshot
     // (CondensationPlanner) whose condensed units keep the splines' grid points and the FreeBodySupport points on their
     // boundaries (trimRetainedPoints; null: the full path); the units to recover (nothing: those whose outputs are

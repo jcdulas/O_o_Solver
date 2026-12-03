@@ -57,12 +57,9 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   element stiffens): the model, the matrices in node blocks (with the diagonal of the mass, or its few terms that are
   not zero, which the products of normal modes read), the factor and the fronts of one thread, the Lanczos basis, the
   vectors of the load cases and the result tables, summed with a margin. It is the smallest budget the run passes in;
-  `api::estimateRun` gives it beside the memory plan of the condensed path (`CondensedStage::MemoryPlan`).
+  `api::estimateRun` gives it beside the memory plan of the condensed path (`CondensedStage::MemoryPlan`), and the
+  automatic choice of the path of a static analysis reads the same figure (`common/PathChoice`).
   [docs/memory-estimate.md](../../docs/memory-estimate.md) compares it with the smallest budgets measured.
-- `sol101/StaticPreflight`: the steps of the static solution before any computation (support check, element check,
-  subcases and output plans, output volume), every problem kept, and the estimates of the full path (ordering and
-  symbolic analysis of the unconstrained stiffness pattern: factor entries, flops, memory). The caller may complete it
-  with what the core does not see (cards outside the snapshot, units, parameters, element statuses).
 - `common/MechanismShapes`: the zero-energy shapes of a stiffness that cannot be factorised (a failed ratio test or a
   zero pivot): shifted subspace inverse iteration on the factor of K + 1e-14·diag(K) kept despite its failed pivots,
   then a Rayleigh-Ritz projection that keeps the vectors of energy ratio below 1/MaxDiagonalRatio. The static solution attaches
@@ -227,7 +224,9 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
   each unit on its own DOFs in the order of the sums of a case (no fill of the g set per case). Every mode gives the
   same bits.
 - Staged runs for the caller: `StaticOptions::condensedStage` stops a condensed run after the memory plan
-  (`CondensedStage::MemoryPlan`: the estimate of the pre-flight check, nothing condensed, no budget or output limit
+  (`CondensedStage::MemoryPlan`, and `Inputs::plansOnly` for the plan of another stage: the condensed path of
+  normal modes, of buckling and of a trim stops after it for `api::estimateRun`;
+  the estimate of the pre-flight check, nothing condensed, no budget or output limit
   enforced) or after the condensation of the units (`CondensedStage::Condensation`: each unit's `ReducedUnit` and the
   coefficients of the cases on its patterns in `StaticResults::reducedUnits`, the units stored in the cache, nothing
   recovered; its memory plan counts the condensation only; with `condensesWithMass` and `unitModes` their M* and

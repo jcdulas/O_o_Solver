@@ -56,6 +56,9 @@ struct BucklingOptions
     // Whether the element tables of every mode are recovered one mode at a time (ModeRecovery::recover), the reference
     // of the recovery of many modes at once (ModeRecovery::elementTables), which the tests compare with.
     bool isRecoveredCaseByCase = false;
+    // The condensed path: stop after its memory plan (CondensedStatics::Inputs::plansOnly), nothing condensed nor
+    // solved: the results hold the record of the condensed path alone (its memory: the estimate of a run).
+    bool plansCondensedMemory = false;
     // The condensed path (in SOL 105, the differential stiffness of a condensed unit is reduced with the same basis):
     // a plan of the units made on this snapshot (its mode count per unit, or 0 for the cut-off of
     // reduction::CB_CUTOFF_FACTOR); null, or a plan that condenses nothing, for the full path. The preload
@@ -127,6 +130,8 @@ struct BucklingSolve
 // The results of a buckling analysis: the static solution of the preload subcases (its tables, checks and report:
 // the static results of a SOL 105 deck), the buckling solves, and the tables of the buckling shapes appended to
 // the static result arrays (analysis "buckling", a step per mode).
+// (BucklingOptions::plansCondensedMemory: the preload's results then hold the memory plan of its condensed static
+// solve, StaticResults::condensed, and BucklingResults::condensed that of the condensation of the buckling solves.)
 struct BucklingResults
 {
     StaticResults preload;

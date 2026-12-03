@@ -41,15 +41,15 @@ and reads the results as arrays.
 ## Measured performance
 
 The full path (the [condensed path](https://jcdulas.github.io/O_o_Solver/docs/condensation.html) has its own
-measurements). Measured with the sources that follow oo-solver 0.2.12 on a
+measurements). Measured with the sources that follow oo-solver 0.3.0 on a
 desktop computer (Intel Core i5-12400F, 6 cores and 12 threads, 32 GB of memory), on 12 threads, with the time on one
 thread in parentheses and the peak memory of the process:
 
 | Model of `ShellQuad4` | Degrees of freedom | Linear statics | Normal modes (first 10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Square plate | 1 000 008 | 4.3 s (14.0 s), 4.1 GB | 14 s (43 s), 6.5 GB | 16 s (59 s), 6.0 GB |
-| Cylinder | 2 003 968 | 9.9 s (33.5 s), 8.4 GB | 50 s (115 s), 11.3 GB | 94 s (211 s), 10.3 GB |
-| Wing box | 1 028 400 | 4.1 s (15.1 s), 5.1 GB | 20 s (61 s), 7.8 GB | 33 s (85 s), 7.3 GB |
+| Square plate | 1 000 008 | 4.4 s (13.8 s), 4.0 GB | 14 s (44 s), 5.6 GB | 16 s (48 s), 5.3 GB |
+| Cylinder | 2 003 968 | 10.1 s (34.3 s), 7.8 GB | 52 s (117 s), 9.4 GB | 81 s (206 s), 10.8 GB |
+| Wing box | 1 028 400 | 4.3 s (15.2 s), 4.8 GB | 21 s (62 s), 7.0 GB | 32 s (85 s), 6.8 GB |
 
 Every size from 10 000 to 2 000 000 degrees of freedom, a block of solid elements and the check of each run against a
 closed-form value are in the [published results](https://jcdulas.github.io/O_o_Solver/docs/benchmarks/scaling/results.html);

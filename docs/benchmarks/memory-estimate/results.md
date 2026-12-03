@@ -4,7 +4,7 @@ The memory estimate of a run of O_o_Solver (`estimate`) beside the smallest memo
 
 - Machine: 12th Gen Intel(R) Core(TM) i5-12400F, 6 cores, 12 logical cores, 32 GiB of memory, Windows-11-10.0.26200-SP0.
 - Software: oo-solver 0.3.0, oo-model 0.2.4, Python 3.13.3. Note: the sources that follow version 0.3.0 (a development build of the package).
-- Measured on 2026-12-03T09:19:41+00:00.
+- Measured on 2026-12-03T18:41:52+00:00.
 
 *Estimate*: the smallest budget the path the run takes is estimated to pass in. *Smallest budget*: the smallest `memory_bytes` the run passes in. *Peak with all the memory*: the largest memory the budget of the run held when it was given the memory of the machine. *Estimate (s)* and *Run (s)*: the wall time of the estimate and of the run with all the memory. Megabytes of 10⁶ bytes.
 
@@ -32,6 +32,10 @@ The memory estimate of a run of O_o_Solver (`estimate`) beside the smallest memo
 | Square plate, ShellQuad4 | modes | full, `out_of_core` | 6 | 402,486 | 763 | 484 | 1.58 | 1,214 | 0.50 | 33.74 |
 | Block, SolidHexa | modes | full, `out_of_core` | 6 | 185,856 | 363 | 229 | 1.58 | 1,068 | 0.37 | 8.71 |
 | Square plate, ShellQuad4 | buckling | full, `out_of_core` | 1 | 99,846 | 295 | 274 | 1.08 | 350 | 0.32 | 32.37 |
+| Square plate with rigid elements, ShellQuad4 | statics | full | 1 | 100,062 | 290 | 272 | 1.07 | 334 | 0.32 | 0.93 |
+| Square plate with rigid elements, ShellQuad4 | statics | full | 6 | 403,350 | 1,347 | 1,285 | 1.05 | 1,552 | 0.50 | 1.77 |
+| Square plate with rigid elements, ShellQuad4 | modes | full | 1 | 100,062 | 458 | 397 | 1.15 | 524 | 0.32 | 2.98 |
+| Square plate with rigid elements, ShellQuad4 | buckling | full | 1 | 100,062 | 399 | 367 | 1.09 | 494 | 0.33 | 3.17 |
 
 ## Condensed path
 
@@ -42,7 +46,7 @@ A condensed run makes its memory plan before it condenses anything and stops whe
 | Square plate, ShellQuad4 | statics | condensed, `speed`, units cut by the solver | 6 | 99,846 | 502 | 507 | 0.99 | 432 | 0.30 | 0.64 |
 | Square plate, ShellQuad4 | statics | condensed, `auto`, units cut by the solver | 6 | 99,846 | 155 | 155 | 1.00 | 432 | 0.30 | 0.61 |
 | Square plate, ShellQuad4 | statics | condensed, `low_memory`, units cut by the solver | 6 | 99,846 | 155 | 157 | 0.99 | 360 | 0.29 | 0.84 |
-| Block, SolidHexa | statics | condensed, `speed`, units cut by the solver | 6 | 185,856 | 3,431 | 3,470 | 0.99 | 3,001 | 0.90 | 4.23 |
+| Block, SolidHexa | statics | condensed, `speed`, units cut by the solver | 6 | 185,856 | 1,194 | 1,198 | 1.00 | 1,198 | 1.74 | 4.40 |
 | Square plate, ShellQuad4 | statics | condensed, `auto`, units cut by the solver | 6 | 402,486 | 622 | 622 | 1.00 | 1,874 | 1.24 | 2.72 |
 | Assembly of 36 panels, 36 load cases | statics | condensed, `speed`, units of the model | 6 | 104,544 | 644 | 653 | 0.99 | 721 | 0.30 | 2.88 |
 | Assembly of 36 panels, 36 load cases | statics | condensed, `auto`, units of the model | 6 | 104,544 | 335 | 337 | 0.99 | 719 | 0.30 | 2.88 |

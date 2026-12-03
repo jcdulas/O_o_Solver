@@ -55,7 +55,8 @@ The estimate of a path:
 | Python | JavaScript | C++ (`oos::api::PathEstimate`) | Meaning |
 | --- | --- | --- | --- |
 | `estimated` | `estimated` | `isEstimated` | `False` when the path has no estimate; `note` then says why |
-| `memory_bytes` | `memoryBytes` | `memoryBytes` | The smallest memory budget the path is estimated to run in |
+| `lower_bound` | `lowerBound` | `isLowerBound` | `True` when the path has no estimate of its whole and `memory_bytes` is what it needs at least |
+| `memory_bytes` | `memoryBytes` | `memoryBytes` | The smallest memory budget the path is estimated to run in; with `lower_bound`, what it needs at least |
 | `fits` | `fits` | `fits` | Whether it is within `budget_bytes` |
 | `terms` | `terms` | `terms` | What the path holds at its peak, largest first: a name and its bytes |
 | `note` | `note` | `note` | What the estimate leaves out; the memory strategy of the condensed path |
@@ -106,13 +107,26 @@ lesser one needs. The condensed path is estimated on the units the arguments nam
 recommends when the arguments ask no condensation, so that an estimate of the full path also says what a
 condensation would need; the model must have been read with its units (`condensation=True` or `"automatic"`).
 
+**The condensed path of a trim**, when the arguments take it, is estimated the same way: a condensed trim makes the
+memory plan of a static run on its subcases and enforces it. The aerodynamic matrices are left out, as on the full
+path.
+
+**The condensed path of normal modes and of buckling**, when the arguments take it, has no estimate of its whole.
+Each unit keeps its fixed-interface modes up to a cut-off frequency, and their number, which sizes the reduced
+eigenvalue problem and the recovery of the shapes, is known once they are solved. The estimate then gives what the
+run needs at least (`lower_bound`): the memory plans the run makes and enforces before it condenses anything, that
+of the condensation of its units with their mass and, for buckling, that of the condensed static solve of its
+preload. A budget below it does not hold the run, and the estimate says so (`fits` is `False`); with a budget above
+it `fits` is `None`, and the advice gives the least the run needs.
+
 ## How close it is
 
 The [memory estimate benchmark](benchmarks/memory-estimate/README.md) compares each estimate with the smallest
 memory the same run was measured to pass in, found by bisection within 2 %
-([results](benchmarks/memory-estimate/results.md)). On the full path, over 16 runs (linear statics, normal modes and
-buckling; shells in both formulations and solids; 6 500 to a million degrees of freedom; one and six threads), the
-estimate is 1.05 to 1.14 times the smallest budget: never below it, and at most 14 % above.
+([results](benchmarks/memory-estimate/results.md)). On the full path, over 20 runs (linear statics, normal modes and
+buckling; shells in both formulations, solids, and a plate with rigid elements, whose degrees of freedom depend on
+others; 6 500 to a million degrees of freedom; one and six threads), the estimate is 1.05 to 1.15 times the smallest
+budget: never below it, and at most 15 % above.
 
 | Model | Analysis | Threads | DOF | Estimate (MB) | Smallest budget measured (MB) | Estimate / budget |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -132,6 +146,10 @@ estimate is 1.05 to 1.14 times the smallest budget: never below it, and at most 
 | Square plate, ShellQuad4, mixed hybrid formulation | modes | 6 | 308,798 | 1,971 | 1,827 | 1.08 |
 | Square plate, ShellQuad4 | buckling | 1 | 99,846 | 406 | 377 | 1.08 |
 | Cylinder, ShellQuad4 | buckling | 6 | 402,192 | 1,912 | 1,752 | 1.09 |
+| Square plate with rigid elements, ShellQuad4 | statics | 1 | 100,062 | 290 | 272 | 1.07 |
+| Square plate with rigid elements, ShellQuad4 | statics | 6 | 403,350 | 1,347 | 1,285 | 1.05 |
+| Square plate with rigid elements, ShellQuad4 | modes | 1 | 100,062 | 458 | 397 | 1.15 |
+| Square plate with rigid elements, ShellQuad4 | buckling | 1 | 100,062 | 399 | 367 | 1.09 |
 
 With the factor of the Lanczos solver in scratch files (`"out_of_core"`), the estimate is looser, and still above:
 1.1 to 1.6 times the smallest budget on four runs, the vectors that solver holds in memory being counted at their
@@ -141,16 +159,21 @@ On the condensed path of statics the smallest budget measured is the estimate it
 since a condensed run enforces its plan: seven runs in the three memory modes, on units cut by the solver and on the
 components of an assembly.
 
+The least a condensed eigenvalue analysis needs is far below what it needs: measured on the square plate of 100 000
+degrees of freedom cut into 12 units by the solver, six threads, 258 MB for normal modes that pass in 537 MB (0.48
+of it), and 319 MB for a buckling analysis that passes in 528 MB (0.60). It says that a run does not fit; it does
+not say that it does.
+
 ## What it does not estimate
 
-- **The condensed path of normal modes, of buckling and of a trim.** The memory of their reduced problem depends on
-  the modes their units keep, known once they are solved. The full path of these analyses is estimated, and the path
-  the run takes is named.
+- **The whole of the condensed path of normal modes and of buckling.** The memory of their reduced problem depends
+  on the modes their units keep, known once they are solved: the estimate gives what the run needs at least, not
+  what it needs. The full path of these analyses is estimated.
 - **Multilevel substructuring** (`eigen_solver="substructuring"`), for the same reason. The Lanczos solver with its
   factor in scratch files (`"out_of_core"`) is estimated: its factor is on the disk, which the note says.
 - **A request of every mode of a range.** The number of modes found is known after the solve; their vectors are not
   counted, and the note says so. A request of a number of modes is counted whole.
-- **The aerodynamic matrices of a trim**, left out of the estimate of its full path.
+- **The aerodynamic matrices of a trim**, left out of the estimate of both its paths.
 - **The memory of the process.** The estimate counts what the solver reserves in its budget, as a run's report does;
   the process holds the model tables and the interpreter beside it.
 

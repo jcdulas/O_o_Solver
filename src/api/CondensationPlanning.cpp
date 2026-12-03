@@ -4,10 +4,12 @@
 #include "oos/assembly/assemble/ParamLookup.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/MemoryBudgetError.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/reduction/units/UnitSet.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
+#include "oos/solutions/common/FullPathMemory.hpp"
 #include "oos/solutions/common/PathChoice.hpp"
 #include "oos/solutions/common/PathCosts.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
@@ -47,12 +49,63 @@ solutions::PathAnalysis pathAnalysisOf(solutions::AnalysisKind analysis)
     }
 }
 
+// The eigenvalue solver of the settings, as the solutions name it.
+solutions::EigenSolver eigenSolverOf(const AnalysisSettings& settings)
+{
+    switch (settings.eigenSolver.solver)
+    {
+    case EigenSolver::Substructuring:
+        return solutions::EigenSolver::Substructuring;
+    case EigenSolver::OutOfCore:
+        return solutions::EigenSolver::OutOfCore;
+    case EigenSolver::Lanczos:
+        break;
+    }
+    return solutions::EigenSolver::Lanczos;
+}
+
+// Whether the costs of both paths decide the path of the analysis (solutions::choosePath): a static analysis that
+// is not a design point of an optimisation.
+bool isChosenByCost(solutions::AnalysisKind analysis, bool isOptimisation)
+{
+    return analysis == solutions::AnalysisKind::Statics && !isOptimisation;
+}
+
+// The smallest budget of the full path of a static run, as estimateRun gives it (solutions::estimateFullPathMemory
+// on the plan's estimate of the factorisation of the whole model), for the choice of the path; nothing when the
+// budget does not hold what the estimate reads of the loads (the size of the model then decides).
+std::optional<std::uint64_t> fullPathBytesOf(const input::ModelSnapshot& snapshot,
+                                             const solutions::CondensationPlanner& planner,
+                                             const reduction::CondensationPlan& plan, const AnalysisSettings& settings,
+                                             std::uint64_t modelBytes, base::MemoryBudget& budget,
+                                             const base::ThreadPool* pool)
+{
+    const solutions::FullPathRequest request = fullPathRequestOf(
+        solutions::AnalysisKind::Statics, settings, pool != nullptr ? pool->threadCount() : 1, modelBytes);
+    try
+    {
+        return solutions::estimateFullPathMemory(snapshot, planner, plan.fullPathEstimate(), request, budget)
+            .memoryBytes;
+    }
+    catch (const std::invalid_argument& error)
+    {
+        // A subcase the Case Control does not have: a problem of the settings.
+        throw base::SolverError(error.what());
+    }
+    catch (const base::MemoryBudgetError&)
+    {
+        return std::nullopt;
+    }
+}
+
 // The path the solver takes when it is left the choice (solutions::choosePath), from the plan of every unit: the
 // sizes and the estimated costs of both paths (solutions::estimatePathCosts; a static analysis reads the costs, with
-// the units its output requests recover; the other analyses read the size of the model and of its factor).
+// the units its output requests recover and `fullMemoryBytes`, the smallest budget of its full path; the other
+// analyses read the size of the model and of its factor).
 solutions::PathChoice chosenPathOf(const input::ModelSnapshot& snapshot, solutions::AnalysisKind analysis,
                                    const AnalysisSettings& settings, const reduction::CondensationPlan& plan,
-                                   const base::MemoryBudget& budget, bool isOptimisation)
+                                   const base::MemoryBudget& budget, bool isOptimisation,
+                                   std::optional<std::uint64_t> fullMemoryBytes)
 {
     // The problems of the subcases and of their requests are those the run reports: not kept here.
     base::DiagnosticSink scratch;
@@ -71,15 +124,31 @@ solutions::PathChoice chosenPathOf(const input::ModelSnapshot& snapshot, solutio
     const input::ParamTable* params = snapshot.hasTable(input::TableRole::Params) ? &snapshot.params() : nullptr;
     inputs.hasAutomaticInertiaRelief =
         assembly::findIntegerParam(params, "InertiaRelief", std::nullopt, scratch) == AUTOMATIC_INERTIA_RELIEF;
-    if (analysis == solutions::AnalysisKind::Statics && !isOptimisation)
+    if (isChosenByCost(analysis, isOptimisation) && fullMemoryBytes)
     {
         inputs.fullCost = costs.full;
+        inputs.fullCost->memoryBytes = fullMemoryBytes;
         inputs.condensedCost = costs.condensed;
     }
     return solutions::choosePath(inputs);
 }
 
 } // namespace
+
+solutions::FullPathRequest fullPathRequestOf(solutions::AnalysisKind analysis, const AnalysisSettings& settings,
+                                             std::size_t threadCount, std::uint64_t modelBytes)
+{
+    solutions::FullPathRequest request;
+    request.analysis = analysis;
+    request.subcases = settings.subcases;
+    request.cornerResults = settings.cornerResults;
+    request.envelopes = settings.envelopes;
+    request.keepsCaseTables = settings.keepsCaseTables;
+    request.eigenSolver = eigenSolverOf(settings);
+    request.threadCount = threadCount;
+    request.modelBytes = modelBytes;
+    return request;
+}
 
 // The condensation of the settings for `analysis`, planned on the snapshot (an analysis model of its own, released
 // once the plan is made: the plan borrows nothing); no plan for the full path. Normal modes and buckling reduce their
@@ -142,6 +211,12 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
     request.retainedNodes.erase(std::unique(request.retainedNodes.begin(), request.retainedNodes.end()),
                                 request.retainedNodes.end());
     base::DiagnosticSink sink;
+    // What the budget holds that is not the model of the planner: all of it but when the planner was made in this
+    // budget before the analysis (a kept planner whose budget the analysis runs in).
+    const bool isPlannerInBudget = kept && kept->budget.get() == &budget;
+    const std::uint64_t otherBytes = isPlannerInBudget ? 0 : budget.used();
+    std::uint64_t modelBytes = 0;
+    std::optional<std::uint64_t> fullMemoryBytes;
     {
         // PERFORMANCE: the first static analysis of a model plans with the planner its automatic units were made with
         // (takeKeptPlanner), where it built the analysis model of the snapshot a second time: the same plan.
@@ -156,6 +231,8 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
         if (!kept)
             own.emplace(snapshot, budget, pool, sink, analysis);
         const solutions::CondensationPlanner& planner = kept ? kept->planner : *own;
+        // What the model of the analysis holds, as the planner's own does in its budget.
+        modelBytes = kept ? kept->budget->used() : budget.used() - otherBytes;
         // (the index of a kept planner without a formulation model is not taken: its lookups live in a budget that
         // ends with the planner)
         if (!kept || hasFormulation)
@@ -175,6 +252,10 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
             throw base::SolverError(error.what());
         }
         diagnostics = kept ? kept->sink.diagnostics() : sink.diagnostics();
+        // The memory of the full path, for the choice between the paths: estimated while the planner lives.
+        if (planned.isPathChosen && !planned.plan->isFullPath() && isChosenByCost(analysis, isOptimisation))
+            fullMemoryBytes =
+                fullPathBytesOf(snapshot, planner, *planned.plan, analysisSettings, modelBytes, budget, pool);
     }
     // The planner is released before the path is chosen, as the planner made here is: the choice reads the memory
     // left for the analysis, which then no longer holds it.
@@ -184,8 +265,15 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
         planned.pathChoice = base::concatenate({"the full path: ", planned.plan->note()});
     else if (planned.isPathChosen)
     {
-        const solutions::PathChoice choice =
-            chosenPathOf(snapshot, analysis, analysisSettings, *planned.plan, budget, isOptimisation);
+        // The estimate of the full path counts the model, and the budget may still hold a part of it (the index of
+        // the snapshot, which the analysis takes): that part is not counted twice against the memory left.
+        if (fullMemoryBytes)
+        {
+            const std::uint64_t heldBytes = std::min(modelBytes, budget.used() - std::min(budget.used(), otherBytes));
+            *fullMemoryBytes -= std::min(*fullMemoryBytes, heldBytes);
+        }
+        const solutions::PathChoice choice = chosenPathOf(snapshot, analysis, analysisSettings, *planned.plan, budget,
+                                                          isOptimisation, fullMemoryBytes);
         planned.isFullPathChosen = choice.path == solutions::AnalysisPath::Full;
         planned.pathChoice = choice.reason;
     }

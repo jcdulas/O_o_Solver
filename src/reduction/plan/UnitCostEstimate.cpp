@@ -77,7 +77,16 @@ UnitCostEstimate UnitCostEstimate::estimate(const PlanGraph& graph, std::span<co
                                             std::span<const RelationKey> interfaceRelations, base::MemoryBudget& budget,
                                             base::ThreadPool* pool)
 {
-    // The unit's points with free DOFs, by increasing node index (the induced subgraph numbers them in this order).
+    // The equations of a point of the unit: a boundary point brings every DOF the unit holds there, an interior
+    // point those that something stiffens (the unit holds the others itself).
+    const auto equationsOf = [&](std::int32_t node)
+    {
+        const bool isBoundary =
+            std::binary_search(boundary.begin(), boundary.end(), graph.nodeIds()[static_cast<std::size_t>(node)]);
+        return isBoundary ? graph.unitDofCount(node, interfaceRelations)
+                          : graph.interiorDofCount(node, interfaceRelations);
+    };
+    // The unit's points with equations, by increasing node index (the induced subgraph numbers them in this order).
     base::BudgetedBuffer<std::int32_t> candidates(budget, nodes.size(), "unit points");
     std::size_t keptCount = 0;
     for (const base::EntityId nodeId : nodes)
@@ -88,7 +97,7 @@ UnitCostEstimate UnitCostEstimate::estimate(const PlanGraph& graph, std::span<co
                 base::concatenate({"UnitCostEstimate: point ", std::to_string(nodeId),
                                    " is not a point of the model; the units and the plan graph must come from one "
                                    "snapshot"}));
-        if (graph.unitDofCount(*node, interfaceRelations) > 0)
+        if (equationsOf(*node) > 0)
             candidates[keptCount++] = *node;
     }
     if (keptCount == 0)
@@ -103,7 +112,7 @@ UnitCostEstimate UnitCostEstimate::estimate(const PlanGraph& graph, std::span<co
     for (std::size_t k = 0; k < keptCount; ++k)
     {
         const auto node = static_cast<std::size_t>(kept[k]);
-        weights[k] = graph.unitDofCount(kept[k], interfaceRelations);
+        weights[k] = equationsOf(kept[k]);
         positions[k] = graph.positions()[node];
         if (std::binary_search(boundary.begin(), boundary.end(), graph.nodeIds()[node]))
             trailing[trailingCount++] = static_cast<std::int32_t>(k);

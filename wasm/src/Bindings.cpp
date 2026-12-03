@@ -1040,8 +1040,8 @@ val runAnalysis(Model& model, const std::string& analysis, const val& settings)
         });
 }
 
-// One path of an estimate (api::PathEstimate): { estimated, memoryBytes, fits (null without an estimate), terms:
-// [{ name, bytes }], note }.
+// One path of an estimate (api::PathEstimate): { estimated, lowerBound (memoryBytes is what the path needs at least),
+// memoryBytes, fits (null without an estimate), terms: [{ name, bytes }], note }.
 val pathEstimateObject(const api::PathEstimate& path)
 {
     val terms = val::array();
@@ -1054,6 +1054,7 @@ val pathEstimateObject(const api::PathEstimate& path)
     }
     val result = val::object();
     result.set("estimated", path.isEstimated);
+    result.set("lowerBound", path.isLowerBound);
     result.set("memoryBytes", static_cast<double>(path.memoryBytes));
     result.set("fits", path.isEstimated ? val(path.fits) : val::null());
     result.set("terms", terms);

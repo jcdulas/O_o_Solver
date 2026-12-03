@@ -4,7 +4,8 @@ For each case a fresh Python process reads the deck (oo_model.read_model), build
 (oo_solver.model_from_reader), asks the estimate (Model.estimate), runs the analysis with the memory of the machine
 (the peak of its budget), then searches by bisection the smallest memory_bytes the same run passes in, within 2 %.
 The models are those of the two other benchmarks: the plate, the cylinder, the wing box and the block of the scaling
-benchmark, and the assembly of 36 panels of the condensation benchmark, which has 36 load cases.
+benchmark, and the assembly of 36 panels of the condensation benchmark, which has 36 load cases; and the plate with
+rigid elements on it (write_starred_plate), the one model with dependent degrees of freedom.
 
 The results go to a JSON file, written after every case, and to a Markdown table; --report-only makes the table
 again from the JSON file, and --resume measures only the cases the JSON file does not have.
@@ -67,11 +68,21 @@ CASES = [
     ("plate", 4e5, "modes", 6, None, None, None, None, "out_of_core"),
     ("block", 1e5, "modes", 6, None, None, None, None, "out_of_core"),
     ("plate", 1e5, "buckling", 1, None, None, None, None, "out_of_core"),
+    ("starred plate", 1e5, "statics", 1, None, None, None, None, None),
+    ("starred plate", 4e5, "statics", 6, None, None, None, None, None),
+    ("starred plate", 1e5, "modes", 1, None, None, None, None, None),
+    ("starred plate", 1e5, "buckling", 1, None, None, None, None, None),
 ]
 CASE_KEYS = ("model", "target_dofs", "analysis", "threads", "formulation", "units", "condensation", "memory_mode",
              "eigen_solver")
 TITLES = {"plate": "Square plate, ShellQuad4", "cylinder": "Cylinder, ShellQuad4", "wingbox": "Wing box, ShellQuad4",
-          "block": "Block, SolidHexa", "assembly": "Assembly of 36 panels, 36 load cases"}
+          "block": "Block, SolidHexa", "assembly": "Assembly of 36 panels, 36 load cases",
+          "starred plate": "Square plate with rigid elements, ShellQuad4"}
+# The plate with rigid elements: a RigidBodyStar on 3 x 3 grid points every STAR_PITCH_DOFS degrees of freedom of
+# the plate along each side (6 across the plate of 100 000 degrees of freedom: 36 of them), its reference point
+# STAR_HEIGHT above the plate.
+STAR_PITCH_DOFS = 1.0e5 / 36
+STAR_HEIGHT = 0.05
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -88,8 +99,35 @@ def models_of(benchmark: str):
     return module
 
 
+def write_starred_plate(spec: dict, path: Path) -> None:
+    """The plate of the scaling benchmark with rigid elements on it: each takes the six degrees of freedom of 3 x 3
+    grid points from a reference point of its own above them, so that 54 degrees of freedom depend on 6."""
+    plate = models_of("scaling").MODELS["plate"]
+    n = plate.size_for_dofs(spec["target_dofs"])
+    plate.write(path, n, spec["analysis"])
+    across = max(1, round((spec["target_dofs"] / STAR_PITCH_DOFS) ** 0.5))
+    step = plate.SIDE / n
+    next_node = (n + 1) ** 2 + 1
+    next_element = n * n + 1
+    lines = []
+    for a in range(across):
+        for b in range(across):
+            i = 2 + (n - 4) * (2 * a + 1) // (2 * across)
+            j = 2 + (n - 4) * (2 * b + 1) // (2 * across)
+            lines.append(f"Node;{next_node};;{i * step:.6f};{j * step:.6f};{STAR_HEIGHT}")
+            legs = [plate.node(n, i + di, j + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+            lines.append(f"RigidBodyStar;{next_element};{next_node};123456;" + ";".join(str(leg) for leg in legs))
+            next_node += 1
+            next_element += 1
+    with path.open("a", newline="\n") as deck:
+        deck.write("\n".join(lines) + "\n")
+
+
 def write_deck(spec: dict, path: Path) -> None:
     """The deck of the case, written in the .oos text format."""
+    if spec["model"] == "starred plate":
+        write_starred_plate(spec, path)
+        return
     if spec["model"] == "assembly":
         assembly_models = models_of("condensation")
         panels = assembly_models.PANELS

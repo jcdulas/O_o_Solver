@@ -234,7 +234,14 @@ void solveCondensed(const CondensedBucklingContext& context)
     inputs.cancellation = options.cancellation;
     inputs.stage = CondensedStage::Condensation;
     inputs.isCraigBampton = true;
+    inputs.plansOnly = options.plansCondensedMemory;
     CondensedStatics condensed(inputs, budget, sink);
+    if (options.plansCondensedMemory)
+    {
+        results.path = AnalysisPath::Condensed;
+        results.condensed = condensed.record();
+        return;
+    }
     std::vector<output::OutputPlan> condensedPlans; // bounded by the buckling subcases
     for (const output::OutputPlan& plan : plans)
         condensedPlans.push_back(condensed.outputPlanOf(plan));
@@ -524,6 +531,8 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         staticOptions.snapshotIndex = m_options.snapshotIndex;
         staticOptions.cacheModelTag = m_options.cacheModelTag;
         staticOptions.designStamps = m_options.designStamps;
+        if (m_options.plansCondensedMemory)
+            staticOptions.condensedStage = CondensedStage::MemoryPlan;
     }
     // PERFORMANCE: on the full path too the preload takes the index of this model, with what it computed once (the
     // model of a formulation with unknowns on edges and faces, and the element kernels it keeps): the preload built

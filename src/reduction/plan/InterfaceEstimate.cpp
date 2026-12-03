@@ -109,7 +109,8 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
 {
     InterfaceEstimate result;
     const linalg::NodeGraph& model = graph.graph();
-    const std::span<const std::int32_t> freeDofs = graph.freeDofCounts();
+    // The DOFs of the interface problem at each point: those it solves (its singularity processor holds the others).
+    const std::span<const std::int32_t> solvedDofs = graph.solvedDofCounts();
     base::BudgetedBuffer<std::int32_t> localOf(budget, static_cast<std::size_t>(model.nodeCount()),
                                                "interface point index");
     for (std::size_t node = 0; node < localOf.size(); ++node)
@@ -126,7 +127,7 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
     std::int32_t vertexCount = 0;
     const auto add = [&](std::int32_t node, std::int32_t vertex)
     {
-        if (freeDofs[static_cast<std::size_t>(node)] == 0 || localOf[static_cast<std::size_t>(node)] >= 0)
+        if (solvedDofs[static_cast<std::size_t>(node)] == 0 || localOf[static_cast<std::size_t>(node)] >= 0)
             return false;
         localOf[static_cast<std::size_t>(node)] = static_cast<std::int32_t>(count);
         modelNodes[count] = node;
@@ -325,7 +326,7 @@ InterfaceEstimate InterfaceEstimate::estimate(const PlanGraph& graph, std::span<
     base::BudgetedBuffer<base::Vec3> positions(budget, count, "interface point positions");
     for (std::size_t local = 0; local < count; ++local)
     {
-        weights[local] = freeDofs[static_cast<std::size_t>(modelNodes[local])];
+        weights[local] = solvedDofs[static_cast<std::size_t>(modelNodes[local])];
         positions[local] = graph.positions()[static_cast<std::size_t>(modelNodes[local])];
     }
     const linalg::NodePermutation order = orderOfLeastWork(interfaceGraph, vertexOf.span().first(count), vertexCount,

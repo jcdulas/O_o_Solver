@@ -8,6 +8,7 @@
 #include "oos/elements/core/SnapshotIndex.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/reduction/plan/CondensationPlan.hpp"
+#include "oos/solutions/common/FullPathMemory.hpp"
 #include "oos/solutions/common/RunCatalog.hpp"
 
 #include <memory>
@@ -56,6 +57,13 @@ struct PlannedCondensation
                                                      std::shared_ptr<const elements::SnapshotIndex>& index,
                                                      std::shared_ptr<const KeptPlanner> kept = nullptr,
                                                      bool isOptimisation = false);
+
+// The run whose full path is estimated (solutions::estimateFullPathMemory), from the settings of the API: shared
+// by the estimate of a run (estimateRun) and by the automatic choice of its path, so that both read one figure.
+// `modelBytes`: what the model of the analysis holds in its budget (FullPathRequest::modelBytes).
+[[nodiscard]] solutions::FullPathRequest fullPathRequestOf(solutions::AnalysisKind analysis,
+                                                           const AnalysisSettings& settings, std::size_t threadCount,
+                                                           std::uint64_t modelBytes);
 
 // The planner the automatic units of the settings were made with, taken for `analysis` of `snapshot`
 // (ModelUnits::takePlanner): that of a static analysis that asks a condensation on those units; null for another

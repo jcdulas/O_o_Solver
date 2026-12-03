@@ -5,7 +5,10 @@ estimate (`Model.estimate`), runs the analysis with the memory of the machine, t
 smallest `memory_bytes` the same run passes in, within 2 %. The estimate is meant to be that smallest budget, from
 above: a run given its estimate must pass.
 
-The models are those of the two other benchmarks: the plate, the cylinder, the wing box and the block of the
+The plate with rigid elements is the plate of the scaling benchmark with a `RigidBodyStar` on 3 x 3 grid points
+every few thousand degrees of freedom (36 of them on the plate of 100 000): the one model with dependent degrees of
+freedom, whose stiffness is reduced in place with the blocks the reduction changes kept beside it.
+The other models are those of the two other benchmarks: the plate, the cylinder, the wing box and the block of the
 [scaling benchmark](../scaling/README.md), and the assembly of 36 panels of the
 [condensation benchmark](../condensation/README.md), which has 36 load cases and results asked at every grid point.
 The cases cover linear statics, normal modes and buckling on the full path, on one and on six threads, in both

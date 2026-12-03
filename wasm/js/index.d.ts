@@ -297,6 +297,7 @@ export interface EigenvalueTable {
 // One path of an estimate of the memory of a run.
 export interface PathEstimate {
   estimated: boolean;   // false: the path has no estimate, and note says why
+  lowerBound: boolean;  // true: no estimate of its whole, and memoryBytes is what the path needs at least
   memoryBytes: number;  // the smallest memory budget the path is estimated to run in
   fits: boolean | null; // whether it is within budgetBytes; null without an estimate
   terms: { name: string; bytes: number }[]; // what the path holds at its peak, largest first

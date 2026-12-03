@@ -157,6 +157,7 @@ DesignResp1;10;TIP;Displacement;;;1;;2
     estimate = model.estimate("statics", memory_bytes=1 << 30)
     assert estimate["path"] == "full" and estimate["fits"] is True and estimate["budget_bytes"] == 1 << 30
     assert estimate["full"]["estimated"] and estimate["advice"].startswith("the run fits: the full path")
+    assert estimate["full"]["lower_bound"] is False
     assert sum(term["bytes"] for term in estimate["full"]["terms"]) == estimate["full"]["memory_bytes"]
     assert estimate["dofs"] == bounded["report"]["dofs"]
     assert model.run("statics", memory_bytes=estimate["full"]["memory_bytes"])["report"]["peak_budget_bytes"] > 0

@@ -1,7 +1,8 @@
 // The native bridge between a deck of the model library and the solver (native/ModelFromDeck.cpp, built with
 // OOS_WITH_MODEL): modelFromDeck, automaticUnitsOf, DeckOptions::formulationGeometry and prepareOptimization, with
 // what a C++ program gives them of the condensed path (a cache in a folder, the table of the units, the condensation
-// of a design), each on a small deck made in memory. The other checks need no reader; these need the model library,
+// of a design), each on a small deck made in memory; and the forces of constraint of a model with dependent degrees
+// of freedom, whose stiffness is reduced in place. The other checks need no reader; these need the model library,
 // so they are a program of their own (oos_bridge_checks). The expected values are closed forms (a rod) or the full
 // path of the same model.
 
@@ -14,6 +15,7 @@
 #include "oos/base/errors/SolverError.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -85,6 +87,13 @@ constexpr int WAVE_CELLS = 4;
 constexpr double WAVE_HEIGHT = 0.3;
 // The least relative change of the displacements that says the normals given reached the shells.
 constexpr double NORMALS_LEAST_CHANGE = 1.0e-3;
+
+// The plate held by a rigid star: 8 x 8 shells, the star on the 3 x 3 grid points of its middle, its reference point
+// above them. Statics gives the reaction at the reference point to round-off of the largest force of constraint.
+constexpr int STAR_PLATE_DIVISIONS = 8;
+constexpr std::int32_t STAR_REFERENCE_NODE = 9001;
+constexpr double STAR_REFERENCE_HEIGHT = 0.05;
+constexpr double STAR_REACTION_TOLERANCE = 1.0e-9;
 
 // A card without a comment, in the form its fields select.
 oor::api::CardInput card(std::string type, std::vector<Field> fields)
@@ -160,6 +169,66 @@ Cards plateCards(int divisions)
                          {integer(2), node(divisions, j), {}, real(1), real(0), real(0.3), real(1)},
                          {},
                          {}});
+    }
+    return cards;
+}
+
+// A force and its moment about a point.
+struct Wrench
+{
+    std::array<double, 3> force{};
+    std::array<double, 3> moment{};
+
+    // Adds the force `f` applied at `r` from the point, and the moment `m` given with it.
+    void add(const std::array<double, 3>& r, const std::array<double, 3>& f, const std::array<double, 3>& m = {})
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+            force[c] += f[c];
+        moment[0] += m[0] + r[1] * f[2] - r[2] * f[1];
+        moment[1] += m[1] + r[2] * f[0] - r[0] * f[2];
+        moment[2] += m[2] + r[0] * f[1] - r[1] * f[0];
+    }
+};
+
+// A free square plate of divisions x divisions ShellQuad4 on the unit square, held by a rigid star alone: its
+// reference point above the middle of the plate is clamped, and the nine grid points around the middle follow it.
+// A different force at each corner, so that the reaction has its six components. `applied`: the wrench of the
+// forces about the reference point.
+Cards starPlateCards(int divisions, Wrench& applied)
+{
+    const auto id = [&](int i, int j) { return i * (divisions + 1) + j + 1; };
+    Cards cards = {card("ShellProp", {integer(1), integer(1), real(0.01), integer(1), {}, integer(1)}),
+                   card("IsoMat", {integer(1), real(7.0e10), {}, real(0.3), real(2700)})};
+    for (int i = 0; i <= divisions; ++i)
+        for (int j = 0; j <= divisions; ++j)
+            cards.push_back(card(
+                "Node", {integer(id(i, j)), {}, real(double(i) / divisions), real(double(j) / divisions), real(0)}));
+    for (int i = 0; i < divisions; ++i)
+        for (int j = 0; j < divisions; ++j)
+            cards.push_back(card("ShellQuad4", {integer(i * divisions + j + 1), integer(1), integer(id(i, j)),
+                                                integer(id(i + 1, j)), integer(id(i + 1, j + 1)),
+                                                integer(id(i, j + 1))}));
+    const int middle = divisions / 2;
+    const std::array<double, 3> reference{double(middle) / divisions, double(middle) / divisions,
+                                          STAR_REFERENCE_HEIGHT};
+    cards.push_back(card("Node", {integer(STAR_REFERENCE_NODE), {}, real(reference[0]), real(reference[1]),
+                                  real(reference[2])}));
+    std::vector<Field> star = {integer(divisions * divisions + 1), integer(STAR_REFERENCE_NODE), integer(123456)};
+    for (int i = middle - 1; i <= middle + 1; ++i)
+        for (int j = middle - 1; j <= middle + 1; ++j)
+            star.push_back(integer(id(i, j)));
+    cards.push_back(card("RigidBodyStar", std::move(star)));
+    cards.push_back(card("SinglePointConstrList", {integer(1), integer(123456), integer(STAR_REFERENCE_NODE)}));
+    const std::array<std::array<int, 2>, 4> corners{{{0, 0}, {divisions, 0}, {divisions, divisions}, {0, divisions}}};
+    const std::array<std::array<double, 3>, 4> forces{{{1, 0.5, 2}, {-0.3, 1, -1}, {0.7, -0.2, 3}, {0.1, 0.4, -0.5}}};
+    for (std::size_t corner = 0; corner < corners.size(); ++corner)
+    {
+        const std::array<double, 3>& force = forces[corner];
+        cards.push_back(card("PointForceLoad", {integer(2), integer(id(corners[corner][0], corners[corner][1])), {},
+                                                real(1), real(force[0]), real(force[1]), real(force[2])}));
+        applied.add({double(corners[corner][0]) / divisions - reference[0],
+                     double(corners[corner][1]) / divisions - reference[1], -reference[2]},
+                    force);
     }
     return cards;
 }
@@ -263,15 +332,21 @@ WavePatch wavePatch(int cells, double height)
     return patch;
 }
 
+// The rows of the nodal tables of `kind` of a run by grid point: their six components.
+std::map<std::int32_t, std::vector<double>> nodalRowsOf(const oos::api::AnalysisOutput& run, const std::string& kind)
+{
+    std::map<std::int32_t, std::vector<double>> rows;
+    for (const auto& table : run.tables.nodalTables)
+        if (table.kind == kind)
+            for (std::size_t row = 0; row < table.rowCount(); ++row)
+                rows[table.ids[row]].assign(table.values.data() + 6 * row, table.values.data() + 6 * row + 6);
+    return rows;
+}
+
 // The displacements of a run by grid point: its six components.
 std::map<std::int32_t, std::vector<double>> displacementsOf(const oos::api::AnalysisOutput& run)
 {
-    std::map<std::int32_t, std::vector<double>> moved;
-    for (const auto& table : run.tables.nodalTables)
-        if (table.kind == "displacements")
-            for (std::size_t row = 0; row < table.rowCount(); ++row)
-                moved[table.ids[row]].assign(table.values.data() + 6 * row, table.values.data() + 6 * row + 6);
-    return moved;
+    return nodalRowsOf(run, "displacements");
 }
 
 // The largest difference between two sets of displacements over the largest displacement of the first; infinite when
@@ -408,6 +483,82 @@ CHECK_CASE("bridge: modelFromDeck gives the statics of a rod made in memory")
                   runner.expect(!run.condensation.has_value(), "no condensation summary on the full path");
                   if (moved.contains(ROD_FREE_NODE))
                       runner.expectNear(moved.at(ROD_FREE_NODE)[0], ROD_DISPLACEMENT, 1.0e-12, "FL/(EA)");
+              });
+}
+
+// The stiffness of a model with dependent degrees of freedom is reduced in place (assembly::MsetElimination), and
+// the forces of constraint read the stiffness of before through the blocks saved (linalg::OriginalMatrix). The
+// reference point of the star has no element: its rows of the assembled stiffness are zero and those of the reduced
+// one hold the whole plate, so a force of constraint read in the reduced matrix would not be the reaction.
+CHECK_CASE("bridge: the reaction of a plate held by a rigid star balances its loads")
+{
+    reporting(runner,
+              [&]
+              {
+                  Wrench applied;
+                  Deck deck = oor::api::Deck::createModel();
+                  oor::api::setSolution(*deck, "LinearStatics");
+                  const std::vector<oor::api::ControlRecord> controls = {
+                      {"SinglePointConstrSelection", {"1"}, {}},   {"DisplacementOutput", {"All"}, {}},
+                      {"SinglePointConstrForceOutput", {"All"}, {}}, {"MultiPointConstrForceOutput", {"All"}, {}},
+                      {"SubcaseStart", {"1"}, {}},                 {"StaticLoadSelection", {"2"}, {}}};
+                  oor::api::setCaseControl(*deck, controls);
+                  oor::api::insertCards(*deck, starPlateCards(STAR_PLATE_DIVISIONS, applied));
+                  deck->applyDefaults();
+                  runner.expect(deck->checkReferences().empty(), "the references of the deck of the plate");
+                  const auto model = oos::api::modelFromDeck(deck);
+                  const auto run = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, {});
+
+                  const auto reactions = nodalRowsOf(run, "singlePointConstrForces");
+                  runner.expect(reactions.contains(STAR_REFERENCE_NODE),
+                                "the force of constraint of the reference point of the star");
+                  double largest = 0.0;
+                  for (const double value : applied.force)
+                      largest = std::max(largest, std::fabs(value));
+                  for (const double value : applied.moment)
+                      largest = std::max(largest, std::fabs(value));
+                  if (reactions.contains(STAR_REFERENCE_NODE))
+                  {
+                      const std::vector<double>& reaction = reactions.at(STAR_REFERENCE_NODE);
+                      for (std::size_t c = 0; c < 3; ++c)
+                      {
+                          runner.expectNear(reaction[c], -applied.force[c], STAR_REACTION_TOLERANCE * largest,
+                                            "the reaction force " + std::to_string(c + 1));
+                          runner.expectNear(reaction[3 + c], -applied.moment[c], STAR_REACTION_TOLERANCE * largest,
+                                            "the reaction moment " + std::to_string(c + 1));
+                      }
+                  }
+
+                  // The forces of the star: on its nine grid points they carry the loads to the reference point, on
+                  // which they are the opposite of the reaction; together they are no force and no moment.
+                  const auto starForces = nodalRowsOf(run, "multiPointConstrForces");
+                  const int middle = STAR_PLATE_DIVISIONS / 2;
+                  if (starForces.contains(STAR_REFERENCE_NODE) && reactions.contains(STAR_REFERENCE_NODE))
+                      for (std::size_t c = 0; c < 6; ++c)
+                          runner.expectNear(starForces.at(STAR_REFERENCE_NODE)[c],
+                                            -reactions.at(STAR_REFERENCE_NODE)[c], STAR_REACTION_TOLERANCE * largest,
+                                            "the force of the star on its reference point, component " +
+                                                std::to_string(c + 1));
+                  Wrench sum;
+                  for (const auto& [grid, row] : starForces)
+                  {
+                      std::array<double, 3> arm{0.0, 0.0, 0.0};
+                      if (grid != STAR_REFERENCE_NODE)
+                      {
+                          const int i = (grid - 1) / (STAR_PLATE_DIVISIONS + 1);
+                          const int j = (grid - 1) % (STAR_PLATE_DIVISIONS + 1);
+                          arm = {double(i - middle) / STAR_PLATE_DIVISIONS, double(j - middle) / STAR_PLATE_DIVISIONS,
+                                 -STAR_REFERENCE_HEIGHT};
+                      }
+                      sum.add(arm, {row[0], row[1], row[2]}, {row[3], row[4], row[5]});
+                  }
+                  for (std::size_t c = 0; c < 3; ++c)
+                  {
+                      runner.expectNear(sum.force[c], 0.0, STAR_REACTION_TOLERANCE * largest,
+                                        "the forces of the star sum to none, component " + std::to_string(c + 1));
+                      runner.expectNear(sum.moment[c], 0.0, STAR_REACTION_TOLERANCE * largest,
+                                        "the moments of the star sum to none, component " + std::to_string(c + 1));
+                  }
               });
 }
 

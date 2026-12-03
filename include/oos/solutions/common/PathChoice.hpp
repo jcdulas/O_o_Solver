@@ -40,9 +40,10 @@ enum class PathAnalysis : std::uint8_t
 // The estimated cost of one path, as the choice reads it (the pre-flight estimates).
 struct PathCost
 {
-    // The smallest memory budget the path runs in: the full path's factorisation, matrices, vectors and output tables;
-    // the condensed path's memory plan in the memory mode of the run. Nothing when not estimated: the condensed path's
-    // memory plan is made only when the choice depends on it (PathChoice::needsCondensedMemory).
+    // The smallest memory budget the path runs in: the full path's model, matrices, factorisation, vectors and output
+    // tables (estimateFullPathMemory, the estimate api::estimateRun gives); the condensed path's memory plan in the
+    // memory mode of the run. Nothing when not estimated: the condensed path's memory plan is made only when the
+    // choice depends on it (PathChoice::needsCondensedMemory).
     std::optional<std::uint64_t> memoryBytes;
     double seconds = 0.0; // its estimated time on the run's threads
 };
@@ -52,9 +53,9 @@ struct PathCost
 struct PathChoiceInputs
 {
     PathAnalysis analysis = PathAnalysis::Statics;
-    std::int64_t dofCount = 0; // the g set
+    std::int64_t dofCount = 0; // the DOFs the full path factorises
     // The memory of the full factorisation (factor, update stack and indices: SymbolicFactor::memoryPeakBytes of the
-    // whole model, StaticPreflight); nothing when not estimated (a model above maxFullPathDofs needs no estimate).
+    // whole model); nothing when not estimated (a model above maxFullPathDofs needs no estimate).
     std::optional<std::uint64_t> fullFactorBytes;
     std::uint64_t budgetBytes = 0;
     // PARAM InertiaRelief = −2 (the supports chosen by the solver), which the condensed path refuses: such a static

@@ -104,7 +104,7 @@ for (const [analysis, deck] of [["modes", modesDeck], ["buckling", bucklingDeck]
       assert.ok(lanczos.full.terms.some((term) => term.name === "Lanczos basis and eigenvectors"));
       assert.ok(lanczos.full.terms.some((term) => /^stiffness and .*matrices$/.test(term.name)));
       assert.equal(lanczos.condensed.estimated, false);
-      assert.match(lanczos.condensed.note, /estimated for statics only/);
+      assert.match(lanczos.condensed.note, /estimated for the settings that take it/);
       const run = solver.run(model, analysis, { memoryBytes: lanczos.full.memoryBytes });
       assert.ok(run.report.peakBudgetBytes <= lanczos.full.memoryBytes);
       // The factor in scratch files: the note says where the factor is, and the terms count the blocks of the spool

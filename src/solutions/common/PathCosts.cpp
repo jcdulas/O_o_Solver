@@ -11,10 +11,6 @@ namespace oos::solutions
 namespace
 {
 
-// The copies of the stiffness the full path holds beside its factor: Kgg and Knn, which the factorisation reads in
-// their node blocks (linalg::BlockFrontSource).
-constexpr std::uint64_t FULL_PATH_STIFFNESS_COPIES = 2;
-
 constexpr std::array<output::OutputKind, 5> NODAL_KINDS{
     output::OutputKind::Displacement, output::OutputKind::SpcForces, output::OutputKind::MpcForces,
     output::OutputKind::AppliedLoads, output::OutputKind::GridPointForces};
@@ -61,8 +57,6 @@ PathCostEstimate estimatePathCosts(const reduction::CondensationPlan& plan,
     const reduction::InterfaceEstimate& full = plan.fullPathEstimate();
     estimate.dofCount = full.dofCount;
     estimate.fullFactorBytes = full.memoryPeakBytes;
-    estimate.full.memoryBytes = full.memoryPeakBytes + FULL_PATH_STIFFNESS_COPIES * sizeof(double) *
-                                                           static_cast<std::uint64_t>(full.matrixValueCount);
     estimate.full.seconds = full.flopCount / reduction::ESTIMATE_FLOP_RATE;
 
     double condensedFlops = plan.interfaceEstimate().flopCount;

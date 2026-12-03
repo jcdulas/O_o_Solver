@@ -988,7 +988,7 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
         if (plan.decision != reduction::UnitDecision::Condensed)
             m_record.fullUnits.push_back(plan.unitId);
     m_record.preparationSeconds = clock.lap();
-    if (inputs.stage == CondensedStage::MemoryPlan)
+    if (inputs.stage == CondensedStage::MemoryPlan || inputs.plansOnly)
         return;
 
     // 5. The units, wave by wave (the Condensation stage stops after them; an eigenvalue analysis goes on to the
@@ -1400,7 +1400,7 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
     if (consumers.size() > LISTED_CONSUMERS)
         consumers.resize(LISTED_CONSUMERS);
     record.largestConsumers = std::move(consumers);
-    if (inputs.stage == CondensedStage::MemoryPlan)
+    if (inputs.stage == CondensedStage::MemoryPlan || inputs.plansOnly)
         return; // an estimate (a check): the budget is not enforced
     memoryPlan.requireFits(budget);
     schedulerOptions.laterPhaseBytes = memoryPlan.laterPhaseBytes();

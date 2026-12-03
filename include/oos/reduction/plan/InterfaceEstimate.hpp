@@ -30,7 +30,8 @@ struct InterfacePart
 // too large interface factor is seen before the work starts.
 //
 // The interface problem's points: the boundary points of the condensed units, the points of the units kept full and
-// the connection-only points of the connection system, those with free DOFs (every relation eliminated). Its graph:
+// the connection-only points of the connection system, those with DOFs it solves (PlanGraph::solvedDofCounts: every
+// relation eliminated, and the DOFs nothing stiffens held by its singularity processor). Its graph:
 // the couplings of the model between these points (connections, the elements of the full units, the dependent DOFs
 // eliminated at the interface) and the structural pattern of each K* (a clique on the boundary points each connected
 // part of the unit's interior touches). Its ordering (orderOfLeastWork): the order that costs the factorisation the

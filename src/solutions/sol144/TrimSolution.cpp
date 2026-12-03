@@ -387,8 +387,16 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         condensedInputs.cancellation = cancellation;
         condensedInputs.cache = m_options.cache;
         condensedInputs.cacheModelTag = m_options.cacheModelTag;
+        condensedInputs.plansOnly = m_options.plansCondensedMemory;
         advance(beginStage(monitor, "condensation", 1));
         condensed = std::make_unique<CondensedStatics>(condensedInputs, budget, sink);
+        if (m_options.plansCondensedMemory)
+        {
+            results.path = AnalysisPath::Condensed;
+            results.condensed = condensed->record();
+            results.diagnostics = sink.diagnostics();
+            return results;
+        }
         for (const output::OutputPlan& plan : plans)
             condensedPlans.push_back(condensed->outputPlanOf(plan));
         results.path = AnalysisPath::Condensed;

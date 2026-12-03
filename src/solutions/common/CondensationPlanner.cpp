@@ -268,10 +268,10 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
     m_nodeIds = base::BudgetedBuffer<base::EntityId>(budget, nodeCount, "plan: point IDs");
     m_unconstrainedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: unconstrained DOFs");
     m_freeDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: free DOFs");
-    m_stiffenedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: stiffened DOFs");
-    // The points a relation reaches keep every free DOF (a relation may give a rotation its stiffness); the others
-    // those an element stiffens (ElementConnectivity::stiffenedComponents: bit c of a grid point's component c + 1,
-    // bit 0 of a scalar point).
+    m_solvedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: solved DOFs");
+    // The DOFs an analysis solves (reduction::PlanGraph): the points a relation reaches keep every free DOF (a
+    // relation may give a rotation its stiffness); the others those an element stiffens
+    // (ElementConnectivity::stiffenedComponents: bit c of a grid point's component c + 1, bit 0 of a scalar point).
     base::BudgetedBuffer<std::uint8_t> isRelated(budget, nodeCount, "plan: points of relations");
     for (const std::int32_t node : couplings.groups().nodes)
         isRelated[static_cast<std::size_t>(node)] = 1;
@@ -290,7 +290,7 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
         const assembly::DofMap::NodeDofs nodeDofs = dofMap.dofsOfNode(static_cast<std::int32_t>(node));
         std::int32_t unconstrained = 0;
         std::int32_t free = 0;
-        std::int32_t stiffened = 0;
+        std::int32_t solved = 0;
         bool isPartial = false;
         const bool keepsEveryDof = isEntity || isRelated[node] != 0;
         for (int component = 0; component < nodeDofs.count; ++component)
@@ -304,11 +304,11 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
             if (isDependent[dof] != 0)
                 continue;
             ++free;
-            stiffened += keepsEveryDof || ((stiffenedComponents[node] >> component) & 1U) != 0 ? 1 : 0;
+            solved += keepsEveryDof || ((stiffenedComponents[node] >> component) & 1U) != 0 ? 1 : 0;
         }
         m_unconstrainedDofCounts[node] = unconstrained;
         m_freeDofCounts[node] = free;
-        m_stiffenedDofCounts[node] = stiffened;
+        m_solvedDofCounts[node] = solved;
         if (isPartial && isEntity)
             varyingEntityNodes.push_back(static_cast<std::int32_t>(node));
         else if (isPartial)
@@ -409,8 +409,9 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
                                      entry.independentNodes.end());
         dependentList.push_back(std::move(entry));
     }
-    m_planGraph = std::make_unique<reduction::PlanGraph>(*m_graph, m_nodeIds.span(), m_unconstrainedDofCounts.span(),
-                                                         m_freeDofCounts.span(), m_positions.span(),
+    const reduction::PlanGraph::DofCounts dofCounts{m_unconstrainedDofCounts.span(), m_freeDofCounts.span(),
+                                                    m_solvedDofCounts.span()};
+    m_planGraph = std::make_unique<reduction::PlanGraph>(*m_graph, m_nodeIds.span(), dofCounts, m_positions.span(),
                                                          std::move(dependentList), entityNodes);
 
     // The spiders and the measurement of each relation on this model.
@@ -541,12 +542,7 @@ reduction::InterfaceEstimate CondensationPlanner::fullPathEstimate() const
     std::vector<base::EntityId> nodeIds(m_nodeIds.span().begin(), m_nodeIds.span().end()); // bounded by the points
     std::sort(nodeIds.begin(), nodeIds.end());
     const reduction::InterfacePart whole{false, nodeIds, {}};
-    // The plan graph with the DOFs the full path factorises as the free DOFs of each point.
-    const reduction::PlanGraph graph(
-        *m_graph, m_nodeIds.span(), m_unconstrainedDofCounts.span(), m_stiffenedDofCounts.span(), m_positions.span(),
-        std::vector<reduction::DependentPoint>(m_planGraph->dependents().begin(), m_planGraph->dependents().end()),
-        m_planGraph->sharedEntityNodes());
-    return reduction::InterfaceEstimate::estimate(graph, {&whole, 1}, {}, {}, *m_budget, m_pool);
+    return reduction::InterfaceEstimate::estimate(*m_planGraph, {&whole, 1}, {}, {}, *m_budget, m_pool);
 }
 
 reduction::DissectionUnits CondensationPlanner::dissect(const reduction::UnitSet& units,
@@ -608,12 +604,15 @@ reduction::CondensationPlan CondensationPlanner::plan(const reduction::UnitSet& 
                                            glue.interfaceRelations);
 
     // The plan graph of this plan: the REFC DOFs of each absorbed RigidInterpolation are no longer dependent but
-    // reference DOFs of the change of basis, free DOFs of the unit and of the interface problem; the rows of the given
-    // GA (GB) of an absorbed fastener side leave the relations, the pierced element's grid point standing for the side
-    // carrying its DOFs.
+    // reference DOFs of the change of basis, free DOFs of the unit and of the interface problem (which solves them:
+    // the relation stiffens them); the rows of the given GA (GB) of an absorbed fastener side leave the relations, the
+    // pierced element's grid point standing for the side carrying its DOFs.
     const std::span<const std::int32_t> freeCounts = m_freeDofCounts.span();
+    const std::span<const std::int32_t> solvedCounts = m_solvedDofCounts.span();
     base::BudgetedBuffer<std::int32_t> freedCounts(*m_budget, freeCounts.size(), "plan: free DOFs, spiders absorbed");
+    base::BudgetedBuffer<std::int32_t> freedSolved(*m_budget, freeCounts.size(), "plan: solved DOFs, spiders absorbed");
     std::copy(freeCounts.begin(), freeCounts.end(), freedCounts.data());
+    std::copy(solvedCounts.begin(), solvedCounts.end(), freedSolved.data());
     std::vector<reduction::DependentPoint> dependents; // bounded by the dependent points, as the planner's own
     const std::vector<reduction::DependentPoint> resolved = resolvedDependents(freed);
     for (const reduction::DependentPoint& entry : m_chainRows.empty() ? m_planGraph->dependents() : resolved)
@@ -629,13 +628,18 @@ reduction::CondensationPlan CondensationPlanner::plan(const reduction::UnitSet& 
         if (isFreed)
         {
             if (found->isFreeAtReference)
+            {
                 freedCounts[static_cast<std::size_t>(entry.node)] += entry.dofCount;
+                freedSolved[static_cast<std::size_t>(entry.node)] += entry.dofCount;
+            }
             continue;
         }
         dependents.push_back(entry);
     }
-    const reduction::PlanGraph graph(*m_graph, m_nodeIds.span(), m_unconstrainedDofCounts.span(), freedCounts.span(),
-                                     m_positions.span(), std::move(dependents), m_planGraph->sharedEntityNodes());
+    const reduction::PlanGraph::DofCounts dofCounts{m_unconstrainedDofCounts.span(), freedCounts.span(),
+                                                    freedSolved.span()};
+    const reduction::PlanGraph graph(*m_graph, m_nodeIds.span(), dofCounts, m_positions.span(), std::move(dependents),
+                                     m_planGraph->sharedEntityNodes());
     return reduction::CondensationPlan(absorption, boundaries, graph, request, *m_budget, m_pool, &spiders,
                                        glue.interfaceRelations);
 }

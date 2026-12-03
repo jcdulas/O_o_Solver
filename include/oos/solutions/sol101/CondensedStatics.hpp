@@ -483,6 +483,11 @@ public:
         // enforced); with Condensation after step 5, the memory plan counting the condensation phase only (no
         // interface, recovery, case or result follows) and no unit recovered.
         CondensedStage stage = CondensedStage::Complete;
+        // Stop after the memory plan of `stage` (step 4: the plan recorded, never enforced, nothing condensed): the
+        // estimate of the condensed path of an analysis that goes on after the Condensation stage (normal modes,
+        // buckling) or makes its own solves on the units (a trim). The MemoryPlan stage is this for a complete
+        // static run. The object then serves record() alone.
+        bool plansOnly = false;
         // Whether each constraint set is kept with its interface factor and the units (takeKeptSets(): the
         // sensitivities of a design point solve on them), and whether the units a design point drives (a non-empty
         // design stamp) are recovered whatever the outputs ask (their pseudo-loads need their displacements).

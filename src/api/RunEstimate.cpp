@@ -4,6 +4,7 @@
 #include "CondensationPlanning.hpp"
 #include "KeptPlanner.hpp"
 #include "RunSettings.hpp"
+#include "oos/aero/trim/TrimCase.hpp"
 #include "oos/api/Threading.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
@@ -15,7 +16,10 @@
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 #include "oos/solutions/common/FullPathMemory.hpp"
+#include "oos/linalg/dense/KernelSelection.hpp"
 #include "oos/solutions/sol101/CondensedStatics.hpp"
+#include "oos/solutions/sol103/ModesSolution.hpp"
+#include "oos/solutions/sol105/BucklingSolution.hpp"
 #include "oos/solutions/sol144/TrimSolution.hpp"
 
 #include <algorithm>
@@ -27,21 +31,6 @@ namespace oos::api
 
 namespace
 {
-
-// The eigenvalue solver of the settings, as the solutions name it.
-solutions::EigenSolver eigenSolverOf(const AnalysisSettings& settings)
-{
-    switch (settings.eigenSolver.solver)
-    {
-    case EigenSolver::Substructuring:
-        return solutions::EigenSolver::Substructuring;
-    case EigenSolver::OutOfCore:
-        return solutions::EigenSolver::OutOfCore;
-    case EigenSolver::Lanczos:
-        break;
-    }
-    return solutions::EigenSolver::Lanczos;
-}
 
 // The estimate of the full path as the API gives it.
 PathEstimate pathEstimateOf(solutions::FullPathMemory memory)
@@ -65,15 +54,7 @@ PathEstimate fullPathOf(const input::ModelSnapshot& snapshot, const solutions::C
     const reduction::InterfaceEstimate factor = planner.fullPathEstimate();
     estimate.dofs = planner.analysisModel().dofMap().gSetSize();
     estimate.solvedDofs = factor.dofCount;
-    solutions::FullPathRequest request;
-    request.analysis = kind;
-    request.subcases = settings.subcases;
-    request.cornerResults = settings.cornerResults;
-    request.envelopes = settings.envelopes;
-    request.keepsCaseTables = settings.keepsCaseTables;
-    request.eigenSolver = eigenSolverOf(settings);
-    request.threadCount = threadCount;
-    request.modelBytes = modelBytes;
+    const solutions::FullPathRequest request = fullPathRequestOf(kind, settings, threadCount, modelBytes);
     try
     {
         return pathEstimateOf(solutions::estimateFullPathMemory(snapshot, planner, factor, request, budget));
@@ -159,8 +140,8 @@ PathEstimate condensedStaticsOf(const input::ModelSnapshot& snapshot, const Anal
 std::string noCondensedEstimate(Analysis analysis, bool hasPlanUnits)
 {
     if (analysis != Analysis::Statics)
-        return "the condensed path is estimated for statics only: the memory of the reduced problem of this analysis "
-               "depends on the modes its units keep";
+        return "the condensed path of this analysis is estimated for the settings that take it: ask a condensation "
+               "(\"recommended\", \"automatic\" or the units to condense) to estimate it";
     if (!hasPlanUnits)
         return "the model was read without its component tables and the settings give no automatic units: read the "
                "model with its component tables (modelFromReader(oor, deck, { condensation: true })) to estimate "
@@ -178,6 +159,118 @@ AnalysisSettings planSettingsOf(const AnalysisSettings& settings)
     return planSettings;
 }
 
+// The memory plan of a condensed path as its record gives it: its smallest budget, and its largest parts.
+void addMemoryPlan(PathEstimate& estimate, const solutions::CondensedMemoryRecord& memory)
+{
+    estimate.memoryBytes = std::max(estimate.memoryBytes, memory.estimatedMinimumBytes);
+    for (const base::MemoryConsumer& consumer : memory.largestConsumers)
+        estimate.terms.push_back({consumer.label, consumer.bytes});
+}
+
+// The condensed path of a trim as its memory plan estimates it: the plan of a static run on its subcases, which the
+// trim enforces before it condenses anything (TrimOptions::plansCondensedMemory).
+PathEstimate condensedTrimOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
+                             const PlannedCondensation& planned,
+                             std::shared_ptr<const elements::SnapshotIndex> index, base::MemoryBudget& budget,
+                             base::ThreadPool* pool)
+{
+    solutions::TrimOptions options;
+    options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
+    options.links = aero::trimLinks(snapshot);
+    options.links.insert(options.links.end(), settings.links.begin(), settings.links.end());
+    options.pool = pool;
+    options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
+    options.condensation = planned.forAnalysis();
+    options.snapshotIndex = std::move(index);
+    options.plansCondensedMemory = true;
+    const solutions::TrimResults results = solutions::TrimSolution(snapshot, options).run(budget);
+    PathEstimate estimate;
+    if (!results.condensed)
+    {
+        estimate.note = "the run takes the full path on this plan";
+        return estimate;
+    }
+    estimate.isEstimated = true;
+    addMemoryPlan(estimate, results.condensed->memory);
+    estimate.note = base::concatenate(
+        {results.condensed->memory.modeReason,
+         "; the aerodynamic matrices and the solves of the trim on the interface problem are not counted"});
+    return estimate;
+}
+
+// What the note of a lower bound says of the rest of the run.
+constexpr const char* MODES_NOT_COUNTED =
+    "beyond it the memory depends on the fixed-interface modes the units keep (up to their cut-off frequency), whose "
+    "number is known once they are solved: the modes of the units, the reduced eigenvalue problem and the recovery of "
+    "the shapes are not counted";
+
+// What the condensed path of normal modes needs at least: the memory plan of the condensation of its units with their
+// mass, which the run enforces before it condenses anything (ModesOptions::plansCondensedMemory).
+PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
+                              const PlannedCondensation& planned,
+                              std::shared_ptr<const elements::SnapshotIndex> index, base::MemoryBudget& budget,
+                              base::ThreadPool* pool)
+{
+    solutions::ModesOptions options;
+    options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
+    options.pool = pool;
+    options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
+    options.condensation = planned.forAnalysis();
+    options.snapshotIndex = std::move(index);
+    options.plansCondensedMemory = true;
+    const solutions::ModesResults results = solutions::ModesSolution(snapshot, options).run(budget);
+    PathEstimate estimate;
+    if (!results.condensed)
+    {
+        estimate.note = "the run takes the full path on this plan";
+        return estimate;
+    }
+    estimate.isLowerBound = true;
+    addMemoryPlan(estimate, results.condensed->memory);
+    estimate.note = base::concatenate(
+        {"the least the run needs, for the condensation of its units (its memory plan); ", MODES_NOT_COUNTED});
+    return estimate;
+}
+
+// What the condensed path of buckling needs at least: the larger of the memory plan of the condensed static solve
+// of its preload and of that of the condensation of its units for the buckling solves
+// (BucklingOptions::plansCondensedMemory).
+PathEstimate condensedBucklingOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
+                                 const PlannedCondensation& planned,
+                                 std::shared_ptr<const elements::SnapshotIndex> index, base::MemoryBudget& budget,
+                                 base::ThreadPool* pool)
+{
+    solutions::BucklingOptions options;
+    options.subcases = settings.subcases;
+    options.cornerResults = settings.cornerResults;
+    options.pool = pool;
+    options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
+    options.condensation = planned.forAnalysis();
+    options.snapshotIndex = std::move(index);
+    options.plansCondensedMemory = true;
+    const solutions::BucklingResults results = solutions::BucklingSolution(snapshot, options).run(budget);
+    PathEstimate estimate;
+    if (!results.condensed)
+    {
+        estimate.note = "the run takes the full path on this plan";
+        return estimate;
+    }
+    estimate.isLowerBound = true;
+    // The terms of the larger of the two plans.
+    const solutions::CondensedMemoryRecord& buckling = results.condensed->memory;
+    const solutions::CondensedMemoryRecord* preload =
+        results.preload.condensed ? &results.preload.condensed->memory : nullptr;
+    const bool isPreloadLarger = preload != nullptr && preload->estimatedMinimumBytes > buckling.estimatedMinimumBytes;
+    addMemoryPlan(estimate, isPreloadLarger ? *preload : buckling);
+    estimate.note = base::concatenate(
+        {"the least the run needs, for ",
+         isPreloadLarger ? "the condensed static solve of its preload" : "the condensation of its units",
+         " (the larger of the memory plans of the two); ", MODES_NOT_COUNTED});
+    return estimate;
+}
+
 // The verdicts of both paths against the budget, and what to do.
 void conclude(RunEstimate& estimate)
 {
@@ -192,6 +285,25 @@ void conclude(RunEstimate& estimate)
     const char* otherSetting = estimate.isCondensedPath ? "run without condensation"
                                                          : "run with a condensation (\"recommended\" or \"automatic\")";
     const std::string budget = base::formatBytes(estimate.budgetBytes);
+    if (taken.isLowerBound)
+    {
+        // What the path needs at least: a budget below it is refused, a budget above it is not known to hold.
+        const std::string least = base::formatBytes(taken.memoryBytes);
+        if (taken.memoryBytes > estimate.budgetBytes)
+        {
+            estimate.fits = false;
+            estimate.advice = base::concatenate(
+                {"the run does not fit: ", takenName, " needs at least ", least, ", above the ", budget,
+                 " it may use",
+                 other.fits ? base::concatenate({"; ", otherName, " needs about ",
+                                                 base::formatBytes(other.memoryBytes), ": ", otherSetting})
+                            : std::string()});
+            return;
+        }
+        estimate.advice = base::concatenate({takenName, " of this run has no estimate of its whole: it needs at least ",
+                                             least, ", within the ", budget, " it may use; ", taken.note});
+        return;
+    }
     if (!taken.isEstimated)
     {
         estimate.advice = base::concatenate({takenName, " of this run has no estimate: ", taken.note});
@@ -290,6 +402,26 @@ void estimateOther(const input::ModelSnapshot& snapshot, Analysis analysis, cons
         condensationPlanOf(snapshot, kind, settings, retained, budget, pool, planDiagnostics, index);
     estimate.isCondensedPath = planned.forAnalysis() != nullptr && !planned.plan->isFullPath();
     estimate.pathChoice = planned.pathChoice;
+    if (!estimate.isCondensedPath)
+    {
+        estimate.condensed.note = planned.plan->isFullPath()
+                                      ? base::concatenate({"no unit to condense: ", planned.plan->note()})
+                                      : std::string("the solver chose the full path for these settings");
+        return;
+    }
+    // The condensed path the run takes, planned as the run plans it (nothing condensed).
+    switch (analysis)
+    {
+    case Analysis::Modes:
+        estimate.condensed = condensedModesOf(snapshot, settings, planned, std::move(index), budget, pool);
+        break;
+    case Analysis::Buckling:
+        estimate.condensed = condensedBucklingOf(snapshot, settings, planned, std::move(index), budget, pool);
+        break;
+    default:
+        estimate.condensed = condensedTrimOf(snapshot, settings, planned, std::move(index), budget, pool);
+        break;
+    }
 }
 
 } // namespace

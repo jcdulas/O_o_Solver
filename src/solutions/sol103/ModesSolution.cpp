@@ -547,7 +547,15 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         inputs.cancellation = cancellation;
         inputs.stage = CondensedStage::Condensation;
         inputs.isCraigBampton = true;
+        inputs.plansOnly = m_options.plansCondensedMemory;
         condensed = std::make_unique<CondensedStatics>(inputs, budget, sink);
+        if (m_options.plansCondensedMemory)
+        {
+            results.path = AnalysisPath::Condensed;
+            results.condensed = condensed->record();
+            results.diagnostics = sink.diagnostics();
+            return results;
+        }
         // The plans of the subcases, in their order (modalPlans); the stresses of the shells at their grid points
         // are left out when a unit is not recovered (CondensedStatics::outputPlanOf).
         for (std::size_t s = 0; s < modalPlans.size(); ++s)

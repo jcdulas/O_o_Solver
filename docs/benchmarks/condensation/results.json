@@ -1,6 +1,6 @@
 {
  "format": 1,
- "date": "2026-12-01T19:46:00.281373+00:00",
+ "date": "2026-12-03T18:43:25.123944+00:00",
  "machine": {
   "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
   "physical_cores": 6,
@@ -9,7 +9,7 @@
   "os": "Windows-11-10.0.26200-SP0"
  },
  "software": {
-  "oo-solver": "0.2.12",
+  "oo-solver": "0.3.0",
   "oo-model": "0.2.4",
   "python": "3.13.3"
  },
@@ -17,7 +17,7 @@
   "threads": 12,
   "panels": 36
  },
- "note": "the sources that follow version 0.2.12 (a development build of the package)",
+ "note": "the sources that follow version 0.3.0 (a development build of the package)",
  "runs": [
   {
    "divisions": 20,
@@ -29,20 +29,20 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.049834299948997796,
-   "model_s": 0.013607400003820658,
-   "run_s": 2.4064937999937683,
+   "read_s": 0.05168369994498789,
+   "model_s": 0.02155770012177527,
+   "run_s": 2.517183099873364,
    "budget_peak_bytes": 541960012,
    "stages": {
-    "setup": 0.0780592,
-    "assembly": 0.0546382,
-    "loadBasis": 0.0007456,
-    "factorisation": 0.1286811,
-    "solve": 0.0270655,
-    "recovery": 2.1145981
+    "setup": 0.0870083,
+    "assembly": 0.0495253,
+    "loadBasis": 0.0006464,
+    "factorisation": 0.1407364,
+    "solve": 0.0258842,
+    "recovery": 2.2112188
    },
    "units": null,
-   "peak_memory_bytes": 611463168
+   "peak_memory_bytes": 609906688
   },
   {
    "divisions": 20,
@@ -54,17 +54,17 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.050453800009563565,
-   "model_s": 0.05360650003422052,
-   "run_s": 1.0345183000899851,
-   "budget_peak_bytes": 439294328,
+   "read_s": 0.04867960000410676,
+   "model_s": 0.05338909989222884,
+   "run_s": 1.0660313998814672,
+   "budget_peak_bytes": 439296120,
    "stages": {
-    "setup": 0.049108599999999995,
+    "setup": 0.0492244,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.1569859,
+    "factorisation": 0.1556538,
     "solve": 0.0,
-    "recovery": 0.7029953
+    "recovery": 0.7400977999999999
    },
    "units": null,
    "condensation": {
@@ -76,7 +76,7 @@
     "note": ""
    },
    "difference": 1.5065020933376385e-08,
-   "peak_memory_bytes": 523018240
+   "peak_memory_bytes": 527667200
   },
   {
    "divisions": 20,
@@ -88,23 +88,23 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.04932939994614571,
-   "model_s": 0.2213738999562338,
-   "run_s": 2.3517323000123724,
+   "read_s": 0.052523599937558174,
+   "model_s": 0.23697090009227395,
+   "run_s": 2.360506600001827,
    "budget_peak_bytes": 541960012,
    "stages": {
-    "setup": 0.09309239999999999,
-    "assembly": 0.053354200000000004,
-    "loadBasis": 0.0006039,
-    "factorisation": 0.1291707,
-    "solve": 0.0262371,
-    "recovery": 2.0429603000000003
+    "setup": 0.0802002,
+    "assembly": 0.0544916,
+    "loadBasis": 0.000649,
+    "factorisation": 0.1297025,
+    "solve": 0.0268759,
+    "recovery": 2.0616198
    },
    "units": {
     "unit_count": 1,
     "dofs": 94626,
     "interface_dofs": 0,
-    "max_unit_bytes": 290889557,
+    "max_unit_bytes": 316708352,
     "largest_unit_bytes": 220925840
    },
    "condensation": {
@@ -116,7 +116,7 @@
     "note": "the model is one unit with no connection: it is solved on the full path whatever the plan"
    },
    "difference": 0.0,
-   "peak_memory_bytes": 617922560
+   "peak_memory_bytes": 620711936
   },
   {
    "divisions": 20,
@@ -128,23 +128,23 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.049301099963486195,
-   "model_s": 0.22694149997550994,
-   "run_s": 2.3576485000085086,
+   "read_s": 0.05447610002011061,
+   "model_s": 0.22477319999597967,
+   "run_s": 2.4075374000240117,
    "budget_peak_bytes": 541960012,
    "stages": {
-    "setup": 0.0896305,
-    "assembly": 0.053634,
-    "loadBasis": 0.0006922,
-    "factorisation": 0.1274004,
-    "solve": 0.0304265,
-    "recovery": 2.0492432000000003
+    "setup": 0.0792587,
+    "assembly": 0.0507666,
+    "loadBasis": 0.0006784,
+    "factorisation": 0.1317981,
+    "solve": 0.0259718,
+    "recovery": 2.1108223
    },
    "units": {
     "unit_count": 1,
     "dofs": 94626,
     "interface_dofs": 0,
-    "max_unit_bytes": 291165184,
+    "max_unit_bytes": 316648874,
     "largest_unit_bytes": 220925840
    },
    "condensation": {
@@ -156,7 +156,7 @@
     "note": "the model is one unit with no connection: it is solved on the full path whatever the plan"
    },
    "difference": 0.0,
-   "peak_memory_bytes": 619122688
+   "peak_memory_bytes": 618659840
   },
   {
    "divisions": 20,
@@ -168,17 +168,17 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.04982299997936934,
-   "model_s": 0.05497330008074641,
-   "run_s": 1.0756830000318587,
-   "budget_peak_bytes": 444433592,
+   "read_s": 0.05416480009444058,
+   "model_s": 0.052847799845039845,
+   "run_s": 1.083240000065416,
+   "budget_peak_bytes": 444566648,
    "stages": {
-    "setup": 0.0483521,
+    "setup": 0.0549139,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.1923464,
+    "factorisation": 0.1875789,
     "solve": 0.0,
-    "recovery": 0.7119886999999999
+    "recovery": 0.7188808
    },
    "units": null,
    "condensation": {
@@ -191,12 +191,12 @@
    },
    "difference": 1.5065020933376385e-08,
    "reanalysis": {
-    "model_s": 0.04616319993510842,
-    "run_s": 0.9848652000073344,
+    "model_s": 0.04761639982461929,
+    "run_s": 0.9846254999283701,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 640475136
+   "peak_memory_bytes": 636022784
   },
   {
    "divisions": 20,
@@ -208,20 +208,20 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.05022159998770803,
-   "model_s": 0.012414199998602271,
-   "run_s": 2.3447308000177145,
+   "read_s": 0.05259820003993809,
+   "model_s": 0.012501800199970603,
+   "run_s": 2.3256083999294788,
    "budget_peak_bytes": 571406464,
    "stages": {
-    "setup": 0.0815854,
-    "assembly": 0.053051100000000004,
-    "loadBasis": 0.0006391,
-    "factorisation": 0.1260191,
-    "solve": 0.0279943,
-    "recovery": 2.0535035
+    "setup": 0.0812332,
+    "assembly": 0.0554784,
+    "loadBasis": 0.0006636,
+    "factorisation": 0.1282689,
+    "solve": 0.0267946,
+    "recovery": 2.0315703000000003
    },
    "units": null,
-   "peak_memory_bytes": 638578688
+   "peak_memory_bytes": 639938560
   },
   {
    "divisions": 20,
@@ -233,17 +233,17 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.04972569993697107,
-   "model_s": 0.05122899997513741,
-   "run_s": 2.7789510999573395,
-   "budget_peak_bytes": 689210600,
+   "read_s": 0.04772110003978014,
+   "model_s": 0.051474199863150716,
+   "run_s": 2.719239699887112,
+   "budget_peak_bytes": 690740456,
    "stages": {
-    "setup": 0.0513841,
+    "setup": 0.048198,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.1513825,
+    "factorisation": 0.1476939,
     "solve": 0.0,
-    "recovery": 2.4533953
+    "recovery": 2.3988739000000003
    },
    "units": null,
    "condensation": {
@@ -255,7 +255,7 @@
     "note": ""
    },
    "difference": 1.5065020933376385e-08,
-   "peak_memory_bytes": 776015872
+   "peak_memory_bytes": 774324224
   },
   {
    "divisions": 20,
@@ -267,23 +267,23 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.04856140003539622,
-   "model_s": 0.2237195000052452,
-   "run_s": 2.371897600009106,
+   "read_s": 0.04741519992239773,
+   "model_s": 0.21922859991900623,
+   "run_s": 2.309271499980241,
    "budget_peak_bytes": 571406464,
    "stages": {
-    "setup": 0.08464719999999999,
-    "assembly": 0.0558885,
-    "loadBasis": 0.0006235,
-    "factorisation": 0.1264901,
-    "solve": 0.0285445,
-    "recovery": 2.0684969
+    "setup": 0.07392850000000001,
+    "assembly": 0.051702,
+    "loadBasis": 0.0006499,
+    "factorisation": 0.124186,
+    "solve": 0.0281871,
+    "recovery": 2.0239215
    },
    "units": {
     "unit_count": 1,
     "dofs": 94626,
     "interface_dofs": 0,
-    "max_unit_bytes": 291745024,
+    "max_unit_bytes": 319454037,
     "largest_unit_bytes": 220925840
    },
    "condensation": {
@@ -295,7 +295,7 @@
     "note": "the model is one unit with no connection: it is solved on the full path whatever the plan"
    },
    "difference": 0.0,
-   "peak_memory_bytes": 648867840
+   "peak_memory_bytes": 650268672
   },
   {
    "divisions": 20,
@@ -307,23 +307,23 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.049154700012877584,
-   "model_s": 0.22459979995619506,
-   "run_s": 2.398946899920702,
+   "read_s": 0.05085320002399385,
+   "model_s": 0.22302959999069571,
+   "run_s": 2.2933104999829084,
    "budget_peak_bytes": 571406464,
    "stages": {
-    "setup": 0.09287580000000001,
-    "assembly": 0.068596,
-    "loadBasis": 0.000655,
-    "factorisation": 0.1343869,
-    "solve": 0.0276385,
-    "recovery": 2.0681488
+    "setup": 0.0770435,
+    "assembly": 0.0506533,
+    "loadBasis": 0.0006436,
+    "factorisation": 0.125989,
+    "solve": 0.0267476,
+    "recovery": 2.0036159
    },
    "units": {
     "unit_count": 1,
     "dofs": 94626,
     "interface_dofs": 0,
-    "max_unit_bytes": 291725994,
+    "max_unit_bytes": 319426133,
     "largest_unit_bytes": 220925840
    },
    "condensation": {
@@ -335,7 +335,7 @@
     "note": "the model is one unit with no connection: it is solved on the full path whatever the plan"
    },
    "difference": 0.0,
-   "peak_memory_bytes": 649428992
+   "peak_memory_bytes": 648486912
   },
   {
    "divisions": 20,
@@ -347,17 +347,17 @@
    "elements": 14400,
    "fasteners": 1260,
    "cases": 36,
-   "read_s": 0.05414839996956289,
-   "model_s": 0.05264749994967133,
-   "run_s": 2.818047899985686,
-   "budget_peak_bytes": 696012776,
+   "read_s": 0.04857590002939105,
+   "model_s": 0.05357589991763234,
+   "run_s": 2.756550299935043,
+   "budget_peak_bytes": 693724904,
    "stages": {
-    "setup": 0.0502345,
+    "setup": 0.047902600000000004,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.1823869,
+    "factorisation": 0.1782804,
     "solve": 0.0,
-    "recovery": 2.4591216
+    "recovery": 2.409531
    },
    "units": null,
    "condensation": {
@@ -370,12 +370,12 @@
    },
    "difference": 1.5065020933376385e-08,
    "reanalysis": {
-    "model_s": 0.045318399905227125,
-    "run_s": 2.7401849000016227,
+    "model_s": 0.044598100008443,
+    "run_s": 2.8380516001489013,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 895500288
+   "peak_memory_bytes": 899338240
   },
   {
    "divisions": 40,
@@ -387,20 +387,20 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13365949993021786,
-   "model_s": 0.03254779998678714,
-   "run_s": 5.177737900055945,
+   "read_s": 0.1339803000446409,
+   "model_s": 0.03426519990898669,
+   "run_s": 5.0416672001592815,
    "budget_peak_bytes": 2212155260,
    "stages": {
-    "setup": 0.2992033,
-    "assembly": 0.17632599999999998,
-    "loadBasis": 0.0014666,
-    "factorisation": 0.5899569,
-    "solve": 0.0738632,
-    "recovery": 4.0343274000000005
+    "setup": 0.2913293,
+    "assembly": 0.1610048,
+    "loadBasis": 0.0014885,
+    "factorisation": 0.5467465,
+    "solve": 0.0751579,
+    "recovery": 3.963792
    },
    "units": null,
-   "peak_memory_bytes": 2301566976
+   "peak_memory_bytes": 2301648896
   },
   {
    "divisions": 40,
@@ -412,17 +412,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.1334379999898374,
-   "model_s": 0.15436050004791468,
-   "run_s": 4.155070200096816,
-   "budget_peak_bytes": 1604725204,
+   "read_s": 0.1299052000977099,
+   "model_s": 0.14944670000113547,
+   "run_s": 3.9781492000911385,
+   "budget_peak_bytes": 1604225556,
    "stages": {
-    "setup": 0.19601970000000002,
+    "setup": 0.1834695,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.7314075,
+    "factorisation": 0.69033,
     "solve": 0.0,
-    "recovery": 2.7358334
+    "recovery": 2.6386263000000003
    },
    "units": null,
    "condensation": {
@@ -434,7 +434,7 @@
     "note": ""
    },
    "difference": 2.3191724117580044e-07,
-   "peak_memory_bytes": 1725276160
+   "peak_memory_bytes": 1720164352
   },
   {
    "divisions": 40,
@@ -446,17 +446,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13753039995208383,
-   "model_s": 0.7900011000456288,
-   "run_s": 3.95946779998485,
-   "budget_peak_bytes": 1366829097,
+   "read_s": 0.12847790005616844,
+   "model_s": 0.7664474998600781,
+   "run_s": 3.820337099954486,
+   "budget_peak_bytes": 1356861747,
    "stages": {
-    "setup": 0.31176859999999995,
+    "setup": 0.2829812,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.7192498,
+    "factorisation": 0.6994075,
     "solve": 0.0,
-    "recovery": 2.761872
+    "recovery": 2.6891320000000003
    },
    "units": {
     "unit_count": 28,
@@ -474,7 +474,7 @@
     "note": ""
    },
    "difference": 7.109487235149938e-08,
-   "peak_memory_bytes": 1460981760
+   "peak_memory_bytes": 1473282048
   },
   {
    "divisions": 40,
@@ -486,17 +486,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13401619996875525,
-   "model_s": 0.7799758999608457,
-   "run_s": 4.033145200111903,
-   "budget_peak_bytes": 1346224913,
+   "read_s": 0.13079719990491867,
+   "model_s": 0.761283400002867,
+   "run_s": 3.9017576000187546,
+   "budget_peak_bytes": 1377124197,
    "stages": {
-    "setup": 0.2881815,
+    "setup": 0.27671409999999996,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.7170525,
+    "factorisation": 0.7096251,
     "solve": 0.0,
-    "recovery": 2.7458810000000002
+    "recovery": 2.6705613
    },
    "units": {
     "unit_count": 28,
@@ -510,11 +510,11 @@
     "full_units": 0,
     "interface_dofs": 16020,
     "path": "condensed",
-    "path_choice": "the condensed path: the full path fits the memory budget (14 GB: 1.23 GB) and their estimated times are within PATH_TIME_MARGIN = 1.5 times of each other (full 8.93 s, condensed 10.5 s): the size decides, the model has 361620 DOFs, more than FULL_PATH_MAX_DOFS (100000); if its memory plan fits the budget",
+    "path_choice": "the condensed path: the full path fits the memory budget (15.3 GB: 2.06 GB) and their estimated times are within PATH_TIME_MARGIN = 1.5 times of each other (full 8.93 s, condensed 10.5 s): the size decides, the model has 361620 DOFs, more than FULL_PATH_MAX_DOFS (100000); if its memory plan fits the budget",
     "note": ""
    },
    "difference": 7.109487235149938e-08,
-   "peak_memory_bytes": 1458434048
+   "peak_memory_bytes": 1457233920
   },
   {
    "divisions": 40,
@@ -526,17 +526,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13408759993035346,
-   "model_s": 0.14932790002785623,
-   "run_s": 4.288362900028005,
-   "budget_peak_bytes": 1623545044,
+   "read_s": 0.13875459996052086,
+   "model_s": 0.15909699979238212,
+   "run_s": 4.14444679999724,
+   "budget_peak_bytes": 1623045396,
    "stages": {
-    "setup": 0.1942247,
+    "setup": 0.18091680000000002,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.8846259,
+    "factorisation": 0.8282118,
     "solve": 0.0,
-    "recovery": 2.7239822
+    "recovery": 2.6767950000000003
    },
    "units": null,
    "condensation": {
@@ -549,12 +549,12 @@
    },
    "difference": 2.3191724117580044e-07,
    "reanalysis": {
-    "model_s": 0.14250179997179657,
-    "run_s": 3.886700400034897,
+    "model_s": 0.1409352000337094,
+    "run_s": 3.7215341001283377,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 1961095168
+   "peak_memory_bytes": 1948561408
   },
   {
    "divisions": 40,
@@ -566,20 +566,20 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13328730000648648,
-   "model_s": 0.03308319998905063,
-   "run_s": 5.284720600000583,
+   "read_s": 0.1349062998779118,
+   "model_s": 0.03208100004121661,
+   "run_s": 5.122304999968037,
    "budget_peak_bytes": 2324398992,
    "stages": {
-    "setup": 0.3494291,
-    "assembly": 0.17199589999999998,
-    "loadBasis": 0.001657,
-    "factorisation": 0.6156264,
-    "solve": 0.0784181,
-    "recovery": 4.0649369
+    "setup": 0.2962028,
+    "assembly": 0.158056,
+    "loadBasis": 0.0013966,
+    "factorisation": 0.5434071,
+    "solve": 0.0730762,
+    "recovery": 4.047606200000001
    },
    "units": null,
-   "peak_memory_bytes": 2415345664
+   "peak_memory_bytes": 2413780992
   },
   {
    "divisions": 40,
@@ -591,17 +591,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13440739992074668,
-   "model_s": 0.14994509995449334,
-   "run_s": 6.926345999934711,
-   "budget_peak_bytes": 2719240988,
+   "read_s": 0.13114170008338988,
+   "model_s": 0.14542499999515712,
+   "run_s": 6.821778800105676,
+   "budget_peak_bytes": 2725051676,
    "stages": {
-    "setup": 0.2024847,
+    "setup": 0.1785429,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.7054397,
+    "factorisation": 0.6761354,
     "solve": 0.0,
-    "recovery": 5.4889604
+    "recovery": 5.4655450000000005
    },
    "units": null,
    "condensation": {
@@ -613,7 +613,7 @@
     "note": ""
    },
    "difference": 2.3191724117580044e-07,
-   "peak_memory_bytes": 2842906624
+   "peak_memory_bytes": 2847125504
   },
   {
    "divisions": 40,
@@ -625,17 +625,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.1351633999729529,
-   "model_s": 0.7892316000070423,
-   "run_s": 6.815451300004497,
+   "read_s": 0.12763520004227757,
+   "model_s": 0.7779174000024796,
+   "run_s": 6.6843856000341475,
    "budget_peak_bytes": 2344335870,
    "stages": {
-    "setup": 0.33909880000000003,
+    "setup": 0.2720494,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.6884073,
+    "factorisation": 0.6658533,
     "solve": 0.0,
-    "recovery": 5.585530500000001
+    "recovery": 5.5618359
    },
    "units": {
     "unit_count": 28,
@@ -653,7 +653,7 @@
     "note": ""
    },
    "difference": 7.109487235149938e-08,
-   "peak_memory_bytes": 2465259520
+   "peak_memory_bytes": 2462208000
   },
   {
    "divisions": 40,
@@ -665,17 +665,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13216450007166713,
-   "model_s": 0.7923382999142632,
-   "run_s": 5.43880869995337,
+   "read_s": 0.12943420000374317,
+   "model_s": 0.7732865998987108,
+   "run_s": 5.321290200110525,
    "budget_peak_bytes": 2324398992,
    "stages": {
-    "setup": 0.2981791,
-    "assembly": 0.1691249,
-    "loadBasis": 0.0013859,
-    "factorisation": 0.5544296,
-    "solve": 0.0763884,
-    "recovery": 4.0803926
+    "setup": 0.2877839,
+    "assembly": 0.16154849999999998,
+    "loadBasis": 0.00143,
+    "factorisation": 0.5471142,
+    "solve": 0.0728852,
+    "recovery": 4.0280687
    },
    "units": {
     "unit_count": 28,
@@ -689,11 +689,11 @@
     "full_units": 28,
     "interface_dofs": 0,
     "path": "full",
-    "path_choice": "the full path: the full path fits the memory budget (14 GB: 1.23 GB) and the full path is estimated faster by more than PATH_TIME_MARGIN = 1.5 times (full 8.93 s, condensed 18.3 s)",
+    "path_choice": "the full path: the full path fits the memory budget (15.3 GB: 2.18 GB) and the full path is estimated faster by more than PATH_TIME_MARGIN = 1.5 times (full 8.93 s, condensed 18.3 s)",
     "note": ""
    },
    "difference": 0.0,
-   "peak_memory_bytes": 2436939776
+   "peak_memory_bytes": 2436177920
   },
   {
    "divisions": 40,
@@ -705,17 +705,17 @@
    "elements": 57600,
    "fasteners": 2460,
    "cases": 36,
-   "read_s": 0.13353099999949336,
-   "model_s": 0.15148100000806153,
-   "run_s": 7.0690700999693945,
-   "budget_peak_bytes": 2741127548,
+   "read_s": 0.12813770002685487,
+   "model_s": 0.19995200005359948,
+   "run_s": 6.956829100148752,
+   "budget_peak_bytes": 2740968476,
    "stages": {
-    "setup": 0.1958213,
+    "setup": 0.1753493,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 0.8565557,
+    "factorisation": 0.8189223,
     "solve": 0.0,
-    "recovery": 5.4945538
+    "recovery": 5.4624464999999995
    },
    "units": null,
    "condensation": {
@@ -728,12 +728,12 @@
    },
    "difference": 2.3191724117580044e-07,
    "reanalysis": {
-    "model_s": 0.13936280005145818,
-    "run_s": 7.014361700043082,
+    "model_s": 0.14714410016313195,
+    "run_s": 6.9802946001291275,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 3153063936
+   "peak_memory_bytes": 3089113088
   },
   {
    "divisions": 66,
@@ -745,20 +745,20 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3153902000049129,
-   "model_s": 0.07599259994458407,
-   "run_s": 12.306107399985194,
-   "budget_peak_bytes": 5726274588,
+   "read_s": 0.31422429997473955,
+   "model_s": 0.07741779997013509,
+   "run_s": 11.787087300093845,
+   "budget_peak_bytes": 5842629468,
    "stages": {
-    "setup": 0.8567606999999999,
-    "assembly": 0.5313037,
-    "loadBasis": 0.0033071,
-    "factorisation": 1.9229308,
-    "solve": 0.2085836,
-    "recovery": 8.7811421
+    "setup": 0.813355,
+    "assembly": 0.42637230000000004,
+    "loadBasis": 0.0030832,
+    "factorisation": 1.8397374,
+    "solve": 0.1885219,
+    "recovery": 8.5133876
    },
    "units": null,
-   "peak_memory_bytes": 5859581952
+   "peak_memory_bytes": 5976354816
   },
   {
    "divisions": 66,
@@ -770,17 +770,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3156495000002906,
-   "model_s": 0.3065472000744194,
-   "run_s": 12.650439099990763,
+   "read_s": 0.31284629995934665,
+   "model_s": 0.29935489990748465,
+   "run_s": 12.213740200037137,
    "budget_peak_bytes": 3876697701,
    "stages": {
-    "setup": 0.4873655,
+    "setup": 0.4796488,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.2687598,
+    "factorisation": 2.1122148,
     "solve": 0.0,
-    "recovery": 8.6167459
+    "recovery": 8.4107486
    },
    "units": null,
    "condensation": {
@@ -792,7 +792,7 @@
     "note": ""
    },
    "difference": 6.372084792944537e-07,
-   "peak_memory_bytes": 4042346496
+   "peak_memory_bytes": 4035563520
   },
   {
    "divisions": 66,
@@ -804,17 +804,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.32465540000703186,
-   "model_s": 2.049204400042072,
-   "run_s": 11.671735499985516,
-   "budget_peak_bytes": 3945165612,
+   "read_s": 0.31105359992943704,
+   "model_s": 1.9549446001183242,
+   "run_s": 11.369108099956065,
+   "budget_peak_bytes": 3914360080,
    "stages": {
-    "setup": 0.7881636000000001,
+    "setup": 0.7815877999999999,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.255771,
+    "factorisation": 2.1660065,
     "solve": 0.0,
-    "recovery": 8.191213399999999
+    "recovery": 8.0072885
    },
    "units": {
     "unit_count": 28,
@@ -832,7 +832,7 @@
     "note": ""
    },
    "difference": 1.0457570652631687e-06,
-   "peak_memory_bytes": 4054405120
+   "peak_memory_bytes": 4059496448
   },
   {
    "divisions": 66,
@@ -844,17 +844,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3265438999515027,
-   "model_s": 2.051543099922128,
-   "run_s": 11.939066699938849,
-   "budget_peak_bytes": 3967425854,
+   "read_s": 0.3175097999628633,
+   "model_s": 1.9290439998731017,
+   "run_s": 11.522936900146306,
+   "budget_peak_bytes": 3911845847,
    "stages": {
-    "setup": 0.7838007,
+    "setup": 0.7817375,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.2410366,
+    "factorisation": 2.1800923,
     "solve": 0.0,
-    "recovery": 8.186194200000001
+    "recovery": 7.887900800000001
    },
    "units": {
     "unit_count": 28,
@@ -868,11 +868,11 @@
     "full_units": 0,
     "interface_dofs": 26292,
     "path": "condensed",
-    "path_choice": "the condensed path: the full path fits the memory budget (14.1 GB: 3.58 GB) and their estimated times are within PATH_TIME_MARGIN = 1.5 times of each other (full 39 s, condensed 42.8 s): the size decides, the model has 967212 DOFs, more than FULL_PATH_MAX_DOFS (100000); if its memory plan fits the budget",
+    "path_choice": "the condensed path: the full path fits the memory budget (15.3 GB: 5.79 GB) and their estimated times are within PATH_TIME_MARGIN = 1.5 times of each other (full 39 s, condensed 42.8 s): the size decides, the model has 967212 DOFs, more than FULL_PATH_MAX_DOFS (100000); if its memory plan fits the budget",
     "note": ""
    },
    "difference": 1.0457570652631687e-06,
-   "peak_memory_bytes": 4051632128
+   "peak_memory_bytes": 4054564864
   },
   {
    "divisions": 66,
@@ -884,17 +884,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3227836999576539,
-   "model_s": 0.3419199000345543,
-   "run_s": 12.93764169991482,
-   "budget_peak_bytes": 3924891909,
+   "read_s": 0.30908899987116456,
+   "model_s": 0.2863423000089824,
+   "run_s": 12.671941099921241,
+   "budget_peak_bytes": 3925545317,
    "stages": {
-    "setup": 0.4829403,
+    "setup": 0.4815745,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.5727744,
+    "factorisation": 2.5263679,
     "solve": 0.0,
-    "recovery": 8.610099
+    "recovery": 8.44252
    },
    "units": null,
    "condensation": {
@@ -907,12 +907,12 @@
    },
    "difference": 6.372084792944537e-07,
    "reanalysis": {
-    "model_s": 0.303819700027816,
-    "run_s": 11.629526400007308,
+    "model_s": 0.3078252000268549,
+    "run_s": 11.368902100017294,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 4421349376
+   "peak_memory_bytes": 4420923392
   },
   {
    "divisions": 66,
@@ -924,20 +924,20 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.31840590003412217,
-   "model_s": 0.07838990003801882,
-   "run_s": 12.512484000064433,
-   "budget_peak_bytes": 6064799056,
+   "read_s": 0.32087159994989634,
+   "model_s": 0.08063580002635717,
+   "run_s": 12.06280820001848,
+   "budget_peak_bytes": 6142368976,
    "stages": {
-    "setup": 0.8503339999999999,
-    "assembly": 0.4417746,
-    "loadBasis": 0.0031817,
-    "factorisation": 2.1537973,
-    "solve": 0.2064508,
-    "recovery": 8.8541765
+    "setup": 0.8283071000000001,
+    "assembly": 0.41751320000000003,
+    "loadBasis": 0.0028912,
+    "factorisation": 1.8515795,
+    "solve": 0.1844334,
+    "recovery": 8.775715600000002
    },
    "units": null,
-   "peak_memory_bytes": 6196678656
+   "peak_memory_bytes": 6275510272
   },
   {
    "divisions": 66,
@@ -949,17 +949,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3186988999368623,
-   "model_s": 0.3254222000250593,
-   "run_s": 17.533548699924722,
+   "read_s": 0.3156836999114603,
+   "model_s": 0.31050539994612336,
+   "run_s": 17.174450899939984,
    "budget_peak_bytes": 6718716812,
    "stages": {
-    "setup": 0.4866895,
+    "setup": 0.47608259999999997,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.0742397,
+    "factorisation": 2.0153983,
     "solve": 0.0,
-    "recovery": 13.577907
+    "recovery": 13.383656
    },
    "units": null,
    "condensation": {
@@ -971,7 +971,7 @@
     "note": ""
    },
    "difference": 6.372084792944537e-07,
-   "peak_memory_bytes": 6906216448
+   "peak_memory_bytes": 6905208832
   },
   {
    "divisions": 66,
@@ -983,17 +983,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.31744239991530776,
-   "model_s": 2.024583899998106,
-   "run_s": 16.700707499985583,
+   "read_s": 0.3132728999480605,
+   "model_s": 1.9427631001453847,
+   "run_s": 16.517339499900118,
    "budget_peak_bytes": 6461041038,
    "stages": {
-    "setup": 0.8003935,
+    "setup": 0.7878781,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.0834418,
+    "factorisation": 2.056784,
     "solve": 0.0,
-    "recovery": 13.290229199999999
+    "recovery": 13.1730229
    },
    "units": {
     "unit_count": 28,
@@ -1011,7 +1011,7 @@
     "note": ""
    },
    "difference": 1.0457570652631687e-06,
-   "peak_memory_bytes": 6657650688
+   "peak_memory_bytes": 6656311296
   },
   {
    "divisions": 66,
@@ -1023,17 +1023,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3409502001013607,
-   "model_s": 2.0265718000009656,
-   "run_s": 12.630587100051343,
-   "budget_peak_bytes": 6064799056,
+   "read_s": 0.3134462998714298,
+   "model_s": 1.9058935998473316,
+   "run_s": 12.406756900018081,
+   "budget_peak_bytes": 6142368976,
    "stages": {
-    "setup": 0.8273064,
-    "assembly": 0.4291605,
-    "loadBasis": 0.003272,
-    "factorisation": 1.9984014,
-    "solve": 0.189069,
-    "recovery": 8.5465113
+    "setup": 0.8057314999999999,
+    "assembly": 0.4085054,
+    "loadBasis": 0.0030284,
+    "factorisation": 1.8765233,
+    "solve": 0.1856247,
+    "recovery": 8.5507221
    },
    "units": {
     "unit_count": 28,
@@ -1047,11 +1047,11 @@
     "full_units": 28,
     "interface_dofs": 0,
     "path": "full",
-    "path_choice": "the full path: the full path fits the memory budget (14.3 GB: 3.58 GB) and the full path is estimated faster by more than PATH_TIME_MARGIN = 1.5 times (full 39 s, condensed 76.8 s)",
+    "path_choice": "the full path: the full path fits the memory budget (15.3 GB: 6.11 GB) and the full path is estimated faster by more than PATH_TIME_MARGIN = 1.5 times (full 39 s, condensed 76.8 s)",
     "note": ""
    },
    "difference": 0.0,
-   "peak_memory_bytes": 6244741120
+   "peak_memory_bytes": 6331375616
   },
   {
    "divisions": 66,
@@ -1063,17 +1063,17 @@
    "elements": 156816,
    "fasteners": 4020,
    "cases": 36,
-   "read_s": 0.3141207000007853,
-   "model_s": 0.31221759994514287,
-   "run_s": 17.85105439997278,
+   "read_s": 0.32360280002467334,
+   "model_s": 0.30309000005945563,
+   "run_s": 17.58420499996282,
    "budget_peak_bytes": 6767550092,
    "stages": {
-    "setup": 0.5144631000000001,
+    "setup": 0.4773721,
     "assembly": 0.0,
     "loadBasis": 0.0,
-    "factorisation": 2.4504385,
+    "factorisation": 2.3649505,
     "solve": 0.0,
-    "recovery": 13.4722804
+    "recovery": 13.4282731
    },
    "units": null,
    "condensation": {
@@ -1086,12 +1086,12 @@
    },
    "difference": 6.372084792944537e-07,
    "reanalysis": {
-    "model_s": 0.29442970000673085,
-    "run_s": 17.673215099959634,
+    "model_s": 0.3350977001246065,
+    "run_s": 17.524583699880168,
     "units_from_cache": 35,
     "units_condensed": 1
    },
-   "peak_memory_bytes": 7563173888
+   "peak_memory_bytes": 7566233600
   }
  ]
 }

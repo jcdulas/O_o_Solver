@@ -552,13 +552,15 @@ api::EigenSolverSettings eigenSolverOf(const std::string& eigenSolver, const std
     return settings;
 }
 
-// The estimate of one path of a run (api::PathEstimate): "fits" is None for a path without an estimate.
+// The estimate of one path of a run (api::PathEstimate): "fits" is None for a path without an estimate;
+// "lower_bound" says that "memory_bytes" is what the path needs at least.
 py::dict pathEstimateDict(const api::PathEstimate& path)
 {
     py::list terms;
     for (const api::MemoryTerm& term : path.terms)
         terms.append(py::dict("name"_a = term.name, "bytes"_a = term.bytes));
-    return py::dict("estimated"_a = path.isEstimated, "memory_bytes"_a = path.memoryBytes,
+    return py::dict("estimated"_a = path.isEstimated, "lower_bound"_a = path.isLowerBound,
+                    "memory_bytes"_a = path.memoryBytes,
                     "fits"_a = path.isEstimated ? py::object(py::bool_(path.fits)) : py::none(), "terms"_a = terms,
                     "note"_a = path.note);
 }

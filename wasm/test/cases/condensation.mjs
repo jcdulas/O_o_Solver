@@ -226,6 +226,30 @@ for (const analysis of ["modes", "buckling"]) {
   });
 }
 
+// The condensed path of normal modes and of buckling has no estimate of its whole (the fixed-interface modes its
+// units keep are counted once solved): the estimate gives what the run needs at least, the memory plans it enforces
+// before it condenses anything. One byte below, the run is refused before any work.
+for (const analysis of ["modes", "buckling"]) {
+  test(`the estimate of condensed ${analysis} gives what the run needs at least`, () => {
+    withComponents(eigenPlatePair(analysis, PLATE_DIVISIONS), (model) => {
+      const condensation = { units: "all", modeCount: CRAIG_BAMPTON_MODES };
+      const estimate = solver.estimate(model, analysis, { condensation });
+      assert.equal(estimate.path, "condensed");
+      assert.equal(estimate.condensed.estimated, false);
+      assert.equal(estimate.condensed.lowerBound, true);
+      assert.equal(estimate.full.lowerBound, false);
+      assert.equal(estimate.fits, null);
+      assert.match(estimate.advice, /needs at least .* fixed-interface modes/);
+      const least = estimate.condensed.memoryBytes;
+      assert.ok(least > 0 && estimate.condensed.terms.length > 0, JSON.stringify(estimate.condensed));
+      assert.throws(() => solver.run(model, analysis, { condensation, memoryBytes: least - 1 }), /memory budget/);
+      const below = solver.estimate(model, analysis, { condensation, memoryBytes: least - 1 });
+      assert.equal(below.fits, false);
+      assert.match(below.advice, /^the run does not fit: the condensed path needs at least/);
+    });
+  });
+}
+
 test("condensation names an unknown unit", () => {
   withComponents(platePair("springs"), (model) => {
     assert.throws(() => solver.run(model, "statics", { condensation: { units: [7] } }), /unit 7/);
@@ -660,11 +684,18 @@ test("the estimate of a trim gives its full path, names the path its condensatio
     assert.match(estimate.full.note, /aerodynamic matrices .* are not counted/);
     assert.equal(estimate.condensed.estimated, false);
     assert.ok(solver.run(model, "aeroelastic", { memoryBytes: estimate.full.memoryBytes }).report.peakBudgetBytes > 0);
-    // With a condensation the run takes the condensed path, which has no estimate: no verdict.
+    // With a condensation the run takes the condensed path: its memory plan, which the run enforces.
     const condensed = solver.estimate(model, "aeroelastic", { condensation: "all" });
     assert.equal(condensed.path, "condensed");
-    assert.equal(condensed.fits, null);
-    assert.match(condensed.advice, /^the condensed path of this run has no estimate: .*statics only/);
+    assert.equal(condensed.condensed.estimated, true);
+    assert.equal(condensed.condensed.lowerBound, false);
+    assert.equal(condensed.fits, true);
+    assert.match(condensed.condensed.note, /aerodynamic matrices .* are not counted/);
+    const least = condensed.condensed.memoryBytes;
+    const within = solver.run(model, "aeroelastic", { condensation: "all", memoryBytes: least });
+    assert.ok(within.report.peakBudgetBytes > 0 && within.report.peakBudgetBytes <= least);
+    assert.throws(() => solver.run(model, "aeroelastic", { condensation: "all", memoryBytes: least - 1 }),
+      /memory budget/);
   });
 });
 

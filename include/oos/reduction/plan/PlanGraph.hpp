@@ -80,25 +80,43 @@ struct ElementEntityNodes
 // (the couplings of the element matrices and of the eliminated dependent DOFs, as the stiffness pattern has them),
 // and per node its ID, its DOFs and its position (for the nested dissection).
 //
-// Two counts of DOFs, because a relation is eliminated where it belongs: a relation absorbed into a
-// unit inside the unit, before the condensation; a relation of the connection system at the interface. So:
+// Three counts of DOFs, because a relation is eliminated where it belongs (a relation absorbed into a unit inside
+// the unit, before the condensation; a relation of the connection system at the interface), and because a DOF that
+// nothing stiffens is held where its point is solved. So:
 // - unconstrainedDofCounts: the DOFs not constrained in every subcase;
-// - freeDofCounts: those that no relation makes dependent either: the DOFs of the interface problem;
-// - unitDofCount(): what a unit factorises, the unconstrained DOFs less those made dependent by relations eliminated
-//   inside it (every relation but those of the connection system): the dependent DOFs of a relation of the connection
-//   system (the legs of a RigidBodyStar whose reference is a connection-only point) are boundary DOFs of their unit.
+// - freeDofCounts: those that no relation makes dependent either;
+// - solvedDofCounts: the free DOFs an element or a relation stiffens, which are those a factorisation holds: the
+//   others are held by the grid point singularity processor of the analysis (the three rotations of a grid point of
+//   solids alone). They are the DOFs of the interface problem and of the full path;
+// - unitDofCount(): the DOFs a unit holds at a point, the unconstrained DOFs less those made dependent by relations
+//   eliminated inside it (every relation but those of the connection system): the dependent DOFs of a relation of
+//   the connection system (the legs of a RigidBodyStar whose reference is a connection-only point) are boundary DOFs
+//   of their unit. A boundary point brings them all (the interface problem decides its singularities on the summed
+//   blocks);
+// - interiorDofCount(): the equations of an interior point of a unit, its unitDofCount() less the free DOFs that
+//   nothing stiffens, which the unit holds itself (reduction::UnitSystem step 3b).
+// The solved DOFs are read from the elements and the relations (which components they stiffen), the singularity
+// processor decides on the values: a DOF counted here may be held in the analysis (the rotation about the normal of
+// a flat mesh of shells), never the reverse, so the estimates made on these counts are upper bounds.
 //
 // Thread-safety: immutable. Ownership: borrows the graph and the arrays, which must outlive it; owns the index of IDs
 // and the dependent points (their number is bounded by the dependent DOFs of the model: a std::vector, built once).
 class PlanGraph
 {
 public:
-    // nodeIds, unconstrainedDofCounts, freeDofCounts and positions: one entry per node of `graph`; dependents sorted by
-    // node then relation. Throws std::invalid_argument on a size mismatch, a DOF count outside [0, 6] or a free count
-    // above the unconstrained one, an ID given twice, unsorted dependents.
+    // The DOF counts of each node (PlanGraph).
+    struct DofCounts
+    {
+        std::span<const std::int32_t> unconstrained;
+        std::span<const std::int32_t> free;
+        std::span<const std::int32_t> solved;
+    };
+
+    // nodeIds, the three counts and positions: one entry per node of `graph`; dependents sorted by node then relation.
+    // Throws std::invalid_argument on a size mismatch, a node whose counts are not 0 <= solved <= free <=
+    // unconstrained <= 6, an ID given twice, unsorted dependents.
     // `entityNodes`: the entity nodes of the elements, null for a model without entities.
-    PlanGraph(const linalg::NodeGraph& graph, std::span<const base::EntityId> nodeIds,
-              std::span<const std::int32_t> unconstrainedDofCounts, std::span<const std::int32_t> freeDofCounts,
+    PlanGraph(const linalg::NodeGraph& graph, std::span<const base::EntityId> nodeIds, const DofCounts& dofCounts,
               std::span<const base::Vec3> positions, std::vector<DependentPoint> dependents,
               std::shared_ptr<const ElementEntityNodes> entityNodes = nullptr);
 
@@ -109,16 +127,20 @@ public:
         return m_unconstrainedDofCounts;
     }
     [[nodiscard]] std::span<const std::int32_t> freeDofCounts() const noexcept { return m_freeDofCounts; }
+    [[nodiscard]] std::span<const std::int32_t> solvedDofCounts() const noexcept { return m_solvedDofCounts; }
     [[nodiscard]] std::span<const base::Vec3> positions() const noexcept { return m_positions; }
     // The dependent DOFs of a node, by relation.
     [[nodiscard]] std::span<const DependentPoint> dependentsOf(std::int32_t node) const noexcept;
     // Every dependent point, sorted by node then relation (a plan graph with some relations freed is made from them:
     // the RigidInterpolation absorbed into a unit).
     [[nodiscard]] std::span<const DependentPoint> dependents() const noexcept { return m_dependents; }
-    // The DOFs a unit factorises at a node: the unconstrained ones less those made dependent by a relation that is not
+    // The DOFs a unit holds at a node: the unconstrained ones less those made dependent by a relation that is not
     // one of interfaceRelations (sorted: the relations of the connection system).
     [[nodiscard]] std::int32_t unitDofCount(std::int32_t node,
                                             std::span<const RelationKey> interfaceRelations) const noexcept;
+    // The equations of a node inside a unit: unitDofCount() less its free DOFs that nothing stiffens.
+    [[nodiscard]] std::int32_t interiorDofCount(std::int32_t node,
+                                                std::span<const RelationKey> interfaceRelations) const noexcept;
     // The node of a grid or scalar point ID (or of an entity node's, assembly::DofMap::nodeIdOf), or nothing.
     [[nodiscard]] std::optional<std::int32_t> nodeOf(base::EntityId nodeId) const noexcept;
     // The entity nodes of the elements (null without entities).
@@ -133,6 +155,7 @@ private:
     std::span<const base::EntityId> m_nodeIds;
     std::span<const std::int32_t> m_unconstrainedDofCounts;
     std::span<const std::int32_t> m_freeDofCounts;
+    std::span<const std::int32_t> m_solvedDofCounts;
     std::span<const base::Vec3> m_positions;
     std::vector<DependentPoint> m_dependents;
     std::vector<std::pair<base::EntityId, std::int32_t>> m_index; // (ID, node), sorted

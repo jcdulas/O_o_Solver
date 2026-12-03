@@ -76,6 +76,9 @@ struct ModesOptions
     std::vector<UnitDesignStamp> designStamps;
     // reduction::CB_CUTOFF_FACTOR, unless another value is given to calibrate it.
     double cutoffFactor = reduction::CB_CUTOFF_FACTOR;
+    // The condensed path: stop after its memory plan (CondensedStatics::Inputs::plansOnly), nothing condensed nor
+    // solved: the results hold the record of the condensed path alone (its memory: the estimate of a run).
+    bool plansCondensedMemory = false;
     // The design layer on the condensed path: whether the units a design point drives (a non-empty design
     // stamp) are recovered whatever the outputs ask (the eigenvalue derivatives read the mode shapes of their
     // elements), and the units recovered beside them, by ID (CondensedStatics::Inputs, as StaticOptions does for

@@ -50,9 +50,14 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   them (`plan/BoundaryPromotion`: held in every subcase it brings none, its reaction the sum of the
   units'), and a relation of one unit that makes it dependent is eliminated at the interface (`CondensationPlan`).
 - `plan/PlanGraph`: the node graph of the stiffness pattern with, per point, the DOFs not constrained in every
-  subcase, the free DOFs (no relation makes them dependent: the interface problem's) and the dependent DOFs by relation
-  (`unitDofCount`: a unit eliminates the relations absorbed into it, the interface those of the connection system, so
-  the legs of an RigidBodyStar whose reference is a connection-only point are boundary DOFs of their unit).
+  subcase, the free DOFs (no relation makes them dependent), the solved DOFs (the free DOFs an element or a relation
+  stiffens: the interface problem's and the full path's, the others being held by the singularity processor, as the
+  rotations of a grid point of solids alone) and the dependent DOFs by relation (`unitDofCount`: a unit eliminates
+  the relations absorbed into it, the interface those of the connection system, so the legs of an RigidBodyStar
+  whose reference is a connection-only point are boundary DOFs of their unit; `interiorDofCount`: the equations of
+  an interior point, without the DOFs nothing stiffens). Every estimate of the plan reads these counts: with the
+  free DOFs in their place a block of solids was planned with six DOFs a grid point for three, its units at 3.4 GB
+  for 1.2 GB.
 - `plan/UnitCostEstimate`: the symbolic analysis of each unit with its boundary as trailing set (the ordering rule of
   the full path, `ConstrainedOrdering`; `SymbolicFactor`): boundary and interior DOFs, interior factor, K*, flops,
   memory peak, time at `ESTIMATE_FLOP_RATE`; recommends keeping full a unit whose K* holds more values than its

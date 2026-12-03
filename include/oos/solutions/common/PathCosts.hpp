@@ -27,7 +27,7 @@ inline constexpr double RECOVERY_FLOP_SHARE = 2.0;
 // The estimated costs of both paths of a static analysis, as choosePath reads them, and what they were made from.
 struct PathCostEstimate
 {
-    PathCost full;      // its factorisation and its matrices
+    PathCost full;      // its time; its memory is the caller's to give (estimateFullPathMemory)
     PathCost condensed; // its time; its memory is left to its memory plan (not given)
     std::int64_t dofCount = 0;         // the DOFs of the full path's factorisation
     std::uint64_t fullFactorBytes = 0; // the memory peak of the full path's factorisation
@@ -37,8 +37,9 @@ struct PathCostEstimate
 
 // The costs of both paths from a condensation plan, whose symbolic analyses count the operations of every
 // factorisation before any matrix exists:
-// - the full path: the factorisation of the whole model (CondensationPlan::fullPathEstimate), its memory peak with
-//   the two copies of the stiffness the full path holds (Kgg and Knn);
+// - the full path: the factorisation of the whole model (CondensationPlan::fullPathEstimate). Its memory is not
+//   given here: the choice reads the estimate of the whole run (estimateFullPathMemory: the model, the matrices,
+//   the factorisation, the vectors and the result tables), which the caller makes while the planner lives;
 // - the condensed path: the condensation of every condensed unit, the interface problem, and for each unit an output
 //   request reaches (`outputs`, one plan per subcase: a point or an element of the unit in a requested table) its
 //   recovery, RECOVERY_FLOP_SHARE of its condensation.

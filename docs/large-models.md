@@ -106,7 +106,7 @@ cylinder and a wing box of `ShellQuad4`, and a block of `SolidHexa`, from 10⁴ 
 statics, the first ten normal modes and the first buckling factor on one thread and on every core, with the Python
 packages installed from PyPI. Anyone can run it again on their own machine.
 
-Measured with the sources that follow oo-solver 0.2.12 on a desktop computer: Intel Core i5-12400F (6 cores, 12
+Measured with the sources that follow oo-solver 0.3.0 on a desktop computer: Intel Core i5-12400F (6 cores, 12
 threads), 32 GB of memory of which 16 GB were free, Windows 11. Times are the wall time of the analysis on 12
 threads, with the time on one thread in parentheses; the memory is the peak of the process. All [results](benchmarks/scaling/results.md), size by
 size, are in the benchmark's folder with their [raw data](benchmarks/scaling/results.json).
@@ -115,25 +115,25 @@ About one million degrees of freedom:
 
 | Model | DOF | Statics | Normal modes (10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Plate | 1 000 008 | 4.3 s (14.0 s), 4.1 GB | 14 s (43 s), 6.5 GB | 16 s (59 s), 6.0 GB |
-| Cylinder | 999 844 | 4.5 s (14.3 s), 4.1 GB | 20 s (57 s), 6.4 GB | 37 s (90 s), 5.9 GB |
-| Wing box | 1 028 400 | 4.1 s (15.1 s), 5.1 GB | 20 s (61 s), 7.8 GB | 33 s (85 s), 7.3 GB |
-| Block of hexahedra | 317 952 | 5.1 s (20.2 s), 5.3 GB | 16 s (48 s), 7.4 GB | 22 s (75 s), 7.0 GB |
+| Plate | 1 000 008 | 4.4 s (13.8 s), 4.0 GB | 14 s (44 s), 5.6 GB | 16 s (48 s), 5.3 GB |
+| Cylinder | 999 844 | 4.5 s (14.5 s), 4.0 GB | 20 s (59 s), 5.6 GB | 37 s (93 s), 5.3 GB |
+| Wing box | 1 028 400 | 4.3 s (15.2 s), 4.8 GB | 21 s (62 s), 7.0 GB | 32 s (85 s), 6.8 GB |
+| Block of hexahedra | 317 952 | 5.6 s (21.0 s), 5.2 GB | 16 s (49 s), 7.2 GB | 24 s (77 s), 7.2 GB |
 
 About two million degrees of freedom:
 
 | Model | DOF | Statics | Normal modes (10) | Buckling (first factor) |
 | --- | ---: | --- | --- | --- |
-| Plate | 2 006 238 | 9.7 s (32.2 s), 8.5 GB | 53 s (121 s), 11.2 GB | 50 s (115 s), 10.2 GB |
-| Cylinder | 2 003 968 | 9.9 s (33.5 s), 8.4 GB | 50 s (115 s), 11.3 GB | 94 s (211 s), 10.3 GB |
-| Wing box | 1 931 400 | 8.7 s (33.3 s), 9.7 GB | 62 s (142 s), 11.3 GB | 73 s (167 s), 10.5 GB |
+| Plate | 2 006 238 | 9.9 s (32.7 s), 7.9 GB | 56 s (123 s), 9.3 GB | 36 s (114 s), 10.9 GB |
+| Cylinder | 2 003 968 | 10.1 s (34.3 s), 7.8 GB | 52 s (117 s), 9.4 GB | 81 s (206 s), 10.8 GB |
+| Wing box | 1 931 400 | 8.9 s (33.8 s), 9.1 GB | 64 s (142 s), 9.5 GB | 71 s (162 s), 9.8 GB |
 
 - **Time and memory grow nearly in proportion to the size** for the shells: a static analysis takes 4 to 5 s and
   4 to 5 GB per million degrees of freedom on this machine, the first ten modes or the first buckling factor 14 to
-  47 s.
+  40 s.
 - **Threads.** On 12 threads a static analysis of one to two million degrees of freedom runs 3.2 to 3.8 times faster
-  than on one, an eigenvalue analysis of a million 2.5 to 3.8 times and one of two million 2.2 to 2.3 times; the
-  block, whose fronts are larger, gains 3.1 to 3.9 times. The results are the same on any number of threads.
+  than on one, an eigenvalue analysis of a million 2.5 to 3.2 times and one of two million 2.2 to 3.1 times; the
+  block, whose fronts are larger, gains 3.1 to 3.8 times. The results are the same on any number of threads.
 - **The models are right as well as fast.** Every run is checked against a closed-form value: the plate and the
   cylinder converge to their thin-shell references within a few hundredths of a percent (the cylinder's buckling
   factor approaches its reference from above, +0.26 % at two million degrees of freedom), the wing box and the block

@@ -159,19 +159,19 @@ interior of a unit costs a second pass over it. The [condensation benchmark](ben
 measures both paths on an assembly of 36 panels of `ShellQuad4` joined by fasteners, with 36 load cases (one force
 per panel), and its [results](benchmarks/condensation/results.md) are published with their raw data. Measured on one
 machine (Intel Core i5-12400F, 6 cores and 12 threads, 32 GB of memory, Windows 11, 12 threads, the sources that
-follow version 0.2.12), at 969 624 degrees of freedom:
+follow version 0.3.0), at 969 624 degrees of freedom:
 
 | Displacements asked | Path | Units | Time | Peak memory |
 | --- | --- | ---: | ---: | ---: |
-| On one panel | Full path | – | 12.3 s | 5.5 GiB |
-| | Condensed, units cut by the solver | 28 | 11.7 s | 3.8 GiB |
-| | Condensed, the panels as units | 36 | 12.7 s | 3.8 GiB |
-| On every grid point | Full path | – | 12.5 s | 5.8 GiB |
-| | Condensed, units cut by the solver | 28 | 16.7 s | 6.2 GiB |
-| | Condensed, the panels as units | 36 | 17.5 s | 6.4 GiB |
+| On one panel | Full path | – | 11.8 s | 5.6 GiB |
+| | Condensed, units cut by the solver | 28 | 11.4 s | 3.8 GiB |
+| | Condensed, the panels as units | 36 | 12.2 s | 3.8 GiB |
+| On every grid point | Full path | – | 12.1 s | 5.8 GiB |
+| | Condensed, units cut by the solver | 28 | 16.5 s | 6.2 GiB |
+| | Condensed, the panels as units | 36 | 17.2 s | 6.4 GiB |
 
 At 363 096 degrees of freedom with the displacements of one panel, the units cut by the solver take 0.76 times the
-time of the full path and 0.64 times its memory; at 95 256, the panels as units take 0.43 times its time. A plate of
+time of the full path and 0.64 times its memory; at 95 256, the panels as units take 0.42 times its time. A plate of
 160 000 `ShellQuad4` in one component (964 806 degrees of freedom, one load case, the displacements of every grid
 point) takes 4.3 s and 4.0 GiB on the full path, 6.9 s and 5.1 GiB cut into 28 units (which takes 1.9 s more, when
 the model is read), 9.8 s and 2.2 GiB with those units recovered in sequence (`"low_memory"`).
@@ -193,8 +193,8 @@ What the measurements say:
 - **The factor of the whole model does not fit the memory**: the full path stops with a message; the units are
   bounded by `maxUnitBytes`, and the condensed path runs.
 - **Reanalysis after a change**: the units that did not change come from the cache (35 of 36 panels after the
-  thickness of one changed); the condensation is a small part of these runs, so the time gained is small (12.9 s to
-  11.6 s at a million degrees of freedom with the displacements of one panel, 17.9 s to 17.7 s with those of every
+  thickness of one changed); the condensation is a small part of these runs, so the time gained is small (12.7 s to
+  11.4 s at a million degrees of freedom with the displacements of one panel, 17.6 s to 17.5 s with those of every
   grid point).
 
 The published [scaling tables](benchmarks/scaling/results.md) measure the full path.
@@ -205,7 +205,9 @@ The published [scaling tables](benchmarks/scaling/results.md) measure the full p
 condensation of every unit, whose symbolic analyses count the operations and the memory of every factorisation before
 any matrix exists, and takes:
 
-- the **condensed path** when the estimated memory of the full path does not fit the memory budget of the run;
+- the **condensed path** when the estimated memory of the full path does not fit the memory budget of the run
+  (the estimate of the full path that [`estimate`](memory-estimate.md) gives: the model, the matrices, the
+  factorisation, the vectors and the result tables);
 - the **full path** when it fits and is estimated faster by more than 1.5 times: the estimate of the condensed path
   adds, for each unit an output request reaches, the cost of recovering it;
 - within that margin, the full path for a model of at most 100 000 degrees of freedom, the condensed path above;

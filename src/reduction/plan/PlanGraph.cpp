@@ -9,6 +9,14 @@
 namespace oos::reduction
 {
 
+namespace
+{
+
+// The DOFs of a grid point (a scalar point has one, an entity node of an element formulation up to six).
+constexpr std::int32_t MAX_NODE_DOFS = 6;
+
+} // namespace
+
 std::span<const std::int32_t> ElementEntityNodes::of(base::EntityId elementId) const noexcept
 {
     const auto found = std::lower_bound(elementIds.begin(), elementIds.end(), elementId);
@@ -19,33 +27,37 @@ std::span<const std::int32_t> ElementEntityNodes::of(base::EntityId elementId) c
 }
 
 PlanGraph::PlanGraph(const linalg::NodeGraph& graph, std::span<const base::EntityId> nodeIds,
-                     std::span<const std::int32_t> unconstrainedDofCounts, std::span<const std::int32_t> freeDofCounts,
-                     std::span<const base::Vec3> positions, std::vector<DependentPoint> dependents,
-                     std::shared_ptr<const ElementEntityNodes> entityNodes)
+                     const DofCounts& dofCounts, std::span<const base::Vec3> positions,
+                     std::vector<DependentPoint> dependents, std::shared_ptr<const ElementEntityNodes> entityNodes)
     : m_graph(&graph),
       m_nodeIds(nodeIds),
-      m_unconstrainedDofCounts(unconstrainedDofCounts),
-      m_freeDofCounts(freeDofCounts),
+      m_unconstrainedDofCounts(dofCounts.unconstrained),
+      m_freeDofCounts(dofCounts.free),
+      m_solvedDofCounts(dofCounts.solved),
       m_positions(positions),
       m_dependents(std::move(dependents)),
       m_entityNodes(std::move(entityNodes))
 {
     const auto count = static_cast<std::size_t>(graph.nodeCount());
-    if (nodeIds.size() != count || unconstrainedDofCounts.size() != count || freeDofCounts.size() != count ||
-        positions.size() != count)
+    if (nodeIds.size() != count || m_unconstrainedDofCounts.size() != count || m_freeDofCounts.size() != count ||
+        m_solvedDofCounts.size() != count || positions.size() != count)
         throw std::invalid_argument(base::concatenate(
             {"PlanGraph: expected ", std::to_string(count), " IDs, DOF counts and positions (one per node), found ",
-             std::to_string(nodeIds.size()), ", ", std::to_string(unconstrainedDofCounts.size()), ", ",
-             std::to_string(freeDofCounts.size()), " and ", std::to_string(positions.size())}));
+             std::to_string(nodeIds.size()), ", ", std::to_string(m_unconstrainedDofCounts.size()), ", ",
+             std::to_string(m_freeDofCounts.size()), ", ", std::to_string(m_solvedDofCounts.size()), " and ",
+             std::to_string(positions.size())}));
     m_index.reserve(count);
     for (std::size_t node = 0; node < count; ++node)
     {
-        if (unconstrainedDofCounts[node] < 0 || unconstrainedDofCounts[node] > 6 || freeDofCounts[node] < 0 ||
-            freeDofCounts[node] > unconstrainedDofCounts[node])
-            throw std::invalid_argument(base::concatenate({"PlanGraph: node ", std::to_string(nodeIds[node]), " has ",
-                                                           std::to_string(unconstrainedDofCounts[node]),
-                                                           " unconstrained and ", std::to_string(freeDofCounts[node]),
-                                                           " free DOFs; expected 0 <= free <= unconstrained <= 6"}));
+        const std::int32_t unconstrained = m_unconstrainedDofCounts[node];
+        const std::int32_t free = m_freeDofCounts[node];
+        const std::int32_t solved = m_solvedDofCounts[node];
+        if (solved < 0 || solved > free || free > unconstrained || unconstrained > MAX_NODE_DOFS)
+            throw std::invalid_argument(
+                base::concatenate({"PlanGraph: node ", std::to_string(nodeIds[node]), " has ",
+                                   std::to_string(unconstrained), " unconstrained, ", std::to_string(free),
+                                   " free and ", std::to_string(solved),
+                                   " solved DOFs; expected 0 <= solved <= free <= unconstrained <= 6"}));
         m_index.emplace_back(nodeIds[node], static_cast<std::int32_t>(node));
     }
     std::sort(m_index.begin(), m_index.end());
@@ -76,6 +88,13 @@ std::int32_t PlanGraph::unitDofCount(std::int32_t node, std::span<const Relation
         if (!std::binary_search(interfaceRelations.begin(), interfaceRelations.end(), entry.relation))
             count -= entry.dofCount;
     return std::max(count, 0);
+}
+
+std::int32_t PlanGraph::interiorDofCount(std::int32_t node,
+                                         std::span<const RelationKey> interfaceRelations) const noexcept
+{
+    const auto n = static_cast<std::size_t>(node);
+    return std::max(unitDofCount(node, interfaceRelations) - (m_freeDofCounts[n] - m_solvedDofCounts[n]), 0);
 }
 
 std::optional<std::int32_t> PlanGraph::nodeOf(base::EntityId nodeId) const noexcept

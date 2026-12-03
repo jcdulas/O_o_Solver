@@ -8,7 +8,7 @@ O_o_Solver is an open-source linear finite element solver for statics, normal mo
 
 | Question | Answer |
 | --- | --- |
-| Performance | Measured and published: on a six-core desktop computer, the statics of a shell model of one million degrees of freedom take about 5 s and 4.3 to 5.4 GB, of two million about 12 s and 9 to 10 GB; the first ten normal modes of one million take 31 to 37 s ([large models](docs/large-models.md), [all results](docs/benchmarks/scaling/results.md)) |
+| Performance | Measured and published: on a six-core desktop computer, the statics of a shell model of one million degrees of freedom take about 4.5 s and 4.0 to 4.8 GB, of two million about 10 s and 7.8 to 9.1 GB; the first ten normal modes of one million take 14 to 21 s ([large models](docs/large-models.md), [all results](docs/benchmarks/scaling/results.md)) |
 | Large models | Solved by parts on one machine: the solver cuts the model into units from the structure of its stiffness matrix, condenses them onto their boundaries side by side on every core and joins them in a small interface problem; a unit that has not changed is read from a cache. No factor of the whole model, exact in statics, and no MPI by design ([large models by condensation](docs/condensation.md)) |
 | Parallelism | The threads of one machine, shared memory, the same results on any number of threads ([threads](docs/threading.md)) |
 | Gradients | Analytic, by the direct or the adjoint method, for displacements, stresses, mass, natural frequencies, buckling load factors and trim results; Jacobian-vector, vector-Jacobian and Hessian-vector products ([derivative coverage](docs/derivatives.md)) |
