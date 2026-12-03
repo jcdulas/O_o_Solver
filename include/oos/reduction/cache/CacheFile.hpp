@@ -49,8 +49,9 @@ struct CacheFileRead
 //   the modal part of a Craig-Bampton unit (the eigenvalues, K_qq and M_qq as lower triangles, M_aq by columns);
 //   recovery data: the modes by columns and their eigenvalues. Format 2 added the mode cut-off to the key
 //   and the parts word; format 3 the key's input stamp beside the equations' checksum, which is no longer
-//   matched (CacheKey); format 4 the key's element formulation version after the kernel; a file of
-//   an earlier format is refused by name and condensed again.
+//   matched (CacheKey); format 4 the key's element formulation version after the kernel; format 5 has no row of
+//   K* for the DOFs of a boundary point on which nothing acts (UnitDofRole::Unused); a file of an earlier format is
+//   refused by name and condensed again.
 // - Written through a temporary file renamed onto the entry (base::TemporaryFile): a reader sees the old file, the new
 //   one or none, never a part; a reader checks the size and the checksum (CacheHasher over every word) and refuses a
 //   file that does not match, naming why: a stale or corrupted entry is never used silently.
@@ -60,7 +61,7 @@ struct CacheFileRead
 class CacheFile
 {
 public:
-    static constexpr std::uint32_t FORMAT_VERSION = 4;
+    static constexpr std::uint32_t FORMAT_VERSION = 5;
     static constexpr std::string_view EXTENSION = ".nsvc";
 
     // Writes an entry to `path` through a temporary file. `beforeSection` (may be empty) is called before each section

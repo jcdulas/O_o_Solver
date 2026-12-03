@@ -46,7 +46,8 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   cluster in the connection system.
 - `units/UnitBoundaries`: the boundary points of each unit and why: interface (a connection of the connection system
   uses it), shared point (an element list), retained, constrained in some subcases only, FreeBodySupport. Point granularity:
-  a boundary point brings all its DOFs. A point two units share stays on both boundaries whatever DOFs it keeps for
+  a boundary point brings its DOFs on which something acts (`UnitDofRole::Unused` for the others). A point two
+  units share stays on both boundaries whatever DOFs it keeps for
   them (`plan/BoundaryPromotion`: held in every subcase it brings none, its reaction the sum of the
   units'), and a relation of one unit that makes it dependent is eliminated at the interface (`CondensationPlan`).
 - `plan/PlanGraph`: the node graph of the stiffness pattern with, per point, the DOFs not constrained in every
@@ -56,8 +57,15 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   the relations absorbed into it, the interface those of the connection system, so the legs of an RigidBodyStar
   whose reference is a connection-only point are boundary DOFs of their unit; `interiorDofCount`: the equations of
   an interior point, without the DOFs nothing stiffens). Every estimate of the plan reads these counts: with the
-  free DOFs in their place a block of solids was planned with six DOFs a grid point for three, its units at 3.4 GB
-  for 1.2 GB.
+  free DOFs in their place a block of solids was planned with six DOFs a grid point for three. The units follow the
+  same rule on their boundary (`condense/UnitSystem`, `UnitDofRole::Unused`: a DOF of a boundary grid point on which
+  no element of the model acts and that no relation of the unit reaches is no equation of the unit), so that K* of a
+  unit of solids has three rows a boundary grid point: measured on a block of 100 000 DOFs in 13 units, the peak of
+  a condensed static run from 3.0 GB to 1.6 GB and its time from 4.4 s to 3.1 s.
+- `scheduling/EigenPhaseFootprint`: what a Craig-Bampton analysis holds after the condensation of its units (the
+  fixed-interface modes of each unit, the reduced eigenvalue problem, the recovery of the shapes), from the sizes of
+  the plan and the modes counted: the reserve the interior factors are kept within (`FactorRetention`), and the
+  estimate of the run.
 - `plan/UnitCostEstimate`: the symbolic analysis of each unit with its boundary as trailing set (the ordering rule of
   the full path, `ConstrainedOrdering`; `SymbolicFactor`): boundary and interior DOFs, interior factor, K*, flops,
   memory peak, time at `ESTIMATE_FLOP_RATE`; recommends keeping full a unit whose K* holds more values than its

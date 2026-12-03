@@ -270,12 +270,15 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
     m_freeDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: free DOFs");
     m_solvedDofCounts = base::BudgetedBuffer<std::int32_t>(budget, nodeCount, "plan: solved DOFs");
     // The DOFs an analysis solves (reduction::PlanGraph): the points a relation reaches keep every free DOF (a
-    // relation may give a rotation its stiffness); the others those an element stiffens
-    // (ElementConnectivity::stiffenedComponents: bit c of a grid point's component c + 1, bit 0 of a scalar point).
+    // relation may give a rotation its stiffness); the others those an element acts on, by its stiffness or by its
+    // mass (ElementConnectivity::usedComponents: bit c of a grid point's component c + 1, bit 0 of a scalar point).
+    // The components an element has in its mass alone (the rotations of a point mass with inertia) are counted,
+    // though the singularity processor holds them: the units keep them as equations (UnitDofRole::Unused is read
+    // on the same components), and the counts stay upper bounds.
     base::BudgetedBuffer<std::uint8_t> isRelated(budget, nodeCount, "plan: points of relations");
     for (const std::int32_t node : couplings.groups().nodes)
         isRelated[static_cast<std::size_t>(node)] = 1;
-    const std::span<const std::uint8_t> stiffenedComponents = m_model->connectivity().stiffenedComponents();
+    const std::span<const std::uint8_t> usedComponents = m_model->connectivity().usedComponents();
     m_positions = base::BudgetedBuffer<base::Vec3>(budget, nodeCount, "plan: point positions");
     base::BudgetedBuffer<std::uint8_t> isDependent(budget, gSize, "plan: dependent DOFs");
     for (const base::DofIndex dof : gm.mDofs())
@@ -304,7 +307,7 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
             if (isDependent[dof] != 0)
                 continue;
             ++free;
-            solved += keepsEveryDof || ((stiffenedComponents[node] >> component) & 1U) != 0 ? 1 : 0;
+            solved += keepsEveryDof || ((usedComponents[node] >> component) & 1U) != 0 ? 1 : 0;
         }
         m_unconstrainedDofCounts[node] = unconstrained;
         m_freeDofCounts[node] = free;

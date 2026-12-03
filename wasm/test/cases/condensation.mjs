@@ -226,13 +226,29 @@ for (const analysis of ["modes", "buckling"]) {
   });
 }
 
-// The condensed path of normal modes and of buckling has no estimate of its whole (the fixed-interface modes its
-// units keep are counted once solved): the estimate gives what the run needs at least, the memory plans it enforces
-// before it condenses anything. One byte below, the run is refused before any work.
+// The condensed path of normal modes and of buckling. With a count of fixed-interface modes per unit, its memory is
+// estimated (the plan of its condensation, then its eigenvalue phases): a run given the estimate passes. With the
+// cut-off, the modes the units keep are counted once solved: the estimate gives what the run needs at least, the
+// memory plan it enforces before it condenses anything, and one byte below the run is refused before any work.
 for (const analysis of ["modes", "buckling"]) {
-  test(`the estimate of condensed ${analysis} gives what the run needs at least`, () => {
+  test(`the estimate of condensed ${analysis} with a count of modes per unit is a budget the run passes in`, () => {
     withComponents(eigenPlatePair(analysis, PLATE_DIVISIONS), (model) => {
       const condensation = { units: "all", modeCount: CRAIG_BAMPTON_MODES };
+      const estimate = solver.estimate(model, analysis, { condensation });
+      assert.equal(estimate.path, "condensed");
+      assert.equal(estimate.condensed.estimated, true, JSON.stringify(estimate.condensed));
+      assert.equal(estimate.condensed.lowerBound, false);
+      assert.equal(estimate.fits, true);
+      assert.ok(estimate.condensed.terms.length > 0, JSON.stringify(estimate.condensed));
+      const within = solver.run(model, analysis, { condensation, memoryBytes: estimate.condensed.memoryBytes });
+      assert.ok(within.report.peakBudgetBytes > 0 && within.report.peakBudgetBytes <= estimate.condensed.memoryBytes);
+      assert.equal(solver.estimate(model, analysis, { condensation, memoryBytes: 1000 }).fits, false);
+    });
+  });
+
+  test(`the estimate of condensed ${analysis} with the cut-off gives what the run needs at least`, () => {
+    withComponents(eigenPlatePair(analysis, PLATE_DIVISIONS), (model) => {
+      const condensation = "all";
       const estimate = solver.estimate(model, analysis, { condensation });
       assert.equal(estimate.path, "condensed");
       assert.equal(estimate.condensed.estimated, false);
@@ -1465,5 +1481,101 @@ test("a trim design on the condensed path gives the responses and the gradients 
       full.delete();
       condensed.delete();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Units of solids in ClassicFormulation: nothing acts on the rotations of their grid points, which are no equations
+// of the units (their condensed stiffness has three rows a boundary grid point, not six), on every way a unit is
+// built: with its mass, without it (a unit built again for its recovery), without its equations (a unit taken from
+// the cache).
+
+// Two blocks of n × n × n SolidHexa, the second 0.5 beyond the first along x, joined by springs between the grid
+// points of their facing faces (which are then on the boundaries of the two components), the first held on its far
+// face, the second loaded on its far face. For normal modes, a point mass with its inertia sits on a grid point of
+// the facing face of the first block: its rotations have a mass and no stiffness.
+function classicSolidBlocks(n, analysis = "statics") {
+  const id = (block, i, j, k) => block * 10000 + (k * (n + 1) + j) * (n + 1) + i + 1;
+  const corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+  const bulk = ["SolidProp;1;1", "IsoMat;1;1000.;;0.3;1.", "Parameter;AutoSingularityConstr;Yes"];
+  for (const block of [0, 1]) {
+    for (let k = 0; k <= n; ++k)
+      for (let j = 0; j <= n; ++j)
+        for (let i = 0; i <= n; ++i)
+          bulk.push(`Node;${id(block, i, j, k)};;${real(1.5 * block + i / n)};${real(j / n)};${real(k / n)}`);
+    for (let k = 0; k < n; ++k)
+      for (let j = 0; j < n; ++j)
+        for (let i = 0; i < n; ++i)
+          bulk.push(`SolidHexa;${block * 1000 + (k * n + j) * n + i + 1};1;` +
+            corners.map(([a, b, c]) => id(block, i + a, j + b, k + c)).join(";"));
+  }
+  let spring = 5000;
+  const held = [];
+  for (let j = 0; j <= n; ++j)
+    for (let k = 0; k <= n; ++k) {
+      held.push(id(0, 0, j, k));
+      for (let c = 1; c <= 3; ++c)
+        bulk.push(`SpringDofInline;${spring++};100.;${id(0, n, j, k)};${c};${id(1, 0, j, k)};${c}`);
+      bulk.push(`PointForceLoad;2;${id(1, n, j, k)};;1.;1.;${real(0.3 + 0.1 * j)};${real(0.2 * (j - k))}`);
+    }
+  bulk.push(`SinglePointConstrList;1;123;${held.join(";")}`);
+  if (analysis === "modes")
+    bulk.push(`PointMassInertia;9000;${id(0, n, 1, 1)};;0.5;;;;0.01;0.;0.01;0.;0.;0.01`, "LanczosEigenMethod;3;;;3");
+  const cases = analysis === "modes"
+    ? ["DisplacementOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1", "EigenMethodSelection;3"]
+    : ["DisplacementOutput;All", "SinglePointConstrForceOutput;All", "StressOutput;All", "SubcaseStart;1",
+      "SinglePointConstrSelection;1", "StaticLoadSelection;2"];
+  return ["[executive]", `SolutionSequence;${analysis === "modes" ? 103 : 101}`, "[case]", ...cases, "[model]",
+    ...bulk, ""].join("\n");
+}
+
+const SOLID_BLOCK_DIVISIONS = 3;
+
+test("condensed statics of two blocks of solids is the full path's, with their equations released too", () => {
+  withComponents(classicSolidBlocks(SOLID_BLOCK_DIVISIONS), (model) => {
+    const full = solver.run(model, "statics");
+    const condensed = solver.run(model, "statics", { condensation: "all" });
+    assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
+    assertSameResults(full, condensed);
+    // The units built again for their recovery, without their mass.
+    const low = solver.run(model, "statics", { condensation: { units: "all", memoryMode: "low_memory" } });
+    assertSameResults(full, low);
+    // The run passes in its memory plan, which counts three equations a boundary grid point.
+    const estimate = solver.estimate(model, "statics", { condensation: "all" });
+    const within = solver.run(model, "statics", { condensation: "all", memoryBytes: estimate.condensed.memoryBytes });
+    assertSameResults(full, within);
+  });
+});
+
+test("condensed statics of two blocks of solids takes its units from the cache", () => {
+  withComponents(classicSolidBlocks(SOLID_BLOCK_DIVISIONS), (model) => {
+    const cache = solver.condensationCache();
+    try {
+      // The second run takes K* of both units from the cache (their rows are those of the units built again).
+      const settings = { condensation: { units: "all", cache } };
+      const first = solver.run(model, "statics", settings);
+      assert.equal(cache.statistics().misses, 2, "the first run condenses both units");
+      const second = solver.run(model, "statics", settings);
+      const statistics = cache.statistics();
+      assert.equal(statistics.memoryHits, 2, JSON.stringify(statistics));
+      assert.equal(statistics.misses, 2, JSON.stringify(statistics));
+      assert.ok(!second.diagnostics.some((d) => d.severity === "error" || /cache-key/.test(d.code)),
+        JSON.stringify(second.diagnostics));
+      for (const kind of ["displacements", "singlePointConstrForces"]) assertSameBits(first, second, kind);
+      assertSameBits(first, second, "stress", "elementTables");
+    } finally {
+      cache.delete();
+    }
+  });
+});
+
+test("Craig-Bampton modes of two blocks of solids with a point inertia on a boundary are the full path's", () => {
+  withComponents(classicSolidBlocks(SOLID_BLOCK_DIVISIONS, "modes"), (model) => {
+    const full = solver.run(model, "modes");
+    const condensed = solver.run(model, "modes", { condensation: { units: "all", modeCount: CRAIG_BAMPTON_MODES } });
+    assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
+    assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
+    const difference = eigenvalueDifference(full, condensed);
+    assert.ok(difference < CRAIG_BAMPTON_DIFFERENCE, `roots ${difference}`);
   });
 });

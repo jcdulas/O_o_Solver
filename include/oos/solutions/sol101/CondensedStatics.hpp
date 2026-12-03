@@ -176,6 +176,15 @@ struct CondensedMemoryRecord
     double estimatedInterfaceRecomputedFlops = 0.0;
     std::int64_t rebuiltUnitCount = 0;
     std::int64_t recoveryWaveCount = 0;
+    // Craig-Bampton (0 for another analysis): the smallest budget estimated for the whole run, its condensation
+    // then its fixed-interface modes, its reduced eigenvalue problem and the recovery of its shapes
+    // (reduction::EigenPhaseFootprint) without the result tables, its parts, and whether the modes were counted
+    // (the plan gives a count per unit and the analysis asks a count of modes; false: the modes a cut-off keeps are
+    // not counted, and the figure is what the run needs at least). Never enforced: the plan the run refuses below
+    // is estimatedMinimumBytes, that of its condensation.
+    std::uint64_t estimatedEigenBytes = 0;
+    std::vector<base::MemoryConsumer> eigenConsumers;
+    bool isEigenModeCountKnown = false;
 };
 
 // The design stamp of a unit of the analysis (part of its cache key: the hash of the values a design point
@@ -506,6 +515,12 @@ public:
         // with no mode); then reduceModes() gives each its modal part and solveEigenGroup() solves the eigenproblem of
         // a constraint set. The units to recover are decided as for statics (recoveredUnits, or the output plans).
         bool isCraigBampton = false;
+        // Craig-Bampton: the modes the analysis asks of its reduced eigenvalue problem (the largest count of its
+        // subcases; 0: every mode of a range, not counted) and whether it is a buckling analysis (every unit then
+        // keeps its modes and projects its differential stiffness): what the memory plan estimates the phases after
+        // the condensation from (CondensedMemoryRecord::estimatedEigenBytes).
+        std::size_t eigenModeCount = 0;
+        bool isBuckling = false;
         // The load basis handed over (StaticOptions::keepsLoadBasis; with keepsSystems): the interior factors of the
         // units that some case loads (a load pattern of their own) are kept as those of recovered units (while the
         // budget allows: FactorRetention), since the basis vectors are condensed with them after the condensation.

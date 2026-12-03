@@ -117,6 +117,7 @@ InterfaceFootprint InterfaceFootprint::estimate(const InterfaceFootprintInputs& 
     // factorisation (its skeleton, pivots, fronts and regions) in solveBytes.
     footprint.problemWithoutFactorBytes = kept + std::max(assembly, conversion);
     footprint.heldWithoutFactorBytes = kept + withMargin(csc, ARRAY_MARGIN);
+    footprint.matrixBytes = withMargin(csc, ARRAY_MARGIN);
     footprint.solveWithoutFactor = plan.solveWithoutFactor;
     footprint.regionCosts = plan.regionCosts;
     footprint.factorBytes = asBytes(plan.solveWithoutFactor.panelValues) * VALUE_BYTES;

@@ -77,6 +77,7 @@ struct InterfaceFootprint
     std::int64_t basisColumnCount = 0; // the columns the boundary basis may solve: min(Q, cases)
     std::uint64_t problemWithoutFactorBytes = 0;
     std::uint64_t heldWithoutFactorBytes = 0;
+    std::uint64_t matrixBytes = 0; // one matrix of its equations (linalg::SymmetricCsc), within the arrays' margin
     std::uint64_t factorBytes = 0;
     std::uint64_t leastRegionBytes = 0;
     linalg::SolveWithoutFactorEstimate solveWithoutFactor;

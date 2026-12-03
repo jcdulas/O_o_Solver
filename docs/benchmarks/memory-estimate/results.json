@@ -1,6 +1,6 @@
 {
  "format_version": 1,
- "date": "2026-12-03T18:41:52+00:00",
+ "date": "2026-12-03T21:37:57+00:00",
  "machine": {
   "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
   "physical_cores": 6,
@@ -1006,34 +1006,34 @@
    "solved_dofs": 92160,
    "path": "condensed",
    "estimated_path": "condensed",
-   "estimate_bytes": 1193793570,
-   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 531 MB",
+   "estimate_bytes": 1307234311,
+   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 1.15 GB",
    "terms": [
     {
      "name": "the interface problem and its factor",
-     "bytes": 1104694561
+     "bytes": 870192290
+    },
+    {
+     "name": "what 13 units keep (their equations, patterns and K*)",
+     "bytes": 430405841
     },
     {
      "name": "the recoveries of the recovered units, all at once",
-     "bytes": 295963631
-    },
-    {
-     "name": "what 2 units keep (their equations, patterns and K*)",
-     "bytes": 82463533
+     "bytes": 242447416
     },
     {
      "name": "one load case of a batch",
-     "bytes": 16287800
+     "bytes": 8355896
     },
     {
-     "name": "the boundary basis of the interface",
-     "bytes": 14155912
+     "name": "held before the condensation (the model, its DOF sets and loads)",
+     "bytes": 7503492
     }
    ],
-   "smallest_budget_bytes": 1197886277,
-   "peak_budget_bytes": 1197886277,
-   "estimate_s": 1.74319599987939,
-   "run_s": 4.399834000039846
+   "smallest_budget_bytes": 1326143464,
+   "peak_budget_bytes": 1571725588,
+   "estimate_s": 1.2299389999825507,
+   "run_s": 4.319555199937895
   },
   {
    "model": "plate",

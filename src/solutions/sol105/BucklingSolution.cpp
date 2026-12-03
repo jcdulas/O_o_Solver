@@ -235,6 +235,17 @@ void solveCondensed(const CondensedBucklingContext& context)
     inputs.stage = CondensedStage::Condensation;
     inputs.isCraigBampton = true;
     inputs.plansOnly = options.plansCondensedMemory;
+    inputs.isBuckling = true;
+    // The modes asked: the largest count of the cases, none counted when one asks every mode of a range.
+    bool hasOpenCount = false;
+    for (const BucklingCase& item : context.cases)
+    {
+        const std::size_t count = eigenRequestOf(item.method, AnalysisKind::Buckling).modeCount;
+        hasOpenCount = hasOpenCount || count == 0;
+        inputs.eigenModeCount = std::max(inputs.eigenModeCount, count);
+    }
+    if (hasOpenCount)
+        inputs.eigenModeCount = 0;
     CondensedStatics condensed(inputs, budget, sink);
     if (options.plansCondensedMemory)
     {

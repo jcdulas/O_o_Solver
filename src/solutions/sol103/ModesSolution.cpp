@@ -548,6 +548,16 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         inputs.stage = CondensedStage::Condensation;
         inputs.isCraigBampton = true;
         inputs.plansOnly = m_options.plansCondensedMemory;
+        // The modes asked: the largest count of the subcases, none counted when one asks every mode of a range.
+        bool hasOpenCount = false;
+        for (const ModalSubcase& modal : subcases)
+        {
+            const std::size_t count = eigenRequestOf(modal.method, AnalysisKind::Modes).modeCount;
+            hasOpenCount = hasOpenCount || count == 0;
+            inputs.eigenModeCount = std::max(inputs.eigenModeCount, count);
+        }
+        if (hasOpenCount)
+            inputs.eigenModeCount = 0;
         condensed = std::make_unique<CondensedStatics>(inputs, budget, sink);
         if (m_options.plansCondensedMemory)
         {

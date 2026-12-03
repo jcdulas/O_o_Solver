@@ -77,15 +77,9 @@ UnitCostEstimate UnitCostEstimate::estimate(const PlanGraph& graph, std::span<co
                                             std::span<const RelationKey> interfaceRelations, base::MemoryBudget& budget,
                                             base::ThreadPool* pool)
 {
-    // The equations of a point of the unit: a boundary point brings every DOF the unit holds there, an interior
-    // point those that something stiffens (the unit holds the others itself).
-    const auto equationsOf = [&](std::int32_t node)
-    {
-        const bool isBoundary =
-            std::binary_search(boundary.begin(), boundary.end(), graph.nodeIds()[static_cast<std::size_t>(node)]);
-        return isBoundary ? graph.unitDofCount(node, interfaceRelations)
-                          : graph.interiorDofCount(node, interfaceRelations);
-    };
+    // The equations of a point of the unit: its DOFs on which something acts (an interior point has the others
+    // held by the unit, a boundary point does not bring them).
+    const auto equationsOf = [&](std::int32_t node) { return graph.unitEquationCount(node, interfaceRelations); };
     // The unit's points with equations, by increasing node index (the induced subgraph numbers them in this order).
     base::BudgetedBuffer<std::int32_t> candidates(budget, nodes.size(), "unit points");
     std::size_t keptCount = 0;
@@ -124,7 +118,9 @@ UnitCostEstimate UnitCostEstimate::estimate(const PlanGraph& graph, std::span<co
     const linalg::SymbolicFactor symbolic =
         linalg::SymbolicFactor::analyse(subgraph, weights.span(), order, static_cast<std::int32_t>(trailingCount),
                                         linalg::AmalgamationThresholds{}, budget);
-    return fromGraph(symbolic, subgraph, weights.span());
+    UnitCostEstimate cost = fromGraph(symbolic, subgraph, weights.span());
+    cost.boundaryNodeCount = static_cast<std::int64_t>(trailingCount);
+    return cost;
 }
 
 } // namespace oos::reduction

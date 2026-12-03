@@ -4,7 +4,7 @@ The memory estimate of a run of O_o_Solver (`estimate`) beside the smallest memo
 
 - Machine: 12th Gen Intel(R) Core(TM) i5-12400F, 6 cores, 12 logical cores, 32 GiB of memory, Windows-11-10.0.26200-SP0.
 - Software: oo-solver 0.3.0, oo-model 0.2.4, Python 3.13.3. Note: the sources that follow version 0.3.0 (a development build of the package).
-- Measured on 2026-12-03T18:41:52+00:00.
+- Measured on 2026-12-03T21:37:57+00:00.
 
 *Estimate*: the smallest budget the path the run takes is estimated to pass in. *Smallest budget*: the smallest `memory_bytes` the run passes in. *Peak with all the memory*: the largest memory the budget of the run held when it was given the memory of the machine. *Estimate (s)* and *Run (s)*: the wall time of the estimate and of the run with all the memory. Megabytes of 10⁶ bytes.
 
@@ -46,7 +46,7 @@ A condensed run makes its memory plan before it condenses anything and stops whe
 | Square plate, ShellQuad4 | statics | condensed, `speed`, units cut by the solver | 6 | 99,846 | 502 | 507 | 0.99 | 432 | 0.30 | 0.64 |
 | Square plate, ShellQuad4 | statics | condensed, `auto`, units cut by the solver | 6 | 99,846 | 155 | 155 | 1.00 | 432 | 0.30 | 0.61 |
 | Square plate, ShellQuad4 | statics | condensed, `low_memory`, units cut by the solver | 6 | 99,846 | 155 | 157 | 0.99 | 360 | 0.29 | 0.84 |
-| Block, SolidHexa | statics | condensed, `speed`, units cut by the solver | 6 | 185,856 | 1,194 | 1,198 | 1.00 | 1,198 | 1.74 | 4.40 |
+| Block, SolidHexa | statics | condensed, `speed`, units cut by the solver | 6 | 185,856 | 1,307 | 1,326 | 0.99 | 1,572 | 1.23 | 4.32 |
 | Square plate, ShellQuad4 | statics | condensed, `auto`, units cut by the solver | 6 | 402,486 | 622 | 622 | 1.00 | 1,874 | 1.24 | 2.72 |
 | Assembly of 36 panels, 36 load cases | statics | condensed, `speed`, units of the model | 6 | 104,544 | 644 | 653 | 0.99 | 721 | 0.30 | 2.88 |
 | Assembly of 36 panels, 36 load cases | statics | condensed, `auto`, units of the model | 6 | 104,544 | 335 | 337 | 0.99 | 719 | 0.30 | 2.88 |

@@ -3,6 +3,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/InternalError.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -22,6 +23,7 @@ KeptUnitModel::KeptUnitModel(const reduction::UnitModel& model, std::shared_ptr<
       m_unitRelations(std::move(unitRelations)),
       m_shares(std::move(shares)),
       m_isHeldEverywhere(budget, model.isConstrainedEverywhere.size(), "kept unit model held DOFs"),
+      m_usedComponents(budget, model.usedComponents.size(), "kept unit model used components"),
       m_model(model)
 {
     if (!m_index || !m_dofMap || !m_elementIndex || !m_unitRelations || model.elements == nullptr)
@@ -41,6 +43,8 @@ KeptUnitModel::KeptUnitModel(const reduction::UnitModel& model, std::shared_ptr<
     m_model.elementIndex = m_elementIndex.get();
     m_model.unitRelations = m_unitRelations.get();
     m_model.isConstrainedEverywhere = m_isHeldEverywhere.span();
+    std::copy(model.usedComponents.begin(), model.usedComponents.end(), m_usedComponents.data());
+    m_model.usedComponents = m_usedComponents.span();
     m_model.nonStructuralMass = m_shares.get();
 }
 

@@ -36,6 +36,7 @@
 #include "oos/reduction/interface/InterfaceProblem.hpp"
 #include "oos/reduction/patterns/UnitLoadBasis.hpp"
 #include "oos/reduction/scheduling/CondensedMemoryPlan.hpp"
+#include "oos/reduction/scheduling/EigenPhaseFootprint.hpp"
 #include "oos/reduction/scheduling/FactorRetention.hpp"
 #include "oos/reduction/scheduling/InterfaceFootprint.hpp"
 #include "oos/reduction/scheduling/UnitFootprint.hpp"
@@ -833,6 +834,7 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
     unitModel.elementIndex = units.elementIndex.get();
     unitModel.unitRelations = units.unitRelations.get();
     unitModel.isConstrainedEverywhere = units.isHeldEverywhere.span();
+    unitModel.usedComponents = model.connectivity().usedComponents();
     unitModel.nonStructuralMass = units.shares.get();
     unitModel.massOptions = units.massOptions;
     unitModel.singularity = assembly::SingularityOptions::fromParams(params, std::nullopt, sink);
@@ -1282,6 +1284,7 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
     std::uint64_t largestUnitCase = 0;
     std::uint64_t largestRead = 0; // the load basis: the largest pass of a block's recovery of one unit
     std::vector<reduction::UnitFootprint> footprints; // bounded by the units
+    std::vector<std::int64_t> unitLocalDofs;          // the DOFs of the points of each unit
     for (CondensedUnit& unit : units)
     {
         const reduction::UnitPlan& plan = inputs.plan->units()[unit.planIndex];
@@ -1331,6 +1334,7 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
         unit.footprint = reduction::UnitFootprint::estimate(unit.unitId, footprintInputs);
         largestRead = std::max(largestRead, footprintInputs.readColumnCount > 0 ? unit.footprint.passBytes : 0);
         footprints.push_back(unit.footprint);
+        unitLocalDofs.push_back(localDofs);
         const auto unitDofs = static_cast<std::uint64_t>(localDofs);
         const auto unitEquations = static_cast<std::uint64_t>(
             std::max<std::int64_t>(0, plan.cost.interiorDofCount + plan.cost.boundaryDofCount));
@@ -1400,10 +1404,52 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
     if (consumers.size() > LISTED_CONSUMERS)
         consumers.resize(LISTED_CONSUMERS);
     record.largestConsumers = std::move(consumers);
+    // Craig-Bampton: what follows the condensation (the fixed-interface modes, the reduced eigenvalue problem, the
+    // recovery of the shapes), for the reserve the interior factors are kept within and for the estimate of the
+    // run. It is not enforced: the modes a cut-off keeps are counted once solved.
+    std::uint64_t eigenLaterBytes = 0;
+    if (inputs.isCraigBampton && isCondensationOnly)
+    {
+        std::vector<reduction::EigenPhaseUnit> eigenUnits; // bounded by the units
+        bool hasModeCounts = inputs.eigenModeCount > 0;
+        for (std::size_t u = 0; u < units.size(); ++u)
+        {
+            const reduction::UnitPlan& plan = inputs.plan->units()[units[u].planIndex];
+            hasModeCounts = hasModeCounts && plan.modeCount > 0;
+            eigenUnits.push_back({&units[u].footprint, &plan.cost, unitLocalDofs[u], plan.modeCount,
+                                  units[u].isRecovered || inputs.isBuckling});
+        }
+        reduction::EigenPhaseInputs eigenInputs;
+        eigenInputs.units = eigenUnits;
+        eigenInputs.interface = &inputs.plan->interfaceEstimate();
+        eigenInputs.interfaceFootprint = reduction::InterfaceFootprint::estimate(interfaceInputs);
+        eigenInputs.interfaceLocalDofCount = interfaceDofs;
+        eigenInputs.modelDofCount = dofMap.gSetSize();
+        eigenInputs.requestedModeCount = inputs.eigenModeCount;
+        eigenInputs.isBuckling = inputs.isBuckling;
+        const reduction::EigenPhaseFootprint eigen = reduction::EigenPhaseFootprint::estimate(eigenInputs);
+        eigenLaterBytes = eigen.laterBytes();
+        // The phase of the modes of a unit holds more than its sum says: measured as the smallest budget of normal
+        // modes that this phase bounds, 313 MB for a sum of 283 MB on a plate of 100 000 DOFs in 12 units, 1 234 MB
+        // for 1 140 MB at 400 000 DOFs (1.11 and 1.08 times: the matrices of the units, counted from the plan's
+        // graph, are larger in the run).
+        constexpr double UNIT_PHASE_MARGIN = 1.15;
+        const auto unitPhase = static_cast<std::uint64_t>(
+            UNIT_PHASE_MARGIN * static_cast<double>(memoryPlan.keptBytes() + eigen.keptBytes + eigen.unitPeakBytes));
+        record.estimatedEigenBytes =
+            memoryPlan.baselineBytes() +
+            std::max({memoryPlan.condensationPeakBytes(), memoryPlan.keptBytes() + eigenLaterBytes, unitPhase});
+        record.isEigenModeCountKnown = hasModeCounts;
+        record.eigenConsumers = eigen.consumers();
+        record.eigenConsumers.insert(
+            record.eigenConsumers.begin(),
+            {"what the units keep of their condensation (their equations with their mass, K* and the reduced mass)",
+             memoryPlan.keptBytes()});
+    }
     if (inputs.stage == CondensedStage::MemoryPlan || inputs.plansOnly)
         return; // an estimate (a check): the budget is not enforced
     memoryPlan.requireFits(budget);
-    schedulerOptions.laterPhaseBytes = memoryPlan.laterPhaseBytes();
+    schedulerOptions.laterPhaseBytes = std::max(memoryPlan.laterPhaseBytes(), eigenLaterBytes);
     // PERFORMANCE: waves of up to WAVE_UNITS_PER_THREAD small units per thread, within the memory as before: the pool
     // deals them to its threads as they finish (the longest first), and the serial steps of a wave (the keys, the
     // cache stores under one lock) are shared by more units. The schedule changes no result.
@@ -2620,6 +2666,11 @@ output::OutputPlan CondensedStatics::unitOnlyOutputPlanOf(const output::OutputPl
     for (const reduction::UnitDofLabel& label : found->system->boundaryLabels())
         if (label.kind == reduction::UnitPointKind::Grid || label.kind == reduction::UnitPointKind::Scalar)
             points.push_back(label.id);
+    // A boundary point may bring no equation to the unit (nothing acts on its DOFs): it is one of its points all
+    // the same (the IDs of the nodes of entities are negative: they have no row of the tables).
+    for (const base::EntityId nodeId : found->description.boundaryNodeIds)
+        if (nodeId > 0)
+            points.push_back(nodeId);
     std::sort(points.begin(), points.end());
     points.erase(std::unique(points.begin(), points.end()), points.end());
     output::OutputPlan filtered = plan;
@@ -4901,8 +4952,9 @@ void CondensedStatics::reduceModes(const reduction::ModeRequest& request, const 
         unitRecord.modeCount = static_cast<std::int64_t>(unit.modal->modeCount());
         const linalg::DenseMatrix& eigenvalues = unit.modal->eigenvalues();
         unitRecord.highestModeEigenvalue = eigenvalues.rows() > 0 ? eigenvalues(eigenvalues.rows() - 1, 0) : 0.0;
-        // The factor stays for what reads it (a recovery, the projections of a buckling analysis), else goes.
-        if (!needsModes && unit.condensation->isInteriorFactorKept())
+        // The factor stays for what reads it (a recovery, the projections of a buckling analysis) when the budget
+        // kept it after the condensation (FactorRetention), else goes: what reads it makes it again.
+        if ((!needsModes || !unit.isFactorKept) && unit.condensation->isInteriorFactorKept())
         {
             unit.condensation->releaseInteriorFactor();
             unit.isFactorKept = false;
@@ -5018,6 +5070,8 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
                     "(reduceModes with needsEveryUnitsModes)");
             seconds[u] = reduction::CraigBampton::project(*unit.condensation, differential, unitModes, kernels, budget,
                                                           in.cancellation);
+            if (!unit.isFactorKept)
+                unit.condensation->releaseInteriorFactor();
         }
         interfaceUnits.push_back({&unit.condensation->reducedUnit(), unit.system.get(), modal, &seconds[u]});
     }

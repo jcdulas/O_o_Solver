@@ -338,6 +338,12 @@ std::uint64_t unitInputStamp(const UnitModel& model, const UnitDescription& desc
     hasher.mix(static_cast<std::uint64_t>(model.singularity.isAutoSpcOn));
     hasher.mix(model.singularity.pivotZeroThreshold);
     hasher.mix(static_cast<std::uint64_t>(model.keepsMass));
+    // The components the elements of the model act on at its points (UnitModel::usedComponents: the DOFs of its
+    // boundary points outside them are no equations of it), which the elements of another unit may change.
+    hasher.mix(static_cast<std::uint64_t>(model.usedComponents.empty() ? 0 : 1));
+    if (!model.usedComponents.empty())
+        for (const std::int32_t node : nodes.span())
+            hasher.mix(static_cast<std::uint64_t>(model.usedComponents[static_cast<std::size_t>(node)]));
     return hasher.value();
 }
 

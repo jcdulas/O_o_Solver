@@ -175,6 +175,32 @@ void UnitSystem::buildStiffness(const UnitModel& model, const UnitDescription& d
     transformSpiders(*m_pattern, m_stiffness->values());
     if (m_massBlocks)
         transformSpiders(*m_pattern, m_massBlocks->values());
+    requireUnusedWithoutTerm();
+}
+
+void UnitSystem::requireUnusedWithoutTerm() const
+{
+    const SymmetricBlockAccess stiffness(*m_pattern, m_firstDof.span(), m_stiffness->values());
+    for (std::int64_t dof = 0; dof < localDofCount(); ++dof)
+    {
+        if (m_roles[static_cast<std::size_t>(dof)] != UnitDofRole::Unused)
+            continue;
+        const std::int32_t point = pointOfLocalDof(dof);
+        bool hasTerm = false;
+        forEachCoupledDof(point,
+                          [&](std::int64_t other)
+                          {
+                              // The terms of a dependent DOF are stale once its relation is eliminated.
+                              if (m_roles[static_cast<std::size_t>(other)] != UnitDofRole::Dependent)
+                                  hasTerm = hasTerm || stiffness.read(other, dof) != 0.0;
+                          });
+        if (hasTerm)
+            throw base::InternalError(base::concatenate(
+                {"UnitSystem (", unitText(m_unitId), "): point ", std::to_string(pointIdOf(point)), ", component ",
+                 std::to_string(dof - m_firstDof[static_cast<std::size_t>(point)] + 1),
+                 " has a stiffness term in the unit though no element of the model acts on it (a bug of "
+                 "O_o_Solver: report it)"}));
+    }
 }
 
 UnitSystem::UnitSystem(const UnitModel& model, const UnitDescription& description, const WithoutMass& withoutMass,
@@ -875,8 +901,19 @@ void UnitSystem::assignRoles(const UnitModel& model, base::MemoryBudget& budget)
             if (node != GENERATED_POINT && !model.isConstrainedEverywhere.empty() &&
                 model.isConstrainedEverywhere[static_cast<std::size_t>(modelDofOfNode(node, c))] != 0)
                 role = UnitDofRole::Constrained;
-            m_roles[static_cast<std::size_t>(m_firstDof[p] + c)] = role;
+            // A component of a boundary grid point that no element of the model acts on (the relations and the
+            // spiders of the unit that reach it give it its role back below).
+            const bool isUnused = role == UnitDofRole::Boundary && node != GENERATED_POINT &&
+                                  !model.usedComponents.empty() && m_pointDofCounts[p] == GRID_DOF_COUNT &&
+                                  !isEntityPoint(p) &&
+                                  ((model.usedComponents[static_cast<std::size_t>(node)] >> c) & 1U) == 0;
+            m_roles[static_cast<std::size_t>(m_firstDof[p] + c)] = isUnused ? UnitDofRole::Unused : role;
         }
+    // A DOF a relation of the unit has a term on carries what the relation folds onto it.
+    for (std::size_t r = 0; r < m_relations.rowCount(); ++r)
+        for (const LocalTerm& term : m_relations.terms(r))
+            if (UnitDofRole& role = m_roles[static_cast<std::size_t>(term.dof)]; role == UnitDofRole::Unused)
+                role = UnitDofRole::Boundary;
     // A dependent DOF is eliminated (as DofSets keeps a DOF in m when an SPC names it too: the full path reports it).
     for (std::size_t r = 0; r < m_relations.rowCount(); ++r)
         if (m_isSpiderReferenceRow[r] == 0)
@@ -1609,7 +1646,7 @@ void UnitSystem::order(base::MemoryBudget& budget, base::ThreadPool* pool)
         eliminated[dof] = role == UnitDofRole::Interior || role == UnitDofRole::Boundary ? 0 : ELIMINATED;
     }
     // The points with an equation, their equation counts (the weights of the ordering) and positions; the boundary
-    // points among them, last (a boundary point brings all its DOFs left to the unit).
+    // points among them, last (a boundary point brings its DOFs left to the unit on which something acts).
     const std::size_t points = m_pointDofCounts.size();
     base::BudgetedBuffer<std::int32_t> keptPoints(budget, points, "unit points with equations");
     base::BudgetedBuffer<std::int32_t> weights(budget, points, "unit point weights");

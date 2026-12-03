@@ -48,7 +48,11 @@ enum class UnitDofRole : std::uint8_t
     // a load
     Constrained,
     Dependent,   // made dependent by a relation eliminated inside the unit (a row of the units' Gm)
-    Absent       // a leg slot an absorbed spider frees: its m reference values live at the reference point
+    Absent,      // a leg slot an absorbed spider frees: its m reference values live at the reference point
+    // a DOF of a boundary grid point on which no element of the model acts and that no relation of the unit
+    // reaches (a rotation of a grid point of solids alone): no equation of the unit, whose K* has no row for it;
+    // the interface problem alone holds it
+    Unused
 };
 
 // What a point of a unit is.
@@ -86,6 +90,12 @@ struct UnitModel
     const assembly::RigidElimination* unitRelations = nullptr;
     // One flag per g-set DOF: nonzero when held in every subcase (a DOF held in some subcases only is on a boundary).
     std::span<const std::uint8_t> isConstrainedEverywhere;
+    // Per node of the DOF map, the components an element of the model acts on, by its stiffness or by its mass
+    // (assembly::ElementConnectivity::usedComponents: bit c − 1 for component c of a grid point). A DOF of a
+    // boundary grid point outside them, that no relation of the unit reaches, is no equation of the unit
+    // (UnitDofRole::Unused). Empty: every DOF of a boundary point is an equation (a part of a superelement
+    // analysis, whose loads on its boundary points pass through it).
+    std::span<const std::uint8_t> usedComponents;
     // The non-structural mass of the NSM set (null: none) and the mass options (CoupledMass, WeightToMass).
     const assembly::NonStructuralMassShares* nonStructuralMass = nullptr;
     assembly::MassAssemblyOptions massOptions;
@@ -157,8 +167,13 @@ struct UnitBoundaryData
 // Steps, in this order (each one the full path's on the unit alone, so that the interior equations are the full
 // model's):
 // 1. Numbering: the unit's points in increasing order of their node in the model, then a point of six DOFs per
-//    generated fastener point; each DOF gets its role (UnitDofRole). A boundary point brings all its DOFs that are
-//    neither held in every subcase nor dependent inside the unit (point granularity).
+//    generated fastener point; each DOF gets its role (UnitDofRole). A boundary point brings its DOFs that are
+//    neither held in every subcase nor dependent inside the unit, those left out on which nothing acts
+//    (UnitDofRole::Unused: with UnitModel::usedComponents, the components of a grid point that no element of the
+//    model has in its stiffness or in its mass, unless a relation of the unit has a term on them or a spider its
+//    reference there). Such a DOF has no term in the unit's matrices: its rows of K* would be zero, and with them K*
+//    of a unit of solids held six DOFs a boundary grid point for three. The rule reads the model, not the values, so
+//    that every build of a unit (with its mass, without it, without its equations) gives the same equations.
 // 2. Assembly: the stiffness K and the mass M of the unit's elements only (the connections of the connection system
 //    are the interface problem's), in the model's order of batches and rows, through linalg::SparseAssembler: an
 //    interior term of K sums the same element terms in the same order as the full model's Kgg.
@@ -393,6 +408,9 @@ private:
     void numberPoints(const UnitModel& model, const UnitDescription& description, base::MemoryBudget& budget);
     // Whether a point is a node of an entity of the element formulation.
     [[nodiscard]] bool isEntityPoint(std::size_t point) const noexcept;
+    // Checks that no DOF of the role Unused has a term of the stiffness (the rule reads the model: the values must
+    // agree). Throws base::InternalError.
+    void requireUnusedWithoutTerm() const;
     void readRelations(const UnitModel& model, base::MemoryBudget& budget);
     void readSpiders(const UnitDescription& description, base::MemoryBudget& budget);
     void assignRoles(const UnitModel& model, base::MemoryBudget& budget);

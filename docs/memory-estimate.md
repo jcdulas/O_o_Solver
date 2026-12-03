@@ -111,13 +111,22 @@ condensation would need; the model must have been read with its units (`condensa
 memory plan of a static run on its subcases and enforces it. The aerodynamic matrices are left out, as on the full
 path.
 
-**The condensed path of normal modes and of buckling**, when the arguments take it, has no estimate of its whole.
-Each unit keeps its fixed-interface modes up to a cut-off frequency, and their number, which sizes the reduced
-eigenvalue problem and the recovery of the shapes, is known once they are solved. The estimate then gives what the
-run needs at least (`lower_bound`): the memory plans the run makes and enforces before it condenses anything, that
-of the condensation of its units with their mass and, for buckling, that of the condensed static solve of its
-preload. A budget below it does not hold the run, and the estimate says so (`fits` is `False`); with a budget above
-it `fits` is `None`, and the advice gives the least the run needs.
+**The condensed path of normal modes and of buckling**, when the arguments take it, is the memory plan of the
+condensation of its units with their mass, then an estimate of what follows it: the fixed-interface modes of each
+unit, the reduced eigenvalue problem on the interface, the recovery of the shapes. What follows depends on the modes
+each unit keeps:
+
+- with a count of modes per unit (`mode_count`, `modeCount`), every size is known and the path is estimated
+  (`estimated` is `True`). The estimate is the smallest budget, with no interior factor of a unit kept but the one
+  in use; a run given more memory keeps them and is faster;
+- with the cut-off frequency (the default), the number of modes each unit keeps is known once they are solved. The
+  estimate then gives what the run needs at least (`lower_bound`): the memory plan of its condensation, which the run
+  enforces before any work. A budget below it does not hold the run, and the estimate says so (`fits` is `False`);
+  with a budget above it `fits` is `None`, and the note gives the estimate of the whole run before the modes of its
+  units.
+
+For buckling, the condensed static solve of its preload has its own memory plan, and the estimate is the larger of
+the two.
 
 ## How close it is
 
@@ -159,16 +168,27 @@ On the condensed path of statics the smallest budget measured is the estimate it
 since a condensed run enforces its plan: seven runs in the three memory modes, on units cut by the solver and on the
 components of an assembly.
 
-The least a condensed eigenvalue analysis needs is far below what it needs: measured on the square plate of 100 000
-degrees of freedom cut into 12 units by the solver, six threads, 258 MB for normal modes that pass in 537 MB (0.48
-of it), and 319 MB for a buckling analysis that passes in 528 MB (0.60). It says that a run does not fit; it does
-not say that it does.
+On the condensed path of normal modes and of buckling with 20 modes a unit, units cut by the solver and six threads,
+the estimate is 1.1 to 1.4 times the smallest budget on five runs:
+
+| Model | Analysis | DOF | Estimate (MB) | Smallest budget measured (MB) | Estimate / budget |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Square plate, ShellQuad4 | modes | 99,846 | 386 | 313 | 1.23 |
+| Square plate, ShellQuad4 | modes | 402,486 | 1,526 | 1,234 | 1.24 |
+| Block, SolidHexa | modes | 185,856 | 1,994 | 1,659 | 1.20 |
+| Square plate, ShellQuad4 | buckling | 99,846 | 450 | 323 | 1.39 |
+| Cylinder, ShellQuad4 | buckling | 99,864 | 508 | 472 | 1.08 |
+
+With the cut-off, what the run needs at least was 0.83 of the smallest budget on the plate of 100 000 degrees of
+freedom (258 MB for normal modes that pass in 311 MB) and 0.50 on the block of solids, whose units keep many more
+modes (907 MB for 1,800 MB): it says that a run does not fit; it does not say that it does.
 
 ## What it does not estimate
 
-- **The whole of the condensed path of normal modes and of buckling.** The memory of their reduced problem depends
-  on the modes their units keep, known once they are solved: the estimate gives what the run needs at least, not
-  what it needs. The full path of these analyses is estimated.
+- **The condensed path of normal modes and of buckling with the cut-off frequency.** The memory of their reduced
+  problem depends on the modes their units keep, known once they are solved: the estimate gives what the run needs
+  at least, not what it needs. With a count of modes per unit it is estimated, and the full path of these analyses
+  always is.
 - **Multilevel substructuring** (`eigen_solver="substructuring"`), for the same reason. The Lanczos solver with its
   factor in scratch files (`"out_of_core"`) is estimated: its factor is on the disk, which the note says.
 - **A request of every mode of a range.** The number of modes found is known after the solve; their vectors are not

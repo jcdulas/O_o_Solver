@@ -201,16 +201,57 @@ PathEstimate condensedTrimOf(const input::ModelSnapshot& snapshot, const Analysi
 
 // What the note of a lower bound says of the rest of the run.
 constexpr const char* MODES_NOT_COUNTED =
-    "beyond it the memory depends on the fixed-interface modes the units keep (up to their cut-off frequency), whose "
-    "number is known once they are solved: the modes of the units, the reduced eigenvalue problem and the recovery of "
-    "the shapes are not counted";
+    "the fixed-interface modes the units keep (up to their cut-off frequency) are not counted, their number being "
+    "known once they are solved; give a count of modes per unit (the mode count of the condensation) for an "
+    "estimate of the whole run";
+// The name of the result tables among the terms of an estimate.
+constexpr const char* RESULT_TABLES = "result tables";
+
+// The bytes of the result tables the full path of the run was estimated with (the condensed path gives the same
+// tables); 0 without them.
+std::uint64_t resultTableBytesOf(const PathEstimate& full)
+{
+    for (const MemoryTerm& term : full.terms)
+        if (term.name == RESULT_TABLES)
+            return term.bytes;
+    return 0;
+}
+
+// The condensed path of a Craig-Bampton run from the plan of its eigenvalue phases
+// (CondensedMemoryRecord::estimatedEigenBytes) and its result tables: an estimate when the modes of the units were
+// counted, what the run needs at least otherwise.
+void addEigenPlan(PathEstimate& estimate, const solutions::CondensedMemoryRecord& memory, std::uint64_t tableBytes)
+{
+    if (!memory.isEigenModeCountKnown)
+    {
+        // The modes of a cut-off are not counted: what the run needs at least is the plan it enforces, that of its
+        // condensation; the phases after it are given for no mode kept (an estimate from above of each: not a bound).
+        estimate.isLowerBound = true;
+        addMemoryPlan(estimate, memory);
+        estimate.note = base::concatenate(
+            {"the least the run needs, for the condensation of its units (the memory plan it enforces); the whole "
+             "run is estimated at ",
+             base::formatBytes(memory.estimatedEigenBytes + tableBytes), " before the modes of its units: ",
+             MODES_NOT_COUNTED});
+        return;
+    }
+    estimate.memoryBytes = memory.estimatedEigenBytes + tableBytes;
+    for (const base::MemoryConsumer& consumer : memory.eigenConsumers)
+        estimate.terms.push_back({consumer.label, consumer.bytes});
+    if (tableBytes > 0)
+        estimate.terms.push_back({RESULT_TABLES, tableBytes});
+    estimate.isEstimated = true;
+    estimate.note = "the smallest budget, with no interior factor of a unit kept but the one in use: a run given "
+                    "more keeps them and is faster; the terms are what the units keep and the phases after their "
+                    "condensation, of which the largest counts";
+}
 
 // What the condensed path of normal modes needs at least: the memory plan of the condensation of its units with their
 // mass, which the run enforces before it condenses anything (ModesOptions::plansCondensedMemory).
 PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
                               const PlannedCondensation& planned,
                               std::shared_ptr<const elements::SnapshotIndex> index, base::MemoryBudget& budget,
-                              base::ThreadPool* pool)
+                              base::ThreadPool* pool, std::uint64_t tableBytes)
 {
     solutions::ModesOptions options;
     options.subcases = settings.subcases;
@@ -227,10 +268,7 @@ PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const Analys
         estimate.note = "the run takes the full path on this plan";
         return estimate;
     }
-    estimate.isLowerBound = true;
-    addMemoryPlan(estimate, results.condensed->memory);
-    estimate.note = base::concatenate(
-        {"the least the run needs, for the condensation of its units (its memory plan); ", MODES_NOT_COUNTED});
+    addEigenPlan(estimate, results.condensed->memory, tableBytes);
     return estimate;
 }
 
@@ -240,7 +278,7 @@ PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const Analys
 PathEstimate condensedBucklingOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
                                  const PlannedCondensation& planned,
                                  std::shared_ptr<const elements::SnapshotIndex> index, base::MemoryBudget& budget,
-                                 base::ThreadPool* pool)
+                                 base::ThreadPool* pool, std::uint64_t tableBytes)
 {
     solutions::BucklingOptions options;
     options.subcases = settings.subcases;
@@ -257,17 +295,20 @@ PathEstimate condensedBucklingOf(const input::ModelSnapshot& snapshot, const Ana
         estimate.note = "the run takes the full path on this plan";
         return estimate;
     }
-    estimate.isLowerBound = true;
-    // The terms of the larger of the two plans.
+    // The buckling solves, or the condensed static solve of the preload when its memory plan asks more.
     const solutions::CondensedMemoryRecord& buckling = results.condensed->memory;
+    addEigenPlan(estimate, buckling, tableBytes);
     const solutions::CondensedMemoryRecord* preload =
         results.preload.condensed ? &results.preload.condensed->memory : nullptr;
-    const bool isPreloadLarger = preload != nullptr && preload->estimatedMinimumBytes > buckling.estimatedMinimumBytes;
-    addMemoryPlan(estimate, isPreloadLarger ? *preload : buckling);
-    estimate.note = base::concatenate(
-        {"the least the run needs, for ",
-         isPreloadLarger ? "the condensed static solve of its preload" : "the condensation of its units",
-         " (the larger of the memory plans of the two); ", MODES_NOT_COUNTED});
+    if (preload != nullptr && preload->estimatedMinimumBytes > estimate.memoryBytes)
+    {
+        estimate.terms.clear();
+        estimate.memoryBytes = 0;
+        addMemoryPlan(estimate, *preload);
+        estimate.note = base::concatenate(
+            {"the condensed static solve of its preload, which asks more than its buckling solves (its memory plan)",
+             buckling.isEigenModeCountKnown ? "" : "; ", buckling.isEigenModeCountKnown ? "" : MODES_NOT_COUNTED});
+    }
     return estimate;
 }
 
@@ -413,10 +454,12 @@ void estimateOther(const input::ModelSnapshot& snapshot, Analysis analysis, cons
     switch (analysis)
     {
     case Analysis::Modes:
-        estimate.condensed = condensedModesOf(snapshot, settings, planned, std::move(index), budget, pool);
+        estimate.condensed = condensedModesOf(snapshot, settings, planned, std::move(index), budget, pool,
+                                              resultTableBytesOf(estimate.full));
         break;
     case Analysis::Buckling:
-        estimate.condensed = condensedBucklingOf(snapshot, settings, planned, std::move(index), budget, pool);
+        estimate.condensed = condensedBucklingOf(snapshot, settings, planned, std::move(index), budget, pool,
+                                                 resultTableBytesOf(estimate.full));
         break;
     default:
         estimate.condensed = condensedTrimOf(snapshot, settings, planned, std::move(index), budget, pool);

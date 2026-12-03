@@ -90,8 +90,8 @@ std::int32_t PlanGraph::unitDofCount(std::int32_t node, std::span<const Relation
     return std::max(count, 0);
 }
 
-std::int32_t PlanGraph::interiorDofCount(std::int32_t node,
-                                         std::span<const RelationKey> interfaceRelations) const noexcept
+std::int32_t PlanGraph::unitEquationCount(std::int32_t node,
+                                          std::span<const RelationKey> interfaceRelations) const noexcept
 {
     const auto n = static_cast<std::size_t>(node);
     return std::max(unitDofCount(node, interfaceRelations) - (m_freeDofCounts[n] - m_solvedDofCounts[n]), 0);

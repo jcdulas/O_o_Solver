@@ -38,7 +38,8 @@ inline constexpr double ESTIMATE_FLOP_RATE = 7.0e9;
 // smaller.
 struct UnitCostEstimate
 {
-    std::int64_t nodeCount = 0; // its points with free DOFs
+    std::int64_t nodeCount = 0;         // its points with equations
+    std::int64_t boundaryNodeCount = 0; // those of its boundary
     std::int64_t interiorDofCount = 0;
     std::int64_t boundaryDofCount = 0;
     std::int64_t interiorFactorValueCount = 0;
@@ -65,8 +66,8 @@ struct UnitCostEstimate
 
     // nodes: the unit's points (sorted); boundary: its boundary points (sorted, a subset of nodes);
     // interfaceRelations: the relations of the connection system (sorted), whose dependent DOFs stay in the unit as
-    // boundary DOFs (PlanGraph::unitDofCount); an interior point counts the DOFs that something stiffens
-    // (PlanGraph::interiorDofCount). Points with no equation for the unit are left out. Throws
+    // boundary DOFs (PlanGraph::unitDofCount); a point counts the DOFs on which something acts
+    // (PlanGraph::unitEquationCount). Points with no equation for the unit are left out. Throws
     // std::invalid_argument for a point the graph does not hold, MemoryBudgetError when the analysis does not fit.
     [[nodiscard]] static UnitCostEstimate estimate(const PlanGraph& graph, std::span<const base::EntityId> nodes,
                                                    std::span<const base::EntityId> boundary,

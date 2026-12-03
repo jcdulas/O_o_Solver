@@ -108,10 +108,11 @@ UnitFootprint UnitFootprint::estimate(std::int64_t unitId, const UnitFootprintIn
     const std::uint64_t blocks = asBytes(cost.blockCount) * std::max<std::uint64_t>(points, freePoints) / freePoints +
                                  points + asBytes(inputs.spiderBlockCount);
     const std::uint64_t heldDofs = localDofs > equations ? localDofs - equations : 0;
-    // The boundary points (6 DOFs each, at least one) and the raw blocks they hold: each with itself and its
-    // neighbours among them, at the unit's average degree, and no more than the pairs of boundary points (the lower
-    // triangle with the diagonal).
-    const std::uint64_t boundaryPoints = (boundary + 5) / 6;
+    // The boundary points and the raw blocks they hold: each with itself and its neighbours among them, at the
+    // unit's average degree, and no more than the pairs of boundary points (the lower triangle with the diagonal).
+    // A boundary point brings one to six equations: the plan counts the points; a cost without their count (made
+    // from a symbolic factor alone) has at least one point per six equations.
+    const std::uint64_t boundaryPoints = std::max(asBytes(cost.boundaryNodeCount), (boundary + 5) / 6);
     const std::uint64_t averageDegree = 2 * asBytes(cost.blockCount) / freePoints;
     const std::uint64_t rawBlocks =
         std::min(boundaryPoints * (1 + averageDegree), boundaryPoints * (boundaryPoints + 1) / 2);

@@ -56,6 +56,7 @@ private:
     std::shared_ptr<const assembly::RigidElimination> m_unitRelations;
     std::shared_ptr<const assembly::NonStructuralMassShares> m_shares;
     base::BudgetedBuffer<std::uint8_t> m_isHeldEverywhere;
+    base::BudgetedBuffer<std::uint8_t> m_usedComponents; // a copy: the connectivity of the analysis is gone
     reduction::UnitModel m_model;
 };
 
