@@ -265,6 +265,121 @@ item indices within a row are strictly increasing. Missing responses have zero w
 exactly one row of weights. A response Hessian is obtained by weighting its desired item by one and all other items
 by zero. Weighted Hessians also include mixed terms introduced by the supported equation response chain rule.
 
+## Aggregated constraints
+
+A stress bound at every element and a buckling bound on every mode are thousands of constraint rows. An optimizer
+then carries thousands of multipliers, and the Jacobian of those rows costs one solve per design variable (the direct
+method) or one per row (the adjoint method).
+
+An **aggregate** is one response computed from every item of other responses by a built-in function with exact
+derivatives. One constraint on it stands for the constraints on all its items, and its gradient costs **one adjoint
+solve per subcase**, whatever the number of items.
+
+| Function | Value for the arguments a₁ … a_N | Bounds |
+| --- | --- | --- |
+| `KreisselmeierSteinhauser` | m + (s/ρ) ln Σ exp(ρ (aᵢ − m)/s), m = max a | max a ≤ KS ≤ max a + s ln(N)/ρ |
+| `KreisselmeierSteinhauser`, method `Minimum` | m − (s/ρ) ln Σ exp(−ρ (aᵢ − m)/s), m = min a | min a − s ln(N)/ρ ≤ KS ≤ min a |
+| `PNorm` | (Σ \|aᵢ\|ᵖ)^(1/p) | max \|a\| ≤ norm ≤ N^(1/p) max \|a\| |
+| `Sum`, `Average`, `SumOfSquares`, `RootSumSquare`, `Maximum`, `Minimum` | the functions of the model format, on any number of arguments | |
+
+The Kreisselmeier-Steinhauser function (Kreisselmeier and Steinhauser, *Systematic control design by optimizing a
+vector performance index*, IFAC Symposium on Computer Aided Design of Control Systems, 1979; Wrenn, *An indirect
+method for numerical optimization using the Kreisselmeier-Steinhauser function*, NASA CR-4220, 1989) is smooth and on
+the safe side: its maximum form is never below the largest item, so `aggregate ≤ bound` keeps every item below the
+bound; its minimum form is never above the smallest, so `aggregate ≥ bound` keeps every item above it. Its settings:
+
+- **`parameter`** (ρ, 50 by default; constant 1 of the card): the larger, the closer to the extreme item, and the
+  sharper the curvature the optimizer sees (it grows as ρ/s). With N items equal to the extreme the gap is s ln(N)/ρ:
+  0.17 s for 5 000 items at ρ = 50. In practice a few items are near the extreme and the gap is a small part of that.
+- **`scale`** (s, 1 by default; constant 2 of the card): the value the arguments are measured in, so that ρ applies
+  to numbers of order one. Stresses take their allowable; failure indices, strength ratios and buckling factors are
+  already of order one. Stresses in pascals without a scale give the plain maximum, which is not smooth.
+
+`PNorm` takes its exponent in `parameter` (6 by default, at least 2). `Maximum` and `Minimum` are the exact extremes,
+with the derivative of the extreme item: not smooth where two items tie, which an aggregate is there to avoid.
+
+An aggregate has one item per subcase, from the items of its arguments in that subcase. It is a response like any
+other: constrained, used as the objective, read by another equation response, differentiated to the second order
+(`hessianVector`).
+
+**Model cards** (any interface that reads the design of a deck: `optimizationFromReader`, `prepare_optimization`,
+`prepareOptimization`). The function is the fourth field of a `DesignResp2`, its side, parameter and scale the three
+after the region:
+
+```text
+DesignResp1;101;VM1;Stress;ShellProp;;9;;11;12;13
+DesignResp1;102;VM2;Stress;ShellProp;;17;;11;12;13
+DesignResp2;300;KSVM;;KreisselmeierSteinhauser;;;50.;2.5E+8;;DesignResp1;2;101;102
+DesignConstr;7;300;;;2.5E+8
+
+DesignResp1;201;LAMBDA1;BucklingFactor;;;1
+DesignResp1;202;LAMBDA2;BucklingFactor;;;2
+DesignResp2;301;KSBUCK;;KreisselmeierSteinhauser;;Minimum;20.;;;DesignResp1;2;201;202
+DesignConstr;7;301;1.
+```
+
+**JavaScript / WebAssembly** (the same cards, or a declaration)
+
+```javascript
+const problem = solver.optimizationFromReader(oor, deck, {
+  responses: [{ id: 101, type: "Stress", propertyType: "ShellProp", attributeA: 9, targets: [11, 12, 13] }],
+  equationResponses: [{ id: 300, function: "KreisselmeierSteinhauser", parameter: 50, scale: 2.5e8,
+    arguments: [{ kind: "DesignResp1", id: 101 }] }],
+  constraints: [{ responseId: 300, upper: 2.5e8 }],
+});
+```
+
+**Python**
+
+```python
+deck.add_card("DesignResp2", [300, "KSVM", None, "KreisselmeierSteinhauser", None, None, 50.0, 2.5e8, None,
+                              "DesignResp1", 2, 101, 102])
+deck.add_card("DesignConstr", [7, 300, None, None, 2.5e8])
+problem = prepare_optimization(deck)
+```
+
+**C++20**
+
+```cpp
+// integer() and real() construct typed fields as in Getting started; {} is a blank field.
+const auto word = [](const char* text) { return Field{Field::Kind::Text, 0, 0., text}; };
+oor::api::insertCards(*deck, {{"DesignResp2",
+    {integer(300), word("KSVM"), {}, word("KreisselmeierSteinhauser"), {}, {}, real(50.0), real(2.5e8), {},
+     word("DesignResp1"), integer(2), integer(101), integer(102)}}});
+const auto problem = oos::api::prepareOptimization(deck);
+```
+
+**Buckling.** Constrain the smooth minimum of the first buckling factors, not the first factor alone: as the design
+changes, modes cross, and the first factor has a kink where they do (no derivative: whichever variable moves, the
+first mode is the other one). The smooth minimum of the modes that may become critical is differentiable through the
+crossing. Ask the eigenvalue method for at least as many roots as the aggregate reads, and for the roots above zero
+(`LanczosEigenMethod;3;0.;;8`): a structure in bending has as many factors below zero, those of the load reversed,
+which a lower bound on the aggregate would take for the critical ones.
+
+**What an aggregate costs and saves.** The constraint Jacobian (`constraintJacobian`, `constraint_jacobian`)
+differentiates the constrained responses only: the items an aggregate reads are linearised for it and get no row.
+The row of an aggregate of stresses takes one adjoint solve; the rows of its items take one direct solve per design
+variable. With tens of variables the solves are not what costs, and both take about the same time; the gain grows
+with the number of variables. An aggregate of buckling factors needs the derivative of every mode it reads: its row
+costs what the rows of those factors cost. What changes in every case is the problem the optimizer gets: one row,
+one multiplier, one smooth function.
+
+**Example.** [wing_box_aggregates.py](examples/wing_box_aggregates.py) sizes a wing box of shells (10 560 degrees
+of freedom) with 80 panel thicknesses, under a stress bound at both fibres of every skin and spar element and a
+buckling bound on the first eight modes. Measured on an Intel Core i5-12400F with the native Python package, one
+design point of the initial design:
+
+| Constraints given to the optimizer | Rows | Constraint Jacobian | of which the stress rows |
+| --- | ---: | ---: | ---: |
+| Every stress item and every buckling factor | 3 208 | 0.88 s | 0.15 s (80 direct solves) |
+| Two aggregates | 2 | 0.85 s | 0.14 s (one adjoint solve) |
+
+The time is that of the eight buckling factors either way, as said above. On the two rows, SLSQP (SciPy) converges
+in 54 iterations and 63 analyses (172 s): the mass goes from 310 to 191, the largest von Mises stress ends at
+56.7 MPa for an allowable of 60 and the first buckling factor at 1.04. Both margins are those of the envelopes, on
+the safe side: with ρ = 50 the stress aggregate sits 6 % above the largest of its 3 200 stresses there, many of them
+being near the bound in a sized structure; a larger parameter narrows it.
+
 ## JavaScript functions and their derivatives
 
 Register a named object in `declarations.callables` and refer to it from an `equationResponses` declaration. Callbacks

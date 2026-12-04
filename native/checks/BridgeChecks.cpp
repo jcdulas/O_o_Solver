@@ -60,6 +60,12 @@ constexpr double ROD_DISPLACEMENT = 0.015;
 constexpr double ROD_DISPLACEMENT_RATE = -0.0075;
 constexpr std::int32_t ROD_FREE_NODE = 2;
 constexpr std::int32_t ROD_RESPONSE = 10;
+// An aggregate of the tip displacement read twice (a second response of the same definition): the smooth maximum
+// of two equal values u is u + s ln(2) / rho, and its derivative that of u.
+constexpr std::int32_t ROD_SECOND_RESPONSE = 11;
+constexpr std::int32_t ROD_AGGREGATE = 20;
+constexpr double AGGREGATE_PARAMETER = 5.0;
+constexpr double AGGREGATE_SCALE = 0.03;
 
 // The bound of an automatic unit of the plate: small enough to cut 12 x 12 shells into several units.
 constexpr std::uint64_t PLATE_UNIT_BYTES = 300'000;
@@ -768,6 +774,38 @@ CHECK_CASE("bridge: prepareOptimization gives the tip displacement of the rod an
                   const auto gradient = point->gradients(wanted);
                   runner.expectNear(gradient.responses.at(0).values.at(0), ROD_DISPLACEMENT_RATE, 1.0e-12,
                                     "its derivative with the area");
+              });
+}
+
+CHECK_CASE("bridge: a DesignResp2 card with a function gives an aggregate of its responses and its derivative")
+{
+    reporting(runner,
+              [&]
+              {
+                  Cards cards = rodCards();
+                  const Cards design = rodDesignCards();
+                  cards.insert(cards.end(), design.begin(), design.end());
+                  cards.push_back(card("DesignResp1", {integer(ROD_SECOND_RESPONSE), text("TIP2"), text("Displacement"),
+                                                       {}, {}, integer(1), {}, integer(ROD_FREE_NODE)}));
+                  cards.push_back(card("DesignResp2",
+                                       {integer(ROD_AGGREGATE), text("KSTIP"), {}, text("KreisselmeierSteinhauser"), {},
+                                        {}, real(AGGREGATE_PARAMETER), real(AGGREGATE_SCALE), {}, text("DesignResp1"),
+                                        integer(2), integer(ROD_RESPONSE), integer(ROD_SECOND_RESPONSE)}));
+                  const auto problem = oos::api::prepareOptimization(staticsDeck(cards));
+                  const auto point = problem->evaluate(problem->problem().initialValues());
+                  oos::design::GradientOptions wanted;
+                  wanted.responseIds = {ROD_AGGREGATE};
+                  const auto gradient = point->gradients(wanted);
+                  double value = 0.0;
+                  for (const auto& response : point->evaluation().responses)
+                      if (response.id == ROD_AGGREGATE)
+                          value = response.values.at(0);
+                  runner.expectNear(value,
+                                    ROD_DISPLACEMENT + AGGREGATE_SCALE * std::log(2.0) / AGGREGATE_PARAMETER, 1.0e-12,
+                                    "the smooth maximum of the two tip displacements");
+                  runner.expectNear(gradient.responses.at(0).values.at(0), ROD_DISPLACEMENT_RATE, 1.0e-12,
+                                    "its derivative with the area");
+                  runner.expect(gradient.report.solves == 1, "one solve for the aggregate");
               });
 }
 

@@ -518,14 +518,27 @@ OptimizerValues OptimizationEvaluation::optimizerValues() const
     return result;
 }
 
-design::GradientStreamReport OptimizationEvaluation::streamGradients(design::GradientSink& sink, std::size_t block)
+bool OptimizationEvaluation::streamsEveryResponse() const
+{
+    return needsFullShapeColumns(m_evaluation, *m_owner);
+}
+
+design::GradientStreamReport OptimizationEvaluation::streamGradients(design::GradientSink& sink, std::size_t block,
+                                                                     std::span<const std::int32_t> responseIds)
 {
     if (!m_owner->settings().analyses.keepsTrimLinearisation && m_owner->settings().analyses.hasAeroelastic())
         throw std::invalid_argument("native derivatives were disabled; use full-analysis numerical derivatives");
-    if (needsFullShapeColumns(m_evaluation, *m_owner))
+    if (streamsEveryResponse())
+    {
+        if (!responseIds.empty())
+            throw std::invalid_argument(
+                "stream_gradients: the rows of chosen responses are not offered where shape columns come from full "
+                "analyses (streamsEveryResponse()); ask every response");
         return detail::fullShapeStream(*this, m_budget, sink, block);
+    }
     design::GradientStreamOptions options;
     options.block = block;
+    options.responseIds.assign(responseIds.begin(), responseIds.end());
     return m_owner->problem().streamGradients(m_evaluation, m_owner->callables(), m_budget,
                                               options, sink,
                                               m_owner->settings().analysisOptions, m_owner->settings().blockItems);

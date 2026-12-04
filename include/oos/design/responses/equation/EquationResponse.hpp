@@ -78,7 +78,9 @@ struct EquationPartials
 //
 // The values of a subcase or a label form one item of a batch: a Callable is called through BatchCaller (blocks of
 // EQUATION_BATCH_ITEMS in a fixed order, shape and finiteness checked); an Expression is evaluated at all the points
-// at once by ExpressionEvaluator (exact derivatives for the sensitivities).
+// at once by ExpressionEvaluator (exact derivatives for the sensitivities); a Function is a callable of its own
+// (AggregateCallable: the value, the exact partial derivatives and the second derivatives of a built-in function of
+// every argument value of the item), called as a caller's is.
 //
 // Thread-safety: immutable once built; evaluate() calls the callables on the calling thread. Ownership: shares its
 // immutable evaluator with its copies; borrows nothing past the constructor.
@@ -91,6 +93,9 @@ public:
                      const input::ModelSnapshot& snapshot, std::vector<base::Diagnostic>& problems);
 
     [[nodiscard]] const EquationResponseDefinition& definition() const noexcept { return m_definition; }
+    // Whether its second derivatives are available (secondOrderTerms): a built-in function, or a callable of
+    // `callables` with hessian_vector=.
+    [[nodiscard]] bool hasSecondOrder(const CallableRegistry& callables) const;
     // The IDs of the responses it reads (DesignResp1 and DesignResp2 arguments), in argument order.
     [[nodiscard]] std::vector<std::int32_t> responseArguments() const;
 
@@ -161,9 +166,13 @@ private:
     [[nodiscard]] ResponseValues mergedValues(const Gathered& gathered, std::span<const ItemStatus> statuses,
                                               std::span<const std::size_t> okItems, const BatchResult& result) const;
     [[nodiscard]] std::string name() const;
+    // The callable of a Callable (the one registered under its name) or of a Function (its own); null for an
+    // Expression and for a name `callables` does not hold.
+    [[nodiscard]] BatchCallable* callableIn(const CallableRegistry& callables) const;
 
     EquationResponseDefinition m_definition;
     std::shared_ptr<const ExpressionEvaluator> m_evaluator; // an Expression (immutable, shared by copies)
+    std::shared_ptr<BatchCallable> m_function;              // a Function (stateless, shared by copies)
     std::vector<std::size_t> m_variableIndices;             // per argument: the variable index of a DesignVar argument
     std::vector<double> m_constants;                        // per argument: the value of a DesignConstants argument
     std::vector<std::size_t> m_relationIndices;             // per argument: the relation index of a DVxRELi argument

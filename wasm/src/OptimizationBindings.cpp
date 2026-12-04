@@ -405,6 +405,26 @@ std::shared_ptr<api::OptimizationProblem> createOptimization(const std::shared_p
                      response.callable = option<std::string>(value, "callable", "");
                      response.form =
                          response.callable.empty() ? design::EquationForm::Expression : design::EquationForm::Callable;
+                     // A built-in function of every argument value (function: "KreisselmeierSteinhauser", "PNorm",
+                     // "Sum"...), with its method ("Minimum": the smooth minimum), parameter and scale.
+                     if (const std::string function = option<std::string>(value, "function", ""); !function.empty())
+                     {
+                         const auto kind = design::findAggregateKind(function);
+                         if (!kind || !response.callable.empty() || present(get(value, "equationId")))
+                             throw std::invalid_argument(
+                                 "an equation response takes one of function (Sum, Average, SumOfSquares, "
+                                 "RootSumSquare, Maximum, Minimum, KreisselmeierSteinhauser, PNorm), callable or "
+                                 "equationId");
+                         const std::string method = option<std::string>(value, "method", "Maximum");
+                         if (method != "Maximum" && method != "Minimum")
+                             throw std::invalid_argument("the method of a function is Maximum or Minimum");
+                         response.form = design::EquationForm::Function;
+                         response.aggregate.kind = *kind;
+                         response.aggregate.isMinimum = method == "Minimum";
+                         response.aggregate.parameter =
+                             option<double>(value, "parameter", design::defaultParameterOf(*kind));
+                         response.aggregate.scale = option<double>(value, "scale", 1.0);
+                     }
                      response.equationId = present(get(value, "equationId")) ? idOf(value["equationId"]) : 0;
                      response.byLabel = option<bool>(value, "byLabel", false);
                      response.subcases = numbers<std::int32_t>(get(value, "subcases"));

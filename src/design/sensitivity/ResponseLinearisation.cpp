@@ -84,6 +84,51 @@ SparseVector addScaledSparse(const SparseVector& y, double a, const SparseVector
     return sum;
 }
 
+namespace
+{
+
+// The sum of scaled sparse vectors or rows (sumScaledSparse, sumScaledRows): every entry scaled, in the order of the
+// terms; a stable sort by index keeps that order among the entries of one index; each run of an index is then summed
+// from its first entry, which is the chain of additions of the terms taken one after the other (the first term that
+// has the index gives a·x, each later one adds its own).
+template <typename Entries, typename Terms, typename EntriesOf>
+Entries sumScaledEntries(const Terms& terms, EntriesOf&& entriesOf)
+{
+    std::size_t count = 0;
+    for (const auto& term : terms)
+        count += entriesOf(term).size();
+    Entries entries; // bounded by the entries of the terms
+    entries.reserve(count);
+    for (const auto& term : terms)
+        for (const auto& [index, value] : entriesOf(term))
+            entries.emplace_back(index, term.scale * value);
+    std::stable_sort(entries.begin(), entries.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::size_t kept = 0;
+    for (std::size_t k = 0; k < entries.size(); ++k)
+    {
+        if (kept > 0 && entries[kept - 1].first == entries[k].first)
+            entries[kept - 1].second += entries[k].second;
+        else
+            entries[kept++] = entries[k];
+    }
+    entries.resize(kept);
+    return entries;
+}
+
+} // namespace
+
+SparseVector sumScaledSparse(std::span<const ScaledSparse> terms)
+{
+    return sumScaledEntries<SparseVector>(terms,
+                                          [](const ScaledSparse& term) -> const SparseVector& { return *term.vector; });
+}
+
+VariableRow sumScaledRows(std::span<const ScaledRow> terms)
+{
+    return sumScaledEntries<VariableRow>(terms, [](const ScaledRow& term) -> const VariableRow& { return *term.row; });
+}
+
 double dotSparse(const SparseVector& x, std::span<const double> v) noexcept
 {
     double sum = 0.0;

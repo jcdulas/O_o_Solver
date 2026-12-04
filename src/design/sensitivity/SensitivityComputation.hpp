@@ -452,10 +452,13 @@ public:
     GradientStreamReport stream(const GradientStreamOptions& streamOptions, GradientSink& sink)
     {
         linearise();
-        std::vector<ItemKey> rows; // the rows of G, response by response in the order of the evaluation
+        // The rows of G, response by response in the order of the evaluation: the responses asked for (every one by
+        // default); a response linearised only because an equation reads it has no row.
+        std::vector<ItemKey> rows;
         for (std::size_t p = 0; p < m_linearised.items.size(); ++p)
-            for (std::size_t i = 0; i < m_linearised.items[p].size(); ++i)
-                rows.push_back({p, i});
+            if (m_requested.count(valuesAt(p).id) != 0)
+                for (std::size_t i = 0; i < m_linearised.items[p].size(); ++i)
+                    rows.push_back({p, i});
         std::vector<StreamSubcase> subcases; // bounded by the subcases
         for (std::size_t s = 0; s < m_subcases.size(); ++s)
             if (!m_subcases[s].isAeroelastic && !m_subcases[s].isTermOnly) // complete rows (TrimItems); no item

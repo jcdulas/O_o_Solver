@@ -133,7 +133,14 @@ public:
                                                                   std::span<const std::int32_t> nodes = {},
                                                                   std::size_t item = 0);
     [[nodiscard]] design::DesignGradients gradients(const design::GradientOptions& options = {});
-    [[nodiscard]] design::GradientStreamReport streamGradients(design::GradientSink& sink, std::size_t block);
+    // The gradient rows of every evaluated response, or of `responseIds` alone (in the order of the evaluation: the
+    // rows are numbered over those responses), by blocks. Throws std::invalid_argument for chosen responses where
+    // streamsEveryResponse() is true.
+    [[nodiscard]] design::GradientStreamReport streamGradients(design::GradientSink& sink, std::size_t block,
+                                                               std::span<const std::int32_t> responseIds = {});
+    // Whether a stream always holds the rows of every response: a design whose shape columns come from full analyses,
+    // which correct every row.
+    [[nodiscard]] bool streamsEveryResponse() const;
     [[nodiscard]] design::ProductReport jvp(std::span<const double> directions, std::size_t count, std::size_t block,
                                             design::ProductSink& sink, const design::ProductSelection& selection = {});
     [[nodiscard]] design::ProductReport vjp(const design::ProductWeights& weights, std::size_t block,

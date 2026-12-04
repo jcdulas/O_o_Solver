@@ -19,10 +19,12 @@ GradientStreamReport StaticSensitivity::stream(const StaticSensitivityInputs& in
 {
     if (!options.isVariableWanted.empty() && options.isVariableWanted.size() != inputs.model->independentCount())
         throw std::invalid_argument("stream_gradients: isVariableWanted must have one flag per variable");
-    // Every response, every item (no mask): the rows of G. The method is the stream's (its orientation).
+    // Every item (no mask) of every response, or of those asked for: the rows of G. The method is the stream's (its
+    // orientation).
     GradientOptions linearisation;
     linearisation.method = options.method;
     linearisation.isVariableWanted = options.isVariableWanted;
+    linearisation.responseIds = options.responseIds;
     detail::SensitivityComputation computation(inputs, linearisation, budget);
     return computation.stream(options, sink);
 }

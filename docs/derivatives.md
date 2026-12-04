@@ -47,6 +47,11 @@ grow with the number of responses. By default the solver counts the solves of th
 takes one adjoint solve per weighted sum of responses and subcase, a Jacobian-vector product (`jvp`) one direct solve
 per direction.
 
+An [aggregate](optimization.md#aggregated-constraints) is the equation that makes the chained adjoint pay: one
+response that is the smooth maximum (or minimum) of every item of other responses, a Kreisselmeier-Steinhauser
+function or a p-norm, with exact derivatives. A stress bound at every element of a model is then one constraint
+whose gradient takes one solve per subcase.
+
 The eigenvalue responses:
 
 - A natural frequency or an eigenvalue of normal modes needs no solve: dλ/dx = φᵀ(∂K/∂x − λ ∂M/∂x)φ with φ the

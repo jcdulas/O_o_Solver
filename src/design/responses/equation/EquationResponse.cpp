@@ -3,6 +3,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/design/model/DesignCodes.hpp"
+#include "oos/design/responses/equation/AggregateFunction.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -83,6 +84,17 @@ EquationResponse::EquationResponse(EquationResponseDefinition definition, const 
                 report(design_code::INVALID_RESPONSE, "equationId", error.what());
             }
         }
+    }
+    else if (m_definition.form == EquationForm::Function)
+    {
+        if (const std::optional<std::string> problem = problemOf(m_definition.aggregate))
+            report(design_code::INVALID_RESPONSE, "function", *problem);
+        else
+            m_function = std::make_shared<AggregateCallable>(m_definition.aggregate);
+        if (m_definition.arguments.empty())
+            report(design_code::INVALID_RESPONSE, "function",
+                   base::concatenate({"expected at least one argument for the function ",
+                                      aggregateName(m_definition.aggregate.kind), ", found none"}));
     }
     else if (m_definition.callable.empty())
         report(design_code::INVALID_RESPONSE, "groupName",
@@ -194,6 +206,22 @@ std::vector<std::int32_t> EquationResponse::responseArguments() const
         if (isResponse(argument.kind))
             ids.push_back(argument.id);
     return ids;
+}
+
+BatchCallable* EquationResponse::callableIn(const CallableRegistry& callables) const
+{
+    if (m_definition.form == EquationForm::Function)
+        return m_function.get();
+    if (m_definition.form != EquationForm::Callable)
+        return nullptr;
+    const auto found = callables.find(m_definition.callable);
+    return found == callables.end() ? nullptr : found->second;
+}
+
+bool EquationResponse::hasSecondOrder(const CallableRegistry& callables) const
+{
+    const BatchCallable* callable = callableIn(callables);
+    return callable != nullptr && callable->hasHessianVector();
 }
 
 std::string EquationResponse::name() const
@@ -401,20 +429,20 @@ BatchResult EquationResponse::compute(const Gathered& gathered, const CallableRe
 {
     const std::size_t items = gathered.labels.size();
     const auto label = [&](std::size_t i) { return labelOf(gathered, i); };
-    if (m_definition.form == EquationForm::Callable)
+    if (m_definition.form != EquationForm::Expression)
     {
-        const auto found = callables.find(m_definition.callable);
-        if (found == callables.end() || found->second == nullptr)
+        BatchCallable* callable = callableIn(callables);
+        if (callable == nullptr)
             throw base::OptimisationError(base::concatenate(
                 {name(), ": expected the callable '", m_definition.callable,
                  "' to be registered, found none; register it (register_dresp3 for a deck DesignResp3, function= for a "
                  "caller's equation)"}));
-        if (withPartials && !found->second->hasGradient())
+        if (withPartials && !callable->hasGradient())
             throw base::OptimisationError(base::concatenate(
                 {name(), ": its gradients need the partial derivatives of the callable '", m_definition.callable,
                  "' (the callable's partials enter the chain of the sensitivities), found no gradient=; "
                  "give gradient= to register_dresp3 or add_equation_response"}));
-        BatchCaller caller(*found->second, name(), label, blockItems);
+        BatchCaller caller(*callable, name(), label, blockItems);
         return caller.run(gathered.arguments, items, withPartials);
     }
     // An Expression: one point per item, the arguments' values in order (every argument scalar per item).
@@ -565,18 +593,18 @@ std::vector<std::pair<ArgumentSource, double>> EquationResponse::secondOrderTerm
     const CallableRegistry& callables, std::size_t blockItems, std::span<const double> itemWeights,
     const std::function<double(const ArgumentSource&)>& directionOf) const
 {
-    if (m_definition.form != EquationForm::Callable)
+    if (m_definition.form == EquationForm::Expression)
         throw base::OptimisationError(base::concatenate(
             {name(),
-             ": its second derivatives (hessian_vector) are those of a caller's equation with "
-             "hessian_vector=; an expression's are not formed in this version: declare it with function=, "
+             ": its second derivatives (hessian_vector) are those of a built-in function or of a caller's equation "
+             "with hessian_vector=; an expression's are not formed in this version: declare it with function=, "
              "gradient= and hessian_vector="}));
-    const auto found = callables.find(m_definition.callable);
-    if (found == callables.end() || found->second == nullptr)
+    BatchCallable* callable = callableIn(callables);
+    if (callable == nullptr)
         throw base::OptimisationError(
             base::concatenate({name(), ": expected the callable '", m_definition.callable,
                                "' to be registered, found none; register it (function= of add_equation_response)"}));
-    if (!found->second->hasHessianVector())
+    if (!callable->hasHessianVector())
         throw base::OptimisationError(
             base::concatenate({name(),
                                ": its second derivatives need the callable's hessian_vector=, found none; "
@@ -620,7 +648,7 @@ std::vector<std::pair<ArgumentSource, double>> EquationResponse::secondOrderTerm
         directions.push_back(std::move(direction));
     }
     const auto label = [&](std::size_t i) { return labelOf(gathered, i); };
-    BatchCaller caller(*found->second, name(), label, blockItems);
+    BatchCaller caller(*callable, name(), label, blockItems);
     const std::vector<std::vector<double>> products =
         caller.runHessianVector(gathered.arguments, weighted.size(), outputs, weights, directions);
     std::vector<std::pair<ArgumentSource, double>> terms;

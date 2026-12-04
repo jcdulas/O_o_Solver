@@ -614,3 +614,32 @@ with tempfile.TemporaryDirectory() as temporary:
     for other in roots[1:]:
         np.testing.assert_array_equal(roots[0], other)
     del model
+
+# An aggregate of a deck (a DesignResp2 with the function KreisselmeierSteinhauser): the smooth maximum and the smooth
+# minimum of the tip displacements u_i = P_i L / (E A_i) of four rods, with the gradient of their definition.
+with tempfile.TemporaryDirectory() as temporary:
+    length, modulus, areas, loads = 3.0, 1000.0, [2.0, 2.5, 1.6, 2.2], [10.0, 14.0, 18.0, 12.0]
+    rho, scale = 5.0, 0.03
+    lines = ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+             "StaticLoadSelection;2", "[model]", f"IsoMat;1;{modulus};;0.3;1."]
+    for rod, (area, load) in enumerate(zip(areas, loads), start=1):
+        fixed, free = 2 * rod - 1, 2 * rod
+        lines += [f"Node;{fixed};;0.;{rod}.;0.", f"Node;{free};;{length};{rod}.;0.", f"Rod2;{rod};{rod};{fixed};{free}",
+                  f"RodProp;{rod};1;{area}", f"SinglePointConstrList;1;123456;{fixed}",
+                  f"SinglePointConstrList;1;23456;{free}", f"PointForceLoad;2;{free};;{load};1.;0.;0.",
+                  f"DesignVar;{rod};A{rod};{area};0.5;5.", f"DesignPropRelation1;{rod};RodProp;{rod};area;;;;{rod};1."]
+    lines += ["DesignResp1;10;TIPS;Displacement;;;1;;2;4;6;8",
+              f"DesignResp2;20;KSMAX;;KreisselmeierSteinhauser;;;{rho};{scale};;DesignResp1;1;10",
+              f"DesignResp2;21;KSMIN;;KreisselmeierSteinhauser;;Minimum;{rho};{scale};;DesignResp1;1;10", ""]
+    rods = Path(temporary) / "rods.oos"
+    rods.write_text("\n".join(lines), encoding="utf-8")
+    point = oo_solver.prepare_optimization(oo_model.read_model(rods)).evaluate(areas)
+    tips = np.asarray(loads) * length / (modulus * np.asarray(areas))
+    gradients = point.gradients()["responses"]
+    for response, sign in ((20, 1.0), (21, -1.0)):
+        extreme = tips.max() if sign > 0 else tips.min()
+        terms = np.exp(sign * rho * (tips - extreme) / scale)
+        np.testing.assert_allclose(point.responses[response][0], extreme + sign * scale * np.log(terms.sum()) / rho,
+                                   rtol=1e-10)
+        np.testing.assert_allclose(gradients[response][0], terms / terms.sum() * (-tips / np.asarray(areas)), rtol=1e-8)
+    del point

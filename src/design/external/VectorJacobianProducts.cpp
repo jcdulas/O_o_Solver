@@ -1600,9 +1600,7 @@ public:
     void requireSecondOrderCallable(const EquationResponse& equation) const
     {
         const EquationResponseDefinition& definition = equation.definition();
-        const auto found = m_in.callables->find(definition.callable);
-        if (definition.form != EquationForm::Callable || found == m_in.callables->end() || found->second == nullptr ||
-            !found->second->hasHessianVector())
+        if (!equation.hasSecondOrder(*m_in.callables))
             throw base::OptimisationError(base::concatenate(
                 {"hessian_vector: response ", std::to_string(definition.id), " (", definition.label,
                  ") is an equation response without hessian_vector= (its second derivatives in "

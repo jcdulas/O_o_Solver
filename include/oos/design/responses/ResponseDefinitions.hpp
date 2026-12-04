@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/design/responses/equation/AggregateFunction.hpp"
 #include "oos/output/sections/CutDefinition.hpp"
 #include "oos/output/sections/SectionDefinition.hpp"
 #include "oos/output/sections/ZoneDefinition.hpp"
@@ -208,7 +209,8 @@ struct ResponseArgument
 enum class EquationForm : std::uint8_t
 {
     Expression, // a DesignEquation program (DesignResp2, add_equation_response(expression=)): exact derivatives
-    Callable    // a caller's callable by batch (DesignResp3 by GROUP and TYPE, add_equation_response(function=))
+    Callable,   // a caller's callable by batch (DesignResp3 by GROUP and TYPE, add_equation_response(function=))
+    Function    // a built-in function of every argument value (DesignResp2.function: AggregateFunction.hpp)
 };
 
 // A DesignResp2 or DesignResp3 entry, or an equation response declared by the caller:
@@ -234,6 +236,9 @@ struct EquationResponseDefinition
     // arguments.
     std::vector<std::pair<std::string, double>> constants;
     std::string callable; // the registered callable of a Callable
+    // The built-in function of a Function and its settings: every argument value of an item, in the order of the
+    // arguments, is one of its arguments (no header to fill, any number of them).
+    AggregateDefinition aggregate;
     std::optional<std::int32_t> region;
     std::vector<ResponseArgument> arguments;
     bool byLabel = false;

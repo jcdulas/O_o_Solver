@@ -177,8 +177,10 @@ below build on it.
   `ResponseTables` (the contract tables read into `ResponseParts`), `ElementCatalog` (elements by ID and by property),
   `ResultLookup` (the result tables of an analysis indexed), `stress_strain_force/ItemCodes` (item codes → table
   columns), `weight_volume/MassProperties` (rigid-body mass and volumes element by element), `composite/StrengthRatio`
-  (CSTRAT), `DesignResp1Response` (one DesignResp1 resolved and evaluated), `equation/EquationResponse` (DesignResp2 through DesignEquation,
-  DesignResp3 and the caller's callables), `BatchCallable` (the batch convention of every callable: `EQUATION_BATCH_ITEMS`,
+  (CSTRAT), `DesignResp1Response` (one DesignResp1 resolved and evaluated), `equation/EquationResponse` (DesignResp2 through DesignEquation
+  or through a built-in function, DesignResp3 and the caller's callables), `equation/AggregateFunction` (the built-in
+  functions of DesignResp2.function, their derivatives, and the callable that gives them to an equation response),
+  `BatchCallable` (the batch convention of every callable: `EQUATION_BATCH_ITEMS`,
   `BatchCaller`), `DesignResponses` (the set, in dependency order; the outputs the analysis must give).
 - `ConstraintDefinitions`, `ConstraintTables`, `DesignConstraints` (DesignConstr, DesignConstrUnion, DESSUB, DESGLB, DESOBJ, DesignConstrScreen
   stored for the screening; which constraint acts in which subcase; the normalised values),
@@ -207,6 +209,19 @@ below build on it.
 - A property target of a DesignResp1 that no element references is a problem (`MISSING_RESPONSE_TARGET`), not a
   response without items; FRMASS with property targets takes the elements of (PTYPE, PID), not of every property of
   that ID; the lamina (ATTB) of a ply response is an integer of at least 1.
+- A DesignResp2 with a `function` in the place of its DesignEquation (`EquationForm::Function`) is a built-in
+  function of every argument value of the item, any number of them (the variadic functions of a DesignEquation stop
+  at 96): Sum, Average, SumOfSquares, RootSumSquare, Maximum and Minimum of the format, and two envelope functions
+  for the constraints of an optimisation, an extension of O_o_Solver: KreisselmeierSteinhauser (Kreisselmeier and
+  Steinhauser 1979; the form shifted by the largest argument of Wrenn, NASA CR-4220, 1989; `methodName` Minimum its
+  smooth minimum, `constant1` its parameter, 50 when null, `constant2` the scale of its arguments, 1 when null) and
+  PNorm (`constant1` its exponent, 6 when null, at least 2). The function is a `BatchCallable` of its own
+  (`AggregateCallable`), so that it is called, chained in the sensitivities and differentiated to the second order as
+  a caller's callable is: its gradient is one chained adjoint solve per subcase, whatever the number of items it
+  reads. The functions of the format that are an optimisation method of their own (the minimisation of the largest
+  response, the matching of responses) are refused by name. A smooth minimum over the load factors of several modes
+  is differentiable where they cross: the weights of the modes of a repeated root are equal, and their one-sided
+  derivatives (`EigenItems`) then sum to the derivative of the symmetric function.
 - The objective is the one item of its response in the objective's subcase (`DesignConstraints::objectiveItem`):
   the response may have items in other subcases (the same response constrained there), and the objective's
   gradient is the row of that item.
@@ -242,8 +257,9 @@ direct stresses and that of the interlaminar shear; the strain energy, its perce
 `designResponsesTable` (with the proposed columns): `id` int32 · `label` text · `responseType` text (RTYPE, or
 the card name of a DesignResp2/DesignResp3) · `propertyType` text (PTYPE) · `region` int32 · `attributeA` int32 (ATTA) ·
 `attributeB` float64 (ATTB) · `targets` list<int32> (ATTi; empty for blank or ALL) · `isObjective` bool ·
-`objectiveSense` text · proposed: `responseCard` text · `equationId` int32 · `function` text (DesignResp2 FUNC, refused)
-· `group` text, `userType` text (DesignResp3).
+`objectiveSense` text · proposed: `responseCard` text · `equationId` int32 · `function` text (DesignResp2 FUNC:
+a built-in function, `equation/AggregateFunction`) · `group` text, `userType` text (DesignResp3) · `method` text ·
+`constant1` float64 · `constant2` float64 (DesignResp2 METHOD, C1 and C2, read with a function; null: its default).
 
 `designResponseArgumentsTable` (proposed): `responseId` int32 · `kind` text (DesignVar ... DesignResp2) · `position` int32
 · `id` int32 · `component` int32 (DNODE) · `label` utf8 (DesignConstants).
@@ -281,7 +297,9 @@ normalised constraints and the objective, by `StaticSensitivity`:
    the fields: exact); the masses of those elements alone are computed (`rigidBodyMassOf`, `volumeOf`: the terms of
    the filtered sum, the same bits). Equations (DesignResp2, DesignResp3, the caller's): `EquationResponse::evaluateWithPartials`
    gives ∂h/∂ of every argument (DesignEquation forward mode; the callable's gradient, required); `ChainedAdjoint::chain`
-   forms c_e = Σ ∂h/∂r_k·c_k and the explicit part, level by level.
+   forms c_e = Σ ∂h/∂r_k·c_k and the explicit part, level by level, each in one sorted pass over the entries of the
+   arguments (`sumScaledSparse`, `sumScaledRows`: the bits of the arguments added one after the other, without
+   copying the growing sum once per argument, which an aggregate of thousands of items made quadratic).
 2. **Pseudo-loads** (`PseudoLoads`): for every designed field (relation) moved by a variable, `FieldPerturbation`
    builds the four overlays v ± h, v ± h/2 (each an overlay of the design point's own snapshot with the relation's
    cells only, its index sharing the point's lookups: O(the relation) per variable instead of O(model)); on the
@@ -463,7 +481,10 @@ What an external optimiser or a partner solver drives through the caller.
   test compares 3 and 12 variables). `GradientStream::requireDestination` refuses, before any computation, a
   destination that cannot hold G (OutputVolumeError with the size, the destination and three remedies);
   `StaticSensitivity::stream` linearises every item as `compute` does and hands over to the stream;
-  `DesignProblem::streamGradients` and `gradientSize`.
+  `DesignProblem::streamGradients` and `gradientSize`. `GradientStreamOptions::responseIds` restricts the rows to
+  chosen responses (those an equation among them reads are linearised for it and have no row): the constraint
+  Jacobian of the interfaces (`api::ConstraintJacobian`) streams the constrained responses only, so that the row of
+  an aggregate costs its one solve and not the rows of the thousands of items it reads.
 - **Explicit parts as sparse rows** (`ResponseLinearisation`: `VariableRow`): the explicit part ∂r/∂x of an item is a
   sparse row over the variables (a dense one would be items × variables doubles, the size of G itself), summed per
   column in the order the fields add to it, which gives the bits of the dense accumulation (`compressRow` sums from

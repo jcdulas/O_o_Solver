@@ -22,6 +22,19 @@ void compressSparse(SparseVector& vector);
 [[nodiscard]] SparseVector addScaledSparse(const SparseVector& y, double a, const SparseVector& x);
 // x·v, v dense.
 [[nodiscard]] double dotSparse(const SparseVector& x, std::span<const double> v) noexcept;
+// One term a·x of a sum of sparse vectors.
+struct ScaledSparse
+{
+    double scale = 1.0;
+    const SparseVector* vector = nullptr;
+};
+// Σ_k a_k·x_k (every x_k compressed), each entry summed in the order of the terms: the vector, to the bit, that
+// addScaledSparse gives when the terms are added one after the other to an empty sum, in one sort of all their
+// entries where those additions copy the growing sum once per term.
+// PERFORMANCE: an aggregate of thousands of response items is such a sum (ChainedAdjoint::chain). Measured on a wing
+// box of 100 000 DOFs whose aggregate reads 28 800 von Mises stresses: its constraint row 2.94 s by the additions one
+// after the other, 1.28 s so (the 28 800 rows of those stresses, by 80 direct solves: 1.44 s).
+[[nodiscard]] SparseVector sumScaledSparse(std::span<const ScaledSparse> terms);
 
 // A sparse row over the independent design variables: (column, value) by increasing column, each column once. The
 // explicit part of an item is one: an element item depends at fixed displacements on the few variables that drive the
@@ -34,6 +47,14 @@ using VariableRow = std::vector<std::pair<std::size_t, double>>;
 void compressRow(VariableRow& row);
 // a·x + y as a sparse row (both compressed): y_j + a·x_j where both have column j, y_j or a·x_j where one has it.
 [[nodiscard]] VariableRow addScaledRow(const VariableRow& y, double a, const VariableRow& x);
+// One term a·x of a sum of sparse rows.
+struct ScaledRow
+{
+    double scale = 1.0;
+    const VariableRow* row = nullptr;
+};
+// Σ_k a_k·x_k of sparse rows, as sumScaledSparse: the bits of addScaledRow applied term after term.
+[[nodiscard]] VariableRow sumScaledRows(std::span<const ScaledRow> terms);
 // dense[column] += value for each entry of the row (a compressed row; `dense` holds every column).
 void addRowTo(const VariableRow& row, std::span<double> dense) noexcept;
 // The entries of a compressed row in the columns [first, first + count), as a dense block (overwritten).

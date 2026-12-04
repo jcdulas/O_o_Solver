@@ -56,7 +56,15 @@ export interface OptimizationDeclarations {
   responses?: DesignResponse[];
   zones?: ZoneDefinition[];
   zoneSubcases?: { subcase: number; spcSet?: number; loadSet?: number }[];
+  // An equation response takes one of `equationId` (a DesignEquation), `callable` (a registered callable) or
+  // `function`, a built-in function of every argument value: an aggregate of any number of response items.
+  // "KreisselmeierSteinhauser" is a smooth maximum never below the largest argument (`method: "Minimum"`: a smooth
+  // minimum never above the smallest), `parameter` its rho (50) and `scale` the value its arguments are measured in
+  // (1; an allowable for stresses); "PNorm" takes its exponent in `parameter` (6, at least 2).
   equationResponses?: { id: number; label?: string; callable?: string; equationId?: number;
+    function?: "Sum" | "Average" | "SumOfSquares" | "RootSumSquare" | "Maximum" | "Minimum"
+      | "KreisselmeierSteinhauser" | "PNorm";
+    method?: "Maximum" | "Minimum"; parameter?: number; scale?: number;
     byLabel?: boolean; subcases?: number[]; arguments: EquationArgument[] }[];
   constraints?: { responseId: number; lower?: number; upper?: number; subcases?: number[] }[];
   objective?: { responseId: number; sense?: "min" | "max"; subcase?: number };

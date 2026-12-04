@@ -75,8 +75,42 @@ base::TableContract designResponsesContract()
              optional("region", INT32), base::ColumnContract{"attributeA", UTF8, true, {INT32}},
              base::ColumnContract{"attributeB", UTF8, true, {FLOAT64}}, optional("targets", INT32_LIST),
              optional("isObjective", BOOLEAN), optionalText("objectiveSense"), optionalText("responseCard"),
-             optional("equationId", INT32), optionalText("function"), optionalText("group"), optionalText("userType")}};
+             optional("equationId", INT32), optionalText("function"), optionalText("group"), optionalText("userType"),
+             optionalText("method"), optional("constant1", FLOAT64), optional("constant2", FLOAT64)}};
 }
+
+namespace
+{
+
+// The built-in function of a DesignResp2 (its `function`, `method`, `constant1` and `constant2` fields): the method
+// Minimum is the smooth minimum of a KreisselmeierSteinhauser function, constant 1 its parameter or the exponent of a
+// PNorm, constant 2 the scale of a KreisselmeierSteinhauser function; a null constant takes the function's default.
+// The functions of the format that are an optimisation method of their own (the minimisation of the largest
+// response, the matching of responses) are refused by name.
+AggregateDefinition aggregateOf(std::int32_t id, const std::string& function, const std::string& method,
+                                std::optional<double> constant1, std::optional<double> constant2)
+{
+    const std::optional<AggregateKind> kind = findAggregateKind(function);
+    if (!kind)
+        throw base::UnsupportedCardError(base::concatenate(
+            {"DesignResp2 ", std::to_string(id), ": DesignResp2.function = ", function,
+             " is not supported; give Sum, Average, SumOfSquares, RootSumSquare, Maximum, Minimum, "
+             "KreisselmeierSteinhauser or PNorm, or write the function as a DesignEquation and give its "
+             "DesignResp2.equationId"}));
+    if (!method.empty() && method != "Maximum" && method != "Minimum")
+        throw base::UnsupportedCardError(
+            base::concatenate({"DesignResp2 ", std::to_string(id), ": DesignResp2.methodName = ", method,
+                               " is not supported; give Minimum or Maximum (the smooth minimum or maximum of "
+                               "KreisselmeierSteinhauser), or leave it blank"}));
+    AggregateDefinition definition;
+    definition.kind = *kind;
+    definition.isMinimum = method == "Minimum";
+    definition.parameter = constant1.value_or(defaultParameterOf(*kind));
+    definition.scale = constant2.value_or(1.0);
+    return definition;
+}
+
+} // namespace
 
 base::TableContract designResponseArgumentsContract()
 {
@@ -98,6 +132,9 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
     const TextColumn functions(responses, "function");
     const TextColumn groups(responses, "group");
     const TextColumn userTypes(responses, "userType");
+    const TextColumn methods(responses, "method");
+    const NullableColumn<double> constants1(responses, "constant1");
+    const NullableColumn<double> constants2(responses, "constant2");
 
     ResponseParts parts;
     std::map<std::int32_t, std::size_t> equationOf;
@@ -146,15 +183,18 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
         if (card == "DesignResp2")
         {
             if (!functions[row].empty())
-                throw base::UnsupportedCardError(
-                    base::concatenate({"DesignResp2 ", std::to_string(id), ": DesignResp2.function = ", functions[row],
-                                       " is not supported; write the function as a DesignEquation and give its "
-                                       "DesignResp2.equationId"}));
-            if (!equations[row])
-                refuseRow(responses, row,
-                          "expected the equation_id of DesignResp2 " + std::to_string(id) + ", found null");
-            definition.form = EquationForm::Expression;
-            definition.equationId = *equations[row];
+            {
+                definition.form = EquationForm::Function;
+                definition.aggregate = aggregateOf(id, functions[row], methods[row], constants1[row], constants2[row]);
+            }
+            else
+            {
+                if (!equations[row])
+                    refuseRow(responses, row,
+                              "expected the equation_id of DesignResp2 " + std::to_string(id) + ", found null");
+                definition.form = EquationForm::Expression;
+                definition.equationId = *equations[row];
+            }
         }
         else
         {

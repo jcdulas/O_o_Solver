@@ -70,6 +70,11 @@ struct GradientStreamOptions
     SensitivityMethod method = SensitivityMethod::Automatic;
     // Empty: every variable. A zero skips its field and shape linearisation but retains its zero output column.
     std::vector<std::uint8_t> isVariableWanted;
+    // The responses whose items are the rows of the stream (their IDs), in the order of the evaluation; empty: every
+    // evaluated response. As GradientOptions::responseIds: the responses an equation among them reads are linearised
+    // for it and have no row of their own, so that the rows of an aggregate cost its solves, not those of the
+    // thousands of items it reads.
+    std::vector<std::int32_t> responseIds;
 };
 
 // The size of G and what its destination must hold, known from the counts alone (before any linearisation or solve).

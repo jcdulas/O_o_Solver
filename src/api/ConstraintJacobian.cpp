@@ -68,13 +68,17 @@ void ConstraintJacobian::values(OptimizationEvaluation& point, std::span<double>
     class Sink final : public design::GradientSink
     {
     public:
-        Sink(const ConstraintJacobian& layout, std::span<double> out, const design::DesignEvaluation& evaluation)
+        // `streamed`: the responses whose rows the stream holds, sorted; empty: every response.
+        Sink(const ConstraintJacobian& layout, std::span<double> out, const design::DesignEvaluation& evaluation,
+             std::span<const std::int32_t> streamed)
             : pattern(layout), result(out)
         {
             std::map<std::int32_t, std::size_t> baseRow;
             std::size_t offset = 0;
             for (const auto& response : evaluation.responses)
             {
+                if (!streamed.empty() && !std::binary_search(streamed.begin(), streamed.end(), response.id))
+                    continue;
                 baseRow.emplace(response.id, offset);
                 offset += response.itemCount();
             }
@@ -110,7 +114,22 @@ void ConstraintJacobian::values(OptimizationEvaluation& point, std::span<double>
         const ConstraintJacobian& pattern;
         std::span<double> result;
         std::map<std::size_t, std::vector<std::pair<std::size_t, double>>> constraintsAt;
-    } sink(*this, output, point.evaluation());
-    (void)point.streamGradients(sink, design::GRADIENT_STREAM_BLOCK);
+    };
+    // The rows of the constrained responses alone: a response that only an aggregate reads, or that is monitored, is
+    // not differentiated row by row for a Jacobian that has none of its rows.
+    // PERFORMANCE: the stream held the rows of every evaluated response. Measured on a wing box of 10 560 DOFs and
+    // 80 thickness variables (docs/examples/wing_box_aggregates.py): the one row of the aggregate of its 3 200
+    // stress items 2.2 s, as much as their 3 200 rows constrained one by one (its eight buckling factors, read by
+    // no constraint, were differentiated in both); 0.14 s so, and 0.15 s for the 3 200 rows.
+    std::vector<std::int32_t> constrained; // bounded by the constraints
+    if (!point.streamsEveryResponse())
+    {
+        for (const auto& row : point.evaluation().constraints)
+            constrained.push_back(row.responseId);
+        std::sort(constrained.begin(), constrained.end());
+        constrained.erase(std::unique(constrained.begin(), constrained.end()), constrained.end());
+    }
+    Sink sink(*this, output, point.evaluation(), constrained);
+    (void)point.streamGradients(sink, design::GRADIENT_STREAM_BLOCK, constrained);
 }
 } // namespace oos::api
