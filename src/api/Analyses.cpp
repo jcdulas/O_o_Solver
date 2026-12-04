@@ -279,6 +279,15 @@ solutions::StaticOptions staticOptionsOf(const AnalysisSettings& settings,
 namespace
 {
 
+// What the run made of the units its plan condenses (CondensationSummary::boundaryDofs).
+void addUnitFigures(CondensationSummary& summary, const std::optional<solutions::CondensedRunRecord>& record)
+{
+    if (!record)
+        return;
+    for (const solutions::CondensedUnitRecord& unit : record->units)
+        summary.boundaryDofs.push_back(unit.boundaryDofCount);
+}
+
 // `keptPlanner`: the planner of the automatic units of the settings (takeKeptPlanner), or null.
 AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
                           base::MemoryBudget& budget, base::ThreadPool* pool,
@@ -302,6 +311,7 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
     if (planned.plan)
     {
         output.condensation = summaryOf(planned);
+        addUnitFigures(*output.condensation, results.condensed);
         if (results.condensed)
             output.condensation->isUnitByUnit =
                 std::any_of(results.condensed->constraintSets.begin(), results.condensed->constraintSets.end(),
@@ -375,7 +385,10 @@ AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSett
     output.tables = std::move(results.arrays);
     output.report = modesReport(results, options.kernel);
     if (planned.plan)
+    {
         output.condensation = summaryOf(planned);
+        addUnitFigures(*output.condensation, results.condensed);
+    }
     return output;
 }
 
@@ -408,7 +421,10 @@ AnalysisOutput runBuckling(const input::ModelSnapshot& snapshot, const AnalysisS
     output.tables = std::move(results.preload.arrays);
     output.report = bucklingReport(results, options.kernel);
     if (planned.plan)
+    {
         output.condensation = summaryOf(planned);
+        addUnitFigures(*output.condensation, results.condensed);
+    }
     return output;
 }
 
@@ -443,7 +459,10 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
     output.tables = std::move(output.aeroelastic->arrays);
     output.report = trimReport(*output.aeroelastic, options.kernel);
     if (planned.plan)
+    {
         output.condensation = summaryOf(planned);
+        addUnitFigures(*output.condensation, output.aeroelastic->condensed);
+    }
     return output;
 }
 

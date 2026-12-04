@@ -23,6 +23,11 @@ struct InterfaceFootprintInputs
     const InterfaceEstimate* estimate = nullptr; // the plan's (its graph with the K* cliques and its factor)
     std::int64_t pointCount = 0;                 // the interface points (every model point not interior to a unit)
     std::int64_t localDofCount = 0;              // their DOFs
+    // The sum over the interface points of the square of the DOFs the matrices of the interface problem store there
+    // (InterfaceProblem: three for a grid point whose rotations nothing acts on): the values of a node block are taken
+    // as its mean, exact when every point stores as many DOFs (shells alone, solids alone), an estimate when solids
+    // and shells meet at the interface. 0: thirty-six values a block.
+    std::int64_t storedDofSquareSum = 0;
     std::int64_t modelNodeCount = 0;             // the points of the model (the maps sized by the DOF map)
     std::int64_t modelDofCount = 0;              // the g set
     std::span<const InterfaceUnitSize> units;
@@ -48,9 +53,9 @@ struct InterfaceFootprintInputs
 //   case vectors are a case's
 //   (CondensedMemoryPlan::Inputs::caseBytes);
 // - problemBytes: the interface problem (InterfaceProblem) at its peak: its numbering and rigid-body modes, then the
-//   largest of its assembly (the stiffness and the singularity stiffness in blocks), its conversion (the blocks and the
-//   SymmetricCsc) and its factorisation on one thread (InterfaceEstimate::factorisationBytes, with the margin of the
-//   plan's estimate);
+//   largest of its assembly (the stiffness and the singularity stiffness in blocks of the DOFs it stores at its
+//   points, InterfaceFootprintInputs::storedDofSquareSum), its conversion (the blocks and the SymmetricCsc) and its
+//   factorisation on one thread (InterfaceEstimate::factorisationBytes, with the margin of the plan's estimate);
 // - heldBytes: what the interface problem holds once factorised, through the boundary basis, the recoveries and the
 //   cases: its numbering and graph, its SymmetricCsc, its factor (the plan's panels, their rows and solve
 //   plan, the per-supernode arrays), within the same margins;

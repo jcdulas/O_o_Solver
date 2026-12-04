@@ -1530,12 +1530,18 @@ function classicSolidBlocks(n, analysis = "statics") {
 }
 
 const SOLID_BLOCK_DIVISIONS = 3;
+// The boundary of a block: the grid points of its face joined to the other block by springs.
+const SOLID_BLOCK_BOUNDARY_POINTS = (SOLID_BLOCK_DIVISIONS + 1) ** 2;
 
 test("condensed statics of two blocks of solids is the full path's, with their equations released too", () => {
   withComponents(classicSolidBlocks(SOLID_BLOCK_DIVISIONS), (model) => {
     const full = solver.run(model, "statics");
     const condensed = solver.run(model, "statics", { condensation: "all" });
     assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
+    // A boundary grid point of solids brings its three translations to the condensed stiffness of its unit: no
+    // element acts on its rotations.
+    assert.deepEqual(condensed.condensation.boundaryDofs,
+      [3 * SOLID_BLOCK_BOUNDARY_POINTS, 3 * SOLID_BLOCK_BOUNDARY_POINTS]);
     assertSameResults(full, condensed);
     // The units built again for their recovery, without their mass.
     const low = solver.run(model, "statics", { condensation: { units: "all", memoryMode: "low_memory" } });
@@ -1575,6 +1581,10 @@ test("Craig-Bampton modes of two blocks of solids with a point inertia on a boun
     const condensed = solver.run(model, "modes", { condensation: { units: "all", modeCount: CRAIG_BAMPTON_MODES } });
     assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
     assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
+    // The boundary grid point of the first block that carries the point inertia brings its three rotations too: its
+    // mass acts on them.
+    assert.deepEqual(condensed.condensation.boundaryDofs,
+      [3 * SOLID_BLOCK_BOUNDARY_POINTS + 3, 3 * SOLID_BLOCK_BOUNDARY_POINTS]);
     const difference = eigenvalueDifference(full, condensed);
     assert.ok(difference < CRAIG_BAMPTON_DIFFERENCE, `roots ${difference}`);
   });

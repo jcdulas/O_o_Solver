@@ -184,6 +184,9 @@ export interface CondensationSummary {
   condensedUnits: number[];
   fullUnits: number[];
   interfaceDofs: number; // the DOFs of the interface problem, as the plan estimates them
+  // The boundary DOFs of each condensed unit as the run made it, in the order of condensedUnits: the rows of its
+  // condensed stiffness (three a boundary grid point of solids). Empty when no unit was condensed, and for a design.
+  boundaryDofs: number[];
   note: string;          // why the plan differs from the request (a model of one unit and no connection), or ""
   path: "full" | "condensed"; // the path the analysis took
   pathChosen: boolean;   // "automatic": the solver chose the path

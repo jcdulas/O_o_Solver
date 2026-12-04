@@ -77,8 +77,9 @@ stiffness matrix (`max_unit_bytes` bounds a unit, and without it the solver size
 path, `"recommended"`, `"all"` or a list of unit IDs name the units, with `full_units`, `retained_nodes`, `mode_count`
 (the modes a unit keeps in `modes` and `buckling`), `memory_mode` (`"speed"`, `"auto"` or `"low_memory"`, with the
 same results) and `cache=oo_solver.condensation_cache()`, which keeps the units between runs. The result's
-`condensation` entry gives the units condensed and kept full, the size of the interface, the `path` taken and, when
-the solver chose it, why (`path_choice`). `model.condensation_unit_table()` lists the elements and the boundary grid
+`condensation` entry gives the units condensed and kept full, the size of the interface, the boundary degrees of
+freedom of each condensed unit (`boundary_dofs`: the size of its condensed stiffness), the `path` taken and, when the
+solver chose it, why (`path_choice`). `model.condensation_unit_table()` lists the elements and the boundary grid
 points of every unit (`unit_ids`, `element_counts`, `boundary_counts`, then one row per element in `element_units`
 and `element_ids`, and one per boundary point in `boundary_units` and `boundary_node_ids`), to name units in
 `condensation` or `full_units`.

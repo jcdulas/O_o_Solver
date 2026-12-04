@@ -199,9 +199,14 @@ InterfaceProblem::InterfaceProblem(const InterfaceInputs& inputs, const linalg::
         throw std::invalid_argument(base::concatenate(
             {"InterfaceProblem: ", std::to_string(inputs.isInteriorNode.size()), " interior flags for ",
              std::to_string(inputs.dofMap->nodeCount()), " points of the model; give one flag per point"}));
+    if (!inputs.usedComponents.empty() && inputs.usedComponents.size() != inputs.isInteriorNode.size())
+        throw std::invalid_argument(base::concatenate(
+            {"InterfaceProblem: the used components of ", std::to_string(inputs.usedComponents.size()), " points for ",
+             std::to_string(inputs.dofMap->nodeCount()), " points of the model; give one mask per point, or none"}));
     numberPoints(inputs, budget);
     mapUnits(inputs, budget);
     readRelations(inputs, budget);
+    chooseStoredDofs(inputs, budget);
     buildGraph(inputs, budget, pool);
     assemble(inputs, budget, pool, cancellation);
     checkSingularities(inputs, budget, pool);
@@ -241,6 +246,14 @@ std::optional<base::DofIndex> InterfaceProblem::modelDofOf(std::int64_t localDof
     if (node < 0)
         return std::nullopt; // a generated fastener point, or modal coordinates
     return m_dofMap->dofsOfNode(node).first + nodeDof.component;
+}
+
+std::int32_t InterfaceProblem::equationOfLocal(std::int64_t localDof) const noexcept
+{
+    const linalg::NodeDof nodeDof = nodeDofOfLocal(localDof);
+    if (nodeDof.component >= m_storedDofCounts[static_cast<std::size_t>(nodeDof.node)])
+        return linalg::DofSelection::ELIMINATED;
+    return m_selection.equation(nodeDof.node, nodeDof.component);
 }
 
 base::GridComponent InterfaceProblem::nameOf(std::int64_t localDof) const
@@ -635,6 +648,62 @@ void InterfaceProblem::readRelations(const InterfaceInputs& inputs, base::Memory
     }
 }
 
+void InterfaceProblem::chooseStoredDofs(const InterfaceInputs& inputs, base::MemoryBudget& budget)
+{
+    const std::size_t pointCount = m_points.size();
+    m_storedDofCounts = base::BudgetedBuffer<std::uint8_t>(budget, pointCount, "interface stored DOF counts");
+    for (std::size_t p = 0; p < pointCount; ++p)
+        m_storedDofCounts[p] = m_points[p].dofCount;
+    // With AutoSingularityConstr off a rotation nothing acts on stays an equation, which the factorisation reports as
+    // the mechanism it is: every DOF is stored.
+    if (inputs.usedComponents.empty() || !inputs.singularity.isAutoSpcOn)
+        return;
+    // The points with a rotation that a matrix other than an element's has a term on: a row of a unit's K* or of an
+    // external unit's, a relation (its dependent DOF, the DOFs of its terms), the reference of an absorbed spider.
+    base::BudgetedBuffer<std::uint8_t> hasRotationTerm(budget, pointCount, "interface points with rotation terms");
+    std::fill(hasRotationTerm.data(), hasRotationTerm.data() + pointCount, std::uint8_t{0});
+    const auto mark = [&](std::int64_t localDof)
+    {
+        const linalg::NodeDof nodeDof = nodeDofOfLocal(localDof);
+        if (nodeDof.component >= TRANSLATION_COUNT)
+            hasRotationTerm[static_cast<std::size_t>(nodeDof.node)] = 1;
+    };
+    for (const std::int64_t local : m_unitDofs.span())
+        mark(local);
+    for (const std::int64_t local : m_externalDofs.span())
+        mark(local);
+    for (std::size_t r = 0; r < m_relations.rowCount(); ++r)
+    {
+        mark(m_relations.dependent(r));
+        for (const LocalTerm& term : m_relations.terms(r))
+            mark(term.dof);
+    }
+    for (const std::unique_ptr<LocalSpider>& spider : m_spiders)
+        for (const std::int64_t reference : spider->references)
+            mark(reference);
+    // A rotation that is neither held by the sets nor in the f set (a FreeBodySupport DOF solved on conditioned
+    // supports) is an equation whatever acts on it: its point keeps its six DOFs.
+    const auto isHeldOrChecked = [&](std::int64_t localDof)
+    {
+        const std::optional<base::DofIndex> dof = modelDofOf(localDof);
+        return m_role[static_cast<std::size_t>(localDof)] == HELD ||
+               (dof && inputs.modelSets->contains(assembly::DofSet::F, *dof));
+    };
+    constexpr unsigned ROTATION_BITS = 0b111000U;
+    for (std::size_t p = 0; p < pointCount; ++p)
+    {
+        const InterfacePoint& point = m_points[p];
+        if (point.label.kind != UnitPointKind::Grid || point.dofCount != GRID_DOF_COUNT || hasRotationTerm[p] != 0 ||
+            (inputs.usedComponents[static_cast<std::size_t>(point.modelNode)] & ROTATION_BITS) != 0)
+            continue;
+        bool isEveryRotationHeld = true;
+        for (int c = TRANSLATION_COUNT; c < GRID_DOF_COUNT; ++c)
+            isEveryRotationHeld = isEveryRotationHeld && isHeldOrChecked(m_firstDof[p] + c);
+        if (isEveryRotationHeld)
+            m_storedDofCounts[p] = static_cast<std::uint8_t>(TRANSLATION_COUNT);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Matrices
 
@@ -651,6 +720,8 @@ void InterfaceProblem::addElementContributions(const InterfaceInputs& inputs, st
     std::vector<double> carry;
     std::vector<double> product;
     std::vector<double> carried;
+    std::vector<double> storedTerms;
+    std::vector<std::size_t> storedColumns;
     std::vector<linalg::NodeDof> nodeDofs;
     const auto columnOf = [&](std::int64_t localDof)
     {
@@ -814,10 +885,41 @@ void InterfaceProblem::addElementContributions(const InterfaceInputs& inputs, st
                     carried[a * carriedCount + b] = mean;
                     carried[b * carriedCount + a] = mean;
                 }
+            // The carried DOFs the matrices store (chooseStoredDofs). An element may list a DOF outside them, on which
+            // it has no term (the rotations of a point mass without inertia on a grid point of solids).
             nodeDofs.clear();
-            for (const std::int64_t local : carriedDofs)
-                nodeDofs.push_back(nodeDofOfLocal(local));
-            contributions.append(nodeDofs, carried);
+            storedColumns.clear();
+            for (std::size_t a = 0; a < carriedCount; ++a)
+            {
+                const linalg::NodeDof nodeDof = nodeDofOfLocal(carriedDofs[a]);
+                if (nodeDof.component < m_storedDofCounts[static_cast<std::size_t>(nodeDof.node)])
+                {
+                    nodeDofs.push_back(nodeDof);
+                    storedColumns.push_back(a);
+                    continue;
+                }
+                for (std::size_t b = 0; b < carriedCount; ++b)
+                    if (carried[a * carriedCount + b] != 0.0)
+                        throw std::logic_error(base::concatenate(
+                            {"InterfaceProblem: element ", std::to_string(batch.view.elementId(block.elementRow(e))),
+                             " (", batch.view.card(), ") acts on component ", std::to_string(nodeDof.component + 1),
+                             " of point ", std::to_string(nameOf(carriedDofs[a]).grid),
+                             ", which the matrices of the interface do not store; the components the elements act on "
+                             "must be those of the model's connectivity (an internal error: report it)"}));
+            }
+            if (storedColumns.size() == carriedCount)
+            {
+                contributions.append(nodeDofs, carried);
+                continue;
+            }
+            const std::size_t storedCount = storedColumns.size();
+            if (storedCount == 0)
+                continue;
+            storedTerms.assign(storedCount * storedCount, 0.0);
+            for (std::size_t a = 0; a < storedCount; ++a)
+                for (std::size_t b = 0; b < storedCount; ++b)
+                    storedTerms[a * storedCount + b] = carried[storedColumns[a] * carriedCount + storedColumns[b]];
+            contributions.append(nodeDofs, storedTerms);
         }
         k = last;
     }
@@ -973,10 +1075,7 @@ void InterfaceProblem::buildGraph(const InterfaceInputs& inputs, base::MemoryBud
 void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudget& budget, base::ThreadPool* pool,
                                 const base::CancellationToken* cancellation)
 {
-    base::BudgetedBuffer<std::uint8_t> dofCounts(budget, m_points.size(), "interface point DOF counts");
-    for (std::size_t p = 0; p < m_points.size(); ++p)
-        dofCounts[p] = m_points[p].dofCount;
-    m_pattern = std::make_unique<linalg::SparsePattern>(m_graph, dofCounts.span(), budget);
+    m_pattern = std::make_unique<linalg::SparsePattern>(m_graph, m_storedDofCounts.span(), budget);
     m_stiffness = std::make_unique<linalg::BlockSparseMatrix>(*m_pattern, budget, "interface stiffness");
     // 1. The interface elements, in the model's order (the order of every sum of the full path's assembly).
     linalg::SparseAssembler(inputs.assembly)
@@ -1116,10 +1215,14 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             continue; // a generated fastener point, modal coordinates: no point of the model
         const int count = m_points[p].dofCount;
         const std::int64_t first = m_firstDof[p];
+        // The diagonal block is on the DOFs the matrices store for the point; its other DOFs have no term.
+        const auto stored = static_cast<std::size_t>(m_storedDofCounts[p]);
         const std::span<const double> diagonal = raw.blockValues(m_pattern->columnBegin(static_cast<std::int32_t>(p)));
-        for (int c = 0; c < count; ++c)
-            if (isFree(first + c))
-                largest = std::max(largest, std::abs(diagonal[static_cast<std::size_t>(c + count * c)]));
+        const auto diagonalTerm = [&](std::size_t i, std::size_t j)
+        { return i < stored && j < stored ? diagonal[i + stored * j] : 0.0; };
+        for (std::size_t c = 0; c < stored; ++c)
+            if (isFree(first + static_cast<std::int64_t>(c)))
+                largest = std::max(largest, std::abs(diagonalTerm(c, c)));
         // The entities are left out (spec section 5.8: the formulation holds what no element stiffens).
         if (count != GRID_DOF_COUNT || m_points[p].label.kind == UnitPointKind::EntityNode)
             continue;
@@ -1131,8 +1234,7 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             {
                 isFreeComponent[i] = isFree(first + static_cast<std::int64_t>(BLOCK_SIZE * half + i));
                 for (std::size_t j = 0; j < BLOCK_SIZE; ++j)
-                    block[i * BLOCK_SIZE + j] =
-                        diagonal[(BLOCK_SIZE * half + i) + GRID_DOF_COUNT * (BLOCK_SIZE * half + j)];
+                    block[i * BLOCK_SIZE + j] = diagonalTerm(BLOCK_SIZE * half + i, BLOCK_SIZE * half + j);
             }
             const assembly::SingularBlock analysis =
                 assembly::SingularBlock::analyse(block, isFreeComponent, inputs.singularity.pivotZeroThreshold);
@@ -1269,13 +1371,25 @@ void InterfaceProblem::computeMassProperties(const InterfaceInputs& inputs, base
     if (!inputs.computesMass)
         return;
     m_inertialLoads = linalg::DenseMatrix(budget, dofCount, RIGID_BODY_MODE_COUNT, "interface inertial loads");
-    base::BudgetedBuffer<double> column(budget, dofCount, "interface rigid-body mode");
+    // The mass is on the DOFs the matrices store: a mode is gathered on them, and its product spread on the local
+    // DOFs (the others carry no mass).
+    const auto storedDofCount = static_cast<std::size_t>(m_pattern->dofCount());
+    base::BudgetedBuffer<double> column(budget, storedDofCount, "interface rigid-body mode");
+    base::BudgetedBuffer<double> storedProduct(budget, storedDofCount, "interface mass times mode");
     base::BudgetedBuffer<double> product(budget, dofCount, "interface mass times mode");
+    const auto forEachStoredDof = [&](auto&& visit)
+    {
+        for (std::size_t p = 0; p < m_points.size(); ++p)
+            for (std::size_t c = 0; c < m_storedDofCounts[p]; ++c)
+                visit(static_cast<std::size_t>(m_pattern->firstDof(static_cast<std::int32_t>(p))) + c,
+                      static_cast<std::size_t>(m_firstDof[p]) + c);
+    };
     for (std::size_t j = 0; j < RIGID_BODY_MODE_COUNT; ++j)
     {
-        for (std::size_t dof = 0; dof < dofCount; ++dof)
-            column[dof] = m_rigidBodyModes(dof, j);
-        mass.multiply(column.span(), product.span());
+        forEachStoredDof([&](std::size_t stored, std::size_t local) { column[stored] = m_rigidBodyModes(local, j); });
+        mass.multiply(column.span(), storedProduct.span());
+        std::fill(product.data(), product.data() + dofCount, 0.0);
+        forEachStoredDof([&](std::size_t stored, std::size_t local) { product[local] = storedProduct[stored]; });
         for (std::size_t dof = 0; dof < dofCount; ++dof)
             m_inertialLoads(dof, j) = -product[dof];
         for (std::size_t i = j; i < RIGID_BODY_MODE_COUNT; ++i)
@@ -1354,9 +1468,25 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
         m_relations.eliminate(*m_pattern, m_firstDof.span(), m_graph, m_second->values(), budget);
 
     const auto dofCount = static_cast<std::size_t>(localDofCount());
-    base::BudgetedBuffer<std::uint8_t> eliminated(budget, dofCount, "interface eliminated DOFs");
-    for (std::size_t local = 0; local < dofCount; ++local)
-        eliminated[local] = m_role[local] == FREE ? 0 : 1;
+    // The DOFs the matrices store that are no equation. A DOF they do not store is held or dependent
+    // (chooseStoredDofs: the singularity check holds the rotations nothing acts on).
+    base::BudgetedBuffer<std::uint8_t> eliminated(budget, static_cast<std::size_t>(m_pattern->dofCount()),
+                                                  "interface eliminated DOFs");
+    for (std::size_t p = 0; p < m_points.size(); ++p)
+        for (std::size_t c = 0; c < m_points[p].dofCount; ++c)
+        {
+            const std::int64_t local = m_firstDof[p] + static_cast<std::int64_t>(c);
+            const bool isEquation = m_role[static_cast<std::size_t>(local)] == FREE;
+            if (c < m_storedDofCounts[p])
+                eliminated[static_cast<std::size_t>(m_pattern->firstDof(static_cast<std::int32_t>(p))) + c] =
+                    isEquation ? 0 : 1;
+            else if (isEquation)
+                throw std::logic_error(base::concatenate(
+                    {"InterfaceProblem: component ", std::to_string(c + 1), " of point ",
+                     std::to_string(nameOf(local).grid),
+                     " is an equation that the matrices of the interface do not store; the singularity check holds "
+                     "the DOFs nothing acts on (an internal error: report it)"}));
+        }
     std::size_t heldCount = 0;
     for (std::size_t local = 0; local < dofCount; ++local)
         heldCount += m_role[local] == HELD ? 1 : 0;
@@ -1404,12 +1534,10 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
         ++kept;
     }
     keepHeldRows(budget);
-    base::BudgetedBuffer<std::uint8_t> dofCounts(budget, pointCount, "interface point DOF counts");
-    for (std::size_t p = 0; p < pointCount; ++p)
-        dofCounts[p] = m_points[p].dofCount;
+    const std::span<const std::uint8_t> dofCounts = m_storedDofCounts.span();
     if (kept == 0)
     {
-        m_selection = linalg::DofSelection(dofCounts.span(), eliminated.span(), {}, budget);
+        m_selection = linalg::DofSelection(dofCounts, eliminated.span(), {}, budget);
         m_stiffness.reset();
         m_second.reset();
         m_pattern.reset();
@@ -1441,7 +1569,14 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
     const std::span<const std::int32_t> symbolicOrder = m_symbolic.nodeOrder().nodes();
     for (std::size_t k = 0; k < kept; ++k)
         nodeOrder[k] = nodes[static_cast<std::size_t>(symbolicOrder[k])];
-    m_selection = linalg::DofSelection(dofCounts.span(), eliminated.span(), nodeOrder.span(), budget);
+    m_selection = linalg::DofSelection(dofCounts, eliminated.span(), nodeOrder.span(), budget);
+    m_localOfEquation = base::BudgetedBuffer<std::int64_t>(budget, static_cast<std::size_t>(equationCount()),
+                                                           "interface equation DOFs");
+    for (std::size_t p = 0; p < pointCount; ++p)
+        for (int c = 0; c < m_storedDofCounts[p]; ++c)
+            if (const std::int32_t equation = m_selection.equation(static_cast<std::int32_t>(p), c);
+                equation != linalg::DofSelection::ELIMINATED)
+                m_localOfEquation[static_cast<std::size_t>(equation)] = m_firstDof[p] + c;
     m_matrix = linalg::SymmetricCsc::fromBlocks(*m_stiffness, m_selection, budget, pool);
     m_stiffness.reset();
     if (m_second)
@@ -1467,7 +1602,7 @@ void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseK
     linalg::FactorOptions options;
     options.pivoting = linalg::PivotingMode::PositiveDefinite;
     options.pivotPolicy = inputs.pivotPolicy;
-    options.equationNamer = [this](std::int32_t equation) { return nameOf(m_selection.dofOfEquation(equation)); };
+    options.equationNamer = [this](std::int32_t equation) { return nameOf(localDofOfEquation(equation)); };
     options.cancellation = cancellation;
     // The factorisation's memory is estimated before it is made (the memory budget): its working storage
     // grows with the threads that run subtrees at once, so when the threaded estimate does not fit the budget left the
@@ -1575,8 +1710,7 @@ void InterfaceProblem::equationLoads(linalg::ConstDenseMatrixView reducedLocal,
     for (std::size_t j = 0; j < reducedLocal.columns; ++j)
     {
         for (std::size_t e = 0; e < equations; ++e)
-            equationValues(e, j) =
-                reducedLocal(static_cast<std::size_t>(m_selection.dofOfEquation(static_cast<std::int32_t>(e))), j);
+            equationValues(e, j) = reducedLocal(static_cast<std::size_t>(m_localOfEquation[e]), j);
         if (!hasEnforced)
             continue;
         // −K_ls·u_s, from the rows of the held DOFs (Knn is symmetric).
@@ -1587,7 +1721,7 @@ void InterfaceProblem::equationLoads(linalg::ConstDenseMatrixView reducedLocal,
                 continue;
             for (auto t = m_heldOffsets[k]; t < m_heldOffsets[k + 1]; ++t)
             {
-                const std::int32_t equation = m_selection.equationOfDof(m_heldColumns[static_cast<std::size_t>(t)]);
+                const std::int32_t equation = equationOfLocal(m_heldColumns[static_cast<std::size_t>(t)]);
                 if (equation != linalg::DofSelection::ELIMINATED)
                     equationValues(static_cast<std::size_t>(equation), j) -=
                         m_heldValues[static_cast<std::size_t>(t)] * value;
@@ -1625,7 +1759,7 @@ void InterfaceProblem::solveWithoutFactor(linalg::DenseMatrixView rightHandSides
     linalg::FactorOptions options;
     options.pivoting = linalg::PivotingMode::PositiveDefinite;
     options.pivotPolicy = m_pivotPolicy;
-    options.equationNamer = [this](std::int32_t equation) { return nameOf(m_selection.dofOfEquation(equation)); };
+    options.equationNamer = [this](std::int32_t equation) { return nameOf(localDofOfEquation(equation)); };
     options.cancellation = cancellation;
     // As the factorisation with the factor (order()): on one thread when the threaded working storage does not fit the
     // budget left, with the same bits.
@@ -1675,8 +1809,7 @@ void InterfaceProblem::expand(linalg::ConstDenseMatrixView equationValues, linal
         for (std::size_t local = 0; local < dofCount; ++local)
             displacementsLocal(local, j) = 0.0;
         for (std::size_t e = 0; e < equations; ++e)
-            displacementsLocal(static_cast<std::size_t>(m_selection.dofOfEquation(static_cast<std::int32_t>(e))), j) =
-                equationValues(e, j);
+            displacementsLocal(static_cast<std::size_t>(m_localOfEquation[e]), j) = equationValues(e, j);
         if (hasEnforced)
             for (const std::int64_t held : m_heldDofs.span())
                 displacementsLocal(static_cast<std::size_t>(held), j) =

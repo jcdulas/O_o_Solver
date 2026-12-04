@@ -26,9 +26,18 @@ std::int64_t SymmetricBlockAccess::positionOf(std::int64_t i, std::int64_t j, bo
     const std::int64_t columnComponent = (isStored ? j : i) - m_firstDof[static_cast<std::size_t>(columnNode)];
     const std::int64_t block = m_pattern->findBlock(rowNode, columnNode);
     if (block < 0)
-        return -1;
-    return m_pattern->blockValueOffset(block) + rowComponent +
-           static_cast<std::int64_t>(m_pattern->nodeDofCount(rowNode)) * columnComponent;
+        return NOT_COUPLED;
+    return positionInBlock(m_pattern->blockValueOffset(block), rowNode, rowComponent, columnNode, columnComponent);
+}
+
+std::int64_t SymmetricBlockAccess::positionInBlock(std::int64_t offset, std::int32_t rowNode,
+                                                   std::int64_t rowComponent, std::int32_t columnNode,
+                                                   std::int64_t columnComponent) const noexcept
+{
+    const auto rows = static_cast<std::int64_t>(m_pattern->nodeDofCount(rowNode));
+    if (rowComponent >= rows || columnComponent >= m_pattern->nodeDofCount(columnNode))
+        return NOT_STORED;
+    return offset + rowComponent + rows * columnComponent;
 }
 
 std::int64_t SymmetricBlockAccess::positionOf(std::int64_t i, std::int32_t nodeOfI, std::int64_t j,
@@ -43,10 +52,10 @@ std::int64_t SymmetricBlockAccess::positionOf(std::int64_t i, std::int32_t nodeO
         cursor = {rowNode, columnNode, block < 0 ? -1 : m_pattern->blockValueOffset(block)};
     }
     if (cursor.offset < 0)
-        return -1;
+        return NOT_COUPLED;
     const std::int64_t rowComponent = (isStored ? i : j) - m_firstDof[static_cast<std::size_t>(rowNode)];
     const std::int64_t columnComponent = (isStored ? j : i) - m_firstDof[static_cast<std::size_t>(columnNode)];
-    return cursor.offset + rowComponent + static_cast<std::int64_t>(m_pattern->nodeDofCount(rowNode)) * columnComponent;
+    return positionInBlock(cursor.offset, rowNode, rowComponent, columnNode, columnComponent);
 }
 
 double SymmetricBlockAccess::read(std::int64_t i, std::int32_t nodeOfI, std::int64_t j, std::int32_t nodeOfJ,
@@ -62,18 +71,23 @@ void SymmetricBlockAccess::add(std::int64_t i, std::int32_t nodeOfI, std::int64_
 {
     bool isStored = false;
     const std::int64_t position = positionOf(i, nodeOfI, j, nodeOfJ, isStored, cursor);
-    requireCoupled(position, i, j);
-    if (isStored)
+    if (requireWritable(position, i, j, value) && isStored)
         m_values[static_cast<std::size_t>(position)] += value;
 }
 
-void SymmetricBlockAccess::requireCoupled(std::int64_t position, std::int64_t i, std::int64_t j)
+bool SymmetricBlockAccess::requireWritable(std::int64_t position, std::int64_t i, std::int64_t j, double value)
 {
-    if (position < 0)
+    if (position == NOT_COUPLED)
         throw std::logic_error(base::concatenate(
             {"SymmetricBlockAccess: the term (", std::to_string(i), ", ", std::to_string(j),
              ") is outside the pattern; the node graph must hold the couplings of the relations and of the spiders "
              "(an internal error: report it)"}));
+    if (position == NOT_STORED && value != 0.0)
+        throw std::logic_error(base::concatenate(
+            {"SymmetricBlockAccess: the term (", std::to_string(i), ", ", std::to_string(j),
+             ") is on a DOF the pattern does not store; the DOFs stored at a node must be those something acts on "
+             "(an internal error: report it)"}));
+    return position >= 0;
 }
 
 double SymmetricBlockAccess::read(std::int64_t i, std::int64_t j) const
@@ -87,8 +101,7 @@ void SymmetricBlockAccess::add(std::int64_t i, std::int64_t j, double value) con
 {
     bool isStored = false;
     const std::int64_t position = positionOf(i, j, isStored);
-    requireCoupled(position, i, j);
-    if (isStored)
+    if (requireWritable(position, i, j, value) && isStored)
         m_values[static_cast<std::size_t>(position)] += value;
 }
 
@@ -96,7 +109,8 @@ void SymmetricBlockAccess::setSymmetric(std::int64_t i, std::int64_t j, double v
 {
     bool isStored = false;
     const std::int64_t position = positionOf(i, j, isStored);
-    requireCoupled(position, i, j);
+    if (!requireWritable(position, i, j, value))
+        return;
     m_values[static_cast<std::size_t>(position)] = value;
     const std::int64_t mirror = positionOf(j, i, isStored);
     m_values[static_cast<std::size_t>(mirror)] = value;

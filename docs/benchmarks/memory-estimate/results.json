@@ -1,6 +1,6 @@
 {
  "format_version": 1,
- "date": "2026-12-03T21:37:57+00:00",
+ "date": "2026-12-04T12:23:30+00:00",
  "machine": {
   "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
   "physical_cores": 6,
@@ -9,11 +9,11 @@
   "os": "Windows-11-10.0.26200-SP0"
  },
  "software": {
-  "oo_solver": "0.3.0",
+  "oo_solver": "0.4.0",
   "oo_model": "0.2.4",
   "python": "3.13.3"
  },
- "note": "the sources that follow version 0.3.0 (a development build of the package)",
+ "note": "the sources that follow version 0.4.0 (a development build of the package) for the condensed run of the block of solids, measured on the date below; the other runs were measured on 2026-12-03 with the sources that became version 0.4.0",
  "runs": [
   {
    "model": "plate",
@@ -1006,16 +1006,16 @@
    "solved_dofs": 92160,
    "path": "condensed",
    "estimated_path": "condensed",
-   "estimate_bytes": 1307234311,
-   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 1.15 GB",
+   "estimate_bytes": 1039393115,
+   "estimate_note": "speed: every unit's equations kept and every recovery made at once; the memory modes auto and low_memory need at least 596 MB",
    "terms": [
-    {
-     "name": "the interface problem and its factor",
-     "bytes": 870192290
-    },
     {
      "name": "what 13 units keep (their equations, patterns and K*)",
      "bytes": 430405841
+    },
+    {
+     "name": "the interface problem and its factor",
+     "bytes": 358978767
     },
     {
      "name": "the recoveries of the recovered units, all at once",
@@ -1027,13 +1027,13 @@
     },
     {
      "name": "held before the condensation (the model, its DOF sets and loads)",
-     "bytes": 7503492
+     "bytes": 7534468
     }
    ],
-   "smallest_budget_bytes": 1326143464,
-   "peak_budget_bytes": 1571725588,
-   "estimate_s": 1.2299389999825507,
-   "run_s": 4.319555199937895
+   "smallest_budget_bytes": 1055573916,
+   "peak_budget_bytes": 1206370190,
+   "estimate_s": 1.1574262999929488,
+   "run_s": 3.10414019995369
   },
   {
    "model": "plate",

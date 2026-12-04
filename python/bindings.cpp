@@ -435,8 +435,8 @@ py::list diagnosticList(const std::vector<base::Diagnostic>& diagnostics)
 py::dict condensationDict(const api::CondensationSummary& summary)
 {
     return py::dict("condensed_units"_a = summary.condensedUnits, "full_units"_a = summary.fullUnits,
-                    "interface_dofs"_a = summary.interfaceDofs, "note"_a = summary.note,
-                    "unit_by_unit"_a = summary.isUnitByUnit,
+                    "interface_dofs"_a = summary.interfaceDofs, "boundary_dofs"_a = summary.boundaryDofs,
+                    "note"_a = summary.note, "unit_by_unit"_a = summary.isUnitByUnit,
                     // "automatic": the path the solver chose and why; "" when the caller named the units.
                     "path"_a = summary.isCondensedPath ? "condensed" : "full",
                     "path_chosen"_a = summary.isPathChosen, "path_choice"_a = summary.pathChoice);

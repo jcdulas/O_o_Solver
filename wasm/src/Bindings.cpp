@@ -1191,6 +1191,7 @@ val condensationSummaryObject(const api::CondensationSummary& summary)
     condensation.set("condensedUnits", numberArray(summary.condensedUnits));
     condensation.set("fullUnits", numberArray(summary.fullUnits));
     condensation.set("interfaceDofs", static_cast<double>(summary.interfaceDofs));
+    condensation.set("boundaryDofs", numberArray(summary.boundaryDofs));
     condensation.set("note", summary.note);
     condensation.set("unitByUnit", summary.isUnitByUnit);
     // "automatic": the path the solver chose and why; "" when the caller named the units.

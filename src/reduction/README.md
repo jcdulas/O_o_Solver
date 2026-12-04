@@ -61,11 +61,14 @@ The objects a caller uses to decide what is condensed. In the order a plan uses 
   same rule on their boundary (`condense/UnitSystem`, `UnitDofRole::Unused`: a DOF of a boundary grid point on which
   no element of the model acts and that no relation of the unit reaches is no equation of the unit), so that K* of a
   unit of solids has three rows a boundary grid point: measured on a block of 100 000 DOFs in 13 units, the peak of
-  a condensed static run from 3.0 GB to 1.6 GB and its time from 4.4 s to 3.1 s.
+  a condensed static run from 3.0 GB to 1.6 GB and its time from 4.4 s to 3.1 s. The interface problem stores its
+  matrices by the same rule (`interface/InterfaceProblem`: three DOFs a grid point whose rotations nothing acts on,
+  its numbering unchanged), which brings that peak to 1.2 GB.
 - `scheduling/EigenPhaseFootprint`: what a Craig-Bampton analysis holds after the condensation of its units (the
   fixed-interface modes of each unit, the reduced eigenvalue problem, the recovery of the shapes), from the sizes of
   the plan and the modes counted: the reserve the interior factors are kept within (`FactorRetention`), and the
-  estimate of the run.
+  estimate of the run. The modes a cut-off keeps are counted once solved: the analysis estimates its later phases
+  again then, and releases the factors kept when they do not fit beside them.
 - `plan/UnitCostEstimate`: the symbolic analysis of each unit with its boundary as trailing set (the ordering rule of
   the full path, `ConstrainedOrdering`; `SymbolicFactor`): boundary and interior DOFs, interior factor, K*, flops,
   memory peak, time at `ESTIMATE_FLOP_RATE`; recommends keeping full a unit whose K* holds more values than its
@@ -196,11 +199,14 @@ The pieces between the condensed units and the static solution. In the order the
 - `condense/LocalRelations` (the linear elimination `Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm` on a local block
   pattern; `reduce` P_n += Gmᵀ·P_m, `expand` u_m = Gm·u_n) and `condense/SymmetricBlockAccess` (the 6 × 6 blocks of a
   local pattern; a caller that visits the terms pair of nodes after pair of nodes keeps a `BlockCursor`, one search
-  a pair in the place of three a term): shared by `UnitSystem` and the interface problem. `UnitSystem` now also decides the AutoSingularityConstr of its
+  a pair in the place of three a term; the numbering may give a node more DOFs than the pattern stores, the others
+  reading 0 and taking no value): shared by `UnitSystem` and the interface problem. `UnitSystem` now also decides
+  the AutoSingularityConstr of its
   interior points (3 × 3 blocks of its raw stiffness, `assembly::SingularBlock`; a singular leg of an absorbed spider
   is refused) and keeps its raw boundary blocks for the interface's check and its held couplings for its SinglePointConstr forces.
 - `interface/InterfaceProblem`: one node-block system per group of subcases: its points (every model point not
-  interior to a condensed unit, the generated fastener points), `K*` of each condensed unit added on its labels, the
+  interior to a condensed unit, the generated fastener points; six local DOFs a grid point, of which its matrices
+  store the three translations when nothing acts on its rotations), `K*` of each condensed unit added on its labels, the
   elements of no condensed unit assembled in the model's order (a fastener on absorbed legs carried to the reference by
   W⁺, exact: `FASTENER_FACTOR_TOLERANCE` checks that its rows lie in W's row space), the group's relations of the
   interface eliminated, AutoSingularityConstr decided on the summed raw blocks (the interface elements' raw matrices and the units'

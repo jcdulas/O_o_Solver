@@ -138,6 +138,12 @@ About two million degrees of freedom:
   cylinder converge to their thin-shell references within a few hundredths of a percent (the cylinder's buckling
   factor approaches its reference from above, +0.26 % at two million degrees of freedom), the wing box and the block
   settle within one percent of their beam models.
+- **The memory that is free decides how a factorisation runs.** A factorisation runs its subtrees side by side when
+  their working storage fits the memory left, and one after the other when it does not, which holds less and takes
+  longer. The plate of two million degrees of freedom in buckling sits at that limit on this machine: with the
+  15.2 GB that were free its shifted factorisations ran side by side (36 s, 10.9 GB in the table); measured again
+  with 15.0 GB free they ran one after the other (56 s, 8.8 GB). The same run can so give two times and two peaks,
+  with the same results.
 - **Memory is the limit.** A three-dimensional mesh fills its factor far more than a shell mesh: the block of a million
   degrees of freedom has a factor of 14.2 GB, which with its matrices is more than the 16 GB that were free. The
   solver stopped those runs with a message naming what they needed; the [condensed path](condensation.md) factorises
@@ -162,20 +168,21 @@ Both take the matrices from the elements, front by front: no matrix of the whole
 need one (the constraint forces, the modal effective mass, the grid point weight) are not produced, which the run says
 in an information diagnostic. Both are refused with a condensation.
 
-The first ten modes of the plate above, on 12 threads of the same machine (the sources that follow version 0.2.12; the
-difference is the largest relative difference of the ten eigenvalues from the Lanczos solver in memory; a frequency
-differs by half of it):
+The first ten modes of the plate above, on 12 threads of the same machine (the sources that follow version 0.4.0,
+measured on 2026-12-04; the difference is the largest relative difference of the ten eigenvalues from the Lanczos
+solver in memory; a frequency differs by half of it):
 
 | Solver | 1 000 008 DOF | 2 006 238 DOF | Difference |
 | --- | --- | --- | --- |
-| `lanczos` | 16 s, 6.5 GB | 53 s, 11.2 GB | reference |
-| `substructuring` | 35 s, 3.1 GB | 76 s, 6.0 GB | 1.5 × 10⁻³, 2.6 × 10⁻³ |
-| `outOfCore` | 75 s, 2.8 GB | 314 s, 5.3 GB | 4 × 10⁻⁹ |
+| `lanczos` | 16 s, 5.6 GB | 57 s, 9.3 GB | reference |
+| `substructuring` | 36 s, 2.9 GB | 81 s, 6.0 GB | 1.5 × 10⁻³, 2.6 × 10⁻³ |
+| `outOfCore` | 72 s, 2.8 GB | 337 s, 5.2 GB | 4 × 10⁻⁹, 2 × 10⁻⁹ |
 
-About half the memory for both, at one and at two million degrees of freedom. In a buckling analysis the static
-preload keeps its own factor in memory, which bounds the gain: 4.1 to 4.5 GB for 6.0 GB on the plate of a million
-degrees of freedom, where the first factor takes 16 s (`lanczos`), 42 s (`substructuring`, 3 × 10⁻⁶ from it) and 92 s
-(`outOfCore`).
+About half the memory for both at a million degrees of freedom, and 0.56 to 0.65 of it at two million, where the
+Lanczos solver in memory already runs its factorisations in the order that holds less. In a buckling analysis the
+static preload keeps its own factor in memory, which bounds the gain: 3.8 to 4.4 GB for 5.3 GB on the plate of a
+million degrees of freedom, where the first factor takes 16 s (`lanczos`), 44 s (`substructuring`, 3 × 10⁻⁶ from it)
+and 118 s (`outOfCore`).
 
 ## Settings that matter for size
 

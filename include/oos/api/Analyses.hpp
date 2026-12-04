@@ -156,6 +156,10 @@ struct CondensationSummary
     std::vector<std::int64_t> condensedUnits; // by increasing ID
     std::vector<std::int64_t> fullUnits;      // the units kept full, by increasing ID
     std::int64_t interfaceDofs = 0;           // the DOFs of the interface problem, as the plan estimates them
+    // The boundary DOFs of each condensed unit as the run made it, in the order of condensedUnits: the rows of its
+    // condensed stiffness (a boundary grid point brings the DOFs something acts on: three for a grid point of
+    // solids). Empty when no unit was condensed, and in the summary of a design, which is made before its analyses.
+    std::vector<std::int64_t> boundaryDofs;
     std::string note;                         // why the plan differs from the request (the one-unit rule), or empty
     // Statics: whether a constraint set recovered its units unit by unit (CondensedStatics::GroupInputs::visitUnit).
     bool isUnitByUnit = false;

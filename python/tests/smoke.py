@@ -347,6 +347,9 @@ cache = oo_solver.condensation_cache()
 for attempt in range(2):
     condensed = model.run("statics", condensation="all", cache=cache, memory_mode="auto")
     assert len(condensed["condensation"]["condensed_units"]) == units["unit_count"]
+    # The boundary degrees of freedom of each condensed unit, made or taken from the cache.
+    assert len(condensed["condensation"]["boundary_dofs"]) == units["unit_count"]
+    assert min(condensed["condensation"]["boundary_dofs"]) > 0
     np.testing.assert_allclose(moved(condensed), moved(full), rtol=0, atol=1e-9 * np.abs(moved(full)).max())
 # The second run took every unit from the cache, by the revision stamps the model library gave them.
 assert cache.statistics()["memory_hits"] == units["unit_count"] == cache.statistics()["misses"]
@@ -374,7 +377,7 @@ model = oo_solver.model_from_reader(deck, condensation="automatic", max_unit_byt
 chosen = model.run("statics", condensation="automatic")
 assert chosen["condensation"]["path_chosen"] and chosen["condensation"]["path"] == "full"
 assert chosen["condensation"]["path_choice"].startswith("the full path: ")
-assert chosen["condensation"]["condensed_units"] == []
+assert chosen["condensation"]["condensed_units"] == [] and chosen["condensation"]["boundary_dofs"] == []
 np.testing.assert_array_equal(moved(chosen), moved(full))
 named = model.run("statics", condensation="all")["condensation"]
 assert not named["path_chosen"] and named["path"] == "condensed" and named["path_choice"] == ""

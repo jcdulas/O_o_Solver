@@ -169,19 +169,25 @@ since a condensed run enforces its plan: seven runs in the three memory modes, o
 components of an assembly.
 
 On the condensed path of normal modes and of buckling with 20 modes a unit, units cut by the solver and six threads,
-the estimate is 1.1 to 1.4 times the smallest budget on five runs:
+the estimate is 1.1 to 1.4 times the smallest budget on ten runs, of shells in both formulations and of solids of
+two shapes (the block of tetrahedra is the block of the benchmark with each hexahedron cut into six):
 
 | Model | Analysis | DOF | Estimate (MB) | Smallest budget measured (MB) | Estimate / budget |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Square plate, ShellQuad4 | modes | 99,846 | 386 | 313 | 1.23 |
-| Square plate, ShellQuad4 | modes | 402,486 | 1,526 | 1,234 | 1.24 |
-| Block, SolidHexa | modes | 185,856 | 1,994 | 1,659 | 1.20 |
-| Square plate, ShellQuad4 | buckling | 99,846 | 450 | 323 | 1.39 |
-| Cylinder, ShellQuad4 | buckling | 99,864 | 508 | 472 | 1.08 |
+| Square plate, ShellQuad4 | modes | 402,486 | 1,526 | 1,243 | 1.23 |
+| Cylinder, ShellQuad4 | modes | 99,864 | 440 | 371 | 1.19 |
+| Wing box, ShellQuad4 | modes | 100,560 | 407 | 337 | 1.21 |
+| Square plate, ShellQuad4, mixed hybrid formulation | modes | 147,446 | 713 | 587 | 1.21 |
+| Block, SolidHexa | modes | 185,856 | 1,417 | 1,250 | 1.13 |
+| Block, SolidTetra | modes | 185,856 | 1,355 | 1,227 | 1.10 |
+| Square plate, ShellQuad4 | buckling | 99,846 | 450 | 322 | 1.40 |
+| Cylinder, ShellQuad4 | buckling | 99,864 | 508 | 470 | 1.08 |
+| Block, SolidHexa | buckling | 185,856 | 1,434 | 1,253 | 1.14 |
 
-With the cut-off, what the run needs at least was 0.83 of the smallest budget on the plate of 100 000 degrees of
-freedom (258 MB for normal modes that pass in 311 MB) and 0.50 on the block of solids, whose units keep many more
-modes (907 MB for 1,800 MB): it says that a run does not fit; it does not say that it does.
+With the cut-off, what the run needs at least was 0.82 of the smallest budget on the plate of 100 000 degrees of
+freedom (258 MB for normal modes that pass in 314 MB) and 0.67 on the block of solids, whose units keep many more
+modes (907 MB for 1,359 MB): it says that a run does not fit; it does not say that it does.
 
 ## What it does not estimate
 

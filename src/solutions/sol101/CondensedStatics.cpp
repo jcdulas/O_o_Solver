@@ -73,6 +73,8 @@ namespace
 using assembly::LoadFamily;
 
 constexpr std::size_t RIGID_BODY_MODE_COUNT = 6;
+// The translations of a grid point: its first three components.
+constexpr int TRANSLATION_COUNT = 3;
 // The bytes of the load vectors made on the whole g set that are kept while the units are condensed
 // (CondensedStatics::Loads::denseVectors): a few tens of vectors of a model of a million DOFs.
 constexpr std::uint64_t DENSE_VECTORS_KEPT_BYTES = std::uint64_t{512} << 20;
@@ -391,6 +393,36 @@ std::int64_t dofCountOfNode(const assembly::DofMap& dofMap, std::int32_t node)
     return dofMap.dofsOfNode(node).count;
 }
 
+// The sum, over the points of the interface problem, of the square of the DOFs its matrices store there
+// (reduction::InterfaceFootprintInputs::storedDofSquareSum), by the rule of reduction::InterfaceProblem read before
+// the units are condensed: a grid point brings its three translations when no element of the model acts on its
+// rotations and no relation reaches them (hasRelatedRotation, per node of the DOF map; a row of a unit's K* on a
+// rotation comes from an element or from a relation), every point its DOFs with AutoSingularityConstr off.
+// generatedPoints: the generated fastener points, of six DOFs.
+std::int64_t storedDofSquareSumOf(const AnalysisModel& model, std::span<const std::uint8_t> isInteriorNode,
+                                  std::span<const std::uint8_t> hasRelatedRotation, std::int64_t generatedPoints)
+{
+    constexpr std::int64_t GRID_DOFS = 6;
+    constexpr unsigned ROTATION_BITS = 0b111000U;
+    const assembly::DofMap& dofMap = model.dofMap();
+    const std::span<const std::uint8_t> usedComponents = model.connectivity().usedComponents();
+    base::DiagnosticSink ignored; // the analysis reports the PARAMs
+    const bool isAutoSpcOn =
+        assembly::SingularityOptions::fromParams(model.params(), std::nullopt, ignored).isAutoSpcOn;
+    std::int64_t sum = generatedPoints * GRID_DOFS * GRID_DOFS;
+    for (std::int32_t node = 0; node < dofMap.nodeCount(); ++node)
+    {
+        const auto n = static_cast<std::size_t>(node);
+        if (isInteriorNode[n] != 0)
+            continue;
+        const bool isTranslationsOnly = isAutoSpcOn && node < dofMap.gridCount() && hasRelatedRotation[n] == 0 &&
+                                        (usedComponents[n] & ROTATION_BITS) == 0;
+        const std::int64_t stored = isTranslationsOnly ? TRANSLATION_COUNT : dofCountOfNode(dofMap, node);
+        sum += stored * stored;
+    }
+    return sum;
+}
+
 // The nonzero g-set entries of one basis vector: its DOFs, loads and enforced values.
 struct SparseVector
 {
@@ -619,6 +651,11 @@ struct CondensedStatics::Memory
     std::unique_ptr<reduction::CondensedMemoryPlan> plan;
     std::unique_ptr<reduction::UnitScheduler> scheduler;
     reduction::FactorRetention retention;
+    // Craig-Bampton: the sizes the eigenvalue phases were estimated from (planMemory), kept to estimate them again
+    // once the modes of the units are counted (reduceModes). eigenInputs.units views eigenUnits.
+    std::vector<reduction::EigenPhaseUnit> eigenUnits; // bounded by the units
+    reduction::EigenPhaseInputs eigenInputs;
+    bool hasEigenPlan = false;
 };
 
 CondensedStatics::~CondensedStatics() = default;
@@ -1182,6 +1219,7 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
             ++interfacePoints;
             interfaceDofs += dofCountOfNode(dofMap, node);
         }
+    const std::int64_t modelInterfacePoints = interfacePoints;
     constexpr std::int64_t GENERATED_POINT_DOFS = 6;
     for (const reduction::InterfaceSpider& spider : m_units->spiders)
         if (spider.referenceDofs.empty())
@@ -1217,6 +1255,25 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
     interfaceInputs.hasInertiaRelief = hasRelief;
     // The Condensation stage stops after the units: no interface problem, case or result follows them.
     const bool isCondensationOnly = inputs.stage == CondensedStage::Condensation;
+    // The grid points with a rotation a relation reaches (its dependent DOF or one of its terms): the interface
+    // problem stores their six DOFs (storedDofSquareSumOf). The relations eliminated inside the units here, those of
+    // each constraint set below (a Craig-Bampton plan makes no constraint set: the relations of its connection
+    // system are not read, and its estimate counts three DOFs at a grid point of solids they alone reach).
+    base::BudgetedBuffer<std::uint8_t> hasRelatedRotation(budget, static_cast<std::size_t>(dofMap.nodeCount()),
+                                                          "plan: points with related rotations");
+    std::fill(hasRelatedRotation.data(), hasRelatedRotation.data() + hasRelatedRotation.size(), std::uint8_t{0});
+    const auto markRotation = [&](base::DofIndex dof)
+    {
+        const linalg::NodeDof nodeDof = dofMap.nodeDofOf(dof);
+        if (nodeDof.component >= TRANSLATION_COUNT)
+            hasRelatedRotation[static_cast<std::size_t>(nodeDof.node)] = 1;
+    };
+    for (std::size_t row = 0; row < m_units->unitRelations->rowCount(); ++row)
+    {
+        markRotation(m_units->unitRelations->mDofs()[row]);
+        for (const assembly::ConstraintTerm& term : m_units->unitRelations->row(row))
+            markRotation(term.dof);
+    }
     // The relations a constraint set makes: its MPC equations, glue and Gm made once here for each distinct selection
     // of the solved subcases and measured by the budget, with the interface's and the outputs' Gm, which hold some of
     // its rows (no more than it). The model has an m set when one of them has a row.
@@ -1253,6 +1310,12 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
             interfaceInputs.relationBytes =
                 std::max(interfaceInputs.relationBytes, budget.used() - before + copies * gmBytes);
             interfaceInputs.hasMset = interfaceInputs.hasMset || gm.rowCount() > 0;
+            for (std::size_t row = 0; row < gm.rowCount(); ++row)
+            {
+                markRotation(gm.mDofs()[row]);
+                for (const assembly::ConstraintTerm& term : gm.row(row))
+                    markRotation(term.dof);
+            }
         }
         for (const std::size_t s : inputs.solved)
         {
@@ -1264,6 +1327,9 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
                  (asksGridPointForces || outputs.of(output::OutputKind::MpcForces).isRequested));
         }
     }
+    interfaceInputs.storedDofSquareSum =
+        storedDofSquareSumOf(*inputs.model, planned.interiorNodes(), hasRelatedRotation.span(),
+                             interfacePoints - modelInterfacePoints);
     const reduction::InterfaceFootprint interface =
         isCondensationOnly ? reduction::InterfaceFootprint{} : reduction::InterfaceFootprint::estimate(interfaceInputs);
 
@@ -1429,6 +1495,10 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
         eigenInputs.isBuckling = inputs.isBuckling;
         const reduction::EigenPhaseFootprint eigen = reduction::EigenPhaseFootprint::estimate(eigenInputs);
         eigenLaterBytes = eigen.laterBytes();
+        m_memory->eigenUnits = eigenUnits;
+        m_memory->eigenInputs = eigenInputs;
+        m_memory->eigenInputs.units = m_memory->eigenUnits;
+        m_memory->hasEigenPlan = true;
         // The phase of the modes of a unit holds more than its sum says: measured as the smallest budget of normal
         // modes that this phase bounds, 313 MB for a sum of 283 MB on a plate of 100 000 DOFs in 12 units, 1 234 MB
         // for 1 140 MB at 400 000 DOFs (1.11 and 1.08 times: the matrices of the units, counted from the plan's
@@ -2898,6 +2968,7 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
     interfaceInputs.dofMap = &dofMap;
     interfaceInputs.elementIndex = units.elementIndex.get();
     interfaceInputs.isInteriorNode = units.planned->interiorNodes();
+    interfaceInputs.usedComponents = model.connectivity().usedComponents();
     interfaceInputs.elementIds = units.interfaceElements.span();
     interfaceInputs.units = interfaceUnits;
     interfaceInputs.spiders = units.spiders;
@@ -4832,10 +4903,8 @@ void CondensedStatics::reduceModes(const reduction::ModeRequest& request, const 
     const base::CancellationToken* cancellation = m_inputs.cancellation;
     m_record.craigBampton = record;
     Units& units = *m_units;
-    for (std::size_t u = 0; u < units.units.size(); ++u)
+    const auto reduceUnit = [&](std::size_t u)
     {
-        if (cancellation != nullptr)
-            cancellation->throwIfCancelled();
         CondensedUnit& unit = units.units[u];
         CondensedUnitRecord& unitRecord = m_record.units[u];
         unit.modal.reset();
@@ -4959,7 +5028,83 @@ void CondensedStatics::reduceModes(const reduction::ModeRequest& request, const 
             unit.condensation->releaseInteriorFactor();
             unit.isFactorKept = false;
         }
+    };
+    // The interior factors were kept within what the rest of the analysis needs (FactorRetention), which counts the
+    // modes of the units when their number is given and cannot count those asked up to a cut-off frequency, known
+    // once solved. When the modes of a unit do not fit the budget with factors kept, the factors are released and the
+    // unit is reduced again: what reads a factor makes it again, to the same bits. Once every unit is reduced, the
+    // later phases are estimated with the modes counted, and the factors released when they do not fit beside them
+    // (keepFactorsWithinLaterPhases).
+    // Measured on a block of solids of 186 000 DOFs in 13 units with the cut-off, six threads: every factor was
+    // kept (375 MB) for a reserve of 661 MB made without the modes, and the reduced eigenvalue problem then failed in
+    // any budget below 1.94 GB.
+    for (std::size_t u = 0; u < units.units.size(); ++u)
+    {
+        if (cancellation != nullptr)
+            cancellation->throwIfCancelled();
+        try
+        {
+            reduceUnit(u);
+        }
+        catch (const base::MemoryBudgetError&)
+        {
+            if (!releaseKeptInteriorFactors(base::concatenate({"the fixed-interface modes of unit ",
+                                                               std::to_string(units.units[u].unitId),
+                                                               " did not fit the memory budget with the interior "
+                                                               "factors kept"})))
+                throw;
+            reduceUnit(u);
+        }
     }
+    keepFactorsWithinLaterPhases(budget);
+}
+
+void CondensedStatics::keepFactorsWithinLaterPhases(base::MemoryBudget& budget)
+{
+    Memory& memory = *m_memory;
+    if (!memory.hasEigenPlan)
+        return;
+    // The eigenvalue phases estimated again with the modes each unit keeps, now counted: the reduced eigenvalue
+    // problem and the recovery of the shapes, beyond what the units hold (their modal parts are made).
+    std::vector<reduction::EigenPhaseUnit> counted = memory.eigenUnits; // bounded by the units
+    for (std::size_t u = 0; u < counted.size(); ++u)
+        if (m_units->units[u].modal)
+            counted[u].modeCount = static_cast<std::int64_t>(m_units->units[u].modal->modeCount());
+    reduction::EigenPhaseInputs inputs = memory.eigenInputs;
+    inputs.units = counted;
+    const reduction::EigenPhaseFootprint later = reduction::EigenPhaseFootprint::estimate(inputs);
+    const std::uint64_t needed = std::max(later.interfacePeakBytes, later.recoveryPeakBytes);
+    if (budget.available() >= needed)
+        return;
+    releaseKeptInteriorFactors(
+        base::concatenate({"the reduced eigenvalue problem and the recovery of the shapes need ",
+                           base::formatBytes(needed), " with the modes the units keep, and ",
+                           base::formatBytes(budget.available()), " are free with the interior factors kept"}));
+}
+
+bool CondensedStatics::releaseKeptInteriorFactors(const std::string& cause)
+{
+    bool isAnyReleased = false;
+    Units& units = *m_units;
+    for (std::size_t u = 0; u < units.units.size(); ++u)
+    {
+        CondensedUnit& unit = units.units[u];
+        if (!unit.condensation || !unit.condensation->isInteriorFactorKept())
+            continue;
+        unit.condensation->releaseInteriorFactor();
+        unit.isFactorKept = false;
+        m_record.units[u].factorRetention = reduction::nameOf(reduction::RetentionDecision::ReleasedForBudget);
+        m_record.units[u].factorRetentionReason = base::concatenate(
+            {"released: ", cause,
+             "; its recovery factorises the interior again, to the same bits (raise memory= to keep it)"});
+        isAnyReleased = true;
+    }
+    if (isAnyReleased)
+    {
+        m_record.memory.keptFactorBytes = 0;
+        m_record.memory.keptFactorCount = 0;
+    }
+    return isAnyReleased;
 }
 
 CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupInputs& inputs,
@@ -5081,6 +5226,7 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
     interfaceInputs.dofMap = &dofMap;
     interfaceInputs.elementIndex = units.elementIndex.get();
     interfaceInputs.isInteriorNode = units.planned->interiorNodes();
+    interfaceInputs.usedComponents = model.connectivity().usedComponents();
     interfaceInputs.elementIds = units.interfaceElements.span();
     interfaceInputs.units = interfaceUnits;
     interfaceInputs.spiders = units.spiders;
@@ -5364,6 +5510,7 @@ CondensedStatics::LoadGroup CondensedStatics::prepareLoadGroup(const GroupInputs
     interfaceInputs.dofMap = &dofMap;
     interfaceInputs.elementIndex = units.elementIndex.get();
     interfaceInputs.isInteriorNode = units.planned->interiorNodes();
+    interfaceInputs.usedComponents = model.connectivity().usedComponents();
     interfaceInputs.elementIds = units.interfaceElements.span();
     interfaceInputs.units = interfaceUnits;
     interfaceInputs.spiders = units.spiders;

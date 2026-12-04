@@ -247,7 +247,9 @@ Craig-Bampton (the reduction: src/reduction/README.md):
 - `sol101/CondensedStatics` serves the eigenvalue solutions too: with `Inputs::isCraigBampton` the units keep their
   mass (`UnitModel::keepsMass`) and their interior factors after the condensation stage; `reduceModes` gives each unit
   its fixed-interface modes and modal part (`reduction::CraigBampton`, from the cache or computed, the modes computed
-  again to the same bits when the cache lost them); `chooseModeRequest` the plan's count or the cut-off
+  again to the same bits when the cache lost them), then keeps the interior factors within what the later phases
+  need with the modes now counted (`keepFactorsWithinLaterPhases`: the reserve they were kept within cannot count
+  the modes a cut-off keeps); `chooseModeRequest` the plan's count or the cut-off
   (`CB_CUTOFF_FACTOR` times the highest frequency requested: V2, or the ND-th root of the statically condensed model);
   `solveEigenGroup` the reduced eigenproblem of a constraint set on the interface (modal coordinates, the mass or the
   differential stiffness from the preload as second matrix); `recoverModes` the shapes on the g set (the interface and

@@ -284,6 +284,10 @@ console.log(run.condensation.condensedUnits, run.condensation.interfaceDofs);
 chooses the path), `"all"`, `"recommended"`, a list of unit IDs, or an object with `units`, `fullUnits`,
 `retainedNodes`, `modeCount`, `memoryMode`, `cache` and `cacheModelTag`. `"modes"`, `"buckling"` and `"aeroelastic"`
 take the same setting, and so do the settings of a design problem (`createOptimization`, `optimizationFromReader`).
+The `condensation` entry of a result gives the units condensed and kept full (`condensedUnits`, `fullUnits`), the
+size of the interface as the plan estimates it (`interfaceDofs`) and the boundary degrees of freedom of each condensed
+unit as the run made it (`boundaryDofs`, in Python `boundary_dofs`): the size of its condensed stiffness, six a
+boundary grid point of shells and three a boundary grid point of solids, whose rotations no element acts on.
 
 `condensationCache` takes `{ memoryBytes, folder, maxBytes, recoveryMaxBytes, maxAgeSeconds }`; a cache gives
 `statistics()`, `info()`, `clear(filter)`, `verify()` and `folder()`. The folder is one of the file system of the

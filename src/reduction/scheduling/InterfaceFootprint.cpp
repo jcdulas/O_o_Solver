@@ -28,7 +28,7 @@ constexpr std::uint64_t MODEL_NODE_BYTES = 8;
 // (8), the ordering's arrays (about 40); rounded up.
 constexpr std::uint64_t POINT_BYTES = 128;
 // Per local DOF: its role (1), the DofSelection (12), the rigid-body modes and inertial loads (96), the held rows
-// (their offsets: 8); rounded up.
+// (their offsets: 8), the local DOF of its equation (8); rounded up.
 constexpr std::uint64_t DOF_BYTES = 128;
 constexpr std::uint64_t SUPERNODE_BYTES = 80;
 // The plan's factor within 10 % of the measured one, and within 2 % on the interfaces of the 3 000-plate
@@ -87,6 +87,10 @@ InterfaceFootprint InterfaceFootprint::estimate(const InterfaceFootprintInputs& 
     const std::uint64_t blocks =
         asBytes(plan.blockCount) * std::max<std::uint64_t>(points, freePoints) / freePoints + points;
     const std::uint64_t matrixValues = asBytes(plan.matrixValueCount);
+    // The values of a node block: the mean square of the DOFs the points store, rounded up.
+    const std::uint64_t squareSum = asBytes(inputs.storedDofSquareSum);
+    const std::uint64_t valuesPerBlock =
+        squareSum > 0 && points > 0 ? std::min(BLOCK_VALUES, (squareSum + points - 1) / points) : BLOCK_VALUES;
 
     InterfaceFootprint footprint;
     footprint.modelBytes =
@@ -97,7 +101,7 @@ InterfaceFootprint InterfaceFootprint::estimate(const InterfaceFootprintInputs& 
     // The interface problem: what it keeps, and the largest of its three stages.
     const std::uint64_t pattern = points * 2 * OFFSET_BYTES + blocks * (INDEX_BYTES + OFFSET_BYTES);
     const std::uint64_t graph = (points + 1) * OFFSET_BYTES + 2 * blocks * INDEX_BYTES;
-    const std::uint64_t blockValues = blocks * BLOCK_VALUES * VALUE_BYTES;
+    const std::uint64_t blockValues = blocks * valuesPerBlock * VALUE_BYTES;
     const std::uint64_t csc = (equations + 1) * OFFSET_BYTES + matrixValues * (INDEX_BYTES + VALUE_BYTES);
     const std::uint64_t symbolic =
         asBytes(plan.factorRowCount) * 2 * INDEX_BYTES + asBytes(plan.supernodeCount) * SUPERNODE_BYTES;

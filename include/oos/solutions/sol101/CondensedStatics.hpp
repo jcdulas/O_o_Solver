@@ -906,6 +906,14 @@ private:
                  base::MemoryBudget& budget, std::shared_ptr<const CondensedRelief> relief = nullptr,
                  std::shared_ptr<const assembly::FormulationConstraints> formulation = nullptr);
 
+    // Releases every interior factor the units still hold, for `cause` (the part of a sentence the units' records
+    // give after "released: "); false when none was held.
+    bool releaseKeptInteriorFactors(const std::string& cause);
+    // Craig-Bampton, once the modes of the units are counted (reduceModes): releases the interior factors kept when
+    // the reduced eigenvalue problem and the recovery of the shapes do not fit the budget beside them
+    // (reduction::EigenPhaseFootprint with the counts).
+    void keepFactorsWithinLaterPhases(base::MemoryBudget& budget);
+
     Inputs m_inputs;
     std::optional<reduction::CondensationCache::Session> m_cacheSession;
     // The units whose new condensations were given to the session's writer, in order (finishCacheStores).

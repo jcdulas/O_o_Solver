@@ -114,6 +114,11 @@ struct InterfaceInputs
     // One flag per node of the DOF map: nonzero for the interior points of the condensed units, which the interface
     // problem does not hold; every other point of the model is one of its points.
     std::span<const std::uint8_t> isInteriorNode;
+    // The components the elements of the model act on at each node of the DOF map
+    // (assembly::ElementConnectivity::usedComponents: bit c − 1 for component c of a grid point), which decide the
+    // DOFs the matrices of the interface problem store (InterfaceProblem: a grid point of solids brings its three
+    // translations); empty: every DOF of every point is stored.
+    std::span<const std::uint8_t> usedComponents;
     // The elements of the units kept full and of the connection system, sorted (an ID no element batch holds, a
     // relation, is skipped).
     std::span<const base::EntityId> elementIds;
@@ -190,6 +195,16 @@ inline constexpr double FASTENER_FACTOR_TOLERANCE = 1.0e-8;
 // Its points: every point of the model but the interior points of the condensed units (the boundary points, the points
 // of the full units, the connection-only points), then a point per generated fastener point. Its DOFs: node-major, six
 // per grid or generated point, one per scalar point (the local DOFs).
+//
+// Its matrices store fewer DOFs than it numbers: a grid point whose three rotations nothing acts on (no element of
+// the model, InterfaceInputs::usedComponents; no row of a unit's K* nor of an external unit's; no relation of the
+// interface; no reference of an absorbed spider) has blocks of its three translations, as a grid point of solids
+// has. Those rotations stay local DOFs, held by the singularity check of step 2 as before (with
+// AutoSingularityConstr off every DOF is stored, so that the factorisation meets them), and every vector, role and
+// result is on the local DOFs: only the node blocks are smaller, nine values for thirty-six between two such points.
+// Measured on a block of solids of 186 000 DOFs in 13 units, six threads: the interface phase of the memory plan
+// 870 MB before, 359 MB so; the peak of a static run given all the memory 1 572 MB before, 1 206 MB so; the bits of
+// its results unchanged.
 //
 // Steps, in this order (each the full path's on these points):
 // 1. Matrices: the elements of the interface (InterfaceInputs::elementIds) in the model's order of batches and rows,
@@ -290,7 +305,7 @@ public:
     [[nodiscard]] std::int32_t equationCount() const noexcept { return m_selection.keptDofCount(); }
     [[nodiscard]] std::int64_t localDofOfEquation(std::int32_t equation) const noexcept
     {
-        return m_selection.dofOfEquation(equation);
+        return m_localOfEquation[static_cast<std::size_t>(equation)];
     }
     // The held local DOFs (increasing), and whether a local DOF is held or dependent.
     [[nodiscard]] std::span<const std::int64_t> heldDofs() const noexcept { return m_heldDofs.span(); }
@@ -390,6 +405,8 @@ private:
     void numberPoints(const InterfaceInputs& inputs, base::MemoryBudget& budget);
     void mapUnits(const InterfaceInputs& inputs, base::MemoryBudget& budget);
     void readRelations(const InterfaceInputs& inputs, base::MemoryBudget& budget);
+    // The DOFs of each point its matrices store (m_storedDofCounts), from what acts on its rotations.
+    void chooseStoredDofs(const InterfaceInputs& inputs, base::MemoryBudget& budget);
     void buildGraph(const InterfaceInputs& inputs, base::MemoryBudget& budget, base::ThreadPool* pool);
     void assemble(const InterfaceInputs& inputs, base::MemoryBudget& budget, base::ThreadPool* pool,
                   const base::CancellationToken* cancellation);
@@ -413,10 +430,17 @@ private:
 
     [[nodiscard]] std::int32_t pointOfLocalDof(std::int64_t localDof) const noexcept;
     [[nodiscard]] linalg::NodeDof nodeDofOfLocal(std::int64_t localDof) const noexcept;
+    // The equation of a local DOF, linalg::DofSelection::ELIMINATED for a held or dependent DOF and for one the
+    // matrices do not store.
+    [[nodiscard]] std::int32_t equationOfLocal(std::int64_t localDof) const noexcept;
 
     const assembly::DofMap* m_dofMap = nullptr;
     base::BudgetedBuffer<InterfacePoint> m_points;
     base::BudgetedBuffer<std::int64_t> m_firstDof;        // points + 1
+    // Per point: the DOFs its matrices store, the first of its local DOFs (its DOF count, or three for a grid point
+    // whose rotations nothing acts on); the node DOF counts of the pattern and of the selection of the equations.
+    base::BudgetedBuffer<std::uint8_t> m_storedDofCounts;
+    base::BudgetedBuffer<std::int64_t> m_localOfEquation; // per equation: its local DOF
     base::BudgetedBuffer<std::int32_t> m_pointOfNode;     // per node of the DOF map: its point, -1 for an interior one
     base::BudgetedBuffer<std::int64_t> m_unitDofOffsets;  // units + 1
     base::BudgetedBuffer<std::int64_t> m_unitDofs;        // per unit: the local DOF of each K* row
@@ -447,7 +471,7 @@ private:
     base::BudgetedBuffer<std::int64_t> m_heldOffsets;
     base::BudgetedBuffer<std::int64_t> m_heldColumns;
     base::BudgetedBuffer<double> m_heldValues;
-    linalg::DofSelection m_selection;
+    linalg::DofSelection m_selection; // on the stored DOFs (m_storedDofCounts)
     linalg::SymbolicFactor m_symbolic;
     linalg::SymmetricCsc m_matrix;
     linalg::SupernodalFactor m_factor;
