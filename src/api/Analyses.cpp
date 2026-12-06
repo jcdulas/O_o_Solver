@@ -81,7 +81,7 @@ std::uint64_t budgetBytes(const AnalysisSettings& settings)
 namespace
 {
 
-constexpr const char* PROGRAM_VERSION = "0.5.0";
+constexpr const char* PROGRAM_VERSION = "0.5.1";
 
 // The external unit of the settings, its matrices in the budget of the run.
 std::shared_ptr<const reduction::ExternalUnit> externalUnitOf(const ExternalUnitSettings& settings,
