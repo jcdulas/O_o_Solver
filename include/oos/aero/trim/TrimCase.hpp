@@ -87,7 +87,7 @@ struct TrimCase
     // The trim case that the Case Control of `subcase` selects (its SUBCASE label, or `tableId`, its row of
     // O_o_Model's subcasesTable: 0 for the global section of a deck without SUBCASE), or nothing when no TRIM selects
     // it. Its problems are error diagnostics of `sink`: two TRIM sets for the subcase, a Mach number of 1 or more, a
-    // dynamic pressure not positive, AEQR outside [0, 1], a scheduled variable (AeroControlSchedule, not supported), a
+    // dynamic pressure not positive, AEQR outside [0, 1], a
     // linked variable without its AeroTrimLink or with two, an AeroTrimLink that names a variable the model does not
     // have or that is itself linked.
     [[nodiscard]] static std::optional<TrimCase> forSubcase(const input::ModelSnapshot& snapshot,

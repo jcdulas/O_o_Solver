@@ -180,6 +180,10 @@ TableContract contractOf(TableRole role)
                               // The contact table the subcase's BCONTACT selects, effective (null: none).
                               optional("contactSelection", INT32),
                               optional("nonStructMass", INT32),
+                              // The AeroDivergence set its DivergenceSelection selects (static aeroelasticity).
+                              optional("divergenceSelection", INT32),
+                              // The AeroControlSchedule set its ControlScheduleSelection selects.
+                              optional("controlScheduleSelection", INT32),
                               // The element deformation set its DEFORM selects, effective: int32 as O_o_Model gives
                               // it (contract 59), float64 (NaN: none) as the snapshot adds it from the Case Control
                               // for an older O_o_Model; absent: no subcase selects one.
@@ -323,8 +327,15 @@ TableContract contractOf(TableRole role)
     case TableRole::AeroPanels:
         // O_o_Model aeroPanelsTable: one row per AeroLiftingPanel1 to AeroPistonPanel5 card, its type and the IDs of
         // its boxes.
+        // A body (AeroBody2) also reads its property, its divisions, its interference group, its nose (basic
+        // system) and its length.
         return tableOf(role, {required("elementId", INT32), required("type", TEXTS), required("firstBox", INT32),
-                              required("boxCount", INT64)});
+                              required("boxCount", INT64), optional("propId", INT32),
+                              optional("spanBoxCount", INT32), optional("chordBoxCount", INT32),
+                              optional("chordDivisionListId", INT32), optional("spanDivisionListId", INT32),
+                              optional("interferenceGroupId", INT32),
+                              optional("x1", FLOAT64), optional("y1", FLOAT64), optional("z1", FLOAT64),
+                              optional("x12", FLOAT64)});
     case TableRole::AeroBoxes:
         // O_o_Model aeroBoxesTable: one row per box of an AeroLiftingPanel1, AeroStripPanel4 or AeroPistonPanel5 panel
         // in the basic system, corners 1 and 2 on the inboard edge (leading, trailing), 3 and 4 on the outboard edge
@@ -384,6 +395,18 @@ TableContract contractOf(TableRole role)
                         required("column", INT32), required("rowId", INT32), required("rowComponent", INT32),
                         required("columnId", INT32), required("columnComponent", INT32)},
                        {"real", "imag"});
+    case TableRole::MonitorPoints:
+        // O_o_Model aeroMonitorPointsTable: one row per MonitorIntegratedLoad1 (kind "integratedLoad1") and per
+        // MonitorNodeForceSum3 ("nodeForceSum3"), with what it sums resolved: ids the boxes or the grid points,
+        // panelIds the aerodynamic panels of a component given by its panels, elementIds the elements of a
+        // MonitorNodeForceSum3; isResolved false when a component, a list or a set is missing.
+        return tableOf(role, {required("kind", TEXTS), required("name", UTF8), required("label", UTF8),
+                              required("outputAxes", INT32), required("component", UTF8),
+                              required("isAerodynamic", BOOL), required("isResolved", BOOL),
+                              required("ids", INT32_LIST), required("panelIds", INT32_LIST),
+                              required("elementIds", INT32_LIST), required("positionFrameId", INT32),
+                              required("x", FLOAT64), required("y", FLOAT64), required("z", FLOAT64),
+                              required("displacementFrameId", INT32), required("excludedForces", UTF8)});
     case TableRole::Supports:
         // O_o_Model dofSetsTable(cards=["FreeBodySupport", "FreeBodySupportSet"]) (contract 31): one row per (card,
         // point); dof the components as text; setId the FreeBodySupportSet set (null for FreeBodySupport); subcases the

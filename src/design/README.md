@@ -384,7 +384,7 @@ The inner loop of a SOL 200 design cycle, every piece public so that an external
    (QP, push-off 0) and Rosen's restoration on the binding constraints, Zoutendijk's push-off LP when violated (the
    push-off factors and participation coefficient of CONMIN); SLP with move limits (0.2 at the start, ADS's RMVLMZ;
    Fletcher's trust region rule) and an elastic LP, the L1 merit; SQP (Han-Powell, damped BFGS, elastic QP, L1 merit).
-   The LP is `LinearProgram` (two-phase simplex, Bland's rule), the QP `QuadraticProgram` (Goldfarb-Idnani dual active
+   The LP is `LinearProgram` (two-phase simplex, Bland's rule), the QP `linalg::QuadraticProgram` (Goldfarb-Idnani dual active
    set), both written here. Stops (the optimizer level of ADS): DABOBJ (|F0|/1000) or DELOBJ (0.001) for ITRMOP = 3
    iterations, Kuhn-Tucker (STOL = 0.001), no progress, ITMAX = 40.
 4. **Convergence** (`Convergence`), on the exact analysis of each cycle (the strategy level of ADS with CONMIN's

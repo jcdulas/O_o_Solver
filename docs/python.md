@@ -123,7 +123,9 @@ warnings.simplefilter("ignore", oo_solver.SolverInformation)   # or oo_solver.So
 
 The analysis names are `statics`, `modes`, `buckling` and `aeroelastic`. Result groups
 include `nodal_tables`, `element_tables`, `grid_point_forces`, `eigenvalues`, `envelopes` and
-`diagnostics`. Trim runs also expose pressures, box forces, box moments and trim variables.
+`diagnostics`. Trim runs also expose pressures, box forces, box moments and trim variables, and, for the subcases
+that ask for them, the divergence dynamic pressures (`run["aeroelastic"]["divergence"]`: see
+[Static aeroelasticity](static-aeroelasticity.md)).
 
 A static run takes `envelopes=[("displacements", "t3", "absMax"), ...]`: for each table kind and quantity, the
 extreme over the load cases (`"max"`, `"min"` or `"absMax"`) and the subcase that gives it, row by row, in the

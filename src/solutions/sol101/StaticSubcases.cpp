@@ -42,6 +42,8 @@ StaticSubcase subcaseAtRow(const input::SubcaseTable& table, std::int64_t row, b
     subcase.deformation = table.deformationSetAtRow(row);
     subcase.contact = table.contactTableAtRow(row);
     subcase.nonStructuralMass = table.selectedSetAtRow(row, "nonStructMass");
+    subcase.divergence = table.selectedSetAtRow(row, "divergenceSelection");
+    subcase.controlSchedule = table.selectedSetAtRow(row, "controlScheduleSelection");
     return subcase;
 }
 

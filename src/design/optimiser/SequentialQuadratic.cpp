@@ -1,7 +1,7 @@
 #include "oos/design/optimiser/SequentialQuadratic.hpp"
 
 #include "oos/base/memory/BudgetedBuffer.hpp"
-#include "oos/design/optimiser/QuadraticProgram.hpp"
+#include "oos/linalg/dense/QuadraticProgram.hpp"
 #include "oos/design/optimiser/ScaledProblem.hpp"
 
 #include <algorithm>
@@ -74,7 +74,8 @@ public:
             if (previousLagrangian)
                 update(previousStep, lagrangianGradient(gradient, rowGradients, multipliers), *previousLagrangian);
 
-            const std::optional<QuadraticProgramSolution> solved = solveSubproblem(point, gradient, rowGradients);
+            const std::optional<linalg::QuadraticProgramSolution> solved =
+                solveSubproblem(point, gradient, rowGradients);
             if (!solved)
                 return finish(point, OptimiserTermination::Infeasible, iteration, std::move(history));
             std::vector<double> step(solved->x.begin(), solved->x.begin() + static_cast<std::ptrdiff_t>(m_n));
@@ -209,7 +210,7 @@ private:
     }
 
     // The QP of the iteration over every constraint and the bounds; elastic when it has no solution.
-    std::optional<QuadraticProgramSolution> solveSubproblem(const ScaledPoint& point,
+    std::optional<linalg::QuadraticProgramSolution> solveSubproblem(const ScaledPoint& point,
                                                             const std::vector<double>& gradient,
                                                             std::span<const double> rowGradients)
     {
@@ -252,9 +253,9 @@ private:
             }
             if (isElastic)
                 normals[(rowCount - 1) * columns + m_n] = 1.0; // z ≥ 0
-            QuadraticProgramSolution solution =
-                QuadraticProgram::solve(metric.span(), linear, normals.span(), rhs, budget);
-            if (solution.status == QuadraticProgramStatus::Optimal)
+            linalg::QuadraticProgramSolution solution =
+                linalg::QuadraticProgram::solve(metric.span(), linear, normals.span(), rhs, budget);
+            if (solution.status == linalg::QuadraticProgramStatus::Optimal)
                 return solution;
         }
         return std::nullopt;

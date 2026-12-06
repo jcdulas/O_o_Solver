@@ -270,13 +270,20 @@ Craig-Bampton (the reduction: src/reduction/README.md):
 ## The static aeroelastic trim
 
 `sol144/TrimSolution`: the structure of each constraint set (AnalysisModel, ConstrainedSystem, FsetSolver on the l set,
-the mass) coupled with the doublet lattice through the splines in the space of the boxes: one solve per box gives the
+the mass) coupled with the steady aerodynamics (the doublet lattice below Mach 1, the panels of constant pressure
+above: `aero::steadyNormalwashFactors`, on boxes laid out for the regime of the Mach numbers of the run, which is one
+of the two) through the splines in the space of the boxes: one solve per box gives the
 slopes E = S·K_ll⁻¹·T, then per subcase the pressures of each trim variable on the rigid, restrained and free
 structure (dense LU of D − AEQR·q·E), the derivative table (rigid unsplined and splined, elastic and inertial,
 restrained and unrestrained), the trim (aero::TrimSystem on the equilibrium of the supported motions), the hinge
 moments and the trimmed displacements (u_r = 0). The rigid-body modes of the supports come from the geometry, not
-from the stiffness. Enforced displacements are refused subcase by subcase (`trim-enforced`): the value of an SPC card,
-and an EnforcedMotionConstr that the subcase's load set brings.
+from the stiffness. On the full path of an analysis a subcase also takes thermal loads and enforced displacements
+(the value of an SPC card, an EnforcedMotionConstr of its load set): they deform the structure beside the applied
+loads, and two subcases share a constraint set only with the same enforced motions; the condensed path and the design
+derivatives refuse them subcase by subcase (`trim-applied-loads`, `trim-enforced`). The trim system takes the
+schedules of the subcase's control surfaces (aero::ControlSchedules), the limits of a trim with redundant control
+surfaces and the user-defined vectors of its variables (aero::UserVectors). A subcase with a DivergenceSelection gives
+its divergence dynamic pressures from the same slopes E (aero::DivergenceSystem), with or without a trim.
 
 ## External units on the full path
 

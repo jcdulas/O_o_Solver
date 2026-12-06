@@ -20,7 +20,7 @@ export function axial() {
   oor.writeFile("/work/study-axial.oos", AXIAL);
   return oor.readModel("/work/study-axial.oos", { strict: true });
 }
-export function wing({ link = false, load = false } = {}) {
+export function wing({ link = false, load = false, mach = 0.1 } = {}) {
   const deck = oor.createModel(); deck.setSolution(144);
   deck.caseControl.global.set("SinglePointConstrSelection", 1);
   deck.caseControl.global.set("TrimSelection", 5);
@@ -37,7 +37,7 @@ export function wing({ link = false, load = false } = {}) {
     { type: "IdListSet1", fields: [50, 1, 2, 3, 4] },
     { type: "AeroSurfaceSpline1", fields: [60, 100, 100, 103, 50] },
     { type: "AeroRigidTrimVariable", fields: [70, "AngleOfAttack"] },
-    { type: "AeroTrim", fields: [5, 0.1, 10, "AngleOfAttack", 0.05] },
+    { type: "AeroTrim", fields: [5, mach, 10, "AngleOfAttack", 0.05] },
   ]);
   if (link) deck.addCards([
     { type: "AeroRigidTrimVariable", fields: [71, "SideSlip"] },

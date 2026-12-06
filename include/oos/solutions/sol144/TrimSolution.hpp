@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/aero/divergence/DivergenceCase.hpp"
 #include "oos/aero/trim/TrimCase.hpp"
 #include "oos/aero/trim/TrimVariables.hpp"
 #include "oos/base/diagnostics/Diagnostic.hpp"
@@ -147,6 +148,11 @@ struct TrimSubcaseResult
     std::vector<double> boxMoments;           // its moment about the spanwise axis of the box at its center (AEROF R2)
     std::vector<double> hingeMoments;         // the trimmed hinge moment of each AeroControlSurface
     std::vector<double> supportAccelerations; // ü_r of each FreeBodySupport DOF, in model units
+    // A trim with more free variables than supported DOFs (redundant control surfaces): the values are those of the
+    // smallest weighted deflections within the limits (aero::TrimSystem), and `limitsReached` names what sits on a
+    // limit: the labels of the variables at a position limit, "the hinge moment of <label>" for a hinge moment.
+    bool isRedundant = false;
+    std::vector<std::string> limitsReached;
     bool printsPressures = false;             // the Case Control asks for APRESSURE
     bool printsForces = false;                // and for AEROF
     // The loads of each monitor point (TrimResults::monitorPoints, in that order): per contribution
@@ -160,6 +166,25 @@ struct TrimSubcaseResult
     base::BudgetedBuffer<double> displacements;
 };
 
+// The divergence of a structure at one Mach number.
+struct DivergenceMachResult
+{
+    double mach = 0.0;
+    std::vector<double> dynamicPressures; // the lowest divergence dynamic pressures, increasing; empty: none
+    // False when the search stopped before every root it was after was settled (aero::DivergenceRoots): the pressures
+    // given are roots, and some may be missing (a warning says so).
+    bool isComplete = true;
+};
+
+// The divergence analysis of one subcase (its DivergenceSelection: an AeroDivergence card).
+struct DivergenceSubcaseResult
+{
+    base::EntityId subcase = 1;
+    std::int32_t divergenceSet = 0;
+    std::size_t rootCount = 1;               // the roots asked for at each Mach number
+    std::vector<DivergenceMachResult> machs; // in the order of the card
+};
+
 // The seconds spent in each stage (summed over the constraint sets and subcases).
 struct TrimTimings
 {
@@ -169,6 +194,7 @@ struct TrimTimings
     double flexibility = 0.0;   // the structure under unit box pressures: one solve per box
     double aerodynamics = 0.0;  // the doublet lattice and the pressures of the variables
     double trim = 0.0;          // the trim system, the derivatives, the trimmed displacements
+    double divergence = 0.0;    // the divergence roots of the subcases that select them
 };
 
 struct TrimResults
@@ -177,7 +203,9 @@ struct TrimResults
     // The structural tables of the trimmed states, as each subcase's output plan asks (displacements, applied loads,
     // SPC and MPC forces, element results, grid point forces, strain energy).
     output::ResultArrays arrays;
-    std::vector<TrimSubcaseResult> subcases; // in the order solved
+    std::vector<TrimSubcaseResult> subcases; // the subcases with a trim (TrimSelection), in the order solved
+    // The subcases with a divergence analysis (DivergenceSelection), in the order solved.
+    std::vector<DivergenceSubcaseResult> divergence;
     std::vector<std::int32_t> boxIds;        // the boxes of `pressures`, in that order
     std::vector<std::string> surfaces;       // the AeroControlSurface labels of the hinge moments, in that order
     // The AeroControlSurface of `surfaces`: their hinge reference values and limits (the results report them).
@@ -225,7 +253,7 @@ struct TrimResults
 // (the formulation in the a set, K_aa − q·Q_aa, is the same system after the boxes are eliminated).
 //
 // The trim (aero::TrimSystem): the equilibrium of the supported motions, D_rᵀ·(q·T·Δcp + f) = 0, one equation per
-// FreeBodySupport DOF, linear in the trim variables (a linear trim without redundant control surfaces). The stability
+// FreeBodySupport DOF, linear in the trim variables. The stability
 // derivatives (StabilityDerivativeRow) restrained are those of the same system; the unrestrained ones take the loads
 // relieved by the inertia of the free body, R·P = P − M·D_r·(D_rᵀ·M·D_r)⁻¹·D_rᵀ·P (E_R = S·K_ll⁻¹·R·T); their
 // coefficients are the resultants of the structural loads about the RCSID origin by the rigid-body modes of the
@@ -249,11 +277,34 @@ struct TrimResults
 // its resultant q·D_rᵀ·T·Δcp_0 in the constant part of the trim equations, its coefficients the REF. COEFF. row
 // (TrimSubcaseResult::reference); on both paths. Without them nothing of it is computed.
 //
-// Not supported by this version (each refused naming it): the design derivatives of a model with DownwashMatrix or
-// AeroPressureMatrix, thermal loads in a trim subcase (TEMPERATURE(LOAD)), applied loads on the condensed path,
-// the trim variables of AeroController or of other AeroRigidTrimVariable
-// labels when free (they act only through user matrices), AeroControlSchedule, the redundant-surface trim, panels other
-// than AeroLiftingPanel1, the splines aero::SplineMatrix refuses.
+// Divergence (aero::DivergenceSystem): a subcase with a DivergenceSelection gives, at each Mach number of its
+// AeroDivergence card, the lowest dynamic pressures at which the structure held at its supports diverges: the
+// reciprocals of the largest positive real eigenvalues of D⁻¹·E, E the slopes of its constraint set (the trim's own,
+// on both paths) and D the doublet lattice at that Mach number. A subcase may have a trim, a divergence analysis or
+// both; the divergence reads neither the loads nor the trim variables of the subcase.
+//
+// Thermal loads and enforced displacements: the equivalent loads P_T of the subcase's temperatures and the
+// displacements Y enforced on its constrained DOFs (the SPC cards, the EnforcedMotionConstr of its load set) deform
+// the structure beside P, u_0 = K_ll⁻¹·(P + P_T − K·Y) + Y, with the same effect on the pressures; the trim equations
+// take the resultant of P + P_T. Two subcases share a constraint set only with the same enforced motions.
+//
+// Scheduled and redundant control surfaces (aero::TrimSystem): a control surface scheduled by an AeroControlSchedule
+// of the subcase's ControlScheduleSelection follows the angle of attack and the Mach number (aero::ControlSchedules);
+// a trim with more free variables than supported DOFs takes the smallest deflections of its control surfaces, each
+// over its largest allowed one, within their position and hinge moment limits.
+//
+// The weighting of the theoretical forces (aero::ForceWeighting, the AeroWeightingMatrix of the direct matrix input):
+// the forces and moments of the boxes at their centers are weighted before they load the structure (the slopes E, so
+// the trim, its derivatives and the divergence), before their resultants and hinge moments are taken, and in the box
+// forces and moments of the results; the pressures are not changed.
+//
+// Not supported by this version (each refused naming it): a weighting together with pressures given beside the
+// lattice's (AeroPressureMatrix, AeroPressureVector) or with design derivatives; the design derivatives of a model
+// with DownwashMatrix or
+// AeroPressureMatrix, of a subcase with thermal loads, enforced displacements, scheduled or redundant control
+// surfaces; applied loads, thermal loads and enforced displacements on the condensed path; the trim variables of
+// AeroController or of other AeroRigidTrimVariable labels when free (they act only through user matrices); panels
+// other than AeroLiftingPanel1, the splines aero::SplineMatrix refuses.
 //
 // Determinism: the assembly, factor, solves and the dense algebra (serial, fixed order) give the same bits for any
 // number of threads, for a given kernel family.

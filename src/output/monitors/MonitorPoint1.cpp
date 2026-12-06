@@ -1,5 +1,7 @@
 #include "oos/output/monitors/MonitorPoint1.hpp"
 
+#include "oos/aero/trim/ForceWeighting.hpp"
+
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 
@@ -105,6 +107,26 @@ std::array<double, 6> MonitorPoint1::loadsOfBoxes(std::span<const double> boxFor
         const base::Vec3 point = m_aeroOrigin + m_aeroAxes * box.forcePoint;
         force = force + boxForce;
         moment = moment + base::cross(point - m_point, boxForce);
+    }
+    const base::Mat3 basicToCd = m_cdAxes.transposed();
+    const base::Vec3 f = basicToCd * force;
+    const base::Vec3 m = basicToCd * moment;
+    return {f[0], f[1], f[2], m[0], m[1], m[2]};
+}
+
+std::array<double, 6> MonitorPoint1::loadsOfCenterLoads(std::span<const double> centerForces,
+                                                        std::span<const double> centerMoments) const
+{
+    base::Vec3 force;
+    base::Vec3 moment;
+    for (const std::size_t j : m_boxIndices)
+    {
+        const aero::AeroBox& box = (*m_boxes)[j];
+        const base::Vec3 boxForce = m_aeroAxes * (centerForces[j] * box.normal);
+        const base::Vec3 point = m_aeroOrigin + m_aeroAxes * box.center;
+        force = force + boxForce;
+        moment = moment + base::cross(point - m_point, boxForce) +
+                 m_aeroAxes * (centerMoments[j] * aero::ForceWeighting::momentVectorOf(box));
     }
     const base::Mat3 basicToCd = m_cdAxes.transposed();
     const base::Vec3 f = basicToCd * force;

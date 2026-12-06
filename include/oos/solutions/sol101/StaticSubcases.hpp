@@ -43,6 +43,10 @@ struct StaticSubcase
     std::optional<base::EntityId> deformation;
     std::optional<base::EntityId> contact; // BCONTACT: the contact table of the subcase, glued contact
     std::optional<base::EntityId> nonStructuralMass;
+    // DivergenceSelection: the AeroDivergence set of a static aeroelastic subcase (solutions::TrimSolution).
+    std::optional<base::EntityId> divergence;
+    // ControlScheduleSelection: the AeroControlSchedule set of a trim subcase.
+    std::optional<base::EntityId> controlSchedule;
     bool isCombination = false;
     std::vector<base::EntityId> combined; // bounded by the subcases of the deck
     std::vector<double> coefficients;

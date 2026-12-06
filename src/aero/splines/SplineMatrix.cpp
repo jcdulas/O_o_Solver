@@ -1,11 +1,14 @@
 #include "oos/aero/splines/SplineMatrix.hpp"
 
 #include "oos/aero/splines/BeamSpline.hpp"
+#include "oos/aero/splines/FinitePlateSpline.hpp"
 #include "oos/aero/splines/SurfaceSpline.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/errors/UnsupportedCardError.hpp"
+#include "oos/base/math/Mat3.hpp"
 #include "oos/input/contract/TableRole.hpp"
+#include "oos/linalg/dense/DenseLu.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,12 +28,33 @@ constexpr double DEFAULT_TORSION_RATIO = 1.0;
 constexpr double NOT_ATTACHED = -1.0;
 
 // The kind of interpolation of a spline card and its method (AeroSurfaceSpline1, AeroBeamSpline2, AeroSurfaceSpline4,
-// AeroBeamSpline5).
+// AeroBeamSpline5), or what the card writes itself: one equation (AeroSplineEquation3), a rigid body
+// (AeroRigidSpline).
 enum class SplineKind : std::uint8_t
 {
     Surface,
-    Beam
+    Beam,
+    Equation,
+    Rigid
 };
+
+// The components of the aerodynamic grid point of a box that a spline may give: its plunge along the normal of the box
+// (the component 3) and its rotation about the span of the box (the component 5), minus the slope along the flow.
+constexpr std::int32_t PLUNGE_COMPONENT = 3;
+constexpr std::int32_t PITCH_COMPONENT = 5;
+// A rigid body is held by six degrees of freedom.
+constexpr std::size_t RIGID_BODY_DOFS = 6;
+// The pivot ratio below which the degrees of freedom of an AeroRigidSpline do not hold a rigid body (two of them the
+// same motion, or a motion none of them holds): the rows are scaled to a length of 1, so that a ratio near the
+// rounding of a double is a singular set.
+constexpr double RIGID_SUPPORT_PIVOT_RATIO = 1.0e-10;
+
+// The method of an AeroSurfaceSpline4 that is the radial interpolation spline, and the codes of its function
+// (AeroSurfaceSpline4.functionKind: O_o_Model gives the enumerator, WendlandFunction0 then WendlandFunction2).
+constexpr std::string_view RADIAL_METHOD = "RigidSurfaceSpline";
+// The method of a surface spline that is the finite plate spline.
+constexpr std::string_view FINITE_METHOD = "FiniteSurfaceSpline";
+constexpr std::uint8_t WENDLAND_0_CODE = 0;
 
 SplineKind kindOf(std::string_view card, std::string_view method, std::int32_t elementId)
 {
@@ -38,8 +62,18 @@ SplineKind kindOf(std::string_view card, std::string_view method, std::int32_t e
     const bool isBeamCard = card == "AeroBeamSpline2" || card == "AeroBeamSpline5";
     if (isSurfaceCard && (method.empty() || method == "InfinitePlateSpline" || method == "ThinPlateSpline"))
         return SplineKind::Surface;
+    // The radial interpolation of an AeroSurfaceSpline4: the surface spline with a Wendland function (kernelOf).
+    if (card == "AeroSurfaceSpline4" && method == RADIAL_METHOD)
+        return SplineKind::Surface;
+    // The finite plate spline of either card (FinitePlateSpline).
+    if (isSurfaceCard && method == FINITE_METHOD)
+        return SplineKind::Surface;
     if (isBeamCard && (method.empty() || method == "Beam"))
         return SplineKind::Beam;
+    if (card == "AeroSplineEquation3")
+        return SplineKind::Equation;
+    if (card == "AeroRigidSpline")
+        return SplineKind::Rigid;
     const std::string what =
         method.empty() ? std::string(card) : base::concatenate({card, " AeroSurfaceSpline1.method ", method});
     throw base::UnsupportedCardError(base::concatenate(
@@ -47,10 +81,9 @@ SplineKind kindOf(std::string_view card, std::string_view method, std::int32_t e
          ": expected the infinite plate spline of AeroSurfaceSpline1 or AeroSurfaceSpline4 "
          "(AeroSurfaceSpline1.method InfinitePlateSpline or ThinPlateSpline) or the "
          "beam spline of AeroBeamSpline2 "
-         "or AeroBeamSpline5, found this one (the finite plate spline FiniteSurfaceSpline, the radial interpolation "
-         "RigidSurfaceSpline "
-         "and "
-         "the AeroSplineEquation3, AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7 and AeroUserSpline are not "
+         "or AeroBeamSpline5, the radial interpolation of AeroSurfaceSpline4 (RigidSurfaceSpline), an "
+         "AeroSplineEquation3 or an AeroRigidSpline, found this one ("
+         "the AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7 and AeroUserSpline are not "
          "supported); use AeroSurfaceSpline1.method = InfinitePlateSpline or a beam spline"}));
 }
 
@@ -90,6 +123,196 @@ std::vector<std::int32_t> aelistItems(const input::ModelSnapshot& snapshot, std:
     return items;
 }
 
+// A structural degree of freedom a spline card names by a grid point and a component of its displacement system (1 to
+// 3 a translation, 4 to 6 a rotation): where the point is and the direction of the component, in the aerodynamic frame.
+struct StructuralDof
+{
+    std::int32_t nodeId = 0;
+    base::Vec3 position;
+    base::Vec3 direction;
+    bool isRotation = false;
+};
+
+StructuralDof structuralDofOf(const input::ModelSnapshot& snapshot, const AeroReference& reference,
+                              std::int32_t nodeId, std::int32_t component, const std::string& name)
+{
+    const input::NodeTable& nodes = snapshot.nodes();
+    const std::span<const std::int32_t> gridIds = nodes.ids();
+    const auto found = std::lower_bound(gridIds.begin(), gridIds.end(), nodeId);
+    if (found == gridIds.end() || *found != nodeId || component < 1 || component > 6)
+        throw base::SolverError(base::concatenate(
+            {name, ": expected a component 1 to 6 of a grid point of the model, found the component ",
+             std::to_string(component), " of the point ", std::to_string(nodeId),
+             " (a scalar point, or an ID the model does not have, cannot hold a box)"}));
+    const auto row = static_cast<std::size_t>(found - gridIds.begin());
+    const std::span<const double> p = nodes.positionsInBasic()[static_cast<std::int64_t>(row)];
+    // The axis of the component in the displacement system of the point, turned to the basic system.
+    base::Vec3 axis;
+    axis[static_cast<std::size_t>((component - 1) % 3)] = 1.0;
+    if (nodes.hasCdRotations())
+    {
+        base::Mat3 cdToBasic;
+        const std::span<const double> values = nodes.cdRotations().subspan(9 * row, 9);
+        for (std::size_t k = 0; k < 9; ++k)
+            cdToBasic.values[k] = values[k];
+        axis = cdToBasic * axis;
+    }
+    return {nodeId, reference.pointInAeroFrame({p[0], p[1], p[2]}), reference.directionInAeroFrame(axis),
+            component > 3};
+}
+
+// The row of the occurrence-th card of ID `id` in a card table (cards may share an ID), or nothing.
+std::optional<std::int64_t> rowOfOccurrence(std::span<const std::int32_t> ids, std::int32_t id, std::size_t occurrence)
+{
+    for (std::size_t row = 0; row < ids.size(); ++row)
+        if (ids[row] == id && occurrence-- == 0)
+            return static_cast<std::int64_t>(row);
+    return std::nullopt;
+}
+
+// The fields of a spline card that gives its structural degrees of freedom itself (AeroSplineEquation3,
+// AeroRigidSpline): the card table of the snapshot and the row of this spline.
+struct SplineCardRow
+{
+    const base::ContractReader* fields = nullptr;
+    std::int64_t row = 0;
+};
+
+SplineCardRow cardRowOf(const input::ModelSnapshot& snapshot, const std::string& card, std::int32_t id,
+                        std::size_t occurrence, std::initializer_list<const char*> columns, const std::string& name)
+{
+    const input::CardTable* table = snapshot.findAeroCardTable(card);
+    const std::optional<std::int64_t> row =
+        table != nullptr ? rowOfOccurrence(table->ids(), id, occurrence) : std::nullopt;
+    const bool hasColumns =
+        row && std::all_of(columns.begin(), columns.end(),
+                           [&](const char* column) { return table->reader().hasColumn(column); });
+    if (!hasColumns)
+        throw base::SolverError(base::concatenate(
+            {name, ": expected the fields of the card among the card tables of the model, found none (or a table "
+                   "without them); take the snapshot with the aero cards of a version of O_o_Model that gives them"}));
+    return {&table->reader(), *row};
+}
+
+// The function of the distance of the radial interpolation of an AeroSurfaceSpline4: the Wendland function and the
+// core radius of its card.
+SurfaceSpline::Kernel radialKernelOf(const SplineCardRow& card, const std::string& name)
+{
+    const auto row = static_cast<std::size_t>(card.row);
+    const double radius = card.fields->values<double>("coreRadius", base::NullPolicy::Allow)[row];
+    if (!card.fields->validity("coreRadius").isValid(card.row) || !(radius > 0.0))
+        throw base::SolverError(base::concatenate(
+            {name, ": expected a positive core radius (AeroSurfaceSpline4.coreRadius) for the radial interpolation, "
+                   "the distance beyond which a structural point no longer moves a box, found none; give it"}));
+    SurfaceSpline::Kernel kernel;
+    kernel.radius = radius;
+    kernel.kind = card.fields->values<std::uint8_t>("functionKind")[row] == WENDLAND_0_CODE
+                      ? SurfaceSpline::KernelKind::Wendland0
+                      : SurfaceSpline::KernelKind::Wendland2;
+    return kernel;
+}
+
+// AeroSplineEquation3: one component of one box is a combination of structural degrees of freedom,
+// u_box = Σ A_i·u(G_i, C_i). The plunge of the box is its component 3; its component 5, the rotation about its span,
+// is minus the slope.
+void fillEquation(const SplineCardRow& card, const input::ModelSnapshot& snapshot, const AeroReference& reference,
+                  const std::string& name, base::MemoryBudget& budget, SplineMatrix::Spline& spline)
+{
+    const std::int32_t component =
+        card.fields->values<std::int32_t>("component")[static_cast<std::size_t>(card.row)];
+    const std::span<const std::int32_t> nodes = card.fields->lists<std::int32_t>("nodes")[card.row];
+    const std::span<const std::int32_t> components = card.fields->lists<std::int32_t>("components")[card.row];
+    const std::span<const double> coefficients = card.fields->lists<double>("coefficients")[card.row];
+    spline.matrix = linalg::DenseMatrix(budget, 2, nodes.size(), "spline equation");
+    for (std::size_t term = 0; term < nodes.size(); ++term)
+    {
+        const StructuralDof dof = structuralDofOf(snapshot, reference, nodes[term], components[term], name);
+        spline.nodes.push_back(dof.nodeId);
+        spline.directions.push_back(dof.direction);
+        spline.isRotation.push_back(dof.isRotation ? 1 : 0);
+        if (component == PLUNGE_COMPONENT)
+            spline.matrix(0, term) = coefficients[term];
+        else
+            spline.matrix(1, term) = -coefficients[term];
+    }
+}
+
+// AeroRigidSpline: the boxes move as the rigid body that six structural degrees of freedom hold. A rigid motion is a
+// translation t and a rotation ω about the first of their points, o: a point p moves by t + ω × (p − o), so that the
+// degree of freedom of direction d at p reads d·t + ((p − o) × d)·ω (d·ω for a rotation). The six rows B give the
+// motion from the six values, q = B⁻¹·u; a box of normal n and center c then plunges by n·t + ((c − o) × n)·ω, and its
+// slope along the flow f is (f × n)·ω.
+void fillRigid(const SplineCardRow& card, const input::ModelSnapshot& snapshot, const AeroReference& reference,
+               const AeroBoxes& boxes, const std::string& name, base::MemoryBudget& budget,
+               SplineMatrix::Spline& spline)
+{
+    const std::span<const std::int32_t> nodes = card.fields->lists<std::int32_t>("nodes")[card.row];
+    const std::span<const std::int32_t> components = card.fields->lists<std::int32_t>("components")[card.row];
+    std::vector<StructuralDof> dofs; // bounded by the six degrees of freedom of a rigid body
+    for (std::size_t pair = 0; pair < nodes.size(); ++pair)
+        for (std::int32_t digits = components[pair]; digits > 0; digits /= 10)
+            dofs.push_back(structuralDofOf(snapshot, reference, nodes[pair], digits % 10, name));
+    if (dofs.size() != RIGID_BODY_DOFS)
+        throw base::SolverError(base::concatenate(
+            {name, ": expected six degrees of freedom that hold a rigid body (the components of its grid points), "
+                   "found ",
+             std::to_string(dofs.size()), "; list six"}));
+    const base::Vec3 origin = dofs.front().position;
+    // [d; (p − o) × d] for a translation and [0; d] for a rotation, as a row over (t, ω); each row scaled to a
+    // largest term of 1 (lengths and angles are not of one size).
+    const auto rowOf = [&origin](const StructuralDof& dof)
+    {
+        const base::Vec3 arm = base::cross(dof.position - origin, dof.direction);
+        std::array<double, RIGID_BODY_DOFS> row{};
+        for (std::size_t k = 0; k < 3; ++k)
+        {
+            row[k] = dof.isRotation ? 0.0 : dof.direction[k];
+            row[3 + k] = dof.isRotation ? dof.direction[k] : arm[k];
+        }
+        return row;
+    };
+    // The motion of each held degree of freedom alone: the columns of B⁻¹.
+    linalg::DenseMatrix system(budget, RIGID_BODY_DOFS, RIGID_BODY_DOFS, "rigid spline supports");
+    linalg::DenseMatrix motions(budget, RIGID_BODY_DOFS, RIGID_BODY_DOFS, "rigid spline motions");
+    for (std::size_t i = 0; i < RIGID_BODY_DOFS; ++i)
+    {
+        const std::array<double, RIGID_BODY_DOFS> row = rowOf(dofs[i]);
+        double largest = 0.0;
+        for (const double term : row)
+            largest = std::max(largest, std::abs(term));
+        for (std::size_t j = 0; j < RIGID_BODY_DOFS; ++j)
+            system(i, j) = row[j] / largest;
+        motions(i, i) = 1.0 / largest;
+    }
+    const linalg::DenseLu factor(std::move(system), budget);
+    if (factor.isSingular() || factor.pivotRatio() < RIGID_SUPPORT_PIVOT_RATIO)
+        throw base::SolverError(base::concatenate(
+            {name, ": its six degrees of freedom do not hold a rigid body (two of them hold the same motion, or a "
+                   "motion is held by none); choose six that fix the three translations and the three rotations"}));
+    factor.solve(motions.view());
+
+    spline.matrix = linalg::DenseMatrix(budget, 2 * spline.boxes.size(), RIGID_BODY_DOFS, "rigid spline matrix");
+    for (std::size_t b = 0; b < spline.boxes.size(); ++b)
+    {
+        const AeroBox& box = boxes[spline.boxes[b]];
+        const base::Vec3 flowInPlane = base::normalized(FLOW - base::dot(FLOW, box.normal) * box.normal);
+        const base::Vec3 arm = base::cross(box.center - origin, box.normal);
+        const base::Vec3 slopeAxis = base::cross(flowInPlane, box.normal);
+        for (std::size_t u = 0; u < RIGID_BODY_DOFS; ++u)
+            for (std::size_t k = 0; k < 3; ++k)
+            {
+                spline.matrix(2 * b, u) += box.normal[k] * motions(k, u) + arm[k] * motions(3 + k, u);
+                spline.matrix(2 * b + 1, u) += slopeAxis[k] * motions(3 + k, u);
+            }
+    }
+    for (const StructuralDof& dof : dofs)
+    {
+        spline.nodes.push_back(dof.nodeId);
+        spline.directions.push_back(dof.direction);
+        spline.isRotation.push_back(dof.isRotation ? 1 : 0);
+    }
+}
+
 } // namespace
 
 SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroReference& reference, const AeroBoxes& boxes,
@@ -116,17 +339,36 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
     const input::NodeTable& nodes = snapshot.nodes();
     const std::span<const std::int32_t> gridIds = nodes.ids();
     const base::FixedListView<double> positions = nodes.positionsInBasic();
-    std::vector<std::uint8_t> isMoved(boxes.size(), 0);
-    std::vector<std::uint8_t> isLoaded(boxes.size(), 0);
+    // Per box, its plunge then its slope: whether a spline already moves it, and whether one already takes its load.
+    std::vector<std::uint8_t> isMoved(2 * boxes.size(), 0);
+    std::vector<std::uint8_t> isLoaded(2 * boxes.size(), 0);
+    std::vector<std::int32_t> seenEquations; // the AeroSplineEquation3 IDs read so far (cards may share an ID)
 
-    for (std::int64_t row = 0; row < table.rowCount(); ++row)
+    // A spline is read once for its lifting boxes and the motions along z of its body elements, and a beam spline
+    // once more for the motions along y of the elements of a body that moves both ways: two splines of one card.
+    struct Pass
     {
+        std::int64_t row = 0;
+        bool isOfLateralDofs = false;
+    };
+    std::vector<Pass> passes; // bounded by twice the spline cards
+    for (std::int64_t row = 0; row < table.rowCount(); ++row)
+        for (const bool isOfLateralDofs : {false, true})
+            passes.push_back({row, isOfLateralDofs});
+    const auto isLateralDof = [&boxes](std::size_t box)
+    { return boxes.isSlenderDof(box) && boxes.slenderDofOf(box).isAlongY; };
+
+    for (const Pass& pass : passes)
+    {
+        const std::int64_t row = pass.row;
         const auto index = static_cast<std::size_t>(row);
         Spline spline;
         spline.elementId = elementIds[index];
         spline.card = std::string(types[row]);
         const std::string_view method = hasMethod.isValid(row) ? methods[row] : std::string_view{};
         const SplineKind kind = kindOf(spline.card, method, spline.elementId);
+        if (pass.isOfLateralDofs && kind != SplineKind::Beam)
+            continue;
         const std::string_view usage = hasUsage.isValid(row) ? usages[row] : std::string_view{"Both"};
         spline.movesBoxes = usage != "Force";
         spline.loadsStructure = usage != "Displacement";
@@ -140,25 +382,71 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
         else
             for (std::int32_t id = firsts[index]; id <= lasts[index]; ++id)
                 boxIds.push_back(id);
+        bool hasBoxOfOtherPass = false;
         for (const std::int32_t id : boxIds)
-            if (const std::optional<std::size_t> box = boxes.find(id))
-                spline.boxes.push_back(*box);
+            for (const std::size_t box : boxes.findAll(id))
+            {
+                // An interference element of a body is no surface: nothing moves it (AeroBoxes).
+                if (boxes.isInterferenceDof(box))
+                    continue;
+                if (isLateralDof(box) == pass.isOfLateralDofs)
+                    spline.boxes.push_back(box);
+                else
+                    hasBoxOfOtherPass = true;
+            }
+        if (spline.boxes.empty() && (pass.isOfLateralDofs || hasBoxOfOtherPass))
+            continue;
         if (spline.boxes.empty())
             throw base::SolverError(
                 base::concatenate({name, ": expected boxes of AeroLiftingPanel1 ", std::to_string(caeros[index]),
                                    ", found none; check its AeroSurfaceSpline1.firstBox, "
                                    "AeroSurfaceSpline1.lastBox or AeroBoxList"}));
-        for (const std::size_t box : spline.boxes)
+        // An AeroSplineEquation3 gives one component of its box, the plunge or the slope; the other splines both.
+        SplineCardRow ownCard;
+        std::array<bool, 2> gives{true, true};
+        if (kind == SplineKind::Equation)
         {
-            if ((spline.movesBoxes && isMoved[box] != 0) || (spline.loadsStructure && isLoaded[box] != 0))
+            const auto occurrence = static_cast<std::size_t>(
+                std::count(seenEquations.begin(), seenEquations.end(), spline.elementId));
+            seenEquations.push_back(spline.elementId);
+            ownCard = cardRowOf(snapshot, spline.card, spline.elementId, occurrence,
+                                {"component", "nodes", "components", "coefficients"}, name);
+            const std::int32_t component =
+                ownCard.fields->values<std::int32_t>("component")[static_cast<std::size_t>(ownCard.row)];
+            if (component != PLUNGE_COMPONENT && component != PITCH_COMPONENT)
                 throw base::SolverError(base::concatenate(
-                    {name, ": box ", std::to_string(boxes[box].id),
-                     " is already splined by another spline of the same usage (a box is splined once); "
-                     "remove it from one of them"}));
-            if (spline.movesBoxes)
-                isMoved[box] = 1;
-            if (spline.loadsStructure)
-                isLoaded[box] = 1;
+                    {name, ": expected the component 3 (the plunge of the box) or 5 (its rotation about its span), "
+                           "found ",
+                     std::to_string(component), "; the box of a lifting surface has these two"}));
+            gives = {component == PLUNGE_COMPONENT, component == PITCH_COMPONENT};
+        }
+        else if (kind == SplineKind::Rigid)
+            ownCard = cardRowOf(snapshot, spline.card, spline.elementId, 0, {"nodes", "components"}, name);
+        for (const std::size_t box : spline.boxes)
+            for (std::size_t dof = 0; dof < 2; ++dof)
+            {
+                if (!gives[dof])
+                    continue;
+                const std::size_t slot = 2 * box + dof;
+                if ((spline.movesBoxes && isMoved[slot] != 0) || (spline.loadsStructure && isLoaded[slot] != 0))
+                    throw base::SolverError(base::concatenate(
+                        {name, ": box ", std::to_string(boxes[box].id),
+                         " is already splined by another spline of the same usage (a box is splined once); "
+                         "remove it from one of them"}));
+                if (spline.movesBoxes)
+                    isMoved[slot] = 1;
+                if (spline.loadsStructure)
+                    isLoaded[slot] = 1;
+            }
+        // The cards that write their structural degrees of freedom themselves.
+        if (kind == SplineKind::Equation || kind == SplineKind::Rigid)
+        {
+            if (kind == SplineKind::Equation)
+                fillEquation(ownCard, snapshot, reference, name, budget, spline);
+            else
+                fillRigid(ownCard, snapshot, reference, boxes, name, budget, spline);
+            m_splines.push_back(std::move(spline));
+            continue;
         }
 
         // The structural points, in the aerodynamic frame.
@@ -218,6 +506,13 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
             flexibility.dtor = realOr(fields, "bendingTorsionRatio", *cardRow, DEFAULT_TORSION_RATIO);
             flexibility.dthx = realOr(fields, "rotationFlexibilityX", *cardRow, NOT_ATTACHED);
             flexibility.dthy = realOr(fields, "rotationFlexibilityY", *cardRow, NOT_ATTACHED);
+            // The beam spline of a body runs along the body, the flow, whatever the system of its card.
+            if (boxes.isSlenderDof(spline.boxes.front()))
+            {
+                y = base::normalized(FLOW - base::dot(FLOW, z) * z);
+                x = base::cross(y, z);
+                origin = boxes[spline.boxes.front()].center;
+            }
         }
         const double dz = realOr(table, "dz", row, 0.0);
         flexibility.dz = dz;
@@ -237,12 +532,54 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
             std::vector<std::array<double, 2>> coordinates;
             for (const base::Vec3& p : pointPositions)
                 coordinates.push_back(local(p));
-            if (keepGeometry)
+            // The finite plate: the mesh its card asks for over the points and the boxes.
+            if (method == FINITE_METHOD)
+            {
+                if (keepGeometry)
+                    throw base::UnsupportedCardError(base::concatenate(
+                        {name, ": the design derivatives of the finite plate spline are not supported by this "
+                               "version; use the infinite plate spline in a design"}));
+                const SplineCardRow card =
+                    cardRowOf(snapshot, spline.card, spline.elementId, 0, {"elemCountX", "elemCountY"}, name);
+                const auto countOf = [&card](const char* column)
+                {
+                    const std::int32_t count =
+                        card.fields->values<std::int32_t>(column)[static_cast<std::size_t>(card.row)];
+                    return static_cast<std::size_t>(std::max<std::int32_t>(1, count));
+                };
+                const FinitePlateSpline::Mesh mesh{countOf("elemCountX"), countOf("elemCountY")};
+                SurfaceSpline::Interpolation interpolation =
+                    FinitePlateSpline::interpolate(coordinates, dz, targets, mesh, budget);
+                spline.matrix = linalg::DenseMatrix(budget, 2 * spline.boxes.size(), points.size(), "spline matrix");
+                for (std::size_t b = 0; b < spline.boxes.size(); ++b)
+                    for (std::size_t i = 0; i < points.size(); ++i)
+                    {
+                        spline.matrix(2 * b, i) = interpolation.plunge(b, i);
+                        spline.matrix(2 * b + 1, i) = interpolation.slope(b, i);
+                    }
+                spline.nodes = points;
+                spline.directions.assign(points.size(), z);
+                spline.isRotation.assign(points.size(), 0);
+                m_splines.push_back(std::move(spline));
+                continue;
+            }
+            // The plate's function, or the Wendland function of a radial interpolation.
+            SurfaceSpline::Kernel kernel;
+            if (method == RADIAL_METHOD)
+            {
+                if (keepGeometry)
+                    throw base::UnsupportedCardError(base::concatenate(
+                        {name, ": the design derivatives of the radial interpolation of an AeroSurfaceSpline4 are not "
+                               "supported by this version; use the infinite plate spline in a design"}));
+                kernel = radialKernelOf(
+                    cardRowOf(snapshot, spline.card, spline.elementId, 0, {"functionKind", "coreRadius"}, name), name);
+            }
+            else if (keepGeometry)
                 spline.geometry = std::make_unique<SurfaceSpline::Geometry>();
             spline.xAxis = x;
             spline.yAxis = y;
             SurfaceSpline::Interpolation interpolation =
-                SurfaceSpline::interpolate(coordinates, dz, targets, budget, spline.geometry.get());
+                SurfaceSpline::interpolate(coordinates, dz, targets, budget, spline.geometry.get(), kernel);
             spline.matrix = linalg::DenseMatrix(budget, 2 * spline.boxes.size(), points.size(), "spline matrix");
             for (std::size_t b = 0; b < spline.boxes.size(); ++b)
                 for (std::size_t i = 0; i < points.size(); ++i)
@@ -295,6 +632,13 @@ SplineMatrix SplineMatrix::derivative(const Velocity& velocity, base::MemoryBudg
         if (std::none_of(spline.nodes.begin(), spline.nodes.end(),
                          [&](auto id) { return base::norm(velocity(id)) != 0; }))
             continue;
+        // The matrix of an AeroSplineEquation3 is its coefficients, which no grid point moves: its rate is zero. That
+        // of an AeroRigidSpline follows its points, and its rate is not written.
+        if (spline.card == "AeroRigidSpline")
+            throw base::UnsupportedCardError(base::concatenate(
+                {"AeroRigidSpline ", std::to_string(spline.elementId),
+                 ": the derivative of a rigid spline with the positions of its grid points is not supported by this "
+                 "version; leave its grid points out of the shape variables"}));
         auto& rate = out.m_splines.emplace_back();
         rate.nodes = spline.nodes;
         rate.boxes = spline.boxes;
@@ -385,17 +729,43 @@ std::vector<SplineMatrix::PointLoad> SplineMatrix::structuralLoads(std::span<con
                 const double force = boxForces[spline.boxes[b]];
                 load += spline.matrix(2 * b, u) * force + spline.matrix(2 * b + 1, u) * force * arm;
             }
-            PointLoad point;
-            point.nodeId = spline.nodes[u];
-            const base::Vec3 vector = m_reference.aeroFrame.axes * (load * spline.directions[u]);
-            if (spline.isRotation[u] != 0)
-                point.moment = vector;
-            else
-                point.force = vector;
-            loads.push_back(point);
+            loads.push_back(pointLoadOf(spline, u, load));
         }
     }
     return loads;
+}
+
+std::vector<SplineMatrix::PointLoad> SplineMatrix::structuralLoads(std::span<const double> centerForces,
+                                                                   std::span<const double> centerMoments) const
+{
+    std::vector<PointLoad> loads;
+    for (const Spline& spline : m_splines)
+    {
+        if (!spline.loadsStructure)
+            continue;
+        for (std::size_t u = 0; u < spline.nodes.size(); ++u)
+        {
+            // The transpose of the plunge and slope rows of each box.
+            double load = 0.0;
+            for (std::size_t b = 0; b < spline.boxes.size(); ++b)
+                load += spline.matrix(2 * b, u) * centerForces[spline.boxes[b]] +
+                        spline.matrix(2 * b + 1, u) * centerMoments[spline.boxes[b]];
+            loads.push_back(pointLoadOf(spline, u, load));
+        }
+    }
+    return loads;
+}
+
+SplineMatrix::PointLoad SplineMatrix::pointLoadOf(const Spline& spline, std::size_t unknown, double load) const
+{
+    PointLoad point;
+    point.nodeId = spline.nodes[unknown];
+    const base::Vec3 vector = m_reference.aeroFrame.axes * (load * spline.directions[unknown]);
+    if (spline.isRotation[unknown] != 0)
+        point.moment = vector;
+    else
+        point.force = vector;
+    return point;
 }
 
 } // namespace oos::aero

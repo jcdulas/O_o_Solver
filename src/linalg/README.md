@@ -42,6 +42,12 @@ the folders in that order, which is the order in which the pieces depend on one 
   eliminates a panel's columns recursively (k-blocking), with the bits of the tile-by-tile code.
 - `dense/SmallEigenSolver`: Householder tridiagonalisation and implicit QL (EISPACK tred2/tql2) for problems of a few
   hundred.
+- `dense/HessenbergEigenSolver`: the eigenvalues and eigenvectors of a small upper Hessenberg matrix that is not
+  symmetric, by the shifted QR algorithm in complex arithmetic (Francis; Wilkinson shifts).
+- `eigen/ArnoldiEigenSolver`: the largest positive real eigenvalues of a real operator that is not symmetric, from its
+  products with a vector (the divergence of a static aeroelastic analysis).
+- `dense/QuadraticProgram`: a strictly convex quadratic program under linear inequalities, by the dual active-set
+  method of Goldfarb and Idnani (the optimisers of `design`, the trim with redundant control surfaces of `aero`).
 - Internal: `dense/KernelFamily` (the entry points of a family), `dense/TileRunner` (tiles and threads, and the scratch
   buffers of an operation), `dense/BlockedLdlt` (the blocked factorisations of the SIMD families),
   `dense/LdltArithmetic` (W = L·D, the 2 × 2 pivot formula, the inertia, shared with the families).

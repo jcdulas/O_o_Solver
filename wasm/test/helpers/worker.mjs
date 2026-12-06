@@ -12,7 +12,7 @@ if (workerData?.probe) {
   parentPort.on("message", block); // Deliberately block the event loop; only the parent can interrupt it.
   parentPort.postMessage({ type: "ready", cases: [] });
 } else {
-  for (const suite of ["smoke", "optimization", "aggregates", "modal-derivatives", "trim-derivatives", "buckling-derivatives", "beam-derivatives", "studies", "static-inputs", "threading", "static-matrix", "connections", "controls", "mixed-hybrid", "mixed-hybrid-geometry", "mixed-hybrid-energy", "condensation", "reader-fixes", "bar-stations", "composites", "eigen-solvers", "eigen-derivatives", "grid-point-stresses", "review-assembly", "review-bindings", "review-design", "review-elements", "review-reduction", "review-solutions"])
+  for (const suite of ["smoke", "optimization", "aggregates", "modal-derivatives", "trim-derivatives", "divergence", "trim-complete", "splines", "bodies", "supersonic", "buckling-derivatives", "beam-derivatives", "studies", "static-inputs", "threading", "static-matrix", "connections", "controls", "mixed-hybrid", "mixed-hybrid-geometry", "mixed-hybrid-energy", "condensation", "reader-fixes", "bar-stations", "composites", "eigen-solvers", "eigen-derivatives", "grid-point-stresses", "review-assembly", "review-bindings", "review-design", "review-elements", "review-reduction", "review-solutions"])
     await import(`../cases/${suite}.mjs`);
   parentPort.on("message", async ({ index }) => {
     const started = performance.now();

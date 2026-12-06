@@ -107,6 +107,8 @@ std::string_view tableName(TableRole role) noexcept
         return "directMatrixShapes";
     case TableRole::DirectMatrices:
         return "directMatricesTable";
+    case TableRole::MonitorPoints:
+        return "aeroMonitorPointsTable";
     }
     return "";
 }
@@ -171,6 +173,7 @@ std::string_view prerequisiteOf(TableRole role) noexcept
     case TableRole::TrimCases:
     case TableRole::Splines:
     case TableRole::SplineNodes:
+    case TableRole::MonitorPoints:
         return "the aeroelastic model";
     case TableRole::DirectMatrixShapes:
     case TableRole::DirectMatrices:

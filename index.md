@@ -34,6 +34,8 @@ More in the [questions and answers](docs/questions-and-answers.md).
 - [Stresses at grid points](docs/grid-point-stresses.md): the corner rows of the shells, their stresses at the grid
   points and the discontinuity that tells where a mesh is too coarse.
 - [Composites](docs/composites.md): laminated shells, ply results and their design variables.
+- [Static aeroelasticity](docs/static-aeroelasticity.md): the trim, its loads, scheduled and redundant control
+  surfaces, user-defined aerodynamics of a trim variable, and the divergence dynamic pressures.
 - [Couple an external aerodynamic solver](docs/external-aeroelastic-coupling.md) with SOL 101, 103 and 105, or use the built-in SOL 144 trim. The RBE3 wing example gives results for JavaScript, Python and C++.
 - [External optimizer API for JavaScript, Python and C++](docs/optimization.md) covers retained points, batched derivatives and CSR callbacks.
 - [External optimization](docs/external-optimization.md): SOL 101, 103, 105 and 144 studies, workers and archives.
@@ -94,6 +96,7 @@ docs/comparing-solvers
 docs/grid-point-stresses
 docs/composites
 docs/static-inputs
+docs/static-aeroelasticity
 docs/external-aeroelastic-coupling
 docs/testing
 docs/structural-benchmark-comparison

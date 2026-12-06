@@ -75,6 +75,10 @@ public:
     // The six loads of box forces, one per box of AeroBoxes, along the normals at the force points (aerodynamic
     // component; the boxes are in the aerodynamic frame, turned to the basic one).
     [[nodiscard]] std::array<double, 6> loadsOfBoxes(std::span<const double> boxForces) const;
+    // The six loads of loads at the centers of the boxes (aero::CenterLoads: forces along the normals and the moments
+    // that work in the slopes), as a weighting of the theoretical forces gives them.
+    [[nodiscard]] std::array<double, 6> loadsOfCenterLoads(std::span<const double> centerForces,
+                                                           std::span<const double> centerMoments) const;
 
 private:
     MonitorPoint1Definition m_definition;

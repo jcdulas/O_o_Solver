@@ -116,11 +116,12 @@ struct FormulationGeometry
 
 // The tables of the aeroelastic model and of its direct matrix input (the DownwashMatrix and AeroPressureMatrix of a
 // trim), in the order ModelSnapshot keeps them.
-inline constexpr std::size_t AERO_TABLE_COUNT = 9;
+inline constexpr std::size_t AERO_TABLE_COUNT = 10;
 inline constexpr std::array<TableRole, AERO_TABLE_COUNT> AERO_TABLE_ROLES{
     TableRole::AeroReference,   TableRole::AeroPanels,         TableRole::AeroBoxes,
     TableRole::ControlSurfaces, TableRole::TrimCases,          TableRole::Splines,
-    TableRole::SplineNodes,     TableRole::DirectMatrixShapes, TableRole::DirectMatrices};
+    TableRole::SplineNodes,     TableRole::DirectMatrixShapes, TableRole::DirectMatrices,
+    TableRole::MonitorPoints};
 
 // The version stamps of the model a snapshot was taken from (O_o_Model: model.structure_version, which changes when
 // cards are added or removed and invalidates the row-index columns; model.content_version, which changes with any

@@ -18,14 +18,15 @@ namespace oos::solutions
 namespace
 {
 
-// The cards a static run ignores (damping, dynamic or thermal-only data, plot elements), restricted to the cards the
-// snapshot can hold, and the eigenvalue methods; sorted for the binary search.
-constexpr std::array<std::string_view, 23> IGNORED_CARDS{
-    "BucklingEigenMethod", "BushPropFreq",   "ComplexEigenMethod", "ComplexEigenPoles",  "DamperDofInline",
-    "DamperDofProperty",   "DamperProp",     "DamperPropFreq",     "DamperScalarInline", "DamperScalarProperty",
-    "HeatAnisoMat",        "HeatCapacity2",  "HeatCapacityProp5",  "HeatIsoMat",         "LanczosEigenMethod",
-    "PlotLine2",           "PlotQuad4",      "PlotTria3",          "RealEigenMethod",    "SpringPropFreq",
-    "TableModalDamping1",  "ViscousDamper2", "ViscousDamperProp"};
+// The cards a static run ignores (damping, dynamic or thermal-only data, plot elements, the lists of names and the
+// parameters of result files that other programs read), restricted to the cards the snapshot can hold, and the
+// eigenvalue methods; sorted for the binary search.
+constexpr std::array<std::string_view, 25> IGNORED_CARDS{
+    "AeroLabelList",      "BucklingEigenMethod", "BushPropFreq",       "ComplexEigenMethod",   "ComplexEigenPoles",
+    "DamperDofInline",    "DamperDofProperty",   "DamperProp",         "DamperPropFreq",       "DamperScalarInline",
+    "DamperScalarProperty", "HeatAnisoMat",      "HeatCapacity2",      "HeatCapacityProp5",    "HeatIsoMat",
+    "LanczosEigenMethod", "PlotLine2",           "PlotQuad4",          "PlotTria3",            "RealEigenMethod",
+    "ResultFileParams",   "SpringPropFreq",      "TableModalDamping1", "ViscousDamper2",       "ViscousDamperProp"};
 static_assert(std::is_sorted(IGNORED_CARDS.begin(), IGNORED_CARDS.end()));
 
 // A PARAM the input format defines but that changes nothing in this version (by its neutral name), with the reason
@@ -171,7 +172,16 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         constexpr const char* AERO_CARDS[]{
             "AeroStaticParams", "AeroLiftingPanel1", "AeroLiftingPanelProp1", "AeroFactorList", "AeroBoxList",
             "AeroSurfaceSpline1", "AeroBeamSpline2", "AeroSurfaceSpline4", "AeroBeamSpline5", "AeroFiniteBeamSpline7",
-            "AeroControlSurface", "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink"};
+            "AeroSplineEquation3", "AeroRigidSpline", "AeroBody2", "AeroBodyProp2",
+            "AeroControlSurface", "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink",
+            "AeroDivergence", "AeroControlSchedule", "AeroDownwash", "AeroPressureVector", "AeroForceVector",
+            "AeroControlVector",
+            // The direct matrix input: aero::TrimCorrections reads the matrices of its names and refuses, naming
+            // them, the forms it does not take; a matrix of another name is read only when a user vector names it.
+            "DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference", "DirectMatrixAeroK",
+            // The monitor points and their components: O_o_Model's aeroMonitorPointsTable gives them resolved
+            // (output::monitorDefinitionsOf).
+            "MonitorIntegratedLoad1", "MonitorNodeForceSum3", "AeroComponent", "AeroComponentUnion"};
         for (const auto* card : AERO_CARDS)
             catalog.addCard(card);
     }
@@ -207,6 +217,25 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             "DesignShapeBasis",    "DesignOptimParams"};
         const bool designDeclaration = std::find(std::begin(DESIGN_DECLARATIONS), std::end(DESIGN_DECLARATIONS),
                                                  diagnostic.card) != std::end(DESIGN_DECLARATIONS);
+        // An output of a static aeroelastic analysis that this version does not compute: the analysis runs, and the
+        // warning says what is missing (the displacement of a monitor point, the strip coefficients of a panel, the
+        // inertia of the structure of a control surface in its hinge moment).
+        constexpr std::string_view UNCOMPUTED_AERO_OUTPUTS[]{"MonitorDisplacement", "MonitorChordNormalCoeffs",
+                                                             "AeroControlSurfaceNodes"};
+        const bool isAeroelastic =
+            analysis == AnalysisKind::StaticAeroelastic || analysis == AnalysisKind::TrimPreloadedBuckling;
+        if (diagnostic.code == "unsupported-card" && isAeroelastic &&
+            std::find(std::begin(UNCOMPUTED_AERO_OUTPUTS), std::end(UNCOMPUTED_AERO_OUTPUTS), diagnostic.card) !=
+                std::end(UNCOMPUTED_AERO_OUTPUTS))
+        {
+            diagnostic.severity = base::Severity::Warning;
+            diagnostic.code = "output-not-computed";
+            diagnostic.message = base::concatenate(
+                {"the output the card ", diagnostic.card,
+                 " asks for is not computed by this version; the analysis runs without it"});
+            report.ignored.push_back(std::move(diagnostic));
+            continue;
+        }
         if (diagnostic.code != "unsupported-card" || (!isIgnoredByStaticRun(diagnostic.card) && !designDeclaration))
         {
             refusals.push_back(std::move(diagnostic));

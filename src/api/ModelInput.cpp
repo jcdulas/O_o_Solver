@@ -81,6 +81,12 @@ void ModelInput::addAeroCardTable(const std::string& card, const std::string& id
     m_builder.addAeroCardTable(card, idColumn, base::importTablePackage(std::move(package)));
 }
 
+std::string ModelInput::aeroCardIdColumn(const std::string& card)
+{
+    const bool isUserVector = card == "AeroDownwash" || card == "AeroPressureVector" || card == "AeroForceVector";
+    return isUserVector ? "controlVectorId" : "id";
+}
+
 void ModelInput::setDisplacementRotations(std::vector<double> rotations)
 {
     // The snapshot borrows the values; the shared vector is their owner and lives as long as the snapshot.

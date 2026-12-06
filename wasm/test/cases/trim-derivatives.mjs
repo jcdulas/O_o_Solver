@@ -8,8 +8,8 @@ function near(actual, expected, tolerance = 3e-5) {
     `${actual} differs from ${expected}`);
 }
 
-function build({ free = false, inertia = false, response = "fields" } = {}) {
-  const deck = wing({ load: true });
+function build({ free = false, inertia = false, response = "fields", mach = 0.1 } = {}) {
+  const deck = wing({ load: true, mach });
   if (free) deck.addCard({ type: "PointMassInertia", fields: [2, 3, 0, 2, 0, 0.2, 0, 0.1, 0, 0.1, 0, 0, 0.1] });
   else deck.addCard({ type: "SpringDofInline", fields: [2, 1000, 1, 3, 3, 3, null, 2] });
   if (inertia) deck.addCard({ type: "GravityLoad", fields: [20, null, 10, 0, 0, 1] });
@@ -97,6 +97,13 @@ for (const inertia of [false, true]) test(`analytic trim field Hessian includes 
   const gradients = check(build({ inertia }), { 10: [1], 11: [0.02], 12: [-0.03] });
   assert.equal(gradients.report.fieldPerturbations, 0);
   assert.equal(gradients.report.analysisPerturbations, 0);
+});
+
+// Above Mach 1 the pressures are those of the panels of constant pressure: the derivatives are those of the same
+// trim equations with another aerodynamic matrix.
+test("analytic trim field and stability Hessians hold above Mach 1", () => {
+  check(build({ mach: 1.6 }), { 10: [1], 11: [0.02], 12: [-0.03] });
+  check(build({ mach: 1.6, response: "coefficients" }), { 10: [1] });
 });
 
 test("analytic trim von Mises Hessian chains local recovery curvature", () => {

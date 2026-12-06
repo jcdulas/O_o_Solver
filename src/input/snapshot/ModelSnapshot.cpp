@@ -218,6 +218,7 @@ bool ModelSnapshot::hasTable(TableRole role) const noexcept
     case TableRole::SplineNodes:
     case TableRole::DirectMatrixShapes:
     case TableRole::DirectMatrices:
+    case TableRole::MonitorPoints:
         return m_aero[aeroIndexOf(role)].has_value();
     }
     return false;
@@ -466,6 +467,7 @@ const base::ContractReader* ModelSnapshot::findTable(std::string_view name) cons
     case TableRole::SplineNodes:
     case TableRole::DirectMatrixShapes:
     case TableRole::DirectMatrices:
+    case TableRole::MonitorPoints:
         return &*m_aero[aeroIndexOf(*role)];
     }
     return nullptr;

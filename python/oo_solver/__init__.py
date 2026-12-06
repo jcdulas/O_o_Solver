@@ -208,9 +208,20 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
         for name in ("aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
                      "aeroTrimCasesTable", "splinesTable", "splineNodes"):
             builder.table(name, deck.query(name))
-        for card in ("AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroTrimLink"):
+        for card in ("AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroTrimLink",
+                     "AeroDivergence", "AeroControlSchedule", "AeroFactorList", "AeroDownwash",
+                     "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation3",
+                     "AeroRigidSpline", "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2"):
             if counts.get(card):
                 builder.card("aero", card, deck.card_table(card))
+        # The monitor points the model declares, with what each one sums resolved.
+        if any(counts.get(c) for c in ("MonitorIntegratedLoad1", "MonitorNodeForceSum3")):
+            builder.table("aeroMonitorPointsTable", deck.query("aeroMonitorPointsTable"))
+        # The direct matrix input of a trim: the matrices, then their terms.
+        if any(counts.get(c) for c in ("DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference",
+                                       "DirectMatrixAeroK")):
+            builder.table("directMatrixShapes", deck.query("directMatricesTable", detail="matrices"))
+            builder.table("directMatricesTable", deck.query("directMatricesTable"))
     if units:
         for role, name, arguments in _COMPONENT_QUERIES:
             builder.table(role, deck.query(name, **arguments))

@@ -20,6 +20,7 @@ and reads the results as arrays.
 **[Comparing with another solver](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html)** ·
 [Composites](https://jcdulas.github.io/O_o_Solver/docs/composites.html) ·
 [Derivative coverage](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html) ·
+[Static aeroelasticity](https://jcdulas.github.io/O_o_Solver/docs/static-aeroelasticity.html) ·
 [External aeroelastic coupling](https://jcdulas.github.io/O_o_Solver/docs/external-aeroelastic-coupling.html) ·
 [API reference](https://jcdulas.github.io/O_o_Solver/docs/api.html)
 
@@ -27,7 +28,7 @@ and reads the results as arrays.
 
 | Area | What the solver offers |
 | --- | --- |
-| Analyses | Linear statics with any number of load cases (SOL 101), normal modes (SOL 103), linear buckling (SOL 105), static aeroelastic trim with a doublet lattice (SOL 144); condensed components and superelements |
+| Analyses | Linear statics with any number of load cases (SOL 101), normal modes (SOL 103), linear buckling (SOL 105), static aeroelastic trim and divergence with a doublet lattice below Mach 1 and panels of constant pressure above (SOL 144: thermal and enforced loads, scheduled and redundant control surfaces, user-defined aerodynamics of a trim variable); condensed components and superelements |
 | Elements | Shells of three, four, six and eight nodes, shear panels, tetrahedra, pentahedra, pyramids and hexahedra, rods, tubes, bars, beams, springs, bushings, gaps, masses, fasteners and welds, rigid and interpolation elements. Each in a classic formulation, and in a [mixed hybrid formulation](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html) that stays accurate on coarse and distorted meshes |
 | Composites | [Laminated shells](https://jcdulas.github.io/O_o_Solver/docs/composites.html) (`CompProp`) in both formulations: classical lamination theory with the transverse shear of the stack, ply stresses, strains, failure and bond indices (four criteria), ply thicknesses as design variables with their derivatives |
 | Design sensitivities | Sizing and shape variables; analytic derivatives of displacements, stresses, mass, natural frequencies, buckling load factors and trim results by the direct method or the adjoint method (the solver takes the one with the fewest solves); Jacobian-vector, vector-Jacobian and Hessian-vector products for external optimizers ([coverage and methods](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html)); thousands of stress and buckling constraints aggregated into one by a Kreisselmeier-Steinhauser function or a p-norm, at one adjoint solve per subcase ([aggregated constraints](https://jcdulas.github.io/O_o_Solver/docs/optimization.html#aggregated-constraints)) |

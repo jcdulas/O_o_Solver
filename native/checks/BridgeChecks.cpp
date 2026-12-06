@@ -1,5 +1,6 @@
 // The native bridge between a deck of the model library and the solver (native/ModelFromDeck.cpp, built with
-// OOS_WITH_MODEL): modelFromDeck, automaticUnitsOf, DeckOptions::formulationGeometry and prepareOptimization, with
+// OOS_WITH_MODEL): modelFromDeck (a static, and a static aeroelastic analysis with its divergence), automaticUnitsOf,
+// DeckOptions::formulationGeometry and prepareOptimization, with
 // what a C++ program gives them of the condensed path (a cache in a folder, the table of the units, the condensation
 // of a design), each on a small deck made in memory; and the forces of constraint of a model with dependent degrees
 // of freedom, whose stiffness is reduced in place. The other checks need no reader; these need the model library,
@@ -101,6 +102,16 @@ constexpr std::int32_t STAR_REFERENCE_NODE = 9001;
 constexpr double STAR_REFERENCE_HEIGHT = 0.05;
 constexpr double STAR_REACTION_TOLERANCE = 1.0e-9;
 
+// The rigid wing on a pitch spring of the divergence cases (wasm/test/cases/divergence.mjs): chord 1, span 2, its
+// pivot at mid-chord on a spring of 1000, 4 x 4 boxes. Its divergence dynamic pressure is the spring over the pitching
+// moment of the angle of attack about the pivot a unit dynamic pressure, S·(c·CMY + x_pivot·CZ).
+constexpr double WING_CHORD = 1.0;
+constexpr double WING_SPAN = 2.0;
+constexpr double WING_PIVOT = 0.5;
+constexpr double WING_SPRING = 1000.0;
+constexpr double WING_TRIM_MACH = 0.3;
+constexpr double DIVERGENCE_TOLERANCE = 1.0e-9;
+
 // A card without a comment, in the form its fields select.
 oor::api::CardInput card(std::string type, std::vector<Field> fields)
 {
@@ -117,6 +128,44 @@ Deck staticsDeck(const Cards& cards)
                                                            {"SubcaseStart", {"1"}, {}},
                                                            {"StaticLoadSelection", {"2"}, {}}};
     oor::api::setCaseControl(*deck, controls);
+    oor::api::insertCards(*deck, cards);
+    deck->applyDefaults();
+    return deck;
+}
+
+// The deck of the wing: a trim at Mach 0.3 and a divergence analysis at three Mach numbers, in one subcase.
+Deck pivotedWingDeck()
+{
+    Deck deck = oor::api::Deck::createModel();
+    oor::api::setSolution(*deck, "144");
+    const std::vector<oor::api::ControlRecord> controls = {{"SinglePointConstrSelection", {"1"}, {}},
+                                                           {"SubcaseStart", {"1"}, {}},
+                                                           {"TrimSelection", {"5"}, {}},
+                                                           {"DivergenceSelection", {"7"}, {}}};
+    oor::api::setCaseControl(*deck, controls);
+    const auto corner = [](int id, double x, double y)
+    { return oor::api::CardInput{"Node", {integer(id), {}, real(x), real(y), real(0)}, {}, {}}; };
+    const Cards cards = {
+        corner(1, 0, 0),
+        corner(2, WING_CHORD, 0),
+        corner(3, WING_CHORD, WING_SPAN),
+        corner(4, 0, WING_SPAN),
+        corner(10, WING_PIVOT, 0.5 * WING_SPAN),
+        {"RigidBodyStar", {integer(90), integer(10), integer(123456), integer(1), integer(2), integer(3), integer(4)},
+         {}, {}},
+        {"SinglePointConstrList", {integer(1), integer(12346), integer(10)}, {}, {}},
+        {"SpringDofInline", {integer(20), real(WING_SPRING), integer(10), integer(5)}, {}, {}},
+        {"AeroStaticParams", {{}, {}, real(WING_CHORD), real(WING_SPAN), real(WING_CHORD * WING_SPAN)}, {}, {}},
+        {"AeroLiftingPanelProp1", {integer(10)}, {}, {}},
+        {"AeroLiftingPanel1",
+         {integer(100), integer(10), {}, integer(4), integer(4), {}, {}, integer(1), real(0), real(0), real(0),
+          real(WING_CHORD), real(0), real(WING_SPAN), real(0), real(WING_CHORD)},
+         {}, {}},
+        {"IdListSet1", {integer(50), integer(1), integer(2), integer(3), integer(4)}, {}, {}},
+        {"AeroSurfaceSpline1", {integer(60), integer(100), integer(100), integer(115), integer(50)}, {}, {}},
+        {"AeroRigidTrimVariable", {integer(70), text("AngleOfAttack")}, {}, {}},
+        {"AeroTrim", {integer(5), real(WING_TRIM_MACH), real(100), text("AngleOfAttack"), real(0.05)}, {}, {}},
+        {"AeroDivergence", {integer(7), integer(2), real(0), real(WING_TRIM_MACH), real(0.6)}, {}, {}}};
     oor::api::insertCards(*deck, cards);
     deck->applyDefaults();
     return deck;
@@ -489,6 +538,45 @@ CHECK_CASE("bridge: modelFromDeck gives the statics of a rod made in memory")
                   runner.expect(!run.condensation.has_value(), "no condensation summary on the full path");
                   if (moved.contains(ROD_FREE_NODE))
                       runner.expectNear(moved.at(ROD_FREE_NODE)[0], ROD_DISPLACEMENT, 1.0e-12, "FL/(EA)");
+              });
+}
+
+CHECK_CASE("bridge: a divergence analysis read from a deck gives the divergence pressure of a wing on a spring")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = pivotedWingDeck();
+                  const auto model = oos::api::modelFromDeck(deck);
+                  const auto run = oos::api::runAnalysis(*model, oos::api::Analysis::Aeroelastic, {});
+                  runner.expect(run.aeroelastic != nullptr && run.aeroelastic->divergence.size() == 1 &&
+                                    run.aeroelastic->subcases.size() == 1,
+                                "one trim and one divergence analysis");
+                  if (!run.aeroelastic || run.aeroelastic->divergence.empty() || run.aeroelastic->subcases.empty())
+                      return;
+                  const auto& machs = run.aeroelastic->divergence.front().machs;
+                  runner.expect(machs.size() == 3, "one result at each Mach number of the card");
+                  for (const auto& atMach : machs)
+                      runner.expect(atMach.isComplete && atMach.dynamicPressures.size() == 1,
+                                    "one divergence root of the one degree of freedom");
+                  if (machs.size() != 3 || machs[1].dynamicPressures.size() != 1)
+                      return;
+                  // The closed form at the Mach number of the trim, from its rigid derivatives of the angle of attack.
+                  const auto& derivatives = run.aeroelastic->subcases.front().derivatives;
+                  const auto alpha = std::find_if(derivatives.begin(), derivatives.end(),
+                                                  [](const auto& row) { return row.label == "AngleOfAttack"; });
+                  runner.expect(alpha != derivatives.end(), "the derivatives of the angle of attack");
+                  if (alpha == derivatives.end())
+                      return;
+                  const double momentArm = WING_CHORD * alpha->rigidSplined[4] + WING_PIVOT * alpha->rigidSplined[2];
+                  const double momentSlope = WING_CHORD * WING_SPAN * momentArm;
+                  const double expected = WING_SPRING / momentSlope;
+                  runner.expectNear(machs[1].dynamicPressures[0] / expected, 1.0, DIVERGENCE_TOLERANCE,
+                                    "q_D = k / (S (c CMY + x CZ))");
+                  // The lift slope rises with the Mach number: the wing diverges sooner.
+                  runner.expect(machs[0].dynamicPressures[0] > machs[1].dynamicPressures[0] &&
+                                    machs[1].dynamicPressures[0] > machs[2].dynamicPressures[0],
+                                "the divergence pressure falls as the Mach number rises");
               });
 }
 

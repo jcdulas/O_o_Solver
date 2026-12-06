@@ -50,6 +50,12 @@ public:
 
     // D (n × n) for the boxes at Mach number `mach` (0 ≤ M < 1) with the symmetry keys (+1, −1 or 0). Throws
     // std::invalid_argument for a Mach number outside [0, 1) or a key outside {−1, 0, 1}.
+    // With slender bodies among the boxes (AeroBoxes), the matrix has a row and a column per slender degree of
+    // freedom: its own normalwash (the identity) and what it adds to the normalwash of the lifting boxes
+    // (SlenderBodyTheory); and a row and a column per interference element: the equation of its doublet strength,
+    // with the images of the boxes in the tubes of the bodies, and what it adds to the normalwash of the lifting boxes
+    // (BodyInterference). Boxes and bodies of different interference groups do not act on each other. Throws
+    // SolverError for bodies with a symmetry about the xy plane, and what BodyInterference throws.
     [[nodiscard]] static linalg::DenseMatrix normalwashFactors(const AeroBoxes& boxes, double mach,
                                                                std::int32_t symmetryXz, std::int32_t symmetryXy,
                                                                base::MemoryBudget& budget);

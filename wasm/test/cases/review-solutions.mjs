@@ -205,16 +205,29 @@ function trimmedWing() {
     "SubcaseStart;2", "SinglePointConstrSelection;1", "TrimSelection;5", "StaticLoadSelection;9"], bulk);
 }
 
-test("a trim subcase whose load set brings an enforced displacement is refused, naming the subcase", () => {
+test("a trim subcase whose load set brings an enforced displacement applies it, in that subcase alone", () => {
   withModel(trimmedWing(), (model) => {
-    assert.throws(() => solver.run(model, "aeroelastic"), (error) => {
+    const run = solver.run(model, "aeroelastic");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    // The root grid point 1 moves along z by the enforced value in subcase 2, and stays where it is held in subcase 1.
+    const moved = (subcase) => {
+      const table = run.nodalTables.find((t) => t.kind === "displacements" && t.subcase === subcase);
+      return table.values[table.components.length * Array.from(table.ids).indexOf(1) + 2];
+    };
+    assert.equal(moved(1), 0);
+    assert.equal(moved(2), 0.01);
+  });
+});
+
+test("the load set of a trim subcase is refused on the condensed path, naming the subcase", () => {
+  withModel(trimmedWing(), (model) => {
+    assert.throws(() => solver.run(model, "aeroelastic", { condensation: "all" }), (error) => {
       const message = String(error?.message ?? error);
-      assert.match(message, /trim-enforced/);
-      assert.match(message, /\[trim-enforced\][^\n]*subcase 2:/);
-      assert.doesNotMatch(message, /\[trim-enforced\][^\n]*subcase 1:/);
+      assert.match(message, /\[trim-applied-loads\][^\n]*subcase 2:/);
+      assert.doesNotMatch(message, /\[trim-applied-loads\][^\n]*subcase 1:/);
       return true;
     });
-  });
+  }, { condensation: true });
 });
 
 // --- 7. The outputs only the full path makes -----------------------------------------------------------------------

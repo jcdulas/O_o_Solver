@@ -14,7 +14,7 @@ It may use `base`, `linalg`, `input`, `elements`, `assembly`, `reduction` and `a
 | `arrays/` | The result tables and what makes them from the solution vectors. |
 | `envelopes/` | `EnvelopeAccumulator`: per grid point or element, the extreme of a quantity over the load cases and the case that gives it, computed on the fly. |
 | `sections/` | Section loads, cut loads and zones of local models; see `src/output/sections/README.md`. |
-| `monitors/` | `MonitorPoint1` (the integrated aerodynamic, inertial and applied loads of a component in a trim) and `MonitorPoint3` (the integrated grid point forces of a set of elements at a set of grid points). |
+| `monitors/` | `MonitorPoint1` (the integrated aerodynamic, inertial and applied loads of a component in a trim) and `MonitorPoint3` (the integrated grid point forces of a set of elements at a set of grid points); `MonitorDefinitions` reads the points a model declares from O_o_Model's `aeroMonitorPointsTable`, which gives them resolved. |
 | `diagnostics/` | `SubcaseChecks`: the OLOAD and SinglePointConstr force resultants by load component (FX ... MZ), EPSILON, the external work, the support accelerations. |
 | `volume/` | `OutputVolumeEstimate`: the bytes of the requested tables, estimated before the analysis, so that a run whose results would not fit is refused before it starts (`OutputVolumeError` with the estimate and the remedies). |
 

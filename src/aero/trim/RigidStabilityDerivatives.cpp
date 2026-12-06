@@ -1,6 +1,7 @@
 #include "oos/aero/trim/RigidStabilityDerivatives.hpp"
 
 #include "oos/aero/dlm/DoubletLatticeSteady.hpp"
+#include "oos/aero/supersonic/ConstantPressurePanels.hpp"
 #include "oos/aero/geometry/AeroBoxes.hpp"
 #include "oos/aero/geometry/AeroReference.hpp"
 #include "oos/aero/trim/ReferenceCoefficients.hpp"
@@ -17,13 +18,12 @@ std::vector<StabilityCoefficients> RigidStabilityDerivatives::compute(const inpu
                                                                       base::MemoryBudget& budget)
 {
     const AeroReference reference = AeroReference::read(snapshot);
-    const AeroBoxes boxes(snapshot, reference, budget);
+    const AeroBoxes boxes(snapshot, reference, budget, flowRegimeOf(mach));
     const TrimVariables variables(snapshot, reference, boxes);
     const std::size_t n = boxes.size();
     const std::size_t m = variables.variables().size();
     const linalg::DenseLu factor(
-        DoubletLatticeSteady::normalwashFactors(boxes, mach, reference.symmetryXz, reference.symmetryXy, budget),
-        budget);
+        steadyNormalwashFactors(boxes, mach, reference.symmetryXz, reference.symmetryXy, budget), budget);
     linalg::DenseMatrix pressures(budget, n, m, "rigid pressure coefficients");
     for (std::size_t v = 0; v < m; ++v)
         variables.normalwashOf(variables.variables()[v].label, std::span<double>(&pressures(0, v), n));

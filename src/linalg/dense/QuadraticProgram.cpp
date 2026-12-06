@@ -1,4 +1,4 @@
-#include "oos/design/optimiser/QuadraticProgram.hpp"
+#include "oos/linalg/dense/QuadraticProgram.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-namespace oos::design
+namespace oos::linalg
 {
 
 namespace
@@ -352,4 +352,4 @@ QuadraticProgramSolution QuadraticProgram::solve(std::span<const double> g, std:
     return solution;
 }
 
-} // namespace oos::design
+} // namespace oos::linalg

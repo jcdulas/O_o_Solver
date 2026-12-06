@@ -3,7 +3,7 @@
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/design/optimiser/LinearProgram.hpp"
 #include "oos/design/optimiser/OptimiserDefaults.hpp"
-#include "oos/design/optimiser/QuadraticProgram.hpp"
+#include "oos/linalg/dense/QuadraticProgram.hpp"
 #include "oos/design/optimiser/ScaledProblem.hpp"
 
 #include <algorithm>
@@ -243,10 +243,10 @@ private:
                 normals[k * m_n + i] = -rowGradients[k * m_n + i];
         for (std::size_t s = 0; s < sides.size(); ++s)
             normals[(rowCount + s) * m_n + sides[s]] = isAtLower(point, sides[s]) ? 1.0 : -1.0;
-        const QuadraticProgramSolution solution =
-            QuadraticProgram::solve(identity.span(), gradient, normals.span(), rhs, budget);
+        const linalg::QuadraticProgramSolution solution =
+            linalg::QuadraticProgram::solve(identity.span(), gradient, normals.span(), rhs, budget);
         binding.assign(rowCount, false);
-        if (solution.status != QuadraticProgramStatus::Optimal)
+        if (solution.status != linalg::QuadraticProgramStatus::Optimal)
             return std::vector<double>(m_n, 0.0);
         for (const std::size_t row : solution.active)
             if (row < rowCount && solution.multipliers[row] > 0.0)

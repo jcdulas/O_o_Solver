@@ -17,7 +17,7 @@ namespace oos::design
 //
 //     minimise ½·dᵀ·B·d + ∇f·d  subject to  g_j + ∇g_j·d ≤ 0  and  lower − y ≤ d ≤ upper − y
 //
-// by QuadraticProgram (Goldfarb-Idnani, written here), B the quasi-Newton approximation of the Hessian of the
+// by linalg::QuadraticProgram (Goldfarb-Idnani, written here), B the quasi-Newton approximation of the Hessian of the
 // Lagrangian (identity at the start; Powell's damped BFGS update, which keeps it positive definite), elastic with one
 // more variable z ≥ 0 when the linearised constraints are inconsistent. The step α·d is taken by backtracking on the
 // exact penalty merit φ = f + μ·Σ max(0, g_j), with μ ≥ 1.5 × the largest multiplier (Armijo condition with η = 0.1).

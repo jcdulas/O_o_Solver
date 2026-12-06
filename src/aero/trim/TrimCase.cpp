@@ -152,14 +152,16 @@ std::optional<TrimCase> TrimCase::forSubcase(const input::ModelSnapshot& snapsho
 
     TrimCase& trimCase = *found;
     const std::string name = base::concatenate({"AeroTrim ", std::to_string(trimCase.setId)});
-    // The doublet lattice at k = 0 is the subsonic steady method; the supersonic methods are out of scope.
-    if (!(trimCase.mach >= 0.0 && trimCase.mach < 1.0))
+    // The doublet lattice at k = 0 below Mach 1, the panels of constant pressure above; the linearised flow has no
+    // solution at Mach 1.
+    if (!(trimCase.mach >= 0.0) || trimCase.mach == 1.0)
         sink.report(trimProblem(
             trimCase.setId, "trim-mach",
             base::concatenate({name,
-                               ": expected a subsonic Mach number (0 <= AeroTrim.machNumber < 1, the "
-                               "doublet-lattice method), found ",
-                               std::to_string(trimCase.mach), "; supersonic trim is not supported by this version"})));
+                               ": expected a Mach number AeroTrim.machNumber of 0 or more, other than 1 (the "
+                               "doublet-lattice method below Mach 1, the panels of constant pressure above; the "
+                               "linearised flow has no solution at Mach 1), found ",
+                               std::to_string(trimCase.mach), "; give the Mach number of the flight condition"})));
     if (!(trimCase.dynamicPressure > 0.0))
         sink.report(
             trimProblem(trimCase.setId, "trim-dynamic-pressure",
@@ -172,12 +174,6 @@ std::optional<TrimCase> TrimCase::forSubcase(const input::ModelSnapshot& snapsho
                                            std::to_string(trimCase.aeqr)})));
     for (const TrimSetting& setting : trimCase.settings)
     {
-        if (setting.state == TrimVariableState::Scheduled)
-            sink.report(
-                trimProblem(trimCase.setId, "trim-scheduled",
-                            base::concatenate({name, ": the variable ", setting.label,
-                                               " is scheduled by a AeroControlSchedule, which this version does not "
-                                               "support; fix it on the AeroTrim or leave it free"})));
         if (setting.state != TrimVariableState::Linked)
             continue;
         std::vector<const AeroLink*> applying;

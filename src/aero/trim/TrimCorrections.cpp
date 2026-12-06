@@ -7,6 +7,8 @@
 #include "oos/base/errors/UnsupportedCardError.hpp"
 #include "oos/input/contract/TableRole.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -35,9 +37,15 @@ constexpr std::int32_t BOX_COMPONENT = 3;
 // The k set of an AeroLiftingPanel1 box: its normal force and its pitching moment (T3 and R5 of the box's aerodynamic
 // grid point).
 constexpr std::size_t K_SET_ROWS_PER_BOX = 2;
-// The weight of an identity AeroWeightingMatrix: 1 exactly (the deck gives 1.0; any other value is a weighting, not
-// applied).
+// The weight of an identity AeroWeightingMatrix: 1 exactly (the deck gives 1.0; any other value is a weighting).
 constexpr double IDENTITY_WEIGHT = 1.0;
+// The form of a matrix whose stored terms are one triangle of a symmetric matrix (FORM of a DirectMatrix, IFO of a
+// DirectMatrixAeroK).
+constexpr std::int32_t SYMMETRIC_FORM = 6;
+// On a DirectMatrixAeroK, the force of a box is the component 3 of its aerodynamic grid point and its moment the
+// component 5.
+constexpr std::int32_t FORCE_COMPONENT = 3;
+constexpr std::int32_t MOMENT_COMPONENT = 5;
 
 // One matrix of directMatrixShapes that the trim reads.
 struct MatrixShape
@@ -48,6 +56,7 @@ struct MatrixShape
     bool isComplex = false;
     std::int64_t rowCount = 0;
     std::int64_t columnCount = 0;
+    std::int32_t formCode = 0;
 };
 
 std::string labelOf(const MatrixShape& matrix)
@@ -152,39 +161,121 @@ void readVector(const MatrixShape& matrix, const base::ContractReader* terms, co
     }
 }
 
-// A AeroWeightingMatrix or AeroWeightingFactor: accepted only as the identity of the k set (two rows a box, every term
-// 1 on the diagonal), which leaves the theoretical forces as they are; any other weighting is refused.
-void checkIdentityWeight(const MatrixShape& matrix, const base::ContractReader* terms, const AeroBoxes& boxes)
+// The stored terms of a AeroWeightingMatrix or AeroWeightingFactor in the k set of the boxes (two rows a box: its
+// force, then its moment); nothing for the identity, which weights nothing.
+std::vector<WeightTerm> readWeight(const MatrixShape& matrix, const base::ContractReader* terms,
+                                   const AeroBoxes& boxes)
 {
     const std::size_t size = K_SET_ROWS_PER_BOX * boxes.size();
-    const MatrixTerms found = termsOf(terms, matrix);
-    bool isIdentity = !matrix.isComplex && matrix.rowCount == static_cast<std::int64_t>(size) &&
-                      matrix.columnCount == static_cast<std::int64_t>(size) && found.rows.size() == size;
-    if (isIdentity)
-    {
-        const std::span<const std::int32_t> rows = terms->values<std::int32_t>("row");
-        const std::span<const std::int32_t> columns = terms->values<std::int32_t>("column");
-        const std::span<const double> reals = terms->values<double>("real");
-        const std::span<const double> imaginaries = terms->values<double>("imag");
-        std::vector<bool> isOnDiagonal(size, false); // bounded by the k set
-        for (const std::int64_t row : found.rows)
-        {
-            const auto index = static_cast<std::size_t>(row);
-            const auto diagonal = static_cast<std::size_t>(rows[index]);
-            isIdentity = isIdentity && rows[index] == columns[index] && diagonal < size && !isOnDiagonal[diagonal] &&
-                         reals[index] == IDENTITY_WEIGHT && imaginaries[index] == 0.0;
-            if (diagonal < size)
-                isOnDiagonal[diagonal] = true;
-        }
-    }
-    if (!isIdentity)
+    if (matrix.card != DIRECT_MATRIX_CARD && matrix.card != DIRECT_MATRIX_AERO_K_CARD)
         throw base::UnsupportedCardError(base::concatenate(
-            {labelOf(matrix), ": the weighting of the theoretical aerodynamic forces (", matrix.role,
-             ") is not applied by this version, which takes it only as the identity of the k set (",
-             std::to_string(size), " ones on the diagonal, two a box); remove it, or give the identity"}));
+            {labelOf(matrix), ": expected a DirectMatrix of the k set or a DirectMatrixAeroK of the boxes for the "
+                              "weighting of the theoretical forces (",
+             matrix.role, "), found a ", matrix.card, "; give it as a DirectMatrix or a DirectMatrixAeroK"}));
+    if (matrix.isComplex)
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": expected a real matrix (a static aeroelastic trim is real), found a complex one; "
+                              "give it with a real input type"}));
+    const bool isByPosition = matrix.card == DIRECT_MATRIX_CARD;
+    if (isByPosition &&
+        (matrix.rowCount != static_cast<std::int64_t>(size) || matrix.columnCount != static_cast<std::int64_t>(size)))
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": expected a square matrix of the k set, two rows a box in the order of the boxes (",
+             std::to_string(size), " rows and columns: the force of each box, then its moment), found ",
+             std::to_string(matrix.rowCount), " by ", std::to_string(matrix.columnCount),
+             "; give that size, or a DirectMatrixAeroK by box ID"}));
+    const MatrixTerms found = termsOf(terms, matrix);
+    const std::span<const std::int32_t> rows = terms->values<std::int32_t>("row");
+    const std::span<const std::int32_t> columns = terms->values<std::int32_t>("column");
+    const std::span<const std::int32_t> rowIds = terms->values<std::int32_t>("rowId");
+    const std::span<const std::int32_t> rowComponents = terms->values<std::int32_t>("rowComponent");
+    const std::span<const std::int32_t> columnIds = terms->values<std::int32_t>("columnId");
+    const std::span<const std::int32_t> columnComponents = terms->values<std::int32_t>("columnComponent");
+    const std::span<const double> reals = terms->values<double>("real");
+    // The position in the k set of a row or a column of a term.
+    const auto positionOf = [&](std::int32_t index, std::int32_t id, std::int32_t component) -> std::size_t
+    {
+        if (isByPosition)
+        {
+            if (index < 0 || static_cast<std::size_t>(index) >= size)
+                throw base::SolverError(base::concatenate(
+                    {labelOf(matrix), ": a term on the row or column ", std::to_string(index + 1), " beyond the ",
+                     std::to_string(size), " of the k set; give two rows a box"}));
+            return static_cast<std::size_t>(index);
+        }
+        const std::optional<std::size_t> box = boxes.find(id);
+        if (!box)
+            throw base::SolverError(base::concatenate(
+                {labelOf(matrix), ": a term on the point ", std::to_string(id),
+                 ", which is no AeroLiftingPanel1 box of the model; give the terms on the boxes' IDs"}));
+        if (component != FORCE_COMPONENT && component != MOMENT_COMPONENT)
+            throw base::SolverError(base::concatenate(
+                {labelOf(matrix), ": the box ", std::to_string(id), " is given the component ",
+                 std::to_string(component), ", expected 3 (its force) or 5 (its moment); give one of the two"}));
+        return K_SET_ROWS_PER_BOX * *box + (component == MOMENT_COMPONENT ? 1 : 0);
+    };
+    std::vector<WeightTerm> read;
+    for (const std::int64_t row : found.rows)
+    {
+        const auto index = static_cast<std::size_t>(row);
+        const std::size_t r = positionOf(rows[index], rowIds[index], rowComponents[index]);
+        const std::size_t c = positionOf(columns[index], columnIds[index], columnComponents[index]);
+        read.push_back({r, c, reals[index]});
+        if (matrix.formCode == SYMMETRIC_FORM && r != c)
+            read.push_back({c, r, reals[index]});
+    }
+    // The identity: every diagonal term once, each 1.
+    std::vector<bool> isOnDiagonal(size, false); // bounded by the k set
+    bool isIdentity = read.size() == size;
+    for (const WeightTerm& term : read)
+    {
+        isIdentity = isIdentity && term.row == term.column && term.value == IDENTITY_WEIGHT && !isOnDiagonal[term.row];
+        isOnDiagonal[term.row] = true;
+    }
+    if (isIdentity)
+        read.clear();
+    else if (read.empty())
+        read.push_back({0, 0, 0.0}); // a matrix without a term weights every force to nothing: not the identity
+    return read;
 }
 
 } // namespace
+
+std::vector<double> TrimCorrections::boxVector(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
+                                               std::string_view name, std::string_view purpose)
+{
+    const auto isSameName = [](std::string_view a, std::string_view b)
+    {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y)
+                          { return std::tolower(static_cast<unsigned char>(x)) ==
+                                   std::tolower(static_cast<unsigned char>(y)); });
+    };
+    std::vector<double> values(boxes.size(), 0.0);
+    const base::ContractReader* shapes = snapshot.hasTable(input::TableRole::DirectMatrixShapes)
+                                             ? &snapshot.aeroTable(input::TableRole::DirectMatrixShapes)
+                                             : nullptr;
+    const base::ContractReader* terms = snapshot.hasTable(input::TableRole::DirectMatrices)
+                                            ? &snapshot.aeroTable(input::TableRole::DirectMatrices)
+                                            : nullptr;
+    for (std::int64_t row = 0; shapes != nullptr && row < shapes->rowCount(); ++row)
+    {
+        const std::string_view found = shapes->dictionaryTexts("name")[row];
+        if (!shapes->booleans("inEffect")[row] || !isSameName(found, name))
+            continue;
+        const auto index = static_cast<std::size_t>(row);
+        const MatrixShape matrix{std::string(found),
+                                 std::string(shapes->dictionaryTexts("card")[row]),
+                                 std::string(purpose),
+                                 shapes->booleans("isComplex")[row],
+                                 shapes->values<std::int64_t>("rowCount")[index],
+                                 shapes->values<std::int64_t>("columnCount")[index]};
+        readVector(matrix, terms, boxes, 1.0, values);
+        return values;
+    }
+    throw base::SolverError(base::concatenate(
+        {purpose, ": expected a DirectMatrix of the j set or a DirectMatrixAeroJ of the boxes named ", name,
+         ", found none in the model; add the matrix, or correct the name"}));
+}
 
 TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
                                  base::MemoryBudget& budget)
@@ -216,7 +307,8 @@ TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const Aer
                            hasRole.isValid(row) ? std::string(roles[row]) : std::string(),
                            isComplex[row],
                            rowCounts[index],
-                           columnCounts[index]};
+                           columnCounts[index],
+                           shapes.values<std::int32_t>("formCode")[index]};
         // O_o_Model gives AeroPressureMatrix no role on a DirectMatrixAeroK: a k-set AeroPressureMatrix is ambiguous
         // (the pressure equations act on the j set), so it is named, not guessed.
         if (matrix.role.empty() && matrix.card == DIRECT_MATRIX_AERO_K_CARD && matrix.name == PRESSURE_ROLE)
@@ -253,7 +345,14 @@ TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const Aer
             m_pressureSource = labelOf(matrix);
         }
         else if (matrix.role == WEIGHT_ROLE || matrix.role == WEIGHT_ALIAS_ROLE)
-            checkIdentityWeight(matrix, terms, boxes);
+        {
+            if (!m_weightSource.empty())
+                throw base::SolverError(base::concatenate({labelOf(matrix), ": a second weighting of the theoretical "
+                                                                            "forces in effect beside ",
+                                                           m_weightSource, "; give one"}));
+            m_weightTerms = readWeight(matrix, terms, boxes);
+            m_weightSource = labelOf(matrix);
+        }
     }
 }
 

@@ -20,7 +20,7 @@ namespace oos::design
 //   unconstrained iteration, S = −∇f + (|∇f|²/|∇f_prev|²)·S_prev (restarted every n iterations);
 // - active constraints only: the modified method's push-off factor 0, S = argmin ½|S|² + ∇f·S subject to ∇g_j·S ≤ 0
 //   on the active constraints and the bounds (the projection of −∇f on the cone of feasible directions, solved by
-//   QuadraticProgram); |S| below the Kuhn-Tucker tolerance ends the optimisation;
+//   linalg::QuadraticProgram); |S| below the Kuhn-Tucker tolerance ends the optimisation;
 // - violated constraints: Zoutendijk's direction problem with push-off as CONMIN solves it (G. N. Vanderplaats, NASA
 //   TM X-62282, 1973: THETA, PHI; subroutine CNMN05 of its source), minimise ∇f·S − Φ·β subject to
 //   ∇g_j·S + θ_j·β ≤ 0, θ_j = (1 − g_j/CT)² at most 50 and scaled so that the largest is 1, −1 ≤ S_i ≤ 1, the

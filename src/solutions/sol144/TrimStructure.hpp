@@ -10,9 +10,11 @@
 #include "oos/aero/geometry/AeroReference.hpp"
 #include "oos/aero/outputs/HingeMoments.hpp"
 #include "oos/aero/splines/SplineMatrix.hpp"
+#include "oos/aero/trim/ForceWeighting.hpp"
 #include "oos/aero/trim/ReferenceCoefficients.hpp"
 #include "oos/aero/trim/TrimSystem.hpp"
 #include "oos/aero/trim/TrimVariables.hpp"
+#include "oos/aero/trim/UserVectors.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
 #include "oos/assembly/assemble/ParamLookup.hpp"
@@ -153,32 +155,34 @@ inline std::optional<std::size_t> indexIn(std::span<const std::string_view> labe
     return std::nullopt;
 }
 
-// The supported trim variables of the case; the others reported to `sink`.
+// The supported trim variables of the case; the others reported to `sink`. A variable the user vectors name
+// (aero::UserVectors) acts through them.
 inline void checkVariables(const aero::TrimCase& trimCase, const aero::TrimVariables& variables,
-                           base::DiagnosticSink& sink)
+                           const aero::UserVectors& userVectors, base::DiagnosticSink& sink)
 {
     for (const aero::TrimSetting& setting : trimCase.settings)
     {
-        bool isKnown = indexIn(AERODYNAMIC_LABELS, setting.label) || indexIn(ACCELERATION_LABELS, setting.label);
+        bool isKnown = indexIn(AERODYNAMIC_LABELS, setting.label) || indexIn(ACCELERATION_LABELS, setting.label) ||
+                       userVectors.names(setting.label);
         for (const aero::TrimVariables::ControlSurface& surface : variables.controlSurfaces())
             isKnown = isKnown || surface.label == setting.label;
         if (isKnown)
             continue;
-        // An AeroController, another AeroRigidTrimVariable label or an undefined one acts only through user matrices
-        // (AeroDownwash, AeroForceVector, AeroPressureVector, DirectMatrixAeroJ: not supported): no aerodynamic or
-        // inertial effect here.
+        // An AeroController, another AeroRigidTrimVariable label or an undefined one acts only through the user
+        // vectors (AeroDownwash, AeroForceVector, AeroPressureVector): without one, it has no aerodynamic nor
+        // inertial effect.
         if (setting.state == aero::TrimVariableState::Free || setting.state == aero::TrimVariableState::Linked)
             sink.report(subcaseProblem(
                 trimCase.subcase, base::Severity::Error, "trim-user-variable",
                 base::concatenate({"the trim variable ", setting.label, " of AeroTrim ", std::to_string(trimCase.setId),
-                                   " acts only through user aerodynamic matrices, which this "
-                                   "version does not support; fix it on the AeroTrim"})));
+                                   " has no aerodynamic effect: no AeroDownwash, AeroPressureVector nor "
+                                   "AeroForceVector of the model names it; add one, or fix it on the AeroTrim"})));
         else if (setting.state == aero::TrimVariableState::Fixed && setting.value != 0.0)
             sink.report(subcaseProblem(
                 trimCase.subcase, base::Severity::Warning, "trim-variable-without-effect",
                 base::concatenate({"the trim variable ", setting.label, " of AeroTrim ", std::to_string(trimCase.setId),
-                                   " acts only through user aerodynamic matrices (not "
-                                   "supported): its value has no effect"})));
+                                   " has no aerodynamic effect (no AeroDownwash, AeroPressureVector nor "
+                                   "AeroForceVector names it): its value changes nothing"})));
     }
 }
 
@@ -204,6 +208,18 @@ inline void addPointLoads(const std::vector<aero::SplineMatrix::PointLoad>& load
 }
 
 // The structure of one constraint set in the space of the boxes: what every subcase of the set reuses.
+// The loads on the structure of forces along the normals of the boxes at their force points: through the splines, the
+// forces weighted first when the model has a weighting of the theoretical forces (aero::ForceWeighting).
+inline std::vector<aero::SplineMatrix::PointLoad> structuralLoadsOf(const aero::SplineMatrix& splines,
+                                                                    const aero::ForceWeighting& weighting,
+                                                                    std::span<const double> boxForces)
+{
+    if (weighting.isIdentity())
+        return splines.structuralLoads(boxForces);
+    const aero::CenterLoads loads = weighting.centerLoadsOf(boxForces);
+    return splines.structuralLoads(loads.forces, loads.moments);
+}
+
 struct BoxFlexibility
 {
     linalg::DenseMatrix slopes;              // E = S·K_ll⁻¹·T (n × n): the slopes of unit box pressures (unit q)
@@ -782,7 +798,8 @@ private:
 // The structure in the space of the boxes (BoxFlexibility) for one constraint set.
 inline BoxFlexibility flexibilityOf(TrimStructure& structure, const assembly::DofMap& dofMap,
                                     const aero::AeroReference& reference, const aero::AeroBoxes& boxes,
-                                    const aero::SplineMatrix& splines, const assembly::RigidBodyModes& rigidModes,
+                                    const aero::SplineMatrix& splines, const aero::ForceWeighting& weighting,
+                                    const assembly::RigidBodyModes& rigidModes,
                                     const base::CancellationToken* cancellation, base::MemoryBudget& budget)
 {
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
@@ -798,7 +815,8 @@ inline BoxFlexibility flexibilityOf(TrimStructure& structure, const assembly::Do
     const linalg::DenseMatrix noAccelerations(budget, r, 0, "no support accelerations");
 
     // E, Ψᵀ·T and D_rᵀ·T: the structural loads of a unit pressure on each box (its force A_j along the normal at
-    // its force point, through the splines), FLEXIBILITY_BLOCK boxes per solve.
+    // its force point, weighted when the model weights the theoretical forces, through the splines),
+    // FLEXIBILITY_BLOCK boxes per solve.
     std::vector<double> boxForces(n, 0.0); // bounded by the boxes, as the matrices above
     for (std::size_t first = 0; first < n; first += FLEXIBILITY_BLOCK)
     {
@@ -811,7 +829,7 @@ inline BoxFlexibility flexibilityOf(TrimStructure& structure, const assembly::Do
             const std::size_t j = first + b;
             const std::span<double> column(&loads(0, b), gSize);
             boxForces[j] = boxes[j].area;
-            addPointLoads(splines.structuralLoads(boxForces), dofMap, column);
+            addPointLoads(structuralLoadsOf(splines, weighting, boxForces), dofMap, column);
             boxForces[j] = 0.0;
             storeResultant(resultantOf(rigidModes, reference, column), flexibility.structuralResultant, j);
             for (std::size_t k = 0; k < r; ++k)

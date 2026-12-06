@@ -27,7 +27,9 @@ namespace oos::aero
 //   the body turns at ω, the boxes move at ω × r, the onset flow is −ω × r, w = (ω × r)·n / V;
 // - an AeroControlSurface of label L (radians): its boxes turn about the hinge line, the y axis of CID1, by the
 // right-hand rule; a
-//   normal n turns by δ e × n, w = −EFF δ (x × e)·n on its boxes (a linear downwash).
+//   normal n turns by δ e × n, w = −EFF δ (x × e)·n on its boxes (a linear downwash). The boxes of a second component
+//   (CID2, ALID2: the other half of an elevator, or of ailerons whose two hinge systems give opposite rotations) turn
+//   about the y axis of CID2 by the same angle.
 //
 // The accelerations RigidAccelX to RigidAngularAccelZ load the structure, not the aerodynamics; an AeroController and
 // the other AeroRigidTrimVariable labels act only through user matrices (not supported).
@@ -47,7 +49,8 @@ public:
     // An AeroControlSurface: its ID and label, its hinge line (the y axis of CID1 through its origin, in the
     // aerodynamic frame), its effectiveness, the reference chord and area of its hinge moment coefficient (CREFC,
     // CREFS), its position and hinge moment limits (PLLIM, PULIM default to ±π/2; no hinge moment limit by default) and
-    // its boxes.
+    // its boxes: those of its first component (ALID1), then those of its second (ALID2) when it has one, which turn
+    // about the hinge line of CID2.
     struct ControlSurface
     {
         std::int32_t id = 0;
@@ -64,6 +67,24 @@ public:
         std::optional<double> hingeMomentLower;
         std::optional<double> hingeMomentUpper;
         std::vector<std::size_t> boxes; // bounded by the boxes of the surface's AeroBoxList
+        // The second component: its system and list (0: none), its hinge line, and the position in `boxes` of its
+        // first box (boxes.size() without a second component).
+        std::int32_t frameId2 = 0;
+        std::int32_t aeroListId2 = 0;
+        base::Vec3 secondHinge;
+        base::Vec3 secondHingeOrigin;
+        std::size_t secondBegin = 0;
+
+        [[nodiscard]] bool hasSecondComponent() const noexcept { return secondBegin < boxes.size(); }
+        // The hinge line the box at `position` of `boxes` turns about, and a point of it.
+        [[nodiscard]] const base::Vec3& hingeAt(std::size_t position) const noexcept
+        {
+            return position < secondBegin ? hinge : secondHinge;
+        }
+        [[nodiscard]] const base::Vec3& hingeOriginAt(std::size_t position) const noexcept
+        {
+            return position < secondBegin ? hingeOrigin : secondHingeOrigin;
+        }
     };
 
     // AeroControlSurface PLLIM, PULIM: ±π/2 by default.
@@ -72,7 +93,8 @@ public:
     // The rigid-body variables with an aerodynamic effect (AngleOfAttack, SideSlip, RollRate, PitchRate, YawRate) and
     // the AeroControlSurface of the model, in the order of the stability derivatives (the control surfaces by
     // AeroControlSurface ID, then the rigid-body variables in this order). Throws SolverError for an AeroControlSurface
-    // whose hinge system is not rectangular or is missing.
+    // whose hinge system is not rectangular or is missing, or whose second component has no AeroBoxList the snapshot
+    // gives or shares a box with the first.
     TrimVariables(const input::ModelSnapshot& snapshot, const AeroReference& reference, const AeroBoxes& boxes);
 
     [[nodiscard]] const std::vector<Variable>& variables() const noexcept { return m_variables; }

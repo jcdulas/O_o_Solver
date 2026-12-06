@@ -365,7 +365,8 @@ export interface LaminateShear {
 
 // What a run cost. The stages are those the analysis measures, in the order it runs them (statics: setup, assembly,
 // loadBasis, factorisation, solve, recovery; modes: setup, assembly, eigenvalues, recovery; buckling: preload,
-// assembly, eigenvalues, recovery; aeroelastic: setup, assembly, factorisation, flexibility, aerodynamics, trim).
+// assembly, eigenvalues, recovery; aeroelastic: setup, assembly, factorisation, flexibility, aerodynamics, trim, and
+// divergence when a subcase has a divergence analysis).
 export interface RunReport {
   threads: number;         // the threads of the run, the calling thread included
   kernel: string;          // the dense kernel family: "reference", "avx2", "avx512" or "wasm128"
@@ -394,12 +395,24 @@ export interface TrimSubcaseResult {
   hingeMomentDerivatives: { surface: string; atReference: Float64Array; perVariable: Float64Array }[];
   pressures: Float64Array; boxForces: Float64Array; boxMoments: Float64Array;
   hingeMoments: Float64Array; supportAccelerations: Float64Array;
+  // A trim with more free variables than supported DOFs: the smallest control surface deflections within the limits,
+  // and what sits on a limit (the labels of the variables, "the hinge moment of <label>").
+  isRedundant: boolean; limitsReached: string[];
   monitorLoads: { name: string; loads: Float64Array }[];
   monitor3Loads: { name: string; loads: Float64Array }[];
 }
+// The divergence analysis of a subcase (DivergenceSelection): at each Mach number of its AeroDivergence card, the
+// lowest dynamic pressures at which the structure held at its supports diverges, increasing (empty: it does not
+// diverge); isComplete is false when the search stopped before every root was settled (a warning says so).
+export interface DivergenceSubcaseResult {
+  subcase: number; divergenceSet: number; rootCount: number;
+  machs: { mach: number; dynamicPressures: Float64Array; isComplete: boolean }[];
+}
 export interface AeroelasticResult {
   boxIds: Int32Array; surfaces: string[]; referenceChord: number; referenceSpan: number; referenceArea: number;
-  symmetryXz: number; symmetryXy: number; configuration: string; subcases: TrimSubcaseResult[];
+  symmetryXz: number; symmetryXy: number; configuration: string;
+  subcases: TrimSubcaseResult[];         // the subcases with a trim (TrimSelection)
+  divergence: DivergenceSubcaseResult[]; // the subcases with a divergence analysis (DivergenceSelection)
   basicToReference: Float64Array; referenceOffset: Float64Array;
   surfaceDefinitions: { id: number; label: string; referenceChord: number; referenceArea: number;
     positionLower: number; positionUpper: number; hingeMomentLower: number | null; hingeMomentUpper: number | null }[];

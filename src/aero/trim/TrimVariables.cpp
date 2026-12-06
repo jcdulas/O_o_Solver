@@ -25,6 +25,52 @@ constexpr std::string_view PITCH_RATE = AERODYNAMIC_RIGID_BODY_LABELS[3];
 constexpr std::string_view YAW_RATE = AERODYNAMIC_RIGID_BODY_LABELS[4];
 const base::Vec3 FLOW{1.0, 0.0, 0.0};
 
+// The box IDs of an AeroBoxList of the snapshot (its THRU runs expanded), sorted; nothing when the snapshot does not
+// have the list.
+std::optional<std::vector<std::int32_t>> boxListItems(const input::ModelSnapshot& snapshot, std::int32_t listId)
+{
+    const input::CardTable* table = snapshot.findAeroCardTable("AeroBoxList");
+    if (table == nullptr)
+        return std::nullopt;
+    const std::span<const std::int32_t> ids = table->ids();
+    const auto found = std::find(ids.begin(), ids.end(), listId);
+    if (found == ids.end())
+        return std::nullopt;
+    const auto row = static_cast<std::int64_t>(found - ids.begin());
+    const base::NestedListView<std::int32_t> runs = table->reader().nestedLists<std::int32_t>("runs");
+    std::vector<std::int32_t> items;
+    for (std::int64_t k = 0; k < runs.itemCount(row); ++k)
+    {
+        const std::span<const std::int32_t> run = runs.item(row, k);
+        for (std::int32_t id = run[0]; id <= run[1]; ++id)
+            items.push_back(id);
+    }
+    std::sort(items.begin(), items.end());
+    return items;
+}
+
+// The hinge line of a component of an AeroControlSurface: the y axis of its rectangular system `frameId` (`field`
+// names it in the messages), in the aerodynamic frame, and its origin.
+struct HingeLine
+{
+    base::Vec3 direction;
+    base::Vec3 origin;
+};
+
+HingeLine hingeLineOf(const input::ModelSnapshot& snapshot, const AeroReference& reference, std::int32_t frameId,
+                      const std::string& label, const char* field)
+{
+    const std::string card = base::concatenate({"AeroControlSurface AeroControlSurface.", field});
+    const input::CoordinateFrame frame = frameOf(snapshot, frameId, card.c_str());
+    if (frame.kind != input::CoordinateFrame::Kind::Rectangular)
+        throw base::SolverError(base::concatenate(
+            {"AeroControlSurface ", label, ": expected a rectangular AeroControlSurface.", field,
+             " (its y axis is the hinge line), found a cylindrical or spherical system; use a RectFrame2"}));
+    return {base::normalized(reference.directionInAeroFrame(
+                base::Vec3{frame.axes(0, 1), frame.axes(1, 1), frame.axes(2, 1)})),
+            reference.pointInAeroFrame(frame.origin)};
+}
+
 bool isAerodynamicRigidBody(std::string_view label)
 {
     return std::find(AERODYNAMIC_RIGID_BODY_LABELS.begin(), AERODYNAMIC_RIGID_BODY_LABELS.end(), label) !=
@@ -76,7 +122,11 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
                 return std::nullopt;
             return column[static_cast<std::size_t>(row)];
         };
-        const base::ValidityView hasSecond = table.validity("frameId2");
+        const base::ValidityView hasSecond = table.validity("aeroListId2");
+        const std::span<const std::int32_t> secondFrames =
+            table.values<std::int32_t>("frameId2", base::NullPolicy::Allow);
+        const std::span<const std::int32_t> secondLists =
+            table.values<std::int32_t>("aeroListId2", base::NullPolicy::Allow);
         const base::ListView<std::int32_t> boxIds = table.lists<std::int32_t>("boxes", base::NullPolicy::Allow);
         const base::ValidityView hasBoxes = table.validity("boxes");
         for (std::int64_t row = 0; row < table.rowCount(); ++row)
@@ -92,31 +142,54 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
             surface.positionUpper = limitOf(upperPositions, hasUpperPosition, row).value_or(DEFAULT_POSITION_LIMIT);
             surface.hingeMomentLower = limitOf(lowerMoments, hasLowerMoment, row);
             surface.hingeMomentUpper = limitOf(upperMoments, hasUpperMoment, row);
-            if (hasSecond.isValid(row))
-                throw base::SolverError(base::concatenate({"AeroControlSurface ", surface.label,
-                                                           ": a second component (AeroControlSurface.frameId2, "
-                                                           "AeroControlSurface.boxListId2) is not supported yet; "
-                                                           "split the surface into two AeroControlSurface"}));
-            const input::CoordinateFrame hingeFrame =
-                frameOf(snapshot, frameIds[index], "AeroControlSurface AeroControlSurface.frameId1");
-            if (hingeFrame.kind != input::CoordinateFrame::Kind::Rectangular)
-                throw base::SolverError(base::concatenate(
-                    {"AeroControlSurface ", surface.label,
-                     ": expected a rectangular AeroControlSurface.frameId1 (its y axis is the hinge line), "
-                     "found a cylindrical or spherical system; use a RectFrame2"}));
-            surface.hinge = base::normalized(reference.directionInAeroFrame(
-                base::Vec3{hingeFrame.axes(0, 1), hingeFrame.axes(1, 1), hingeFrame.axes(2, 1)}));
-            surface.hingeOrigin = reference.pointInAeroFrame(hingeFrame.origin);
+            const HingeLine firstLine = hingeLineOf(snapshot, reference, frameIds[index], surface.label, "frameId1");
+            surface.hinge = firstLine.direction;
+            surface.hingeOrigin = firstLine.origin;
+            // The second component: the boxes of its own list, which turn about the hinge line of its own system.
+            std::vector<std::int32_t> secondItems;
+            if (hasSecond.isValid(row) && secondLists[index] != 0)
+            {
+                surface.frameId2 = secondFrames[index];
+                surface.aeroListId2 = secondLists[index];
+                const HingeLine secondLine =
+                    hingeLineOf(snapshot, reference, surface.frameId2, surface.label, "frameId2");
+                surface.secondHinge = secondLine.direction;
+                surface.secondHingeOrigin = secondLine.origin;
+                std::optional<std::vector<std::int32_t>> items = boxListItems(snapshot, surface.aeroListId2);
+                if (!items)
+                    throw base::SolverError(base::concatenate(
+                        {"AeroControlSurface ", surface.label, ": expected the AeroBoxList ",
+                         std::to_string(surface.aeroListId2),
+                         " of its second component (AeroControlSurface.boxListId2) among the card tables of the "
+                         "model, found none; add the AeroBoxList card"}));
+                secondItems = std::move(*items);
+                if (surface.aeroListId1 != 0)
+                    if (const auto firstItems = boxListItems(snapshot, surface.aeroListId1))
+                        for (const std::int32_t id : *firstItems)
+                            if (std::binary_search(secondItems.begin(), secondItems.end(), id))
+                                throw base::SolverError(base::concatenate(
+                                    {"AeroControlSurface ", surface.label, ": box ", std::to_string(id),
+                                     " is in the lists of both components (AeroControlSurface.boxListId1 and "
+                                     "boxListId2), which turn about different hinge lines; keep it in one"}));
+            }
             surface.effectiveness = hasEffectiveness.isValid(row) ? effectiveness[index] : 1.0;
             // AeroControlSurface: CREFC and CREFS default to 1.0.
             if (hasReferences && hasChord.isValid(row))
                 surface.referenceChord = chords[index];
             if (hasReferences && hasArea.isValid(row))
                 surface.referenceArea = areas[index];
-            if (hasBoxes.isValid(row))
+            // The boxes of the first component, then those of the second.
+            for (const bool ofSecond : {false, true})
+            {
+                if (ofSecond)
+                    surface.secondBegin = surface.boxes.size();
+                if (!hasBoxes.isValid(row))
+                    continue;
                 for (const std::int32_t id : boxIds[row])
-                    if (const std::optional<std::size_t> box = boxes.find(id))
-                        surface.boxes.push_back(*box);
+                    if (std::binary_search(secondItems.begin(), secondItems.end(), id) == ofSecond)
+                        if (const std::optional<std::size_t> box = boxes.find(id))
+                            surface.boxes.push_back(*box);
+            }
             m_variables.push_back({surface.label, true});
             m_surfaces.push_back(std::move(surface));
         }
@@ -176,9 +249,12 @@ void TrimVariables::normalwashOf(std::string_view labelName, std::span<double> n
     {
         if (surface.label != label)
             continue;
-        const base::Vec3 axis = base::cross(FLOW, surface.hinge);
-        for (const std::size_t box : surface.boxes)
+        for (std::size_t position = 0; position < surface.boxes.size(); ++position)
+        {
+            const std::size_t box = surface.boxes[position];
+            const base::Vec3 axis = base::cross(FLOW, surface.hingeAt(position));
             normalwash[box] = -surface.effectiveness * base::dot(axis, boxes[box].normal);
+        }
         return;
     }
     if (label == ANGLE_OF_ATTACK || label == SIDE_SLIP)

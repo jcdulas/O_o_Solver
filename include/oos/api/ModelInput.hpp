@@ -63,6 +63,9 @@ public:
     void addMaterialTable(const std::string& card, std::vector<std::uint8_t> package);
     void addLoadCardTable(const std::string& card, std::vector<std::uint8_t> package);
     void addAeroCardTable(const std::string& card, const std::string& idColumn, std::vector<std::uint8_t> package);
+    // The integer column that keys the card table of an aerodynamic card: "id", but for the cards that have none and
+    // are found by their control vector (AeroDownwash, AeroPressureVector, AeroForceVector: "controlVectorId").
+    [[nodiscard]] static std::string aeroCardIdColumn(const std::string& card);
 
     // The rotation of each grid point's displacement system to the basic system, 9 values per grid point in the rows
     // of the "nodes" table (O_o_Model's displacementRotations).

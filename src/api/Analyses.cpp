@@ -1,3 +1,4 @@
+#include "oos/output/monitors/MonitorDefinitions.hpp"
 #include "oos/api/Analyses.hpp"
 
 #include "AdaptiveShellStatics.hpp"
@@ -251,6 +252,9 @@ RunReport trimReport(const solutions::TrimResults& results, linalg::KernelKind k
                      {"flexibility", t.flexibility},
                      {"aerodynamics", t.aerodynamics},
                      {"trim", t.trim}};
+    // The divergence stage of a run with a divergence analysis (a trim alone keeps the six stages above).
+    if (!results.divergence.empty())
+        report.stages.push_back({"divergence", t.divergence});
     return report;
 }
 
@@ -436,6 +440,11 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
     options.cornerResults = settings.cornerResults;
     options.links = aero::trimLinks(snapshot);
     options.links.insert(options.links.end(), settings.links.begin(), settings.links.end());
+    // The monitor points the model declares (MonitorIntegratedLoad1, MonitorNodeForceSum3), resolved by O_o_Model.
+    base::DiagnosticSink monitorSink;
+    output::MonitorDefinitions monitors = output::monitorDefinitionsOf(snapshot, monitorSink);
+    options.monitorPoints = std::move(monitors.integratedLoads);
+    options.monitorPoints3 = std::move(monitors.nodeForceSums);
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     std::vector<base::Diagnostic> planDiagnostics;
@@ -455,6 +464,8 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
     output.aeroelastic =
         std::make_shared<solutions::TrimResults>(solutions::TrimSolution(snapshot, options).run(budget));
     output.diagnostics = output.aeroelastic->diagnostics;
+    for (const base::Diagnostic& diagnostic : monitorSink.diagnostics())
+        output.diagnostics.push_back(diagnostic);
     addPlanDiagnostics(output.diagnostics, planDiagnostics);
     output.tables = std::move(output.aeroelastic->arrays);
     output.report = trimReport(*output.aeroelastic, options.kernel);

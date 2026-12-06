@@ -500,9 +500,23 @@ py::dict results(api::AnalysisOutput&& run)
             subcases.append(
                 py::dict("subcase"_a = s.subcase, "mach"_a = s.mach, "dynamic_pressure"_a = s.dynamicPressure,
                          "variables"_a = variables, "pressures"_a = view(s.pressures, owner),
-                         "box_forces"_a = view(s.boxForces, owner), "box_moments"_a = view(s.boxMoments, owner)));
+                         "box_forces"_a = view(s.boxForces, owner), "box_moments"_a = view(s.boxMoments, owner),
+                         // A trim with redundant control surfaces, and what sits on one of its limits.
+                         "is_redundant"_a = s.isRedundant, "limits_reached"_a = s.limitsReached));
         }
-        out["aeroelastic"] = py::dict("box_ids"_a = view(r.aeroelastic->boxIds, owner), "subcases"_a = subcases);
+        // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures.
+        py::list divergence;
+        for (const auto& s : r.aeroelastic->divergence)
+        {
+            py::list machs;
+            for (const auto& m : s.machs)
+                machs.append(py::dict("mach"_a = m.mach, "dynamic_pressures"_a = view(m.dynamicPressures, owner),
+                                      "is_complete"_a = m.isComplete));
+            divergence.append(py::dict("subcase"_a = s.subcase, "divergence_set"_a = s.divergenceSet,
+                                       "root_count"_a = s.rootCount, "machs"_a = machs));
+        }
+        out["aeroelastic"] = py::dict("box_ids"_a = view(r.aeroelastic->boxIds, owner), "subcases"_a = subcases,
+                                      "divergence"_a = divergence);
     }
     return out;
 }
@@ -677,7 +691,7 @@ PYBIND11_MODULE(_native, m)
                  else if (group == "loads")
                      b.addLoadCardTable(name, std::move(data));
                  else if (group == "aero")
-                     b.addAeroCardTable(name, "id", std::move(data));
+                     b.addAeroCardTable(name, api::ModelInput::aeroCardIdColumn(name), std::move(data));
                  else
                      throw py::value_error("Unknown card category: " + group);
              })

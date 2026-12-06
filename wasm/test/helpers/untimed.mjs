@@ -7,11 +7,12 @@
 
 import { cases } from "./register.mjs";
 
-const ALL_SUITES = ["smoke", "optimization", "aggregates", "modal-derivatives", "trim-derivatives", "buckling-derivatives",
-  "beam-derivatives", "studies", "static-inputs", "threading", "static-matrix", "connections", "controls",
-  "mixed-hybrid", "mixed-hybrid-geometry", "mixed-hybrid-energy", "condensation", "reader-fixes", "bar-stations",
-  "composites", "eigen-solvers", "eigen-derivatives", "grid-point-stresses",
-  "review-assembly", "review-bindings", "review-design", "review-elements", "review-reduction", "review-solutions"];
+const ALL_SUITES = ["smoke", "optimization", "aggregates", "modal-derivatives", "trim-derivatives", "divergence",
+  "trim-complete", "splines", "bodies", "supersonic", "buckling-derivatives", "beam-derivatives", "studies", "static-inputs",
+  "threading", "static-matrix", "connections", "controls", "mixed-hybrid", "mixed-hybrid-geometry",
+  "mixed-hybrid-energy", "condensation", "reader-fixes", "bar-stations", "composites", "eigen-solvers",
+  "eigen-derivatives", "grid-point-stresses", "review-assembly", "review-bindings", "review-design",
+  "review-elements", "review-reduction", "review-solutions"];
 const SLOWEST_SHOWN = 8;
 
 const words = process.argv.slice(2);

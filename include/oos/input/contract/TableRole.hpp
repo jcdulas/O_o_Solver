@@ -67,9 +67,10 @@ enum class TableRole
     DirectMatrixShapes, // directMatrixShapes: directMatricesTable(detail="matrices"), a row a matrix (contract 57)
     DirectMatrices,     // directMatricesTable(full=True): the terms of DownwashMatrix, AeroPressureMatrix,
                         // AeroWeightingMatrix, AeroWeightingFactor (contract 57)
+    MonitorPoints,      // aeroMonitorPointsTable: the monitor points with the boxes, grid points and elements they sum
 };
 
-inline constexpr std::array<TableRole, 50> ALL_TABLE_ROLES{TableRole::Nodes,
+inline constexpr std::array<TableRole, 51> ALL_TABLE_ROLES{TableRole::Nodes,
                                                            TableRole::ScalarPoints,
                                                            TableRole::Materials,
                                                            TableRole::Spc,
@@ -118,7 +119,8 @@ inline constexpr std::array<TableRole, 50> ALL_TABLE_ROLES{TableRole::Nodes,
                                                            TableRole::Splines,
                                                            TableRole::SplineNodes,
                                                            TableRole::DirectMatrixShapes,
-                                                           TableRole::DirectMatrices};
+                                                           TableRole::DirectMatrices,
+                                                           TableRole::MonitorPoints};
 
 // The name of a role: "singlePointConstrTable", "nodes".
 [[nodiscard]] std::string_view tableName(TableRole role) noexcept;

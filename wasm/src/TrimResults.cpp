@@ -144,6 +144,11 @@ val trimResultsObject(const solutions::TrimResults& results)
         item.set("boxMoments", numbers(source.boxMoments));
         item.set("hingeMoments", numbers(source.hingeMoments));
         item.set("supportAccelerations", numbers(source.supportAccelerations));
+        item.set("isRedundant", source.isRedundant);
+        auto limitsReached = val::array();
+        for (const std::string& name : source.limitsReached)
+            limitsReached.call<void>("push", name);
+        item.set("limitsReached", limitsReached);
         auto monitors = val::array();
         for (std::size_t i = 0; i < source.monitorLoads.size(); ++i)
         {
@@ -168,6 +173,27 @@ val trimResultsObject(const solutions::TrimResults& results)
         subcases.call<void>("push", item);
     }
     result.set("subcases", subcases);
+    // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures.
+    auto divergence = val::array();
+    for (const auto& source : results.divergence)
+    {
+        auto item = val::object();
+        item.set("subcase", source.subcase);
+        item.set("divergenceSet", source.divergenceSet);
+        item.set("rootCount", static_cast<double>(source.rootCount));
+        auto machs = val::array();
+        for (const auto& atMach : source.machs)
+        {
+            auto value = val::object();
+            value.set("mach", atMach.mach);
+            value.set("dynamicPressures", numbers(atMach.dynamicPressures));
+            value.set("isComplete", atMach.isComplete);
+            machs.call<void>("push", value);
+        }
+        item.set("machs", machs);
+        divergence.call<void>("push", item);
+    }
+    result.set("divergence", divergence);
     return result;
 }
 } // namespace oos::wasm

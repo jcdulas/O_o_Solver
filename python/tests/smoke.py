@@ -280,6 +280,49 @@ assert curvature["report"]["uses_trim_tangents"]
 np.testing.assert_allclose(curvature["values"], (plus.gradients()["responses"][4] -
                            minus.gradients()["responses"][4]) / 0.00002, rtol=2e-5)
 
+# The divergence of a rigid wing on a pitch spring (wasm/test/cases/divergence.mjs): chord 1, span 2, pivot at
+# mid-chord, a spring of 1000. One root at each Mach number of the card, lower as the Mach number rises, and at the Mach
+# number of the trim the spring over the pitching moment slope about the pivot, S (c CMY + x CZ).
+pivoted = "\n".join([
+    "[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1", "SubcaseStart;1",
+    "TrimSelection;5", "DivergenceSelection;7", "[model]", "Node;1;;0.;0.;0.", "Node;2;;1.;0.;0.",
+    "Node;3;;1.;2.;0.", "Node;4;;0.;2.;0.", "Node;10;;0.5;1.;0.", "RigidBodyStar;90;10;123456;1;2;3;4",
+    "SinglePointConstrList;1;12346;10", "SpringDofInline;20;1000.;10;5", "AeroStaticParams;;;1.;2.;2.",
+    "AeroLiftingPanelProp1;10", "AeroLiftingPanel1;100;10;;4;4;;;1;0.;0.;0.;1.;0.;2.;0.;1.",
+    "IdListSet1;50;1;2;3;4", "AeroSurfaceSpline1;60;100;100;115;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroTrim;5;0.3;100.;AngleOfAttack;0.05", "AeroDivergence;7;2;0.;0.3;0.6",
+    # A monitor point on every box of the panel: the model library resolves its component for the solver.
+    "AeroComponent;PANEL;AeroPanels;100", "MonitorIntegratedLoad1;MPANEL;the panel;123456;PANEL;0;0.;0.;0.", ""])
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "pivoted-wing.oos"
+    path.write_text(pivoted)
+    pivoted_run = oo_solver.model_from_reader(oo_model.read_model(path)).run("aeroelastic")
+aeroelastic = pivoted_run["aeroelastic"]
+assert not any(d["code"] == "monitor-unresolved" for d in pivoted_run["diagnostics"])
+(diverging,) = aeroelastic["divergence"]
+assert (diverging["subcase"], diverging["divergence_set"], diverging["root_count"]) == (1, 7, 2)
+assert [at_mach["mach"] for at_mach in diverging["machs"]] == [0., 0.3, 0.6]
+assert all(at_mach["is_complete"] and len(at_mach["dynamic_pressures"]) == 1 for at_mach in diverging["machs"])
+pressures = [at_mach["dynamic_pressures"][0] for at_mach in diverging["machs"]]
+assert pressures[0] > pressures[1] > pressures[2]
+np.testing.assert_allclose(pressures, [605.725887, 590.934924, 541.116359], rtol=1e-8)
+assert not aeroelastic["subcases"][0]["is_redundant"] and aeroelastic["subcases"][0]["limits_reached"] == []
+
+# The same wing above Mach 1, where the boxes are panels of constant pressure: the trim and one divergence root.
+supersonic = pivoted.replace("AeroTrim;5;0.3;", "AeroTrim;5;1.5;").replace("AeroDivergence;7;2;0.;0.3;0.6",
+                                                                           "AeroDivergence;7;2;1.5;2.5")
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / "pivoted-wing-supersonic.oos"
+    path.write_text(supersonic)
+    supersonic_run = oo_solver.model_from_reader(oo_model.read_model(path)).run("aeroelastic")
+assert supersonic_run["aeroelastic"]["subcases"][0]["mach"] == 1.5
+assert float(np.sum(supersonic_run["aeroelastic"]["subcases"][0]["box_forces"])) > 0.
+(supersonic_divergence,) = supersonic_run["aeroelastic"]["divergence"]
+assert [at_mach["mach"] for at_mach in supersonic_divergence["machs"]] == [1.5, 2.5]
+supersonic_pressures = [at_mach["dynamic_pressures"][0] for at_mach in supersonic_divergence["machs"]]
+# The lift falls and the centre of pressure moves back as the Mach number rises: the wing diverges later.
+assert 0. < supersonic_pressures[0] < supersonic_pressures[1]
+
 # Physical coordinate gradients are available even when the model has no design variables.
 wing_point = oo_solver.prepare_optimization(oo_model.read_model(wing.with_name("trim-rbe3-wing.oos")),
     analysis={"aeroelastic": [1], "buckling": [2]}).evaluate([])

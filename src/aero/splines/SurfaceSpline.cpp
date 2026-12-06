@@ -4,6 +4,7 @@
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/linalg/dense/DenseLu.hpp"
 
+#include <stdexcept>
 #include <cmath>
 #include <numbers>
 #include <string>
@@ -22,8 +23,10 @@ constexpr std::size_t POLYNOMIAL_TERMS = 3;
 // covariance) is below this share of the larger: the plane of the spline is then undetermined (a beam spline fits).
 constexpr double COLLINEAR_SPREAD_RATIO = 1.0e-20;
 
+} // namespace
+
 // Whether the points lie on a line (see COLLINEAR_SPREAD_RATIO).
-bool areOnALine(std::span<const std::array<double, 2>> points)
+bool SurfaceSpline::areOnALine(std::span<const std::array<double, 2>> points)
 {
     double meanX = 0.0;
     double meanY = 0.0;
@@ -50,8 +53,6 @@ bool areOnALine(std::span<const std::array<double, 2>> points)
     return !(larger > 0.0) || smaller <= COLLINEAR_SPREAD_RATIO * larger;
 }
 
-} // namespace
-
 double SurfaceSpline::kernel(double rSquared)
 {
     return rSquared > 0.0 ? rSquared * std::log(rSquared) / PLATE_FACTOR : 0.0;
@@ -64,10 +65,49 @@ double SurfaceSpline::kernelSlope(double dx, double dy)
     return rSquared > 0.0 ? 2.0 * dx * (std::log(rSquared) + 1.0) / PLATE_FACTOR : 0.0;
 }
 
+double SurfaceSpline::Kernel::value(double rSquared) const
+{
+    if (kind == KernelKind::Plate)
+        return kernel(rSquared);
+    const double rho = std::sqrt(rSquared) / radius;
+    if (rho >= 1.0)
+        return 0.0;
+    const double left = 1.0 - rho;
+    return kind == KernelKind::Wendland0 ? left * left : left * left * left * left * (4.0 * rho + 1.0);
+}
+
+double SurfaceSpline::Kernel::slope(double dx, double dy) const
+{
+    if (kind == KernelKind::Plate)
+        return kernelSlope(dx, dy);
+    const double r = std::sqrt(dx * dx + dy * dy);
+    const double rho = r / radius;
+    if (rho >= 1.0 || r == 0.0)
+        return 0.0;
+    const double left = 1.0 - rho;
+    // dφ/dr: −2·(1 − ρ) / R for WendlandFunction0, −20·ρ·(1 − ρ)³ / R for WendlandFunction2; times ∂r/∂x = dx / r.
+    const double radial =
+        kind == KernelKind::Wendland0 ? -2.0 * left / radius : -20.0 * rho * left * left * left / radius;
+    return radial * dx / r;
+}
+
 SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::array<double, 2>> points, double dz,
                                                         std::span<const std::array<double, 2>> targets,
                                                         base::MemoryBudget& budget, Geometry* keep)
 {
+    return interpolate(points, dz, targets, budget, keep, Kernel{});
+}
+
+SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::array<double, 2>> points, double dz,
+                                                        std::span<const std::array<double, 2>> targets,
+                                                        base::MemoryBudget& budget, Geometry* keep,
+                                                        const Kernel& kernel)
+{
+    if (keep != nullptr && kernel.kind != KernelKind::Plate)
+        throw std::invalid_argument("SurfaceSpline::interpolate: the geometry of a shape derivative is kept for the "
+                                    "plate spline only");
+    if (kernel.kind != KernelKind::Plate && !(kernel.radius > 0.0))
+        throw std::invalid_argument("SurfaceSpline::interpolate: a Wendland function needs a positive radius");
     const std::size_t n = points.size();
     if (n < POLYNOMIAL_TERMS || areOnALine(points))
         throw base::SolverError(
@@ -90,7 +130,7 @@ SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::arr
         {
             const double dx = points[j][0] - points[i][0];
             const double dy = points[j][1] - points[i][1];
-            system(POLYNOMIAL_TERMS + j, POLYNOMIAL_TERMS + i) = kernel(dx * dx + dy * dy);
+            system(POLYNOMIAL_TERMS + j, POLYNOMIAL_TERMS + i) = kernel.value(dx * dx + dy * dy);
         }
         system(POLYNOMIAL_TERMS + j, POLYNOMIAL_TERMS + j) += dz;
     }
@@ -119,8 +159,8 @@ SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::arr
                 const double dx = x - points[j][0];
                 const double dy = y - points[j][1];
                 const double force = coefficients(POLYNOMIAL_TERMS + j, i);
-                plunge += force * kernel(dx * dx + dy * dy);
-                slope += force * kernelSlope(dx, dy);
+                plunge += force * kernel.value(dx * dx + dy * dy);
+                slope += force * kernel.slope(dx, dy);
             }
             result.plunge(t, i) = plunge;
             result.slope(t, i) = slope;

@@ -110,8 +110,17 @@ const LOAD_PRECISION_COLUMNS = ["id", "significantDigits"];
 // The aeroelastic model of a static aeroelastic trim, taken when the model has aerodynamic panels.
 const AERO_TABLES = ["aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
   "aeroTrimCasesTable", "splinesTable", "splineNodes"];
-const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroBoxList: "id",
-  AeroRigidTrimVariable: "id", AeroTrimLink: "id" };
+const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroSplineEquation3: "id", AeroRigidSpline: "id",
+  AeroSurfaceSpline1: "id", AeroSurfaceSpline4: "id", AeroBodyProp2: "id",
+  AeroBoxList: "id",
+  AeroRigidTrimVariable: "id", AeroTrimLink: "id", AeroDivergence: "id", AeroControlSchedule: "id",
+  AeroFactorList: "id", AeroControlVector: "id", AeroDownwash: "controlVectorId",
+  AeroPressureVector: "controlVectorId", AeroForceVector: "controlVectorId" };
+// The direct matrix input of a trim (the downwash and pressure matrices of the model, those the user vectors of a
+// trim variable name): the matrices, then their terms.
+const DIRECT_MATRIX_CARDS = ["DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference",
+  "DirectMatrixAeroK"];
+const MONITOR_POINT_CARDS = ["MonitorIntegratedLoad1", "MonitorNodeForceSum3"];
 const AERO_PANEL_CARDS = ["AeroLiftingPanel1", "AeroBody2", "AeroMachBoxPanel3", "AeroStripPanel4",
   "AeroPistonPanel5"];
 // The element deformations: the axial deformation cards, one row per card.
@@ -481,6 +490,13 @@ export class OosSolver {
         for (const [card, idColumn] of Object.entries(AERO_CARDS)) {
           if ((counts[card] ?? 0) > 0)
             input.addAeroCardTable(card, idColumn, packageOf(reader.cardTable(deck, card, null)));
+        }
+        // The monitor points the model declares, with what each one sums resolved.
+        if (MONITOR_POINT_CARDS.some((card) => (counts[card] ?? 0) > 0) && hasQuery("aeroMonitorPointsTable"))
+          putTable("aeroMonitorPointsTable", packageOf(query("aeroMonitorPointsTable")));
+        if (DIRECT_MATRIX_CARDS.some((card) => (counts[card] ?? 0) > 0) && hasQuery("directMatricesTable")) {
+          putTable("directMatrixShapes", packageOf(query("directMatricesTable", { detail: "matrices" })));
+          putTable("directMatricesTable", packageOf(query("directMatricesTable")));
         }
       }
       const model = input.build();

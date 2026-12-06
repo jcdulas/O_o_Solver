@@ -2,6 +2,7 @@
 #include "oos/aero/geometry/AeroBoxes.hpp"
 #include "oos/aero/geometry/AeroReference.hpp"
 #include "oos/aero/splines/BeamSpline.hpp"
+#include "oos/aero/splines/FinitePlateSpline.hpp"
 #include "oos/aero/splines/SurfaceSpline.hpp"
 #include "oos/base/math/Vec3.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
@@ -34,20 +35,30 @@ struct BoxMotion
 };
 
 // The interpolation between the structure and the boxes of a static aeroelastic model: the splines of the model
-// (splinesTable, splineNodes, the AeroBeamSpline2, AeroBeamSpline5 and AeroBoxList cards), the matrix GKA:
-// AeroSurfaceSpline1 and AeroSurfaceSpline4 (method InfinitePlateSpline or ThinPlateSpline: SurfaceSpline) in the plane
-// of their panel, AeroBeamSpline2 and AeroBeamSpline5 (BeamSpline) along the y axis of their CID projected in that
-// plane. Each spline moves its boxes (usage Displacement or Both) from the translation normal to the plane (and, for a
-// beam, the rotations about the in-plane axes) of its structural points, and gives the aerodynamic loads of its boxes
-// (usage Force or Both) to them by the transpose: a force F along the normal of a box at its force point is the load
-// (F, F (x_f − x_c)) on its plunge and slope at its center, so that the virtual work of the box loads equals that of
-// the structural loads. As the splines reproduce the rigid motions exactly, the structural loads have the resultant of
-// the box loads.
+// (splinesTable, splineNodes, and the card tables of the splines and of the AeroBoxList), the matrix GKA.
+// AeroSurfaceSpline1 and AeroSurfaceSpline4 work in the plane of their panel: the infinite plate spline (method
+// InfinitePlateSpline or ThinPlateSpline: SurfaceSpline), the finite plate spline (FiniteSurfaceSpline:
+// FinitePlateSpline) and, for an AeroSurfaceSpline4, the radial interpolation (RigidSurfaceSpline, with its Wendland
+// function: SurfaceSpline). AeroBeamSpline2 and AeroBeamSpline5 (BeamSpline) work along the y axis of their CID
+// projected in that plane. Each spline moves its boxes (usage Displacement or Both) from the translation normal to
+// the plane (and, for a beam, the rotations about the in-plane axes) of its structural points, and gives the
+// aerodynamic loads of its boxes (usage Force or Both) to them by the transpose: a force F along the normal of a box
+// at its force point is the load (F, F (x_f − x_c)) on its plunge and slope at its center, so that the virtual work of
+// the box loads equals that of the structural loads. As the splines reproduce the rigid motions exactly, the
+// structural loads have the resultant of the box loads.
 //
-// Refused (UnsupportedCardError): METH FPS (the finite plate spline) and RIS, AeroSplineEquation3,
-// AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7, AeroUserSpline. A box moved by two splines, or loaded by two, is a
-// SolverError (a box is splined once), as is a beam spline whose CID is a cylindrical or spherical system (its axis is
-// the y axis of a rectangular one).
+// The elements of a slender body (AeroBoxes: a box per degree of freedom) are splined as boxes are: a beam spline on
+// them runs along the body, whatever the system of its card, and a body that moves along z and y takes two splines
+// from one card, one for each direction.
+//
+// Two cards write their structural degrees of freedom themselves. An AeroSplineEquation3 gives one component of one
+// box, its plunge (component 3) or its rotation about its span (component 5, minus the slope), as a combination of
+// components of grid points in their displacement systems; a box may have one equation for each. An AeroRigidSpline
+// moves its boxes as the rigid body that six components of grid points hold.
+//
+// Refused (UnsupportedCardError): AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7, AeroUserSpline. A box moved by two
+// splines, or loaded by two, is a SolverError (a box is splined once), as is a beam spline whose CID is a cylindrical
+// or spherical system (its axis is the y axis of a rectangular one).
 //
 // Thread-safety: immutable. Ownership: owns its matrices (budgeted: each spline's boxes × its unknowns); borrows the
 // boxes.
@@ -97,9 +108,16 @@ public:
         base::Vec3 moment;
     };
     [[nodiscard]] std::vector<PointLoad> structuralLoads(std::span<const double> boxForces) const;
+    // The same for loads at the centers of the boxes (the k set: `centerForces` along the normals, `centerMoments`
+    // working in the slopes, one of each per box), as a weighting of the theoretical forces gives them
+    // (aero::ForceWeighting).
+    [[nodiscard]] std::vector<PointLoad> structuralLoads(std::span<const double> centerForces,
+                                                         std::span<const double> centerMoments) const;
 
 private:
     SplineMatrix(const AeroBoxes& boxes, const AeroReference& reference) : m_boxes(&boxes), m_reference(reference) {}
+    // The load `load` on the unknown `unknown` of a spline, as a force or a moment at its grid point (basic system).
+    [[nodiscard]] PointLoad pointLoadOf(const Spline& spline, std::size_t unknown, double load) const;
     const AeroBoxes* m_boxes;
     AeroReference m_reference;
     std::vector<Spline> m_splines; // bounded by the SPLINE cards

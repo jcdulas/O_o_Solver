@@ -1,59 +1,104 @@
 # `aero`
 
-Aerodynamics of the static aeroelastic solution (SOL 144): boxes, doublet-lattice at zero frequency, splines, trim.
+Aerodynamics of the static aeroelastic solution (SOL 144): boxes, doublet-lattice at zero frequency below Mach 1 and
+panels of constant pressure above, splines, trim.
 
 It may use `base`, `linalg`, `input`, `elements`, `assembly`, `reduction`. The trim solution itself is
 `solutions/sol144/TrimSolution`, one layer up, because it needs the structural solver.
 
-Folders: `geometry/`, `dlm/`, `splines/`, `trim/`, `outputs/`. Where to start reading: the folders in that order,
-which is the order in which the pieces depend on one another.
+Folders: `geometry/`, `dlm/`, `supersonic/`, `splines/`, `trim/`, `divergence/`, `outputs/`. Where to start reading:
+the folders in that order, which is the order in which the pieces depend on one another.
 
 ## `geometry/`
 
 - `AeroReference`: the AeroStaticParams (ACSID, RCSID, REFC, REFB, REFS, SYMXZ, SYMXY) read from O_o_Model's
   `aeroReferenceTable`, with the frames of ACSID and RCSID from `coordsTable`.
+- `AeroBodies`: the slender bodies (AeroBody2, AeroBodyProp2): axis, slender elements, half-widths, directions of
+  motion, and the interference tube (its elements, their radius and their angles). `AeroBoxes` gives each of their
+  degrees of freedom, slender then interference, a box of its own after the lifting boxes.
 - `AeroBoxes`: the boxes of the AeroLiftingPanel1 panels (`aeroBoxesTable`) in the aerodynamic frame: the quarter-chord line
   (the doublet line, at k = 0 the bound vortex) oriented along n × x, the control point at three quarters of the
-  chord at mid span, the force point at the middle of the quarter-chord line. Other panels (AeroBody2 to AeroPistonPanel5) are
-  refused.
+  chord at mid span, the force point at the middle of the quarter-chord line, with the interference group of the
+  panel (boxes and bodies of different groups do not act on each other), and its four corners. Laid out for the
+  supersonic regime (`FlowRegime`, from the Mach numbers of the run), a box has its control point at 95 % of its
+  chord at mid span and its force point at its center; its sides must be along the flow, and bodies are refused.
+  Other panels (AeroMachBoxPanel3 to AeroPistonPanel5) are refused.
 
 ## `dlm/`
 
+- `BodyInterference`: the effect of the lifting surfaces on the bodies of their interference group, by the method
+  of images (Giesing, Kalman and Rodden; Lennertz): the image of the horseshoe of a box in the circular tube of a body,
+  the points where the mean flow through an interference element is read, and the loads the images and the doublets
+  of the interference elements give the bodies, as terms of the force map.
+- `SlenderBodyTheory`: the steady slender body theory beside the lattice (Munk; Giesing, Kalman and Rodden): the
+  doublet strength of a slender element from its normalwash, the velocity a segment of doublets induces at a box, and
+  the forces of the elements as terms of the force map (`ForceWeighting`).
 - `DoubletLatticeSteady`: the normalwash factors D at k = 0, the horseshoe vortex of the vortex-lattice method with
   the Prandtl-Glauert stretch and the images of the symmetry keys; `solvePressures` on `linalg::DenseLu`.
 
+## `supersonic/`
+
+- `ConstantPressurePanels`: the normalwash factors D above Mach 1, by panels of constant pressure (Carmichael and
+  Woodward, NASA TN D-3685; Woodward, NASA CR-2228): a box is the region behind its leading edge less the region
+  behind its trailing edge, and the velocity of the region behind an edge has closed forms, in the plane of the panel
+  and off it, derived in the header from the supersonic vortex; the images of the symmetry keys and the interference
+  groups as in the lattice. `steadyNormalwashFactors` gives the factors of the boxes by the method of their regime,
+  the doublet lattice or these panels: it is what the trim, the divergence and the rigid derivatives call.
+
 ## `splines/`
 
-- `SurfaceSpline`: the infinite plate spline (Harder & Desmarais) of AeroSurfaceSpline1 and AeroSurfaceSpline4 (METH IPS, TPS), with the
+- `SurfaceSpline`: the infinite plate spline (Harder & Desmarais) of AeroSurfaceSpline1 and AeroSurfaceSpline4 (METH IPS, TPS), and
+  the radial interpolation of AeroSurfaceSpline4 with a Wendland function of compact support (WendlandFunction0, WendlandFunction2), with the
   attachment flexibility DZ.
+- `FinitePlateSpline`: the finite plate spline (method FiniteSurfaceSpline, after Appa 1989): a mesh of bicubic Hermite rectangles
+  (Bogner-Fox-Schmit) over the points and the boxes, of least bending energy through the points.
 - `BeamSpline`: the beam spline of AeroBeamSpline2 and AeroBeamSpline5 (deflection, slopes when DTHX ≥ 0, twist when DTHY ≥ 0, DTOR).
 - `SplineMatrix`: the splines of a model from `splinesTable`, `splineNodes` and the AeroBeamSpline2, AeroBeamSpline5 and AeroBoxList
   card tables: the plunge and slope of each box at its center from the motions of the grid points (GKA), and the box
-  forces given back to the grid points by the transpose; FPS, RIS, AeroSplineEquation3, AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7, AeroUserSpline refused.
+  forces given back to the grid points by the transpose. An AeroSplineEquation3 (one component of a box from components
+  of grid points) and an AeroRigidSpline (the rigid body six components hold) fill their rows themselves, from their
+  card tables. AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7 and AeroUserSpline are refused.
   The CID of a beam spline is a rectangular system (its y axis is the axis of the spline): a cylindrical or spherical
   one is refused, as for the aerodynamic and reference systems and the hinge lines.
 
 ## `trim/`
 
 - `TrimVariables`: the normalwash of a unit value of AngleOfAttack, SideSlip, RollRate, PitchRate, YawRate and of each AeroControlSurface (linear
-  downwash, one component).
+  downwash; the boxes of a second component turn about the hinge line of its own system).
 - `RigidStabilityDerivatives`: the rigid, unsplined stability and control derivatives of the trim listing, in the
   reference frame.
 - `TrimCase`: the trim case of a subcase from `aeroTrimCasesTable` (Mach, Q, AEQR, the variables and their states) and
   the AeroTrimLink of its linked variables (u_D + Σ C_i·u_i = 0, given by the caller with the tables).
-- `TrimSystem`: the linear trim, the equilibrium of the supported motions solved for the free variables, the links
-  substituted.
+- `TrimSystem`: the trim, the equilibrium of the supported motions solved for the free variables: every variable is
+  first written with the free ones (fixed values, links, the lines of the schedules on one range of the angle of
+  attack), then the square system is solved, or, with more free variables than equations, the quadratic program of
+  the least weighted deflections within the position and hinge moment limits (`linalg::QuadraticProgram`).
+- `ForceWeighting`: the loads of the boxes at their centers (the k set: a force and the moment that works in the slope, two a
+  box) from the forces at their force points, weighted by W_kk; their resultant.
+- `ControlSchedules`: the AeroControlSchedule cards of a subcase's set and their AeroFactorList, a table of deflections
+  over the angle of attack and the Mach number, brought to one Mach number for `TrimSystem`.
+- `UserVectors`: the AeroDownwash, AeroPressureVector and AeroForceVector cards with their AeroControlVector, read
+  linearly: the effect of a unit of the one variable the control vector names.
 - `ReferenceCoefficients`: the six coefficients of a resultant about the RCSID origin, the images of a half model
   added (shared with the rigid derivatives).
 - `TrimCorrections`: the direct matrix input of a trim: the DownwashMatrix and AeroPressureMatrix in effect of O_o_Model's
   `directMatricesTable` applied to the boxes, a DirectMatrix by the positions of the j set and a DirectMatrixAeroJ by box ID and component
   3, one column for every subcase. DownwashMatrix is a normalwash added to the downwash of the trim variables; AeroPressureMatrix is a set of
-  pressure coefficients used as they are. A AeroWeightingMatrix or AeroWeightingFactor is accepted as the identity only; the refusals are named.
+  pressure coefficients used as they are. A AeroWeightingMatrix or AeroWeightingFactor gives the terms of the weighting of the theoretical
+  forces (`ForceWeighting`), by position for a DirectMatrix and by box ID and component 3 or 5 for a DirectMatrixAeroK; the refusals are named.
+  `boxVector` reads any named matrix of the j set, for the user vectors.
   `solutions::TrimSolution` solves these corrections as a fixed trim variable (an intercept term).
+
+## `divergence/`
+
+- `DivergenceCase`: the AeroDivergence card a subcase selects (the Mach numbers, the number of roots).
+- `DivergenceSystem`: the lowest divergence dynamic pressures of a restrained structure at one Mach number, the
+  reciprocals of the largest positive real eigenvalues of D⁻¹·E (`linalg::ArnoldiEigenSolver`).
 
 ## `outputs/`
 
-- `HingeMoments`: the hinge moments of the AeroControlSurface about their hinge lines.
+- `HingeMoments`: the hinge moments of the AeroControlSurface about their hinge lines (each component of a surface
+  about its own), of the weighted loads at the centers of the boxes when the model weights the theoretical forces.
 
 The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad1, plus the whole-vehicle and hinge moment points) and
 `output/monitors/MonitorPoint3` (MonitorNodeForceSum3, on the cut loads of `output/sections/CutLoads`).

@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace oos::design
+namespace oos::linalg
 {
 
 enum class QuadraticProgramStatus : std::uint8_t
@@ -51,4 +51,4 @@ public:
                                                         base::MemoryBudget& budget);
 };
 
-} // namespace oos::design
+} // namespace oos::linalg
