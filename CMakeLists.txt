@@ -58,7 +58,7 @@ endif()
 
 option(OOS_WITH_MODEL "Build the native modelFromDeck bridge" OFF)
 if(OOS_WITH_MODEL AND NOT TARGET oor::core)
-    find_package(oo-model 0.2.1 CONFIG REQUIRED)
+    find_package(oo-model 0.3.0 CONFIG REQUIRED)
 endif()
 add_subdirectory(src)
 if(OOS_WITH_MODEL)
