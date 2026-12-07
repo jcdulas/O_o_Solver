@@ -35,8 +35,9 @@ base::Vec3 acrossFlow(base::Vec3 v)
 }
 
 // Lays a box out as a panel of constant pressure: the control point at 95 % of its chord at mid span, the force at
-// the middle of that chord (its center). Throws SolverError for a side that is not along the flow or a box without
-// span.
+// the middle of that chord (its center), and the bound line, which carries the force of the box and of its images in
+// the tubes of the bodies, from the middle of one side to the middle of the other. Throws SolverError for a side that
+// is not along the flow or a box without span.
 void layOutForSupersonicFlow(AeroBox& box)
 {
     const double span = base::norm(acrossFlow(box.leadingEnd - box.leadingStart));
@@ -54,6 +55,13 @@ void layOutForSupersonicFlow(AeroBox& box)
     const base::Vec3 trailingMiddle = 0.5 * (box.trailingStart + box.trailingEnd);
     box.controlPoint = leadingMiddle + SUPERSONIC_CONTROL_CHORD_FRACTION * (trailingMiddle - leadingMiddle);
     box.forcePoint = box.center;
+    // The bound line keeps its sense, n × x: its start is on the side its quarter-chord start was on.
+    const bool isTurned =
+        base::dot(acrossFlow(box.boundEnd - box.boundStart), acrossFlow(box.leadingEnd - box.leadingStart)) < 0.0;
+    const base::Vec3 startMiddle = 0.5 * (box.leadingStart + box.trailingStart);
+    const base::Vec3 endMiddle = 0.5 * (box.leadingEnd + box.trailingEnd);
+    box.boundStart = isTurned ? endMiddle : startMiddle;
+    box.boundEnd = isTurned ? startMiddle : endMiddle;
 }
 
 void checkPanels(const input::ModelSnapshot& snapshot)
@@ -129,11 +137,6 @@ AeroBoxes::AeroBoxes(const input::ModelSnapshot& snapshot, const AeroReference& 
     const auto pointOf = [&](const char* x, const char* y, const char* z, std::size_t row)
     { return base::Vec3{column(x)[row], column(y)[row], column(z)[row]}; };
     m_bodies = AeroBodies(snapshot, reference);
-    if (regime == FlowRegime::Supersonic && !m_bodies.isEmpty())
-        throw base::SolverError(base::concatenate(
-            {"AeroBody2 ", std::to_string(m_bodies.bodies().front().id),
-             ": the slender bodies are computed in subsonic flow only in this version (the supersonic method takes the "
-             "lifting surfaces alone); remove the bodies from the model, or keep to the subcases below Mach 1"}));
     m_liftingCount = static_cast<std::size_t>(table.rowCount());
     m_boxes = base::BudgetedBuffer<AeroBox>(
         budget, m_liftingCount + m_bodies.dofs().size() + m_bodies.interferenceDofs().size(), "aerodynamic boxes");

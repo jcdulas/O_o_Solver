@@ -34,7 +34,9 @@ struct WeightTerm
 // direct matrix input): the forces and moments the lattice gives at the centers of the boxes, P_k, are replaced by
 // W_kk·P_k before they load the structure and before they are summed, so that measured or computed corrections of the
 // lift and of the moment of each box, or of one box by another, enter the trim, its derivatives and the divergence.
-// The pressures themselves are not changed. Without a matrix, or with the identity, nothing is weighted.
+// The pressures themselves are not changed. Without a matrix, or with the identity, nothing is weighted. The forces
+// of pressures given beside the lattice's (AeroPressureMatrix, AeroPressureVector) are not theoretical: they are not
+// passed through it.
 //
 // The moment of a box as a vector: a rotation ω about the axis s = n × f (n the normal, f the flow in the plane of the
 // box) lowers the slope, ∂h/∂x = −ω, so that the moment M that works in the slope is the vector −M·s.

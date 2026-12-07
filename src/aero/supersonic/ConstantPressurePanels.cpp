@@ -1,6 +1,9 @@
 #include "oos/aero/supersonic/ConstantPressurePanels.hpp"
 
+#include "oos/aero/dlm/BodyInterference.hpp"
 #include "oos/aero/dlm/DoubletLatticeSteady.hpp"
+#include "oos/aero/supersonic/SupersonicBodies.hpp"
+#include "oos/aero/supersonic/SupersonicLineDoublets.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 
@@ -217,39 +220,104 @@ ConstantPressurePanels::RegionVelocity sideVortexVelocity(double x, double s, do
     return {-factor * n, factor * s};
 }
 
-// A panel mirrored in the xz plane, in the xy plane or in both, with its normal.
-AeroBox mirroredPanel(const AeroBox& box, bool inXz, bool inXy)
+base::Vec3 acrossFlow(base::Vec3 v)
+{
+    return {0.0, v.y(), v.z()};
+}
+
+// The panel of a box, and the sense of its pressure along the normal x × s of that panel: that of the box, or its
+// opposite.
+PressurePanel panelOf(const AeroBox& box)
+{
+    return {box.leadingStart, box.trailingStart, box.leadingEnd, box.trailingEnd};
+}
+
+double senseOf(const AeroBox& box)
+{
+    const base::Vec3 frameNormal = base::cross(FLOW, acrossFlow(box.leadingEnd - box.leadingStart));
+    return base::dot(frameNormal, box.normal) < 0.0 ? -1.0 : 1.0;
+}
+
+// A panel mirrored in the xz plane, in the xy plane or in both. One mirror turns the sense of x × s over: the two
+// sides are then exchanged, so that the normal of the mirrored panel is the mirror of the normal.
+PressurePanel mirroredPanel(const PressurePanel& panel, bool inXz, bool inXy)
 {
     const auto mirrored = [&](base::Vec3 v)
     { return base::Vec3{v.x(), inXz ? -v.y() : v.y(), inXy ? -v.z() : v.z()}; };
-    AeroBox image = box;
-    image.leadingStart = mirrored(box.leadingStart);
-    image.leadingEnd = mirrored(box.leadingEnd);
-    image.trailingStart = mirrored(box.trailingStart);
-    image.trailingEnd = mirrored(box.trailingEnd);
-    image.normal = mirrored(box.normal);
-    return image;
+    if (inXz != inXy)
+        return {mirrored(panel.leadingEnd), mirrored(panel.trailingEnd), mirrored(panel.leadingStart),
+                mirrored(panel.trailingStart)};
+    return {mirrored(panel.leadingStart), mirrored(panel.trailingStart), mirrored(panel.leadingEnd),
+            mirrored(panel.trailingEnd)};
 }
 
-// A panel that acts at the control points with the factor its pressure has: the panel of a box, or one of its images.
+// A panel that acts at a point with the factor its pressure has: the panel of a box, one of its images in the tube of
+// a body, or the mirror of one of these in a plane of symmetry.
 struct ActingPanel
 {
-    AeroBox panel;
+    PressurePanel panel;
     double factor = 1.0;
 };
 
-// The panel of a box and its images in the planes of symmetry: s·Δcp on the mirrored normal in each plane,
-// sXZ·sXY·Δcp in both.
-std::vector<ActingPanel> withImages(const AeroBox& box, std::int32_t symmetryXz, std::int32_t symmetryXy)
+// What acts for a unit pressure of a box: its panel and its images in the tubes of the bodies of its group (panels
+// and, in the tubes that are not circles, lines of doublets: SupersonicBodies), with the mirrors of all of them in
+// the planes of symmetry: s·Δcp on the mirrored normal in each plane, sXZ·sXY·Δcp in both.
+struct ActingBox
 {
-    std::vector<ActingPanel> panels{{box, 1.0}}; // four at most
+    std::vector<ActingPanel> panels; // the panel and its images, times four at most
+    std::vector<ImageLine> lines;    // the lines of its images, times two at most
+};
+
+ActingBox actingOf(const AeroBoxes& boxes, std::size_t box, std::int32_t symmetryXz, std::int32_t symmetryXy)
+{
+    ActingBox acting;
+    acting.panels.push_back({panelOf(boxes[box]), senseOf(boxes[box])});
+    if (boxes.hasBodies())
+    {
+        SupersonicImages images = SupersonicBodies::imagesOf(boxes, box);
+        for (const ImagePanel& image : images.panels)
+            acting.panels.push_back({image.panel, image.factor});
+        acting.lines = std::move(images.lines);
+    }
+    const std::size_t panelCount = acting.panels.size();
+    const auto addMirrors = [&](bool inXz, bool inXy, double factor)
+    {
+        for (std::size_t p = 0; p < panelCount; ++p)
+            acting.panels.push_back(
+                {mirroredPanel(acting.panels[p].panel, inXz, inXy), factor * acting.panels[p].factor});
+    };
     if (symmetryXz != 0)
-        panels.push_back({mirroredPanel(box, true, false), static_cast<double>(symmetryXz)});
+        addMirrors(true, false, static_cast<double>(symmetryXz));
     if (symmetryXy != 0)
-        panels.push_back({mirroredPanel(box, false, true), static_cast<double>(symmetryXy)});
+        addMirrors(false, true, static_cast<double>(symmetryXy));
     if (symmetryXz != 0 && symmetryXy != 0)
-        panels.push_back({mirroredPanel(box, true, true), static_cast<double>(symmetryXz * symmetryXy)});
-    return panels;
+        addMirrors(true, true, static_cast<double>(symmetryXz * symmetryXy));
+    // The mirror of a line of doublets in the xz plane: doublets along z are those of the line times s, doublets
+    // along y times −s (DoubletLatticeSteady). A model with bodies has no symmetry about the xy plane.
+    const std::size_t lineCount = acting.lines.size();
+    if (symmetryXz != 0)
+        for (std::size_t l = 0; l < lineCount; ++l)
+        {
+            const double sign = static_cast<double>(symmetryXz);
+            ImageLine mirror = acting.lines[l];
+            mirror.y = -mirror.y;
+            mirror.alongY *= -sign;
+            mirror.alongZ *= sign;
+            acting.lines.push_back(mirror);
+        }
+    return acting;
+}
+
+// The velocity over U at `point` of what acts for a unit pressure of a box.
+base::Vec3 velocityOf(const ActingBox& acting, base::Vec3 point, double beta)
+{
+    base::Vec3 velocity;
+    for (const ActingPanel& panel : acting.panels)
+        velocity = velocity + panel.factor * ConstantPressurePanels::panelVelocity(panel.panel, point, beta);
+    for (const ImageLine& line : acting.lines)
+        velocity = velocity + SupersonicLineDoublets::lineVelocity(line.rise, line.y, line.z, line.alongY,
+                                                                   line.alongZ, point, beta);
+    return velocity;
 }
 
 } // namespace
@@ -280,12 +348,10 @@ ConstantPressurePanels::RegionVelocity ConstantPressurePanels::regionVelocity(do
     return velocity;
 }
 
-base::Vec3 ConstantPressurePanels::panelVelocity(const AeroBox& box, base::Vec3 point, double beta)
+base::Vec3 ConstantPressurePanels::panelVelocity(const PressurePanel& panel, base::Vec3 point, double beta)
 {
-    // The frame of the panel: s across the stream from one side to the other, n = x × s. The pressure of the box is
-    // along its own normal, which is n or its opposite.
-    const base::Vec3 across = box.leadingEnd - box.leadingStart;
-    const base::Vec3 span{0.0, across.y(), across.z()};
+    // The frame of the panel: s across the stream from one side to the other, n = x × s.
+    const base::Vec3 span = acrossFlow(panel.leadingEnd - panel.leadingStart);
     const double length = base::norm(span);
     if (!(length > 0.0))
         return {};
@@ -297,11 +363,17 @@ base::Vec3 ConstantPressurePanels::panelVelocity(const AeroBox& box, base::Vec3 
         return regionVelocity(offset.x(), base::dot(offset, s), base::dot(offset, n), (end.x() - start.x()) / length,
                               length, beta);
     };
-    const RegionVelocity leading = regionBehind(box.leadingStart, box.leadingEnd);
-    const RegionVelocity trailing = regionBehind(box.trailingStart, box.trailingEnd);
+    const RegionVelocity leading = regionBehind(panel.leadingStart, panel.leadingEnd);
+    const RegionVelocity trailing = regionBehind(panel.trailingStart, panel.trailingEnd);
     // γ0 / 2π = Δcp / 4π over U.
-    const double factor = (base::dot(n, box.normal) < 0.0 ? -1.0 : 1.0) / FOUR_PI;
-    return factor * ((leading.alongSpan - trailing.alongSpan) * s + (leading.alongNormal - trailing.alongNormal) * n);
+    return (1.0 / FOUR_PI) *
+           ((leading.alongSpan - trailing.alongSpan) * s + (leading.alongNormal - trailing.alongNormal) * n);
+}
+
+base::Vec3 ConstantPressurePanels::panelVelocity(const AeroBox& box, base::Vec3 point, double beta)
+{
+    // The pressure of the box is along its own normal, which is the normal of its panel or its opposite.
+    return senseOf(box) * panelVelocity(panelOf(box), point, beta);
 }
 
 linalg::DenseMatrix ConstantPressurePanels::normalwashFactors(const AeroBoxes& boxes, double mach,
@@ -315,27 +387,46 @@ linalg::DenseMatrix ConstantPressurePanels::normalwashFactors(const AeroBoxes& b
         if (key < -1 || key > 1)
             throw std::invalid_argument(base::concatenate(
                 {"ConstantPressurePanels: expected symmetry keys of -1, 0 or 1, found ", std::to_string(key)}));
-    if (boxes.regime() != FlowRegime::Supersonic || boxes.hasBodies())
+    if (boxes.regime() != FlowRegime::Supersonic)
         throw std::invalid_argument("ConstantPressurePanels: expected boxes laid out for the supersonic flow "
-                                    "(FlowRegime::Supersonic), without bodies");
+                                    "(FlowRegime::Supersonic)");
+    if (boxes.hasBodies() && symmetryXy != 0)
+        throw base::SolverError("the slender bodies of a model with a symmetry about the xy plane "
+                                "(AeroStaticParams.symmetricXy) are not supported by this version; model the whole "
+                                "height, or remove the bodies");
     const double beta = std::sqrt(mach * mach - 1.0);
+    // The lifting boxes, then the slender degrees of freedom of the bodies, then their interference elements
+    // (AeroBoxes). Boxes and bodies of different interference groups do not act on each other.
+    const std::size_t lifting = boxes.liftingCount();
+    const std::size_t firstTube = boxes.firstInterferenceBox();
     const std::size_t n = boxes.size();
     linalg::DenseMatrix d(budget, n, n, "constant-pressure panel normalwash factors");
-    for (std::size_t j = 0; j < n; ++j)
+    // The points of the equations of the interference elements (none without bodies).
+    std::vector<std::vector<TubePoint>> tubePoints;
+    if (boxes.hasBodies())
+        tubePoints = SupersonicBodies::tubePoints(boxes);
+    for (std::size_t j = 0; j < lifting; ++j)
     {
-        const std::vector<ActingPanel> panels = withImages(boxes[j], symmetryXz, symmetryXy);
-        for (std::size_t i = 0; i < n; ++i)
+        const ActingBox acting = actingOf(boxes, j, symmetryXz, symmetryXy);
+        for (std::size_t i = 0; i < lifting; ++i)
         {
             const AeroBox& receiver = boxes[i];
-            // Boxes of different interference groups do not act on each other.
-            if (receiver.groupId != boxes[j].groupId)
+            if (receiver.groupId == boxes[j].groupId)
+                d(i, j) = base::dot(receiver.normal, velocityOf(acting, receiver.controlPoint, beta));
+        }
+        // The equation of an interference element: minus the mean crossflow through its tube (SupersonicBodies).
+        for (std::size_t t = 0; t < tubePoints.size(); ++t)
+        {
+            if (boxes[firstTube + t].groupId != boxes[j].groupId)
                 continue;
-            base::Vec3 velocity;
-            for (const ActingPanel& acting : panels)
-                velocity = velocity + acting.factor * panelVelocity(acting.panel, receiver.controlPoint, beta);
-            d(i, j) = base::dot(receiver.normal, velocity);
+            double mean = 0.0;
+            for (const TubePoint& point : tubePoints[t])
+                mean += point.weight * base::dot(point.normal, velocityOf(acting, point.point, beta));
+            d(firstTube + t, j) = -mean;
         }
     }
+    if (boxes.hasBodies())
+        SupersonicBodies::fillBodyTerms(boxes, tubePoints, beta, symmetryXz, d);
     return d;
 }
 
@@ -352,8 +443,8 @@ linalg::DenseMatrix steadyNormalwashFactors(const AeroBoxes& boxes, double mach,
             {"the aerodynamic boxes are laid out for the ",
              boxes.regime() == FlowRegime::Supersonic ? "supersonic" : "subsonic", " flow, and Mach ",
              std::to_string(mach), " is ", regime == FlowRegime::Supersonic ? "supersonic" : "subsonic",
-             ": the two methods place the control points of the boxes differently; solve the subsonic and the "
-             "supersonic subcases in separate runs"}));
+             ": the two methods place the control points of the boxes differently; lay the boxes out for the "
+             "regime of the Mach number"}));
     if (regime == FlowRegime::Supersonic)
         return ConstantPressurePanels::normalwashFactors(boxes, mach, symmetryXz, symmetryXy, budget);
     return DoubletLatticeSteady::normalwashFactors(boxes, mach, symmetryXz, symmetryXy, budget);

@@ -169,37 +169,33 @@ test("a wing outside the Mach cones of another does not feel it, a wing inside d
   assert.ok(Math.abs(close.liftOf(200) / alone - 1) > 0.01, `${close.liftOf(200)} beside ${alone}`);
 });
 
-test("a run takes the Mach numbers of one regime, and the subcases setting separates them", () => {
+test("a run with subcases below and above Mach 1 gives each the results of its own run", () => {
+  // One aerodynamic model a flow regime: the doublet lattice for the first and third subcases, the panels of constant
+  // pressure for the second and fourth. The force points of the boxes are not at the same place in the two.
   const wing = { id: 100, first: 1, inner: [0, 0, 0], innerChord: 1, outer: [0, 2, 0], outerChord: 1,
     spanBoxes: 4, chordBoxes: 4 };
-  const mixed = deckOf({ surfaces: [wing], machs: [0.5, 1.5] });
-  withModel(mixed, (model) => {
-    assert.throws(() => solver.run(model, "aeroelastic"), /Mach numbers below 1 and above[^\n]*separate runs/);
-    const subsonic = solver.run(model, "aeroelastic", { subcases: [1] });
-    const supersonic = solver.run(model, "aeroelastic", { subcases: [2] });
-    assert.equal(subsonic.aeroelastic.subcases[0].mach, 0.5);
-    assert.equal(supersonic.aeroelastic.subcases[0].mach, 1.5);
-    const lift = (run) => Array.from(run.aeroelastic.subcases[0].boxForces).reduce((sum, force) => sum + force, 0);
-    assert.ok(lift(subsonic) > 0 && lift(supersonic) > 0 && lift(subsonic) !== lift(supersonic));
+  const machs = [0.5, 1.5, 0.8, 2];
+  withModel(deckOf({ surfaces: [wing], machs }), (model) => {
+    const mixed = solver.run(model, "aeroelastic");
+    assert.ok(!mixed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(mixed.diagnostics));
+    assert.deepEqual(mixed.aeroelastic.subcases.map((s) => s.mach), machs);
+    const lifts = [];
+    machs.forEach((mach, k) => {
+      const alone = solver.run(model, "aeroelastic", { subcases: [k + 1] });
+      const [expected] = alone.aeroelastic.subcases;
+      const actual = mixed.aeroelastic.subcases[k];
+      assert.equal(expected.mach, mach);
+      assert.deepEqual(Array.from(mixed.aeroelastic.boxIds), Array.from(alone.aeroelastic.boxIds));
+      for (const field of ["pressures", "boxForces", "boxMoments"])
+        assert.deepEqual(Array.from(actual[field]), Array.from(expected[field]), `${field} at Mach ${mach}`);
+      assert.deepEqual(actual.derivatives.map((row) => Array.from(row.rigidSplined)),
+        expected.derivatives.map((row) => Array.from(row.rigidSplined)), `derivatives at Mach ${mach}`);
+      lifts.push(Array.from(actual.boxForces).reduce((sum, force) => sum + force, 0));
+    });
+    assert.equal(new Set(lifts).size, machs.length, "the four Mach numbers give four lifts");
   });
   // Mach 1 has no linearised flow: O_o_Model refuses the card, and the run the model that has lost it.
   withModel(deckOf({ surfaces: [wing], machs: [1] }), (model) => {
     assert.throws(() => solver.run(model, "aeroelastic"), /1 record of the model file was not read as a card/);
-  });
-});
-
-test("the slender bodies of a model are refused above Mach 1", () => {
-  const wing = { id: 100, first: 1, inner: [0, 2, 0], innerChord: 1, outer: [0, 3, 0], outerChord: 1,
-    spanBoxes: 2, chordBoxes: 2 };
-  const body = ["AeroBodyProp2;300;ZDirection;1.;1.;302", "AeroBody2;3001;300;;4;1;;;1;-2.;0.;0.;4.",
-    "AeroFactorList;302;0.;0.5;0.5;0.5;0.5", "Node;21;;-2.;0.;0.", "Node;22;;0.;0.;0.5", "Node;23;;2.;0.;0.",
-    "RigidBodyStar;91;10;123456;21;22;23", "IdListSet1;51;21;22;23",
-    "AeroBeamSpline2;61;3001;3001;3004;51;0.;1.;;-1.;-1."];
-  withModel(deckOf({ surfaces: [wing], machs: [1.5], extra: body }), (model) => {
-    assert.throws(() => solver.run(model, "aeroelastic"), /AeroBody2 3001[^\n]*subsonic flow only/);
-  });
-  withModel(deckOf({ surfaces: [wing], machs: [0.5], extra: body }), (model) => {
-    const run = solver.run(model, "aeroelastic");
-    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
   });
 });

@@ -647,8 +647,9 @@ for (const analysis of ["modes", "buckling"])
   });
 
 // A wing of two mixed hybrid plates (root and tip, each 2 × 2 ShellQuad4), joined across a gap by springs, trimmed on
-// one lifting panel: the condensed path keeps the spline's grid points on the boundaries of their units.
-function twoPlateWing() {
+// one lifting panel: the condensed path keeps the spline's grid points on the boundaries of their units. `extra`: the
+// cards a case adds.
+function twoPlateWing(extra = []) {
   const n = 2;
   const id = (plate, i, j) => plate * 100 + j * (n + 1) + i + 1;
   const bulk = [];
@@ -673,7 +674,7 @@ function twoPlateWing() {
     "ShellProp;1;1;0.1;1;;1", "IsoMat;1;1.e6;;0.3;1.", "AeroStaticParams;0;0;1.;2.2;2.2",
     "AeroLiftingPanelProp1;10", "AeroLiftingPanel1;100;10;0;2;2;0;0;1;0.;0.;0.;1.;0.;2.2;0.;1.",
     `IdListSet1;50;${ids.join(";")}`, "AeroSurfaceSpline1;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
-    "AeroTrim;5;0.1;10.;AngleOfAttack;0.05");
+    "AeroTrim;5;0.1;10.;AngleOfAttack;0.05", ...extra);
   return ["[executive]", "SolutionSequence;144", "[case]", "DisplacementOutput;All", "SinglePointConstrForceOutput;All",
     "StressOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1", "TrimSelection;5", "[model]", ...bulk,
     ""].join("\n");
@@ -690,6 +691,31 @@ test("a condensed trim of a wing of two mixed hybrid plates is the full path's",
       assert.ok(relativeDifference(full, condensed, kind) < MIXED_SAME_RESULT, kind);
     assert.ok(relativeDifference(full, condensed, "stress", "elementTables") < MIXED_SAME_RESULT, "stress");
   });
+});
+
+test("a condensed trim with a weighting of the forces and given pressures is the full path's", () => {
+  // The pressures given beside the lattice's load the structure as loads of their own, at the grid points of the
+  // spline: the boundaries of the units, as the loads of the boxes.
+  const BOXES = 4;
+  const cards = [`DirectMatrix;AeroPressureMatrix;0;2;1;0;${BOXES};1`,
+    `DirectMatrix;AeroPressureMatrix;1;1;0.05;Through;${BOXES}`,
+    `DirectMatrix;AeroWeightingMatrix;0;1;1;0;${2 * BOXES};${2 * BOXES}`,
+    ...Array.from({ length: 2 * BOXES }, (_, k) => `DirectMatrix;AeroWeightingMatrix;${k + 1};${k + 1};1.2`)];
+  withMixedComponents(twoPlateWing(cards), (model) => {
+    const full = solver.run(model, "aeroelastic");
+    assert.ok(!full.diagnostics.some((d) => d.severity === "error"), JSON.stringify(full.diagnostics));
+    const condensed = solver.run(model, "aeroelastic", { condensation: "all" });
+    assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
+    assert.deepEqual(condensed.condensation.condensedUnits, [1, 2]);
+    for (const kind of ["displacements", "singlePointConstrForces"])
+      assert.ok(relativeDifference(full, condensed, kind) < MIXED_SAME_RESULT, kind);
+  });
+  // And the given pressures do load the wing: without them the displacements differ.
+  const tipOf = (text) => withMixedComponents(text, (model) => {
+    const table = solver.run(model, "aeroelastic").nodalTables.find((candidate) => candidate.kind === "displacements");
+    return Math.max(...Array.from(table.values, Math.abs));
+  });
+  assert.ok(Math.abs(tipOf(twoPlateWing(cards)) / tipOf(twoPlateWing(cards.slice(2))) - 1) > 1e-2);
 });
 
 test("the estimate of a trim gives its full path, names the path its condensation takes and what it leaves out", () => {

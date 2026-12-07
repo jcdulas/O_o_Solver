@@ -1,11 +1,15 @@
 #include "oos/aero/dlm/BodyInterference.hpp"
 
+#include "oos/aero/dlm/EllipseImage.hpp"
 #include "oos/aero/dlm/SlenderBodyTheory.hpp"
+#include "oos/aero/supersonic/SupersonicLineDoublets.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <numbers>
 #include <numeric>
 #include <string>
@@ -24,23 +28,23 @@ constexpr double SMALLEST_SEEN_SHARE = 1.0e-6;
 // The couple of an interference element is that of twice its doublet strength at each end (BodyInterference).
 constexpr double COUPLE_FACTOR = 2.0;
 
-// The image in the tube of radius `radius` of an end of the bound vortex of a box: on the same radius, at a²/ρ.
-base::Vec3 imageOfEnd(base::Vec3 end, const AeroBox& box, const AeroBody& body, double radius)
+// An end of the bound vortex of a box as y + i·z from the axis of the body, for the tube of half-width `halfWidth`
+// and half-height `halfHeight`. Throws SolverError when it is inside the tube.
+std::complex<double> fromAxisOf(base::Vec3 end, const AeroBox& box, const AeroBody& body, double halfWidth,
+                                double halfHeight)
 {
-    const double y0 = end.y() - body.nose.y();
-    const double z0 = end.z() - body.nose.z();
-    const double squaredDistance = y0 * y0 + z0 * z0;
-    const double onTube = radius * (1.0 - BodyInterference::ON_TUBE_RATIO);
-    if (squaredDistance < onTube * onTube)
+    const std::complex<double> fromAxis{end.y() - body.nose.y(), end.z() - body.nose.z()};
+    if (EllipseImage::levelOf(halfWidth, halfHeight, fromAxis) < 1.0 - BodyInterference::ON_TUBE_RATIO)
         throw base::SolverError(base::concatenate(
             {"AeroBody2 ", std::to_string(body.id), ": the box ", std::to_string(box.id),
              " of its interference group has an end of its quarter-chord line inside the interference tube of the "
-             "body, at the distance ",
-             std::to_string(std::sqrt(squaredDistance)), " from its axis for a radius of ", std::to_string(radius),
+             "body, at ",
+             std::to_string(fromAxis.real()), " along y and ", std::to_string(fromAxis.imag()),
+             " along z from its axis for a tube of half-width ", std::to_string(halfWidth), " and half-height ",
+             std::to_string(halfHeight),
              " (the image of a vortex inside the tube would be outside it); start the lifting surface on the tube, "
-             "or bring the radius of the tube (AeroBodyProp2.width or its list of half-widths) down to it"}));
-    const double ratio = radius * radius / squaredDistance;
-    return {end.x(), body.nose.y() + ratio * y0, body.nose.z() + ratio * z0};
+             "or bring the tube (AeroBodyProp2.width or its list of half-widths) down to it"}));
+    return fromAxis;
 }
 
 // The share of the circle each angle stands for: half the way to its two neighbours around the circle.
@@ -79,30 +83,76 @@ double imageForceShare(const AeroBody& body, int symmetryXz, bool isAlongY)
 
 } // namespace
 
-std::optional<VortexImage> BodyInterference::imageOf(const AeroBox& box, const AeroBody& body)
+std::optional<BoxImage> BodyInterference::imageOf(const AeroBox& box, const AeroBody& body, bool legsApart)
 {
     if (!body.hasInterference() || box.groupId != body.groupId)
         return std::nullopt;
     const std::optional<std::size_t> element = body.tubeElementAt(box.forcePoint.x());
     if (!element)
         return std::nullopt;
-    const double radius = body.tubeRadii[*element];
-    return VortexImage{imageOfEnd(box.boundStart, box, body, radius), imageOfEnd(box.boundEnd, box, body, radius)};
+    const double halfWidth = body.tubeRadii[*element];
+    const double halfHeight = body.aspectRatio * halfWidth;
+    const std::array<base::Vec3, 2> ends{box.boundStart, box.boundEnd};
+    const EllipseImage plane(halfWidth, halfHeight, fromAxisOf(ends[0], box, body, halfWidth, halfHeight),
+                             fromAxisOf(ends[1], box, body, halfWidth, halfHeight));
+    // A point of the section at the station of a leg.
+    const auto pointOf = [&](std::size_t leg, std::complex<double> place) -> base::Vec3
+    {
+        return {ends[leg].x(), body.nose.y() + place.real(), body.nose.z() + place.imag()};
+    };
+    const EllipseImage::Leg& first = plane.legs()[0];
+    const EllipseImage::Leg& second = plane.legs()[1];
+    const std::vector<std::complex<double>>& nodes = plane.nodes();
+    BoxImage image;
+    image.forceStart = pointOf(0, first.forcePoint);
+    image.forceEnd = pointOf(1, second.forcePoint);
+    // The horseshoes: their legs are the image vortices, opposite to the legs of the box.
+    const double share = nodes.empty() ? 0.0 : 1.0 / static_cast<double>(nodes.size());
+    if (first.point && second.point)
+        image.vortices.push_back({pointOf(0, *first.point), pointOf(1, *second.point), -1.0});
+    else if (first.point)
+        for (const std::complex<double> node : nodes)
+            image.vortices.push_back({pointOf(0, *first.point), pointOf(1, node), -share});
+    else if (second.point)
+        for (const std::complex<double> node : nodes)
+            image.vortices.push_back({pointOf(0, node), pointOf(1, *second.point), -share});
+    // The lines of doublets: a doublet D of the plane image is the strengths 2π·Re D along y and 2π·Im D along z.
+    const bool isAcrossFlow = !legsApart && ends[0].x() == ends[1].x();
+    for (std::size_t k = 0; k < nodes.size(); ++k)
+    {
+        if (isAcrossFlow)
+        {
+            const std::complex<double> both = first.doublets[k] + second.doublets[k];
+            image.doublets.push_back({pointOf(0, nodes[k]), TWO_PI * both.real(), TWO_PI * both.imag(), 0});
+            continue;
+        }
+        image.doublets.push_back(
+            {pointOf(0, nodes[k]), TWO_PI * first.doublets[k].real(), TWO_PI * first.doublets[k].imag(), 0});
+        image.doublets.push_back(
+            {pointOf(1, nodes[k]), TWO_PI * second.doublets[k].real(), TWO_PI * second.doublets[k].imag(), 1});
+    }
+    return image;
 }
 
 std::vector<TubePoint> BodyInterference::tubePointsOf(const AeroBody& body, const InterferenceDof& dof)
 {
     const std::vector<double>& angles = body.tubeAngles[dof.element];
     const std::vector<double> steps = angleSteps(angles);
-    const double radius = body.tubeRadii[dof.element];
+    const double halfWidth = body.tubeRadii[dof.element];
+    const double halfHeight = body.aspectRatio * halfWidth;
     const double x = 0.5 * (body.tubeStations[dof.element] + body.tubeStations[dof.element + 1]);
     std::vector<TubePoint> points;
     double seen = 0.0;
     for (std::size_t k = 0; k < angles.size(); ++k)
     {
-        const base::Vec3 normal{0.0, std::cos(angles[k]), std::sin(angles[k])};
-        const double along = dof.isAlongY ? normal.y() : normal.z();
-        points.push_back({base::Vec3{x, body.nose.y(), body.nose.z()} + radius * normal, normal, along * steps[k]});
+        const double cosine = std::cos(angles[k]);
+        const double sine = std::sin(angles[k]);
+        // The length of the arc of the ellipse per unit angle, and its outward normal.
+        const double arc = std::hypot(halfWidth * sine, halfHeight * cosine);
+        const base::Vec3 normal{0.0, halfHeight * cosine / arc, halfWidth * sine / arc};
+        const double along = dof.isAlongY ? cosine : sine;
+        points.push_back({base::Vec3{x, body.nose.y() + halfWidth * cosine, body.nose.z() + halfHeight * sine},
+                          normal, along * arc * steps[k]});
         seen += along * along * steps[k];
     }
     if (seen < SMALLEST_SEEN_SHARE * PI)
@@ -112,15 +162,16 @@ std::vector<TubePoint> BodyInterference::tubePointsOf(const AeroBody& body, cons
              " (they are all on the ", dof.isAlongY ? "z" : "y",
              " axis); give angles around the tube in the AeroFactorList of AeroBodyProp2.angleListId1 or "
              "angleListId2"}));
+    // A uniform crossflow ε gives v_n·(ds/dθ) = ε·a·sin θ along z, ε·b·cos θ along y.
+    const double across = dof.isAlongY ? halfHeight : halfWidth;
     for (TubePoint& point : points)
-        point.weight /= seen;
+        point.weight /= across * seen;
     return points;
 }
 
 double BodyInterference::crossflowOfUnitStrength(const AeroBody& body, const InterferenceDof& dof)
 {
-    const double radius = body.tubeRadii[dof.element];
-    return 1.0 / (TWO_PI * radius * radius);
+    return 1.0 / SlenderBodyTheory::sectionStrength(body.tubeRadii[dof.element], body.aspectRatio, dof.isAlongY);
 }
 
 std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int symmetryXz)
@@ -139,24 +190,25 @@ std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int
         terms.push_back({2 * target, 2 * source, value});
         terms.push_back({2 * target + 1, 2 * source, value * (x - boxes[target].center.x())});
     };
-    // The bound vortices of the images: F_z = −(c/A)·l'_y·F and F_y = +(c/A)·l'_z·F at the station of the vortex.
+    // The bound vortex of the force of each image: F_z = −(c/A)·l'_y·F and F_y = +(c/A)·l'_z·F at its station.
     for (std::size_t b = 0; b < bodies.bodies().size(); ++b)
     {
         const AeroBody& body = bodies.bodies()[b];
         for (std::size_t j = 0; j < lifting; ++j)
         {
-            const std::optional<VortexImage> image = imageOf(boxes[j], body);
+            const std::optional<BoxImage> image = imageOf(boxes[j], body);
             if (!image)
                 continue;
-            const base::Vec3 line = image->end - image->start;
+            const base::Vec3 line = image->forceEnd - image->forceStart;
             const double perForce = boxes[j].chord / boxes[j].area;
-            const double x = 0.5 * (image->start.x() + image->end.x());
+            const double x = 0.5 * (image->forceStart.x() + image->forceEnd.x());
             addForce(b, false, x, j, -perForce * line.y() * imageForceShare(body, symmetryXz, false));
             addForce(b, true, x, j, perForce * line.z() * imageForceShare(body, symmetryXz, true));
         }
     }
     // The couples of the interference elements: the moment −2·μ·Δx on the slope of the slender element at their
-    // middle.
+    // middle, Δx the length of the element or, above Mach 1, the integral of the spline of its strength.
+    const bool isSupersonic = boxes.regime() == FlowRegime::Supersonic;
     const std::vector<InterferenceDof>& tubes = bodies.interferenceDofs();
     for (std::size_t t = 0; t < tubes.size(); ++t)
     {
@@ -167,8 +219,12 @@ std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int
         if (!dof)
             continue;
         const double share = SlenderBodyTheory::loadShareOf(body, symmetryXz);
+        const double length =
+            isSupersonic ? SupersonicLineDoublets::integralOf(
+                               SupersonicLineDoublets::elementSpline(body.tubeStations, tubes[t].element))
+                         : x2 - x1;
         terms.push_back({2 * (lifting + *dof) + 1, 2 * (boxes.firstInterferenceBox() + t),
-                         -COUPLE_FACTOR * (x2 - x1) * share});
+                         -COUPLE_FACTOR * length * share});
     }
     return terms;
 }

@@ -12,6 +12,7 @@
 #include "oos/aero/splines/SplineMatrix.hpp"
 #include "oos/aero/trim/ForceWeighting.hpp"
 #include "oos/aero/trim/ReferenceCoefficients.hpp"
+#include "oos/aero/trim/TrimCorrections.hpp"
 #include "oos/aero/trim/TrimSystem.hpp"
 #include "oos/aero/trim/TrimVariables.hpp"
 #include "oos/aero/trim/UserVectors.hpp"
@@ -907,8 +908,55 @@ inline linalg::DenseMatrix minusScaled(const linalg::DenseMatrix& source, double
     return result;
 }
 
+// A run has an aerodynamic model for each flow regime of its Mach numbers (aero::FlowRegime): their number, and the
+// place of the model of a Mach number among them.
+constexpr std::size_t SIDE_COUNT = 2;
+inline std::size_t sideIndexOf(double mach) noexcept
+{
+    return static_cast<std::size_t>(aero::flowRegimeOf(mach));
+}
+
+// The aerodynamic model of a run for one flow regime: the boxes laid out for the steady method of the regime (the
+// control and force points of the doublet lattice below Mach 1, of the panels of constant pressure above), and what is
+// read on them. A run whose subcases have Mach numbers below and above 1 has two, on one structure. In destruction
+// order (reverse of the declarations) the users go before what they borrow.
+struct AeroSide
+{
+    std::unique_ptr<const aero::AeroBoxes> boxes;
+    std::unique_ptr<const aero::TrimVariables> variables;
+    std::unique_ptr<const aero::SplineMatrix> splines;
+    // The direct matrix input (DownwashMatrix, AeroPressureMatrix, the weighting of the forces).
+    std::unique_ptr<const aero::TrimCorrections> corrections;
+    // The weighting of the theoretical forces, or the force map of the slender bodies; its name for messages; and the
+    // identity, for the pressures given beside the lattice's.
+    std::unique_ptr<const aero::ForceWeighting> weighting;
+    std::string weightingName;
+    std::unique_ptr<const aero::ForceWeighting> noWeighting;
+    std::unique_ptr<const aero::HingeMoments> hinges;      // of the weighted forces
+    std::unique_ptr<const aero::HingeMoments> plainHinges; // of the pressures a weighting leaves alone
+    // The user-defined aerodynamics of the trim variables (AeroDownwash, AeroPressureVector, AeroForceVector).
+    std::unique_ptr<const aero::UserVectors> userAerodynamics;
+    std::vector<output::MonitorPoint1> monitors; // bounded by the monitor points
+    // 6 × n: the resultants of the boxes on the rigid configuration (unsplined): the force A_j n_j at the force
+    // point, or with a weighting the weighted loads at the centers of the boxes that this force becomes.
+    linalg::DenseMatrix boxResultant;
+};
+
+// What a constraint set has in the space of the boxes of one flow regime.
+struct GroupSide
+{
+    BoxFlexibility flexibility;
+    std::unique_ptr<linalg::DenseLu> supportMass;    // m_rr = D_rᵀ·M·D_r (null without supports)
+    linalg::DenseMatrix supportAccelerationsOfBoxes; // m_rr⁻¹·D_rᵀ·T (r × n)
+    linalg::DenseMatrix relievedSlopes;              // E_R = E − (S·K⁻¹·M·D_r)·m_rr⁻¹·(D_rᵀ·T) (empty without supports)
+    // D of the steady method at the Mach number of the last subcase that asked for it.
+    std::optional<double> factorMach;
+    linalg::DenseMatrix normalwash;
+};
+
 // One constraint set of a trim run: its structure (the full path's system, mass and l-set factor, or the condensed
-// path's interface problem) and its flexibility in the space of the boxes; a TrimLinearisation keeps it.
+// path's interface problem) and its flexibility in the space of the boxes of each flow regime its subcases are in
+// (by sideIndexOf; null for a regime none is in); a TrimLinearisation keeps it.
 struct TrimGroup
 {
     std::optional<assembly::SpcSet> spc;
@@ -916,9 +964,7 @@ struct TrimGroup
     std::optional<linalg::BlockSparseMatrix> mass;
     std::optional<FsetSolver> solver;
     std::unique_ptr<TrimStructure> structure;
-    BoxFlexibility flexibility;
-    std::unique_ptr<linalg::DenseLu> supportMass;    // m_rr = D_rᵀ·M·D_r (null without supports)
-    linalg::DenseMatrix supportAccelerationsOfBoxes; // m_rr⁻¹·D_rᵀ·T (r × n)
+    std::array<std::unique_ptr<GroupSide>, SIDE_COUNT> sides;
 };
 
 // One subcase of a trim run as its derivatives read it (TrimLinearisation).
@@ -926,6 +972,7 @@ struct TrimSubcaseState
 {
     base::EntityId label = 0;
     std::size_t group = 0;
+    std::size_t side = 0; // the aerodynamic model of its Mach number (sideIndexOf)
     double dynamicPressure = 0.0;
     double feedback = 0.0; // AEQR
     aero::TrimCase trimCase;
@@ -948,15 +995,14 @@ struct TrimSubcaseState
 namespace oos::solutions
 {
 
-// The parts of a trim run a TrimLinearisation keeps: the model, the aerodynamic model, the condensed path's parts, the
-// constraint sets and the subcases, with the serial kernels of the later solves. In destruction order (reverse of the
-// declarations) the users go before what they borrow.
+// The parts of a trim run a TrimLinearisation keeps: the model, the aerodynamic model of each flow regime of the run
+// (by trim::sideIndexOf; null for a regime no subcase is in), the condensed path's parts, the constraint sets and the
+// subcases, with the serial kernels of the later solves. In destruction order (reverse of the declarations) the users
+// go before what they borrow.
 struct TrimLinearisation::State
 {
     std::unique_ptr<const AnalysisModel> model;
-    std::unique_ptr<const aero::AeroBoxes> boxes;
-    std::unique_ptr<const aero::SplineMatrix> splines;
-    std::unique_ptr<const aero::HingeMoments> hinges;
+    std::array<std::unique_ptr<trim::AeroSide>, trim::SIDE_COUNT> sides;
     aero::AeroReference reference;
     std::unique_ptr<const assembly::RigidBodyModes> rigidModes;
     std::unique_ptr<const linalg::DenseKernels> kernels;

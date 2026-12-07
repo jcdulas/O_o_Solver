@@ -17,10 +17,10 @@ const FIRST_ELEMENT = 3001;
 // A small wing of two by two boxes beside the body axis, from `inner` to `inner` + 0.5 along the span, and a body of
 // eight elements on the x axis from `nose` over `length`, with the half-widths of `halfWidths` at the ends of its
 // elements. Everything follows the clamped grid point 10: the aerodynamics of the rigid shape.
-function runOf({ halfWidths, nose = -2, length = 4, inner = 5, withBody = true }) {
+function runOf({ halfWidths, nose = -2, length = 4, inner = 5, withBody = true, aspectRatio = 1 }) {
   const name = `/work/bodies-${runOf.count = (runOf.count ?? 0) + 1}.oos`;
   const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
-  const body = withBody ? ["AeroBodyProp2;300;ZDirection;1.;1.;302",
+  const body = withBody ? [`AeroBodyProp2;300;ZDirection;1.;${real(aspectRatio)};302`,
     `AeroBody2;${FIRST_ELEMENT};300;;${ELEMENTS};1;;;1;${real(nose)};0.;0.;${real(length)}`,
     `AeroFactorList;302;${halfWidths.map(real).join(";")}`, "IdListSet1;51;21;22;23",
     `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`] : [];
@@ -85,17 +85,49 @@ test("a small wing beside a long cylinder lifts as at the incidence raised by a^
   assert.ok(Math.abs(beside / alone - expected) < 3e-3, `${beside / alone} for ${expected}`);
 });
 
+// The flow about an ellipse of half-width a and half-height b in a crossflow, at the distance y from its axis along
+// its width: the rise of the flow there over the crossflow, (1 + R^2 / zeta^2) / (1 - lambda^2 / zeta^2) - 1 with
+// R = (a + b) / 2, lambda^2 = (a^2 - b^2) / 4 and zeta = (y + sqrt(y^2 - 4 lambda^2)) / 2 (the map of Joukowski).
+function riseBesideEllipse(y, a, b) {
+  const lambda2 = (a * a - b * b) / 4;
+  const zeta = (y + Math.sqrt(y * y - 4 * lambda2)) / 2;
+  return (1 + ((a + b) / 2) ** 2 / zeta ** 2) / (1 - lambda2 / zeta ** 2) - 1;
+}
+
+for (const aspectRatio of [0.5, 2]) {
+  test(`a small wing beside a cylinder of aspect ratio ${aspectRatio} lifts as in the flow about its ellipse`, () => {
+    // The wing spans y from 1.5 to 2 beside a section of half-width 1.
+    const inner = 1.5;
+    const cylinder = { halfWidths: Array(ELEMENTS + 1).fill(1), nose: -200, length: 400, inner, aspectRatio };
+    const beside = runOf(cylinder).wingLift;
+    const alone = runOf({ ...cylinder, withBody: false }).wingLift;
+    // The mean of the rise over the span of the wing (Simpson).
+    const steps = 20;
+    let mean = 0;
+    for (let k = 0; k <= steps; ++k)
+      mean += (k === 0 || k === steps ? 1 : k % 2 ? 4 : 2) * riseBesideEllipse(inner + 0.5 * k / steps, 1, aspectRatio);
+    mean /= 3 * steps;
+    // The rise is not uniform over the wing, so the lift follows its mean to a few thousandths (0.309 for 0.312
+    // beside the flat section, 0.2906 for 0.2911 beside the tall one).
+    assert.ok(Math.abs(beside / alone - 1 - mean) < 5e-3, `${beside / alone - 1} for ${mean}`);
+    // One line of doublets on the axis, of the strength of the ellipse, would give (1 + AR) / (2 y1 y2): 0.25 and
+    // 0.5.
+    assert.ok(Math.abs((1 + aspectRatio) / (2 * inner * (inner + 0.5)) - mean) > 5e-2);
+  });
+}
+
 // The interference of a wing with its body: a cylinder of radius 1 on the x axis from x = -200 to 200, cut into eight
 // slender elements and into the interference elements of `TUBE_STATIONS`, with four angles around its tube, and a wing
 // of two by two boxes from y = `inner` to `inner` + 0.5 at x = 0 (`bothWings` adds its mirror, `symmetric` declares
 // the half model in its place). The body moves along z, or along z and y (`orientation`); `halfWidths` gives it a
 // section that changes along it. With `fin`, the surface stands above the body, from z = `inner` to `inner` + 0.5 in
-// the xz plane, and the flow comes from the side.
+// the xz plane, and the flow comes from the side. `aspectRatio` makes the section of the body and of its tube an
+// ellipse of half-width 1 and of that half-height.
 const TUBE_STATIONS = [-200, -5, -1, 0, 0.5, 1.5, 5, 50, 200];
 const FIRST_TUBE_ELEMENT = FIRST_ELEMENT + ELEMENTS;
 
 function interferenceRunOf({ inner, bothWings = false, symmetric = false, orientation = "ZDirection",
-  halfWidths = null, fin = false }) {
+  halfWidths = null, fin = false, extra = [], aspectRatio = 1 }) {
   const name = `/work/bodies-tube-${interferenceRunOf.count = (interferenceRunOf.count ?? 0) + 1}.oos`;
   const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
   // A point of the surface at the distance `along` from the axis of the body: beside it, or above it for a fin.
@@ -115,12 +147,13 @@ function interferenceRunOf({ inner, bothWings = false, symmetric = false, orient
     "AeroLiftingPanelProp1;10", ...wing(100, 1, 1), ...left,
     `AeroRigidTrimVariable;70;${fin ? "SideSlip" : "AngleOfAttack"}`,
     `AeroTrim;5;0.;${PRESSURE}.;${fin ? "SideSlip" : "AngleOfAttack"};${INCIDENCE}`,
-    `AeroBodyProp2;300;${orientation};1.;1.;${halfWidths ? 302 : ""};;303;;1;${TUBE_STATIONS.length - 1}`,
+    `AeroBodyProp2;300;${orientation};1.;${real(aspectRatio)};${halfWidths ? 302 : ""};;303;;1;` +
+      `${TUBE_STATIONS.length - 1}`,
     ...(halfWidths ? [`AeroFactorList;302;${halfWidths.map(real).join(";")}`] : []),
     `AeroBody2;${FIRST_ELEMENT};300;;${ELEMENTS};;;304;1;-200.;0.;0.;400.`, "AeroFactorList;303;45.;135.;225.;315.",
     `AeroFactorList;304;${TUBE_STATIONS.map((x) => real((x + 200) / 400)).join(";")}`, "IdListSet1;51;21;22;23",
     `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`,
-    ""].join("\n"));
+    ...extra, ""].join("\n"));
   const deck = oor.readModel(name);
   let model;
   try {
@@ -133,7 +166,7 @@ function interferenceRunOf({ inner, bothWings = false, symmetric = false, orient
     // The values of the boxes of one ID: one, or the two of an element of a body that moves along z and y (z first).
     const valuesOf = (values, id) => ids.flatMap((boxId, place) => boxId === id ? [values[place]] : []);
     return { forcesOf: (id) => valuesOf(Array.from(subcase.boxForces), id),
-      strengthsOf: (id) => valuesOf(Array.from(subcase.pressures), id) };
+      strengthsOf: (id) => valuesOf(Array.from(subcase.pressures), id), boxCount: ids.length };
   } finally { model?.delete(); deck.delete(); }
 }
 
@@ -164,21 +197,100 @@ for (const inner of [1, 1.5]) {
   });
 }
 
-test("far ahead of the wing and far behind it the images alone close the tube of the body", () => {
-  const { strengthsOf } = interferenceRunOf({ inner: 1.5 });
+test("pressures given on the boxes of a wing add their forces as they are and give its body nothing", () => {
+  // The pressures of an AeroPressureMatrix are not those of the lattice: the body takes no image of them.
+  const inner = 1.5;
+  const GIVEN = 0.05;
+  const plain = interferenceRunOf({ inner });
+  const matrix = (firstRow) => [`DirectMatrix;AeroPressureMatrix;0;2;1;0;${plain.boxCount};1`,
+    `DirectMatrix;AeroPressureMatrix;1;${firstRow};${Array(4).fill(GIVEN).join(";")}`];
+  const given = interferenceRunOf({ inner, extra: matrix(1) });
+  const boxArea = 0.25 * 0.25;
+  for (const id of [100, 101, 102, 103]) {
+    const added = given.forcesOf(id)[0] - plain.forcesOf(id)[0];
+    assert.ok(Math.abs(added - PRESSURE * GIVEN * boxArea) < 1e-12, `box ${id}: ${added}`);
+  }
+  for (let element = 0; element < ELEMENTS; ++element) {
+    const id = FIRST_ELEMENT + element;
+    assert.ok(Math.abs(given.forcesOf(id)[0] - plain.forcesOf(id)[0]) < 1e-12, `element ${element}`);
+  }
+  // A pressure on an element of the body has no meaning: refused, naming the matrix.
+  assert.throws(() => interferenceRunOf({ inner, extra: matrix(5) }),
+    /AeroPressureMatrix[^\n]*slender body/);
+});
+
+// The point of the force on the image of a leg at the distance `along` from the axis of an ellipse, along its
+// half-axis `a` (the other is `b`): a (a + b) / (along + sqrt(along^2 - a^2 + b^2)), which is a^2 / along for a circle.
+const forcePointOf = (along, a, b) => a * (a + b) / (along + Math.sqrt(along * along - a * a + b * b));
+
+for (const aspectRatio of [0.5, 2])
+  for (const inner of [1, 1.5]) {
+    test(`a wing from y = ${inner} gives a body of aspect ratio ${aspectRatio} the lift of its images`, () => {
+      const { forcesOf } = interferenceRunOf({ inner, aspectRatio });
+      // A horseshoe of circulation G from y1 to y2 lifts by rho U G (y2 - y1), and its image in the ellipse by
+      // rho U G (e(y1) - e(y2)), e the force point of a leg.
+      let carried = 0;
+      let wingLift = 0;
+      for (const { ids, y1, y2 } of stripsOf(inner))
+        for (const id of ids) {
+          wingLift += forcesOf(id)[0];
+          carried += forcesOf(id)[0] * (forcePointOf(y1, 1, aspectRatio) - forcePointOf(y2, 1, aspectRatio)) /
+            (y2 - y1);
+        }
+      assert.ok(wingLift > 0);
+      let bodyLift = 0;
+      for (let element = 0; element < ELEMENTS; ++element) bodyLift += forcesOf(FIRST_ELEMENT + element)[0];
+      assert.ok(Math.abs(bodyLift - carried) < 1e-12 * wingLift, `${bodyLift} for ${carried}`);
+      for (let element = 0; element + 1 < TUBE_STATIONS.length; ++element)
+        assert.equal(forcesOf(FIRST_TUBE_ELEMENT + element)[0], 0);
+    });
+  }
+
+test("a tube whose section is nearly a circle gives the results of the circle", () => {
+  const circle = interferenceRunOf({ inner: 1.25 });
+  const nearly = interferenceRunOf({ inner: 1.25, aspectRatio: 1 + 1e-7 });
+  const scale = circle.forcesOf(100)[0];
+  for (const id of [100, 101, 102, 103])
+    assert.ok(Math.abs(nearly.forcesOf(id)[0] - circle.forcesOf(id)[0]) < 1e-6 * scale, `box ${id}`);
+  for (let element = 0; element < ELEMENTS; ++element)
+    assert.ok(Math.abs(nearly.forcesOf(FIRST_ELEMENT + element)[0] - circle.forcesOf(FIRST_ELEMENT + element)[0]) <
+      1e-6 * scale, `element ${element}`);
+  for (let element = 0; element + 1 < TUBE_STATIONS.length; ++element)
+    assert.ok(Math.abs(nearly.strengthsOf(FIRST_TUBE_ELEMENT + element)[0] -
+      circle.strengthsOf(FIRST_TUBE_ELEMENT + element)[0]) < 1e-6, `tube element ${element}`);
+});
+
+test("a flat body under a wing takes more of its lift than a circular one, a tall body less", () => {
+  // The wing starts on the tube of half-width 1: the image of its lift is deeper in a flat section.
+  const liftsOf = (aspectRatio) => {
+    const { forcesOf } = interferenceRunOf({ inner: 1, aspectRatio });
+    let wing = 0;
+    let body = 0;
+    for (const id of [100, 101, 102, 103]) wing += forcesOf(id)[0];
+    for (let element = 0; element < ELEMENTS; ++element) body += forcesOf(FIRST_ELEMENT + element)[0];
+    return body / wing;
+  };
+  const [flat, circle, tall] = [0.5, 1, 2].map(liftsOf);
+  assert.ok(flat > circle && circle > tall && tall > 0, `${flat}, ${circle}, ${tall}`);
+});
+
+for (const aspectRatio of [1, 0.5, 2])
+  test(`far ahead of the wing and far behind it the images alone close a tube of aspect ratio ${aspectRatio}`, () => {
+  const { strengthsOf } = interferenceRunOf({ inner: 1.5, aspectRatio });
   const strengths = TUBE_STATIONS.slice(1).map((_, element) => strengthsOf(FIRST_TUBE_ELEMENT + element)[0]);
   const largest = Math.max(...strengths.map(Math.abs));
   // Beside the bound vortices the flow is not plane: the doublets of the interference elements close the tube there.
   assert.ok(largest > 1e-4, `${strengths}`);
-  // Far behind, the flow of the trailing vortices is plane and their images close the circle; far ahead there is
-  // no flow at all.
+  // Far behind, the flow of the trailing vortices is plane and their images close the section; ahead, the first
+  // element reaches to five half-widths from the wing, where little of its flow is left.
   assert.ok(Math.abs(strengths.at(-1)) < 1e-3 * largest, `${strengths}`);
-  assert.ok(Math.abs(strengths[0]) < 1e-3 * largest, `${strengths}`);
+  assert.ok(Math.abs(strengths[0]) < 3e-3 * largest, `${strengths}`);
 });
 
-test("a fin above a body gives it the side force of its images in the body", () => {
+for (const aspectRatio of [1, 0.5])
+  test(`a fin above a body of aspect ratio ${aspectRatio} gives it the side force of its images in the body`, () => {
   const inner = 1.5;
-  const { forcesOf } = interferenceRunOf({ inner, fin: true, orientation: "PlaneZy" });
+  const { forcesOf } = interferenceRunOf({ inner, fin: true, orientation: "PlaneZy", aspectRatio });
   // The normal of the fin, from its first edge at the lower z to its second at the higher, is along -y: a positive
   // force of one of its boxes pushes that way, and so does what its image gives the body.
   let finForce = 0;
@@ -186,7 +298,8 @@ test("a fin above a body gives it the side force of its images in the body", () 
   for (const { ids, y1, y2 } of stripsOf(inner))
     for (const id of ids) {
       finForce += forcesOf(id)[0];
-      carried -= forcesOf(id)[0] / (y1 * y2);
+      // The fin is along the height of the section: its half-axis there is the aspect ratio.
+      carried -= forcesOf(id)[0] * (forcePointOf(y1, aspectRatio, 1) - forcePointOf(y2, aspectRatio, 1)) / (y2 - y1);
     }
   assert.ok(Math.abs(finForce) > 0.1);
   let bodySide = 0;
@@ -198,11 +311,12 @@ test("a fin above a body gives it the side force of its images in the body", () 
   assert.ok(Math.abs(bodySide - carried) < 1e-12 * Math.abs(finForce), `${bodySide} for ${carried}`);
 });
 
-test("a half model with its body on the plane of symmetry carries half of the body of the whole model", () => {
+for (const aspectRatio of [1, 2])
+  test(`a half model with its body of aspect ratio ${aspectRatio} on the plane of symmetry carries half of it`, () => {
   // A nose that grows to the cylinder: the body has a lift of its own on its first two elements.
   const halfWidths = [0, 0.6, 1, 1, 1, 1, 1, 1, 1];
-  const whole = interferenceRunOf({ inner: 1, bothWings: true, orientation: "PlaneZy", halfWidths });
-  const half = interferenceRunOf({ inner: 1, symmetric: true, orientation: "PlaneZy", halfWidths });
+  const whole = interferenceRunOf({ inner: 1, bothWings: true, orientation: "PlaneZy", halfWidths, aspectRatio });
+  const half = interferenceRunOf({ inner: 1, symmetric: true, orientation: "PlaneZy", halfWidths, aspectRatio });
   // The lift of the nose element, 2 pi q alpha (a2^2 - a1^2), of which the half model carries half.
   const noseLift = 2 * Math.PI * PRESSURE * INCIDENCE * halfWidths[1] ** 2;
   assert.ok(Math.abs(whole.forcesOf(FIRST_ELEMENT)[0] - noseLift) < 1e-12 * noseLift);

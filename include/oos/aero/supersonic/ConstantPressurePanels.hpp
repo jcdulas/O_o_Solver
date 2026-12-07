@@ -10,6 +10,17 @@
 namespace oos::aero
 {
 
+// A panel of constant pressure by its four corners: the leading and the trailing edge on one side (`Start`), then on
+// the other (`End`); the two sides are along the flow. A positive pressure lifts it along x × s, with s across the
+// flow from the `Start` side to the `End` side.
+struct PressurePanel
+{
+    base::Vec3 leadingStart;
+    base::Vec3 trailingStart;
+    base::Vec3 leadingEnd;
+    base::Vec3 trailingEnd;
+};
+
 // The steady aerodynamics of lifting surfaces in a supersonic flow, by panels of constant pressure: each box carries
 // a constant pressure coefficient Δcp over its area, and the normalwash is met at one control point a box. The method
 // is that of the constant-pressure panels of Carmichael and Woodward ("An integrated approach to the analysis and
@@ -61,6 +72,9 @@ namespace oos::aero
 // Symmetry (AeroStaticParams): the image of a panel in a plane carries s·Δcp on the mirrored normal.
 // Interference groups: boxes of different groups do not act on each other.
 //
+// Slender bodies (SupersonicBodies): each box acts with its images in the interference tubes of the bodies of its
+// group, and the bodies add their rows and their columns, as in the doublet lattice.
+//
 // Accuracy, measured on the half wing with the mirror (Mach √2): the rectangular wing above, 3.099 with 4 × 4 boxes,
 // 3.051 with 8 × 8, its centre of pressure at 0.4465 chord with 8 × 8 for 0.4444; a delta wing with supersonic
 // leading edges (B·tan ε = 2, exact 4 / B), 4.068 with 8 × 8 and 4.034 with 16 × 16; a delta wing with subsonic
@@ -90,14 +104,17 @@ public:
     [[nodiscard]] static RegionVelocity regionVelocity(double x, double s, double n, double slope, double length,
                                                        double beta);
 
-    // The velocity over U at `point` (aerodynamic frame; the component along the stream is not computed) of the box
-    // carrying a unit Δcp along its normal, between its four corners.
+    // The velocity over U at `point` (aerodynamic frame; the component along the stream is not computed) of the panel
+    // carrying a unit Δcp along its normal x × s. Zero for a panel without span.
+    [[nodiscard]] static base::Vec3 panelVelocity(const PressurePanel& panel, base::Vec3 point, double beta);
+    // The same for the box carrying a unit Δcp along its own normal, between its four corners.
     [[nodiscard]] static base::Vec3 panelVelocity(const AeroBox& box, base::Vec3 point, double beta);
 
     // D (n × n) with w_i / U = Σ_j D_ij·Δcp_j for boxes laid out for the supersonic flow, at the Mach number `mach`
-    // (> 1) with the symmetry keys (+1, −1 or 0). Throws std::invalid_argument for a Mach number not above 1, a key
-    // outside {−1, 0, 1}, or boxes laid out for the subsonic flow or with bodies (AeroBoxes refuses the bodies of a
-    // model in the supersonic regime).
+    // (> 1) with the symmetry keys (+1, −1 or 0). With slender bodies among the boxes, the matrix has their rows and
+    // their columns as that of DoubletLatticeSteady has (SupersonicBodies). Throws std::invalid_argument for a Mach
+    // number not above 1, a key outside {−1, 0, 1} or boxes laid out for the subsonic flow, SolverError for bodies
+    // with a symmetry about the xy plane, and what BodyInterference throws.
     [[nodiscard]] static linalg::DenseMatrix normalwashFactors(const AeroBoxes& boxes, double mach,
                                                                std::int32_t symmetryXz, std::int32_t symmetryXy,
                                                                base::MemoryBudget& budget);

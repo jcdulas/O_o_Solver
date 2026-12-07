@@ -147,8 +147,11 @@ divergence; they are also what the rigid derivatives, the hinge moments, the mon
 moments of the results sum. The pressure coefficients are not changed. A uniform weighting of 1.2, for instance,
 gives the trim of a dynamic pressure 1.2 times higher. The identity is read as no weighting.
 
-A weighting together with pressures given beside the lattice's (`AeroPressureMatrix`, an `AeroPressureVector`) is
-refused: the ones would be weighted and not the others.
+Pressures given beside the lattice's (`AeroPressureMatrix`, an `AeroPressureVector`) are not theoretical, and a
+weighting leaves them as they are: their forces q·Δcp·A act at the quarter chords of their boxes (at their centers
+above Mach 1), unweighted, on the structure and in every sum of the results. The pressure coefficients of the results
+are the sum of the two. The slender bodies leave them alone in the same way: a pressure given on a box of a wing gives
+the body no carried-over lift, and a pressure given on an element of a body is refused.
 
 ## Interference groups
 
@@ -160,33 +163,45 @@ together; a blank group is the group 0.
 
 An `AeroBody2` is a body along the flow (a fuselage, a tank, a nacelle), cut into slender elements, with the
 half-width of its section at each cut (`AeroBodyProp2`: one value at each end of the elements, so one more than the
-elements). It moves along z, along y or both, as its property says.
+elements). Its section is a circle, or an ellipse whose height is the aspect ratio of the property times its width. It
+moves along z, along y or both, as its property says.
 
 - **Its own forces.** A body at an incidence carries the plane flow about each of its sections, and each element
   takes the change of the crossflow momentum along it: between the half-widths a1 and a2, at the incidence α, a force
   2π·q·α·(a2² − a1²). A body alone so lifts by 2π·q·α times the square of its base radius, and a closed body carries a
   couple and no lift.
 - **Its effect on the lifting surfaces.** The body turns the flow around it: beside a cylinder of radius a the flow
-  rises by α·a²/y² at the distance y, and the boxes there see that much more incidence.
+  rises by α·a²/y² at the distance y, and the boxes there see that much more incidence. Beside an elliptic section
+  the flow is that about the ellipse: a wing from 1.5 to 2 half-widths from the axis sees 31 % more incidence beside
+  a section half as high as wide, and 29 % beside one twice as high (a circle gives 33 %).
 - **Its motion.** The elements are splined as boxes are (a beam spline on them runs along the body), and the trim
   variables act on them as on the boxes.
 
 - **The effect of the lifting surfaces on it.** The lifting surfaces of its group see the body as its interference
-  tube, a circular cylinder about its axis cut into interference elements (their number or their list on the
-  `AeroBody2`; their radius is the width of the `AeroBodyProp2` or the mean of the two values of its list of
-  interference half-widths at the ends of each element).
-  - Each box has an image in the tube: the horseshoe vortex between the images of the two ends of its quarter-chord
-    line, at the radius squared over their distance from the axis, with the opposite circulation. Where the flow is
-    plane, far behind the box, a vortex and its image send no flow through the tube. The image is what the body does
-    to the lifting surfaces around it (a wing that starts on the tube lifts as if it went on into the body), and
-    the force on its bound vortex is the load the box gives the body: a wing from y1 to y2 beside a body of radius a
-    carries over to it its lift times a²/(y1·y2) (Lennertz). The load is put on the slender element at the station
-    of the quarter-chord line.
+  tube, a cylinder about its axis cut into interference elements (their number or their list on the `AeroBody2`;
+  their half-width is the width of the `AeroBodyProp2` or the mean of the two values of its list of interference
+  half-widths at the ends of each element). The section of the tube has the aspect ratio of the body: a circle of
+  radius a, or an ellipse of half-width a and half-height b.
+  - Each box has an image in the tube. In a circle it is the horseshoe vortex between the images of the two ends of
+    its quarter-chord line, at the radius squared over their distance from the axis, with the opposite circulation.
+    In an ellipse it is the image of the same plane flow, found by mapping the ellipse to a circle: a horseshoe
+    vortex for the ends that are near the tube, and lines of doublets around the foci of the section. Where the flow
+    is plane, far behind the box, a vortex and its image send no flow through the tube. The image is what the body
+    does to the lifting surfaces around it (a wing that starts on the tube lifts as if it went on into the body), and
+    its force is the load the box gives the body: a wing from y1 to y2 beside a body of radius a carries over to it
+    its lift times a²/(y1·y2) (Lennertz), and beside an ellipse its lift times (e(y1) − e(y2))/(y2 − y1) with
+    e(y) = a·(a + b)/(y + √(y² − a² + b²)). A flat body takes more of the lift of its wing than a circular one of the
+    same width, a tall body less. The load is put on the slender element at the station of the quarter-chord line.
   - Near the quarter-chord lines the flow is not plane, and the images leave a flow through the tube. Each
-    interference element answers the mean of it, read at the angles of the `AeroBodyProp2` around its mid section,
-    by doublets on the axis whose strength is solved with the pressures of the boxes. They act on the boxes, and
-    give the body a moment and no force: an element of length Δx and strength μ takes the moment −2·q·μ·Δx on its
-    slope (nose up for a positive strength).
+    interference element answers the mean of it, read at the angles of the `AeroBodyProp2` around its mid section
+    (the point of the angle θ is at a·cos θ along y and b·sin θ along z from the axis), by the doublets of its
+    section, whose strength is solved with the pressures of the boxes. They act on the boxes, and give the body a
+    moment and no force: an element of length Δx and strength μ takes the moment −2·q·μ·Δx on its slope (nose up for
+    a positive strength; above Mach 1 the strength varies along the body and the length is that of its integral).
+  - Cut the tube finely beside the lifting surfaces. The couples of the interference elements place the carried
+    lift along the body: for a wing of chord 0.5 beside a cylinder of radius 1, elements as long as half the chord
+    to the chord left a moment of a tenth of that of the carried lift about the quarter-chord line; elements of an
+    eighth of the chord, three thousandths. Far from the lifting surfaces long elements do.
   - Only the boxes whose quarter-chord line is between the two ends of the tube have an image. An end of a
     quarter-chord line inside the tube is an error: start the surface on the tube.
 
@@ -200,10 +215,13 @@ the model: it acts on the boxes with its whole strength, takes the images of the
 of its loads are those of the model, as half of the structure is. A body beside the plane has its mirror like any
 box.
 
-**Limits.** The interference needs interference elements with their angles (at least three an element) and a
-circular section (aspect ratio 1); a body without them keeps its own forces and its effect on the lifting surfaces,
-and the warning `body-interference-not-computed` names it. A section that is not a circle uses one line of doublets
-of the strength of the ellipse. The slender elements of a body do not enter the mean flow of its own tube.
+**Limits.** The interference needs interference elements with their angles (at least three an element); a body
+without them keeps its own forces and its effect on the lifting surfaces, and the warning
+`body-interference-not-computed` names it. The doublets of an elliptic section are on lines along the segment between
+its foci (one line on the axis for a circle). The slender elements of a body do not enter the mean flow of its own
+tube. The images in an ellipse cost more than those in a circle (some thirty lines a box in place of one horseshoe),
+and a section flatter than about a third of its width, or taller than three times, loses precision for the boxes
+whose images fall near its foci.
 
 ## Supersonic flow
 
@@ -219,9 +237,12 @@ points, divergence analysis, design derivatives and results. The Mach number of 
   round-off. A surface outside the Mach cones of another does not feel it: at Mach √2, two wings of the same chord
   one above the other, more than a chord apart, lift exactly as if each were alone. The wake of a surface is part
   of its panels: a tail inside the Mach cones of a wing feels its downwash.
-- **One regime in a run.** The two methods place the points of the boxes differently, so a run takes the Mach
-  numbers of one side of Mach 1; a model with subsonic and supersonic subcases is solved in two runs, with the
-  `subcases` setting of the analysis. Mach 1 itself has no linearised flow and is refused.
+- **Both regimes in a run.** A run takes Mach numbers below and above 1 together, in its trims and in the list of
+  an `AeroDivergence`: each subcase, and each Mach number of a divergence analysis, is solved by the method of its
+  side of Mach 1, and gives what a run of that side alone gives. The two methods place the points of the boxes
+  differently, so the run builds the aerodynamic model once for each side it meets (boxes, splines, hinge lines,
+  monitor points); the structure, its factorisation and the supports are shared. A design may mix them as well. Mach
+  1 itself has no linearised flow and is refused.
 
 The lift-curve slope of three half wings with their mirror, at Mach √2 (B = 1), against the linearised theory, with
 n boxes along the span and n along the chord:
@@ -237,10 +258,63 @@ A leading edge behind the Mach cone of its apex (a subsonic leading edge) carrie
 theory, which boxes of constant pressure follow slowly: refine the mesh towards such an edge, and expect the lift
 from above.
 
-**Limits.** The slender bodies (`AeroBody2`) are computed below Mach 1 only: a model with bodies is refused above.
-The two sides of a box must be along the flow, which they are when the chords of the panel are along the x axis of
-the aerodynamic coordinate system. The theory is linear: it has no thickness, no shock of finite strength and no
-leading-edge thrust, and it degrades near Mach 1 as B goes to zero.
+**Limits.** The two sides of a box must be along the flow, which they are when the chords of the panel are along
+the x axis of the aerodynamic coordinate system. The theory is linear: it has no thickness, no shock of finite
+strength and no leading-edge thrust, and it degrades near Mach 1 as B goes to zero.
+
+### Slender bodies above Mach 1
+
+The [slender bodies](#slender-bodies) of a model are taken above Mach 1 with the same cards, the same elements and
+the same results as below.
+
+- **What does not change.** The forces of the slender body theory do not depend on the Mach number: an element of a
+  body takes the same force 2π·q·α·(a2² − a1²), a wing gives its body the same share of its lift through its images
+  (a²/(y1·y2) of the lift of a box beside a circular tube), and an interference element takes a moment and no force.
+- **What changes.** A body acts on a box only behind its Mach cones: a box ahead of the cone of the nose of a body
+  does not feel it. The image of a box in a tube is a panel of constant pressure between the images of its two
+  sides, at the stations of the box; the doublets of the slender and of the interference elements act by their
+  supersonic flow, with a strength that varies smoothly along the body. Each interference element still answers the
+  mean flow through its tube at its mid section, as below Mach 1. Far behind a change the flow is the plane flow of
+  the subsonic method: a small wing far behind the nose of a long cylinder sees the incidence raised by α·a²/y² at
+  any Mach number.
+- **How to model.** Start the interference tube ahead of the lifting surfaces by B times its half-width or more,
+  and carry it behind them as far as their Mach cones stay on the body. Cut it into elements of a quarter to a half
+  of its half-width beside the surfaces. Beside an elliptic tube, keep the boxes smaller than the radius of curvature
+  of the section where the surface meets it.
+
+The method was checked against the linearised supersonic flow itself, computed apart from the solver by marching
+the equation of the flow along the stream about a cylinder with two wings. Two rectangular wings of chord 2a and
+span 2a on a cylinder of radius a, all at the same incidence, with 24 by 24 boxes a wing and interference elements
+a/4 long; lift over the dynamic pressure and the incidence, for a = 1:
+
+| Mach | | Wings alone | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1.118 (B = 0.5) | linearised flow | 12.69 | 34.40 | 13.24 | 15.64 | 2.90 |
+| | solver | 13.81 | 32.76 | 12.98 | 16.04 | 3.03 |
+| 1.414 (B = 1) | linearised flow | 16 | 30.48 | 11.70 | 18.97 | 3.50 |
+| | solver | 16.31 | 31.27 | 11.81 | 19.49 | 3.63 |
+| 2.236 (B = 2) | linearised flow | 12 | 18.55 | 7.04 | 14.15 | 2.62 |
+| | solver | 12.23 | 19.12 | 7.32 | 14.47 | 2.70 |
+
+The wings alone show what the panels miss by themselves (2 % at B = 1 and 2, 9 % at B = 0.5, where the tips act on
+the whole wing). With the body the lift of the wings is within 3 % and that of the body within 4 %, except near
+Mach 1: at Mach 1.118 the wings that start on the tube keep 5 % too little lift however fine the boxes.
+
+**Limits of the bodies above Mach 1.**
+
+- The lift a wing gives its body is put at the stations of the boxes that give it. In the flow it comes with the
+  waves, up to B times the radius further back: the sum is right, the bending of the body just behind a wing is
+  taken a little early.
+- A tapered box sheds vorticity between its two sides, and its image takes it on a straight line where the exact
+  image is curved: an error of the second order in the span of the box (for a box as wide as the radius of the tube
+  whose chord loses a sixth from one side to the other, 1.4 % of the flow of the box through the tube).
+- Beside an elliptic tube, boxes as large as the radius of curvature of the section where the wing meets it make
+  the lift depend on the length of the interference elements (3 % for a tube half as high as wide and boxes of a
+  quarter of its half-width; 0.1 % with boxes of an eighth).
+- The slender elements keep the strength of the slender body theory, which the flow follows over a length of B
+  times the radius: beside a body whose incidence changes over four radii at Mach 1.41, the flow at a quarter of a
+  radius from its side differs by up to a tenth of the change while it changes, and by 0.3 % far behind.
+- No elliptic tube was checked against an independent flow above Mach 1; the circular tube was, as above.
 
 ## Splines
 
@@ -333,7 +407,6 @@ tables of the run as for a static analysis.
 | `trim-applied-loads`, `trim-enforced` | error | Loads the condensed path or the design derivatives do not take |
 | `trim-user-variable` | error | A free variable without an aerodynamic effect |
 | `user-vector-control`, `user-vector-mesh` | error | A user vector this solver does not read |
-| `trim-weighted-pressures` | error | A weighting together with the pressures of a user vector |
 | `schedule-set-missing`, `schedule-list` | error | A schedule that is missing or whose lists do not agree |
 | `divergence-set-missing`, `divergence-mach`, `trim-mach` | error | A divergence card that is missing, or a Mach number of 1 or below 0 |
 | `trim-schedule-extrapolated`, `trim-schedule-unused` | warning | A schedule read beyond its table, or not applied |
@@ -347,16 +420,15 @@ tables of the run as for a static analysis.
 ## What is not supported
 
 - Panels other than `AeroLiftingPanel1` and `AeroBody2` (Mach boxes, strips, piston theory).
-- Mach 1, subsonic and supersonic Mach numbers in one run, and slender bodies above Mach 1.
-- The effect of the lifting surfaces on a body whose section is not a circle or that has no interference elements
-  with their angles; bodies together with a weighting of the forces, with pressures given beside the lattice's,
-  with a symmetry about the xy plane, or in a design.
+- Mach 1.
+- The effect of the lifting surfaces on a body that has no interference elements or no angles for them
+  with their angles; bodies together with a weighting of the forces, with a symmetry about the xy plane, or in a
+  design; a pressure given on an element of a body.
 - The displacement of a monitor point, the strip coefficients of a panel, and the inertia of the structure of a
   control surface in its hinge moment.
 - `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`; the radial
   method of a beam spline.
-- Force vectors on the aerodynamic mesh, and a weighting of the theoretical forces together with pressures given
-  beside them.
+- Force vectors on the aerodynamic mesh.
 - On the condensed path: applied loads, thermal loads, enforced displacements and force vectors of a trim.
 - The design derivatives of a subcase with thermal loads, enforced displacements, scheduled or redundant control
   surfaces, user-defined vectors or a weighting of the forces, and of a divergence analysis.

@@ -10,6 +10,8 @@
 #include "oos/base/errors/UnsupportedCardError.hpp"
 #include "oos/aero/trim/TrimCorrections.hpp"
 
+#include <functional>
+
 namespace oos::solutions
 {
 
@@ -55,15 +57,14 @@ void advance(base::ProgressCounter* counter) noexcept
 
 // The limits of the trim of a subcase and the weights of its objective when its control surfaces are redundant
 // (aero::TrimLimits): the position limits of each AeroControlSurface, its weight 1 / δ_max² (δ_max the larger of its
-// two limits in magnitude), and a row per surface with a hinge moment limit: its moment for the pressures of a unit
-// value of each variable (`pressuresOfVariables`, n × variables) and for those that do not depend on the variables
-// (`fixedPressures`, empty: none), at the dynamic pressure `q`.
+// two limits in magnitude), and a row per surface with a hinge moment limit: its moment for a unit value of each
+// variable (`momentsOfVariable`: the hinge moments of every surface for the variable of an index of the case) and the
+// part of it that does not depend on the variables (`fixedMoments`, one per surface).
 aero::TrimLimits limitsOf(const aero::TrimCase& trimCase, const aero::TrimVariables& variables,
-                          const aero::HingeMoments& hinges, const linalg::DenseMatrix& pressuresOfVariables,
-                          std::span<const double> fixedPressures, double q, base::MemoryBudget& budget)
+                          const std::function<std::vector<double>(std::size_t)>& momentsOfVariable,
+                          std::span<const double> fixedMoments, base::MemoryBudget& budget)
 {
     const std::size_t variableCount = trimCase.settings.size();
-    const std::size_t n = pressuresOfVariables.rows();
     const std::vector<aero::TrimVariables::ControlSurface>& surfaces = variables.controlSurfaces();
     aero::TrimLimits limits;
     limits.lower.assign(variableCount, -aero::TrimLimits::NONE);
@@ -87,13 +88,10 @@ aero::TrimLimits limitsOf(const aero::TrimCase& trimCase, const aero::TrimVariab
     limits.rows = linalg::DenseMatrix(budget, limited.size(), variableCount, "hinge moment limits");
     for (std::size_t x = 0; x < variableCount; ++x)
     {
-        const std::vector<double> moments = hinges.momentsOf(
-            std::span<const double>(pressuresOfVariables.data() + x * pressuresOfVariables.leadingDimension(), n), q);
+        const std::vector<double> moments = momentsOfVariable(x);
         for (std::size_t i = 0; i < limited.size(); ++i)
             limits.rows(i, x) = moments[limited[i]];
     }
-    const std::vector<double> fixedMoments =
-        fixedPressures.empty() ? std::vector<double>(surfaces.size(), 0.0) : hinges.momentsOf(fixedPressures, q);
     for (const std::size_t s : limited)
     {
         limits.rowOffsets.push_back(fixedMoments[s]);
@@ -104,37 +102,39 @@ aero::TrimLimits limitsOf(const aero::TrimCase& trimCase, const aero::TrimVariab
     return limits;
 }
 
-// The flow regime of a run, that of the Mach numbers of its trim and divergence cases: the boxes are laid out for one
-// steady method (aero::FlowRegime). Throws SolverError for a run with Mach numbers below and above 1.
-aero::FlowRegime flowRegimeOfRun(const std::vector<std::optional<aero::TrimCase>>& trimCases,
-                                 const std::vector<std::optional<aero::DivergenceCase>>& divergenceCases)
+// The flow regimes of a run (by sideIndexOf), those of the Mach numbers of its trim and divergence cases; the subsonic
+// one for a run without any.
+std::array<bool, SIDE_COUNT> regimesOfRun(const std::vector<std::optional<aero::TrimCase>>& trimCases,
+                                          const std::vector<std::optional<aero::DivergenceCase>>& divergenceCases)
 {
-    std::optional<double> subsonic;
-    std::optional<double> supersonic;
-    const auto take = [&](double mach) { (mach > 1.0 ? supersonic : subsonic) = mach; };
+    std::array<bool, SIDE_COUNT> has{};
     for (const std::optional<aero::TrimCase>& trimCase : trimCases)
         if (trimCase)
-            take(trimCase->mach);
+            has[sideIndexOf(trimCase->mach)] = true;
     for (const std::optional<aero::DivergenceCase>& divergence : divergenceCases)
         if (divergence)
             for (const double mach : divergence->machs)
-                take(mach);
-    if (subsonic && supersonic)
-        throw base::SolverError(base::concatenate(
-            {"the subcases of this static aeroelastic analysis have Mach numbers below 1 and above (",
-             std::to_string(*subsonic), " and ", std::to_string(*supersonic),
-             "): the doublet-lattice method and the panels of constant pressure place the control points of the "
-             "boxes differently, and a run takes one of the two; solve the subsonic and the supersonic subcases in "
-             "separate runs (the subcases option of the analysis)"}));
-    return supersonic ? aero::FlowRegime::Supersonic : aero::FlowRegime::Subsonic;
+                has[sideIndexOf(mach)] = true;
+    if (std::none_of(has.begin(), has.end(), [](bool is) { return is; }))
+        has[sideIndexOf(0.0)] = true;
+    return has;
 }
 
+// The boxes of the flow regime of a Mach number and the slopes of a constraint set under unit pressures on them.
+struct BoxSlopes
+{
+    const aero::AeroBoxes* boxes = nullptr;
+    const linalg::DenseMatrix* slopes = nullptr;
+};
+
 // The divergence analysis of a subcase: at each Mach number of its AeroDivergence, the lowest divergence dynamic
-// pressures of the structure whose slopes under unit box pressures are `slopes` (E of its constraint set). A Mach
-// number without a divergence, or with fewer roots than the card asks for, is said to `sink`.
-DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence, const aero::AeroBoxes& boxes,
-                                     const aero::AeroReference& reference, const linalg::DenseMatrix& slopes,
-                                     base::MemoryBudget& budget, base::DiagnosticSink& sink)
+// pressures of the structure whose slopes under unit box pressures are those `slopesAt` gives for the flow regime of
+// the Mach number (E of its constraint set). A Mach number without a divergence, or with fewer roots than the card
+// asks for, is said to `sink`.
+DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
+                                     const std::function<BoxSlopes(double)>& slopesAt,
+                                     const aero::AeroReference& reference, base::MemoryBudget& budget,
+                                     base::DiagnosticSink& sink)
 {
     DivergenceSubcaseResult result;
     result.subcase = divergence.subcase;
@@ -142,6 +142,8 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence, con
     result.rootCount = divergence.rootCount;
     for (const double mach : divergence.machs)
     {
+        const aero::AeroBoxes& boxes = *slopesAt(mach).boxes;
+        const linalg::DenseMatrix& slopes = *slopesAt(mach).slopes;
         const std::string where = base::concatenate({"AeroDivergence ", std::to_string(divergence.setId), ", Mach ",
                                                      std::to_string(mach)});
         const linalg::DenseLu factor(
@@ -186,6 +188,27 @@ std::vector<aero::WeightTerm> bodyForceTerms(const aero::AeroBoxes& boxes, std::
     return terms;
 }
 
+// The pressures given beside the lattice's (AeroPressureMatrix, an AeroPressureVector) are pressure coefficients of
+// lifting boxes: a slender element of a body and an interference element have none, their forces being those of the
+// slender body theory. Throws SolverError for a value on one of them, naming `source`.
+void requireOnLiftingBoxes(const aero::AeroBoxes& boxes, std::span<const double> pressures, std::string_view source)
+{
+    for (std::size_t j = boxes.liftingCount(); j < pressures.size(); ++j)
+        if (pressures[j] != 0.0)
+            throw base::SolverError(base::concatenate(
+                {source, ": a pressure coefficient is given on the element ", std::to_string(boxes[j].id),
+                 " of a slender body (AeroBody2), which has none: the forces of a body are those of the slender body "
+                 "theory; give pressures on the boxes of the lifting surfaces only"}));
+}
+
+// Adds `more` to `values`, term by term.
+template <typename Values, typename More>
+void addTo(Values& values, const More& more)
+{
+    for (std::size_t k = 0; k < values.size(); ++k)
+        values[k] += more[k];
+}
+
 // The IDs of the bodies whose interference with the lifting surfaces is not computed, as a list for a message; empty
 // when it is computed for all.
 std::string bodiesWithoutInterference(const aero::AeroBoxes& boxes)
@@ -195,6 +218,121 @@ std::string bodiesWithoutInterference(const aero::AeroBoxes& boxes)
         if (!body.hasInterference())
             ids += (ids.empty() ? "" : ", ") + std::to_string(body.id);
     return ids;
+}
+
+// The aerodynamic model of a run for the flow regime `regime` (trim::AeroSide), but for its monitor points.
+// `keepsLinearisation`: the run keeps its parts for design derivatives, which a weighting of the forces, slender
+// bodies and user-defined vectors do not have. Throws what its parts throw, and SolverError or UnsupportedCardError
+// for what the trim does not take.
+std::unique_ptr<AeroSide> aeroSideOf(aero::FlowRegime regime, const input::ModelSnapshot& snapshot,
+                                     const aero::AeroReference& reference, bool keepsLinearisation,
+                                     base::MemoryBudget& budget)
+{
+    auto side = std::make_unique<AeroSide>();
+    side->boxes = std::make_unique<const aero::AeroBoxes>(snapshot, reference, budget, regime);
+    const aero::AeroBoxes& boxes = *side->boxes;
+    side->variables = std::make_unique<const aero::TrimVariables>(snapshot, reference, boxes);
+    side->splines = std::make_unique<const aero::SplineMatrix>(snapshot, reference, boxes, budget, keepsLinearisation);
+    const std::size_t n = boxes.size();
+    // The direct matrix input: DownwashMatrix's normalwash and AeroPressureMatrix's pressures, a fixed trim variable
+    // INTERCEPT of value 1; nothing is computed without them. Their design derivatives are the linearisation's as
+    // built: w_0 and Δcp_e do not depend on the structure, so they drop out of the differentiated trim equations, taken
+    // at the trimmed state, which holds their part.
+    side->corrections = std::make_unique<const aero::TrimCorrections>(snapshot, boxes, budget);
+    const aero::TrimCorrections& corrections = *side->corrections;
+    // The weighting of the theoretical forces (AeroWeightingMatrix): the loads of the boxes on the structure, their
+    // resultants and their hinge moments are those of the weighted forces. Its design derivatives are refused.
+    // The slender bodies give their forces through the same map (aero::SlenderBodyTheory::forceTerms): the box of a
+    // slender element holds its normalwash, and its force is that of the slender body theory.
+    if (boxes.hasBodies() && !corrections.weightTerms().empty())
+        throw base::UnsupportedCardError(base::concatenate(
+            {corrections.weightSource(), ": a weighting of the theoretical aerodynamic forces on a model with slender "
+                                         "bodies (AeroBody2) is not supported by this version; remove the matrix"}));
+    side->weighting = std::make_unique<const aero::ForceWeighting>(
+        boxes, boxes.hasBodies() ? bodyForceTerms(boxes, reference.symmetryXz) : corrections.weightTerms());
+    const aero::ForceWeighting& weighting = *side->weighting;
+    side->weightingName =
+        boxes.hasBodies() ? std::string("the slender bodies of the model (AeroBody2)") : corrections.weightSource();
+    // The pressures given beside the lattice's (AeroPressureMatrix, an AeroPressureVector) are not theoretical: a
+    // weighting, and the force map of the slender bodies, leave them as they are. With one they stay apart from the
+    // pressures the lattice computes: their forces q·Δcp_e·A at the force points of their boxes load the structure
+    // through the splines as loads of their own, and join the resultants, the hinge moments, the monitor points and
+    // the box forces of the results unweighted. Without one the two are the same thing, and are summed.
+    side->noWeighting = std::make_unique<const aero::ForceWeighting>(boxes, std::vector<aero::WeightTerm>{});
+    requireOnLiftingBoxes(boxes, corrections.pressures(), corrections.pressureSource());
+    if (!weighting.isIdentity() && keepsLinearisation)
+        throw base::SolverError(base::concatenate(
+            {side->weightingName, ": the design derivatives of a trim with a weighting of the theoretical aerodynamic "
+                                  "forces, or with slender bodies, are not supported by this version; leave the "
+                                  "static aeroelastic subcases out of the design"}));
+    side->hinges = std::make_unique<const aero::HingeMoments>(boxes, *side->variables, &weighting);
+    side->plainHinges = std::make_unique<const aero::HingeMoments>(boxes, *side->variables);
+    side->userAerodynamics = std::make_unique<const aero::UserVectors>(snapshot, reference, boxes);
+    if (!side->userAerodynamics->isEmpty() && keepsLinearisation)
+        throw base::SolverError("the design derivatives of a trim with user-defined aerodynamic vectors "
+                                "(AeroDownwash, AeroPressureVector, AeroForceVector) are not supported by this "
+                                "version; leave the static aeroelastic subcases out of the design");
+    const base::Vec3 origin = reference.referenceOriginInAeroFrame();
+    side->boxResultant = linalg::DenseMatrix(budget, 6, n, "box resultants");
+    std::vector<double> unitForces(weighting.isIdentity() ? 0 : n, 0.0); // bounded by the boxes
+    for (std::size_t j = 0; j < n; ++j)
+    {
+        if (weighting.isIdentity())
+        {
+            const base::Vec3 force = boxes[j].area * boxes[j].normal;
+            storeResultant({force, base::cross(boxes[j].forcePoint - origin, force)}, side->boxResultant, j);
+            continue;
+        }
+        unitForces[j] = boxes[j].area;
+        storeResultant(weighting.resultantOf(weighting.centerLoadsOf(unitForces), origin), side->boxResultant, j);
+        unitForces[j] = 0.0;
+    }
+    return side;
+}
+
+// A constraint set in the space of the boxes of one flow regime (trim::GroupSide): the flexibility of `structure`
+// under the loads of the boxes of `side`, and with supports E_R = E − (S·K⁻¹·M·D_r)·m_rr⁻¹·(D_rᵀ·T), the slopes of the
+// relieved loads, with m_rr⁻¹·(D_rᵀ·T) kept for the inertia of the free body. `subcase`: the first subcase of the set,
+// for messages. Throws SolverError when the supports move no mass.
+std::unique_ptr<GroupSide> groupSideOf(TrimStructure& structure, const AeroSide& side, const assembly::DofMap& dofMap,
+                                       const aero::AeroReference& reference,
+                                       const assembly::RigidBodyModes& rigidModes, base::EntityId subcase,
+                                       const base::CancellationToken* cancellation, base::MemoryBudget& budget)
+{
+    auto groupSide = std::make_unique<GroupSide>();
+    groupSide->flexibility = flexibilityOf(structure, dofMap, reference, *side.boxes, *side.splines, *side.weighting,
+                                           rigidModes, cancellation, budget);
+    const BoxFlexibility& flexibility = groupSide->flexibility;
+    const std::size_t n = side.boxes->size();
+    const std::size_t r = structure.supportCount();
+    if (r == 0)
+        return groupSide;
+    linalg::DenseMatrix copy(budget, r, r, "support mass factor");
+    for (std::size_t j = 0; j < r; ++j)
+        for (std::size_t i = 0; i < r; ++i)
+            copy(i, j) = flexibility.supportMass(i, j);
+    groupSide->supportMass = std::make_unique<linalg::DenseLu>(std::move(copy), budget);
+    if (groupSide->supportMass->isSingular())
+        throw base::SolverError(base::concatenate({"subcase ", std::to_string(subcase),
+                                                   ": the FreeBodySupport DOFs move no mass (D_rᵀ·M·D_r is "
+                                                   "singular); support the rigid-body motions at "
+                                                   "DOFs whose motion moves the mass of the model"}));
+    linalg::DenseMatrix& supportAccelerationsOfBoxes = groupSide->supportAccelerationsOfBoxes;
+    supportAccelerationsOfBoxes = linalg::DenseMatrix(budget, r, n, "support accelerations of boxes");
+    for (std::size_t j = 0; j < n; ++j)
+        for (std::size_t k = 0; k < r; ++k)
+            supportAccelerationsOfBoxes(k, j) = flexibility.supportLoads(k, j);
+    groupSide->supportMass->solve(supportAccelerationsOfBoxes.view());
+    groupSide->relievedSlopes = linalg::DenseMatrix(budget, n, n, "relieved slopes E_R");
+    for (std::size_t j = 0; j < n; ++j)
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            double correction = 0.0;
+            for (std::size_t k = 0; k < r; ++k)
+                correction += flexibility.inertialSlopes(i, k) * supportAccelerationsOfBoxes(k, j);
+            groupSide->relievedSlopes(i, j) = flexibility.slopes(i, j) - correction;
+        }
+    return groupSide;
 }
 
 } // namespace
@@ -325,63 +463,31 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     advance(beginStage(monitor, "aerodynamics", 1));
     kept->reference = aero::AeroReference::read(snapshot);
     const aero::AeroReference& reference = kept->reference;
-    kept->boxes = std::make_unique<const aero::AeroBoxes>(snapshot, reference, budget,
-                                                          flowRegimeOfRun(trimCases, divergenceCases));
-    const aero::AeroBoxes& boxes = *kept->boxes;
-    const aero::TrimVariables variables(snapshot, reference, boxes);
-    kept->splines =
-        std::make_unique<const aero::SplineMatrix>(snapshot, reference, boxes, budget, m_options.keepsLinearisation);
-    const aero::SplineMatrix& splines = *kept->splines;
-    const std::size_t n = boxes.size();
-    // The direct matrix input: DownwashMatrix's normalwash and AeroPressureMatrix's pressures, a fixed trim variable
-    // INTERCEPT of value 1; nothing below is computed without them. Their design derivatives are the linearisation's as
-    // built: w_0 and Δcp_e do not depend on the structure, so they drop out of the differentiated trim equations, taken
-    // at the trimmed state, which holds their part.
-    const aero::TrimCorrections corrections(snapshot, boxes, budget);
-    const bool hasIntercept = !corrections.isEmpty();
-    // The weighting of the theoretical forces (AeroWeightingMatrix): the loads of the boxes on the structure, their
-    // resultants and their hinge moments are those of the weighted forces. The pressures given beside the lattice's
-    // (AeroPressureMatrix, an AeroPressureVector) are not theoretical: with a weighting they are refused, as are the
-    // design derivatives.
-    // The slender bodies give their forces through the same map (aero::SlenderBodyTheory::forceTerms): the box of a
-    // slender element holds its normalwash, and its force is that of the slender body theory.
-    if (boxes.hasBodies() && !corrections.weightTerms().empty())
-        throw base::UnsupportedCardError(base::concatenate(
-            {corrections.weightSource(), ": a weighting of the theoretical aerodynamic forces on a model with slender "
-                                         "bodies (AeroBody2) is not supported by this version; remove the matrix"}));
-    const aero::ForceWeighting weighting(boxes, boxes.hasBodies() ? bodyForceTerms(boxes, reference.symmetryXz)
-                                                                  : corrections.weightTerms());
-    const std::string weightingName =
-        boxes.hasBodies() ? std::string("the slender bodies of the model (AeroBody2)") : corrections.weightSource();
-    if (!weighting.isIdentity() && corrections.hasPressures())
-        throw base::UnsupportedCardError(base::concatenate(
-            {weightingName, ": a weighting of the theoretical aerodynamic forces, or slender bodies, together with "
-                            "pressures given beside them (",
-             corrections.pressureSource(),
-             ") is not supported by this version, which would have to weight the ones and not the others; remove one "
-             "of the two"}));
-    if (!weighting.isIdentity() && m_options.keepsLinearisation)
-        throw base::SolverError(base::concatenate(
-            {weightingName, ": the design derivatives of a trim with a weighting of the theoretical aerodynamic "
-                            "forces, or with slender bodies, are not supported by this version; leave the static "
-                            "aeroelastic subcases out of the design"}));
+    // The aerodynamic model of each flow regime of the Mach numbers of the run (trim::AeroSide): the boxes laid out
+    // for the doublet lattice below Mach 1 and for the panels of constant pressure above, with the trim variables, the
+    // splines, the hinge lines and the direct matrix input read on them. The subcases of both regimes share the
+    // structure: its assembly, its factorisation and its results.
+    const std::array<bool, SIDE_COUNT> hasSide = regimesOfRun(trimCases, divergenceCases);
+    for (std::size_t index = 0; index < SIDE_COUNT; ++index)
+        if (hasSide[index])
+            kept->sides[index] = aeroSideOf(static_cast<aero::FlowRegime>(index), snapshot, reference,
+                                            m_options.keepsLinearisation, budget);
+    // What does not depend on the regime (the IDs of the boxes, the control surfaces, the bodies) is read on one.
+    const AeroSide& anySide = *kept->sides[hasSide[0] ? 0 : 1];
     // The bodies whose interference with the lifting surfaces is left out (aero::BodyInterference).
-    if (const std::string left = bodiesWithoutInterference(boxes); !left.empty())
+    if (const std::string left = bodiesWithoutInterference(*anySide.boxes); !left.empty())
         sink.report(subcaseProblem(
             subcases.empty() ? 1 : subcases.front().label, base::Severity::Warning, "body-interference-not-computed",
             base::concatenate(
                 {"the effect of the lifting surfaces on the slender bodies (AeroBody2) ", left,
-                 " is not computed: it needs interference elements (AeroBody2.interferenceElemCount), their angles "
-                 "(AeroBodyProp2.angleListId1) and a circular section (AeroBodyProp2.aspectRatio of 1); these bodies "
-                 "carry their own forces and act on the lifting surfaces, but the lift a wing carries over to them "
-                 "is missing"})));
-    kept->hinges = std::make_unique<const aero::HingeMoments>(boxes, variables, &weighting);
-    const auto& hinges = *kept->hinges;
-    for (std::size_t j = 0; j < n; ++j)
-        results.boxIds.push_back(boxes[j].id);
-    for (std::size_t s = 0; s < hinges.surfaceCount(); ++s)
-        results.surfaces.push_back(hinges.labelOf(s));
-    results.surfaceDefinitions = variables.controlSurfaces();
+                 " is not computed: it needs interference elements (AeroBody2.interferenceElemCount) and their "
+                 "angles (AeroBodyProp2.angleListId1); these bodies carry their own forces and act on the lifting "
+                 "surfaces, but the lift a wing carries over to them is missing"})));
+    for (std::size_t j = 0; j < anySide.boxes->size(); ++j)
+        results.boxIds.push_back((*anySide.boxes)[j].id);
+    for (std::size_t s = 0; s < anySide.hinges->surfaceCount(); ++s)
+        results.surfaces.push_back(anySide.hinges->labelOf(s));
+    results.surfaceDefinitions = anySide.variables->controlSurfaces();
     results.referenceChord = reference.chord;
     results.referenceSpan = reference.span;
     results.referenceArea = reference.area;
@@ -412,7 +518,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 vehicle.ids.push_back(dofMap.gridId(row));
         results.monitorPoints.push_back(std::move(vehicle));
     }
-    for (const aero::TrimVariables::ControlSurface& surface : variables.controlSurfaces())
+    for (const aero::TrimVariables::ControlSurface& surface : anySide.variables->controlSurfaces())
     {
         // One point per component: the boxes of each about the y axis of its own system (the second component's point
         // is named after the surface with the suffix "-2").
@@ -434,28 +540,29 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             const std::size_t begin = ofSecond ? surface.secondBegin : 0;
             const std::size_t end = ofSecond ? surface.boxes.size() : surface.secondBegin;
             for (std::size_t position = begin; position < end; ++position)
-                hinge.ids.push_back(boxes[surface.boxes[position]].id);
+                hinge.ids.push_back((*anySide.boxes)[surface.boxes[position]].id);
             results.monitorPoints.push_back(std::move(hinge));
         }
     }
-    std::vector<output::MonitorPoint1> monitors; // bounded by the monitor points
-    for (const output::MonitorPoint1Definition& definition : results.monitorPoints)
-        monitors.emplace_back(definition, snapshot, dofMap, reference, boxes);
+    for (const std::unique_ptr<AeroSide>& side : kept->sides)
+        for (std::size_t point = 0; side && point < results.monitorPoints.size(); ++point)
+            side->monitors.emplace_back(results.monitorPoints[point], snapshot, dofMap, reference, *side->boxes);
     // The MonitorNodeForceSum3: the grid point forces of their elements and the loads TemperatureLoadFlag keeps at
     // their grid points, in the trimmed state (output::MonitorPoint3).
     results.monitorPoints3 = m_options.monitorPoints3;
     std::vector<output::MonitorPoint3> monitors3; // bounded by the monitor points
     for (const output::MonitorPoint3Definition& definition : results.monitorPoints3)
         monitors3.emplace_back(definition, snapshot, elementSet, dofMap);
-    // The user-defined aerodynamics of the trim variables (AeroDownwash, AeroPressureVector, AeroForceVector).
-    const aero::UserVectors userAerodynamics(snapshot, reference, boxes);
-    if (!userAerodynamics.isEmpty() && m_options.keepsLinearisation)
-        throw base::SolverError("the design derivatives of a trim with user-defined aerodynamic vectors "
-                                "(AeroDownwash, AeroPressureVector, AeroForceVector) are not supported by this "
-                                "version; leave the static aeroelastic subcases out of the design");
+    // The variables of each trim case, on the model of its Mach number.
     for (const std::optional<aero::TrimCase>& trimCase : trimCases)
         if (trimCase)
-            checkVariables(*trimCase, variables, userAerodynamics, sink);
+        {
+            const AeroSide& side = *kept->sides[sideIndexOf(trimCase->mach)];
+            checkVariables(*trimCase, *side.variables, *side.userAerodynamics, sink);
+        }
+    const bool hasUserVectors =
+        std::any_of(kept->sides.begin(), kept->sides.end(),
+                    [](const std::unique_ptr<AeroSide>& side) { return side && !side->userAerodynamics->isEmpty(); });
 
     // The structural results of a trimmed state (the tables its output plan asks for): the displacements, the applied
     // loads (the aerodynamic loads on the structure and the inertial loads, whose resultant is
@@ -538,23 +645,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         }
     };
 
-    // The resultants of the boxes on the rigid configuration (unsplined): the force A_j n_j at the force point, or
-    // with a weighting the weighted loads at the centers of the boxes that this force becomes.
     const base::Vec3 origin = reference.referenceOriginInAeroFrame();
-    linalg::DenseMatrix boxResultant(budget, 6, n, "box resultants");
-    std::vector<double> unitForces(weighting.isIdentity() ? 0 : n, 0.0); // bounded by the boxes
-    for (std::size_t j = 0; j < n; ++j)
-    {
-        if (weighting.isIdentity())
-        {
-            const base::Vec3 force = boxes[j].area * boxes[j].normal;
-            storeResultant({force, base::cross(boxes[j].forcePoint - origin, force)}, boxResultant, j);
-            continue;
-        }
-        unitForces[j] = boxes[j].area;
-        storeResultant(weighting.resultantOf(weighting.centerLoadsOf(unitForces), origin), boxResultant, j);
-        unitForces[j] = 0.0;
-    }
     kept->rigidModes =
         std::make_unique<const assembly::RigidBodyModes>(dofMap, reference.referenceFrame.origin, budget);
     const assembly::RigidBodyModes& rigidModes = *kept->rigidModes;
@@ -616,7 +707,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     kept->plan = m_options.condensation;
     std::unique_ptr<assembly::LoadVectorBuilder>& loadBuilder = kept->loadBuilder;
     if (!m_options.condensation &&
-        (!userAerodynamics.isEmpty() ||
+        (hasUserVectors ||
          std::any_of(subcases.begin(), subcases.end(),
                      [](const StaticSubcase& subcase) { return subcase.load || subcase.temperatureLoad; })))
         loadBuilder = std::make_unique<assembly::LoadVectorBuilder>(elementSet, dofMap, budget);
@@ -771,48 +862,25 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                                         reference.referenceFrame.axes, cancellation, budget);
         }
 
+        // The set in the space of the boxes of each flow regime its subcases are in (trim::GroupSide).
         advance(beginStage(monitor, "flexibility", 1));
-        keptGroup.flexibility =
-            flexibilityOf(*structure, dofMap, reference, boxes, splines, weighting, rigidModes, cancellation, budget);
-        const BoxFlexibility& flexibility = keptGroup.flexibility;
         const std::size_t r = structure->supportCount();
+        const auto requireSide = [&](double mach)
+        {
+            const std::size_t index = sideIndexOf(mach);
+            if (!keptGroup.sides[index])
+                keptGroup.sides[index] = groupSideOf(*structure, *kept->sides[index], dofMap, reference, rigidModes,
+                                                     first.label, cancellation, budget);
+        };
+        for (const std::size_t s : group)
+        {
+            if (trimCases[s])
+                requireSide(trimCases[s]->mach);
+            for (const double mach : divergenceCases[s] ? divergenceCases[s]->machs : std::vector<double>{})
+                requireSide(mach);
+        }
         results.timings.flexibility += watch.lap();
 
-        // E_R = E − (S·K⁻¹·M·D_r)·m_rr⁻¹·(D_rᵀ·T), the slopes of the relieved loads; m_rr⁻¹·(D_rᵀ·T) kept for the
-        // inertia of the free body.
-        linalg::DenseMatrix relievedSlopes;
-        linalg::DenseMatrix& supportAccelerationsOfBoxes = keptGroup.supportAccelerationsOfBoxes; // r × n
-        std::unique_ptr<linalg::DenseLu>& supportMass = keptGroup.supportMass;
-        if (r > 0)
-        {
-            linalg::DenseMatrix copy(budget, r, r, "support mass factor");
-            for (std::size_t j = 0; j < r; ++j)
-                for (std::size_t i = 0; i < r; ++i)
-                    copy(i, j) = flexibility.supportMass(i, j);
-            supportMass = std::make_unique<linalg::DenseLu>(std::move(copy), budget);
-            if (supportMass->isSingular())
-                throw base::SolverError(base::concatenate({"subcase ", std::to_string(first.label),
-                                                           ": the FreeBodySupport DOFs move no mass (D_rᵀ·M·D_r is "
-                                                           "singular); support the rigid-body motions at "
-                                                           "DOFs whose motion moves the mass of the model"}));
-            supportAccelerationsOfBoxes = linalg::DenseMatrix(budget, r, n, "support accelerations of boxes");
-            for (std::size_t j = 0; j < n; ++j)
-                for (std::size_t k = 0; k < r; ++k)
-                    supportAccelerationsOfBoxes(k, j) = flexibility.supportLoads(k, j);
-            supportMass->solve(supportAccelerationsOfBoxes.view());
-            relievedSlopes = linalg::DenseMatrix(budget, n, n, "relieved slopes E_R");
-            for (std::size_t j = 0; j < n; ++j)
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    double correction = 0.0;
-                    for (std::size_t k = 0; k < r; ++k)
-                        correction += flexibility.inertialSlopes(i, k) * supportAccelerationsOfBoxes(k, j);
-                    relievedSlopes(i, j) = flexibility.slopes(i, j) - correction;
-                }
-        }
-
-        std::optional<double> factorMach;
-        linalg::DenseMatrix normalwash; // D of the steady method at factorMach
         base::ProgressCounter* trimmed = beginStage(monitor, "trim", group.size());
         for (const std::size_t s : group)
         {
@@ -820,13 +888,60 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             advance(trimmed);
             if (divergenceCases[s])
             {
-                results.divergence.push_back(
-                    divergenceOf(*divergenceCases[s], boxes, reference, flexibility.slopes, budget, sink));
+                results.divergence.push_back(divergenceOf(
+                    *divergenceCases[s],
+                    [&](double mach)
+                    {
+                        const std::size_t index = sideIndexOf(mach);
+                        return BoxSlopes{kept->sides[index]->boxes.get(), &keptGroup.sides[index]->flexibility.slopes};
+                    },
+                    reference, budget, sink));
                 results.timings.divergence += watch.lap();
             }
             if (!trimCases[s])
                 continue;
             const aero::TrimCase& trimCase = *trimCases[s];
+            // The aerodynamic model of the flow regime of the case, and the set in the space of its boxes.
+            const std::size_t sideIndex = sideIndexOf(trimCase.mach);
+            const AeroSide& side = *kept->sides[sideIndex];
+            GroupSide& groupSide = *keptGroup.sides[sideIndex];
+            const aero::AeroBoxes& boxes = *side.boxes;
+            const std::size_t n = boxes.size();
+            const aero::TrimVariables& variables = *side.variables;
+            const aero::SplineMatrix& splines = *side.splines;
+            const aero::TrimCorrections& corrections = *side.corrections;
+            const bool hasIntercept = !corrections.isEmpty();
+            const aero::ForceWeighting& weighting = *side.weighting;
+            const aero::ForceWeighting& noWeighting = *side.noWeighting;
+            // With a weighting, the pressures given beside the lattice's stay apart from those it computes.
+            const bool keepsGivenApart = !weighting.isIdentity();
+            const aero::HingeMoments& hinges = *side.hinges;
+            const aero::HingeMoments& plainHinges = *side.plainHinges;
+            const aero::UserVectors& userAerodynamics = *side.userAerodynamics;
+            const std::vector<output::MonitorPoint1>& monitors = side.monitors;
+            const linalg::DenseMatrix& boxResultant = side.boxResultant;
+            const BoxFlexibility& flexibility = groupSide.flexibility;
+            const linalg::DenseMatrix& relievedSlopes = groupSide.relievedSlopes;
+            const linalg::DenseMatrix& supportAccelerationsOfBoxes = groupSide.supportAccelerationsOfBoxes;
+            const std::unique_ptr<linalg::DenseLu>& supportMass = groupSide.supportMass;
+            std::optional<double>& factorMach = groupSide.factorMach;
+            linalg::DenseMatrix& normalwash = groupSide.normalwash;
+            // The hinge moments of pressures of the lattice (`lattice`, weighted with the forces) and of pressures
+            // given beside them and kept apart (`beside`, empty: none), by `momentsOf` (HingeMoments::momentsOf at a
+            // dynamic pressure, or coefficientsOf).
+            const auto hingesOf =
+                [&](std::span<const double> lattice, std::span<const double> beside, const auto& momentsOf)
+            {
+                std::vector<double> moments = momentsOf(hinges, lattice);
+                if (!beside.empty())
+                    addTo(moments, momentsOf(plainHinges, beside));
+                return moments;
+            };
+            const auto hingeCoefficientsOf = [&](std::span<const double> lattice, std::span<const double> beside)
+            {
+                return hingesOf(lattice, beside, [](const aero::HingeMoments& of, std::span<const double> pressures)
+                                { return of.coefficientsOf(pressures); });
+            };
             const double q = trimCase.dynamicPressure;
             const double feedback = trimCase.aeqr;
             const std::size_t m = trimCase.settings.size();
@@ -871,36 +986,57 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             // structure, with the slopes S·K_ll⁻¹·P of the structure they deform and their resultant D_rᵀ·P on the
             // supported motions.
             const std::vector<aero::UserVariableVectors> userVectors = userAerodynamics.forCase(trimCase, sink);
+            // The loads on the structure beside the forces of the lattice, a column each: those of a variable (its
+            // AeroForceVector loads and, kept apart, the forces of its AeroPressureVector), and the forces of the
+            // pressures of AeroPressureMatrix kept apart, which the intercept carries.
             std::vector<std::size_t> loadColumnOf(m, NO_COLUMN); // per variable: its column of the user loads
             std::size_t userLoadCount = 0;
+            bool hasForceVectors = false;
+            bool hasGivenOfVariables = false; // the pressures of a variable are kept apart
             for (const aero::UserVariableVectors& user : userVectors)
-                if (!user.loads.empty())
+            {
+                requireOnLiftingBoxes(boxes, user.pressures,
+                                      base::concatenate({"the AeroPressureVector of the trim variable ",
+                                                         trimCase.settings[user.variable].label}));
+                const bool isApart = keepsGivenApart && !user.pressures.empty();
+                hasForceVectors = hasForceVectors || !user.loads.empty();
+                hasGivenOfVariables = hasGivenOfVariables || isApart;
+                if (!user.loads.empty() || isApart)
                     loadColumnOf[user.variable] = userLoadCount++;
-            if (userLoadCount > 0 && condensed)
+            }
+            const std::size_t interceptLoadColumn =
+                keepsGivenApart && corrections.hasPressures() ? userLoadCount++ : NO_COLUMN;
+            if (hasForceVectors && condensed)
                 sink.report(subcaseProblem(subcases[s].label, base::Severity::Error, "trim-applied-loads",
                                            "the forces of a trim variable on the structure (AeroForceVector) are "
                                            "taken on the full path only in this version; solve without a "
                                            "condensation plan"));
-            if (!weighting.isIdentity() &&
-                std::any_of(userVectors.begin(), userVectors.end(),
-                            [](const aero::UserVariableVectors& user) { return !user.pressures.empty(); }))
-                sink.report(subcaseProblem(subcases[s].label, base::Severity::Error, "trim-weighted-pressures",
-                                           "a weighting of the theoretical aerodynamic forces together with the "
-                                           "pressures of an AeroPressureVector is not supported by this version, "
-                                           "which would have to weight the ones and not the others; remove one of "
-                                           "the two"));
             stopOnErrors(sink, "the user aerodynamic vectors");
             linalg::DenseMatrix userLoads(budget, userLoadCount > 0 ? gSize : 0, userLoadCount, "user loads");
             linalg::DenseMatrix userLoadSlopes(budget, n, userLoadCount, "slopes of the user loads");
             linalg::DenseMatrix userSupportLoads(budget, r, userLoadCount, "user loads on the supports");
             linalg::DenseMatrix userSupportAccelerations(budget, r, userLoadCount, "accelerations of the user loads");
+            // The loads of pressures kept apart, at the dynamic pressure of the case: their forces q·Δcp_e·A at the
+            // force points of their boxes, through the splines and without the weighting.
+            const auto addGivenLoads = [&](std::span<const double> pressures, std::size_t column)
+            {
+                std::vector<double> boxForces(n, 0.0); // bounded by the boxes
+                for (std::size_t j = 0; j < n; ++j)
+                    boxForces[j] = q * pressures[j] * boxes[j].area;
+                addPointLoads(structuralLoadsOf(splines, noWeighting, boxForces), dofMap,
+                              std::span<double>(&userLoads(0, column), gSize));
+            };
+            if (interceptLoadColumn != NO_COLUMN)
+                addGivenLoads(corrections.pressures(), interceptLoadColumn);
             for (const aero::UserVariableVectors& user : userVectors)
             {
                 for (std::size_t j = 0; j < user.normalwash.size(); ++j)
                     rigid(j, user.variable) += user.normalwash[j];
+                const std::size_t column = loadColumnOf[user.variable];
+                if (keepsGivenApart && !user.pressures.empty())
+                    addGivenLoads(user.pressures, column);
                 if (user.loads.empty())
                     continue;
-                const std::size_t column = loadColumnOf[user.variable];
                 base::BudgetedBuffer<double> loads(budget, gSize, "user load set");
                 for (const aero::UserVariableVectors::Load& load : user.loads)
                 {
@@ -954,7 +1090,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 }
             // The user pressures and loads of a variable deform the structure as the air does: the normalwash gains
             // AEQR·(q·E·Δcp_e + S·K_ll⁻¹·P) restrained, and the same of the loads relieved by the inertia of the free
-            // body unrestrained (E_R, and S·K_ll⁻¹·(P − M·D_r·m_rr⁻¹·D_rᵀ·P)).
+            // body unrestrained (E_R, and S·K_ll⁻¹·(P − M·D_r·m_rr⁻¹·D_rᵀ·P)). Pressures kept apart are among the
+            // loads P, and E, which is that of the weighted forces, is not theirs.
             for (const aero::UserVariableVectors& user : userVectors)
             {
                 const std::size_t x = user.variable;
@@ -963,7 +1100,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 {
                     double restrainedSlope = 0.0;
                     double freeSlope = 0.0;
-                    for (std::size_t l = 0; l < user.pressures.size(); ++l)
+                    const std::size_t summed = keepsGivenApart ? 0 : user.pressures.size();
+                    for (std::size_t l = 0; l < summed; ++l)
                     {
                         restrainedSlope += q * flexibility.slopes(j, l) * user.pressures[l];
                         if (r > 0)
@@ -983,6 +1121,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             }
             // The intercept's normalwash: w_0, and with AeroPressureMatrix the elastic normalwash of its loads
             // q·T·Δcp_e, AEQR·q·E·Δcp_e restrained and AEQR·q·E_R·Δcp_e free; its pressures are the solves plus Δcp_e.
+            // Kept apart, the loads of Δcp_e are a column of the user loads, with its slopes.
             linalg::DenseMatrix rigidIntercept(budget, hasIntercept ? n : 0, 1, "rigid intercept pressures");
             linalg::DenseMatrix restrainedIntercept(budget, hasIntercept ? n : 0, 1, "restrained intercept pressures");
             linalg::DenseMatrix unrestrainedIntercept(budget, hasIntercept ? n : 0, 1,
@@ -993,6 +1132,18 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 const std::span<const double> fixedPressures = corrections.pressures();
                 for (std::size_t j = 0; j < n; ++j)
                 {
+                    rigidIntercept(j, 0) = interceptNormalwash[j];
+                    if (interceptLoadColumn != NO_COLUMN)
+                    {
+                        const double restrainedSlope = userLoadSlopes(j, interceptLoadColumn);
+                        double freeSlope = restrainedSlope;
+                        for (std::size_t k = 0; k < r; ++k)
+                            freeSlope -=
+                                flexibility.inertialSlopes(j, k) * userSupportAccelerations(k, interceptLoadColumn);
+                        restrainedIntercept(j, 0) = interceptNormalwash[j] + feedback * restrainedSlope;
+                        unrestrainedIntercept(j, 0) = r > 0 ? interceptNormalwash[j] + feedback * freeSlope : 0.0;
+                        continue;
+                    }
                     double restrainedFeedback = 0.0;
                     double freeFeedback = 0.0;
                     for (std::size_t l = 0; l < n; ++l)
@@ -1001,7 +1152,6 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                         if (r > 0)
                             freeFeedback += relievedSlopes(j, l) * fixedPressures[l];
                     }
-                    rigidIntercept(j, 0) = interceptNormalwash[j];
                     restrainedIntercept(j, 0) = interceptNormalwash[j] + feedback * q * restrainedFeedback;
                     unrestrainedIntercept(j, 0) = r > 0 ? interceptNormalwash[j] + feedback * q * freeFeedback : 0.0;
                 }
@@ -1027,7 +1177,16 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                         freeFactor->solve(unrestrainedIntercept.view());
                 }
             }
-            if (hasIntercept)
+            // The pressures given beside the lattice's. Kept apart, they are a column per variable (`given`) and the
+            // intercept's (`givenIntercept`), and the columns of the pressures stay those of the lattice alone;
+            // otherwise they join these columns.
+            linalg::DenseMatrix given(budget, hasGivenOfVariables ? n : 0, m, "given pressures of the variables");
+            const auto givenOf = [&](std::size_t x)
+            { return hasGivenOfVariables ? std::span<const double>(&given(0, x), n) : std::span<const double>(); };
+            std::vector<double> givenIntercept; // bounded by the boxes; empty: none apart
+            if (interceptLoadColumn != NO_COLUMN)
+                givenIntercept.assign(corrections.pressures().begin(), corrections.pressures().end());
+            if (hasIntercept && !keepsGivenApart)
             {
                 const std::span<const double> fixedPressures = corrections.pressures();
                 for (std::size_t j = 0; j < n; ++j)
@@ -1042,6 +1201,11 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             for (const aero::UserVariableVectors& user : userVectors)
                 for (std::size_t j = 0; j < user.pressures.size(); ++j)
                 {
+                    if (keepsGivenApart)
+                    {
+                        given(j, user.variable) = user.pressures[j];
+                        continue;
+                    }
                     rigid(j, user.variable) += user.pressures[j];
                     restrained(j, user.variable) += user.pressures[j];
                     if (r > 0)
@@ -1163,6 +1327,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     for (std::size_t j = 0; j < n; ++j)
                         aerodynamic += flexibility.supportLoads(k, j) * restrainedIntercept(j, 0);
                     constant[k] += q * aerodynamic;
+                    // Its pressures kept apart act on the supported motions as the loads they are.
+                    if (interceptLoadColumn != NO_COLUMN)
+                        constant[k] += userSupportLoads(k, interceptLoadColumn);
                 }
             }
             // The schedules of the scheduled control surfaces at the Mach number of the case.
@@ -1205,8 +1372,19 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 for (std::size_t j = 0; j < n; ++j)
                     fixedPressures[j] += restrainedIntercept(j, 0);
             }
-            const aero::TrimLimits limits =
-                limitsOf(trimCase, variables, hinges, restrained, fixedPressures, q, budget);
+            const auto hingeMomentsOf = [&](std::span<const double> lattice, std::span<const double> beside)
+            {
+                return hingesOf(lattice, beside, [q](const aero::HingeMoments& of, std::span<const double> pressures)
+                                { return of.momentsOf(pressures, q); });
+            };
+            const std::vector<double> fixedMoments = fixedPressures.empty()
+                                                         ? std::vector<double>(hinges.surfaceCount(), 0.0)
+                                                         : hingeMomentsOf(fixedPressures, givenIntercept);
+            const aero::TrimLimits limits = limitsOf(
+                trimCase, variables,
+                [&](std::size_t x)
+                { return hingeMomentsOf(std::span<const double>(&restrained(0, x), n), givenOf(x)); },
+                fixedMoments, budget);
             aero::TrimSystemInputs trimInputs;
             trimInputs.equations = &equations;
             trimInputs.constant = constant;
@@ -1267,6 +1445,38 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 }
                 return row;
             };
+            // The user loads of a column are aerodynamic forces: their resultant over q joins the coefficients on the
+            // structure, and their part of the inertia of the free body.
+            const auto addLoadCoefficients = [&](StabilityDerivativeRow& row, std::size_t column)
+            {
+                const std::array<double, 6> loadCoefficients = aero::ReferenceCoefficients::of(
+                    reference,
+                    scaled(resultantOf(rigidModes, reference, std::span<const double>(&userLoads(0, column), gSize)),
+                           1.0 / q));
+                std::vector<double> relieved(r, 0.0);
+                for (std::size_t k = 0; k < r; ++k)
+                    relieved[k] = userSupportAccelerations(k, column) / q;
+                addTo(row.rigidSplined, loadCoefficients);
+                addTo(row.elasticRestrained, loadCoefficients);
+                if (r == 0)
+                    return;
+                addTo(row.elasticUnrestrained, loadCoefficients);
+                addTo(row.inertialUnrestrained,
+                      aero::ReferenceCoefficients::of(reference, combine(flexibility.inertialResultant, relieved)));
+            };
+            // The pressures kept apart on the rigid configuration, unsplined: their forces A_j·Δcp_e·n_j at the force
+            // points of their boxes, as they are.
+            const auto addGivenCoefficients = [&](StabilityDerivativeRow& row, std::span<const double> beside)
+            {
+                aero::AeroResultant resultant{};
+                for (std::size_t j = 0; j < beside.size(); ++j)
+                {
+                    const base::Vec3 force = (beside[j] * boxes[j].area) * boxes[j].normal;
+                    resultant.force = resultant.force + force;
+                    resultant.moment = resultant.moment + base::cross(boxes[j].forcePoint - origin, force);
+                }
+                addTo(row.rigidUnsplined, aero::ReferenceCoefficients::of(reference, resultant));
+            };
             if (hasIntercept)
             {
                 const std::vector<double> noAcceleration(r, 0.0);
@@ -1274,6 +1484,11 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     derivativeRowOf(std::span<const double>(&rigidIntercept(0, 0), n),
                                     std::span<const double>(&restrainedIntercept(0, 0), n),
                                     std::span<const double>(&unrestrainedIntercept(0, 0), n), noAcceleration);
+                if (interceptLoadColumn != NO_COLUMN)
+                {
+                    addGivenCoefficients(result.reference, givenIntercept);
+                    addLoadCoefficients(result.reference, interceptLoadColumn);
+                }
             }
             for (std::size_t x = 0; x < m; ++x)
             {
@@ -1286,31 +1501,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     std::span<const double>(&rigid(0, x), n), std::span<const double>(&restrained(0, x), n),
                     std::span<const double>(&unrestrained(0, x), n), restrainedAcceleration);
                 row.label = trimCase.settings[x].label;
-                if (const std::size_t column = loadColumnOf[x]; column != NO_COLUMN)
-                {
-                    // The user loads are aerodynamic forces of the variable: their resultant over q joins its
-                    // coefficients on the structure, and their part of the inertia of the free body.
-                    const std::array<double, 6> loadCoefficients = aero::ReferenceCoefficients::of(
-                        reference,
-                        scaled(resultantOf(rigidModes, reference,
-                                           std::span<const double>(&userLoads(0, column), gSize)),
-                               1.0 / q));
-                    std::vector<double> relieved(r, 0.0);
-                    for (std::size_t k = 0; k < r; ++k)
-                        relieved[k] = userSupportAccelerations(k, column) / q;
-                    const std::array<double, 6> inertialCoefficients =
-                        aero::ReferenceCoefficients::of(reference, combine(flexibility.inertialResultant, relieved));
-                    for (std::size_t c = 0; c < loadCoefficients.size(); ++c)
-                    {
-                        row.rigidSplined[c] += loadCoefficients[c];
-                        row.elasticRestrained[c] += loadCoefficients[c];
-                        if (r > 0)
-                        {
-                            row.elasticUnrestrained[c] += loadCoefficients[c];
-                            row.inertialUnrestrained[c] += inertialCoefficients[c];
-                        }
-                    }
-                }
+                addGivenCoefficients(row, givenOf(x));
+                if (loadColumnOf[x] != NO_COLUMN)
+                    addLoadCoefficients(row, loadColumnOf[x]);
                 result.derivatives.push_back(std::move(row));
             }
             for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
@@ -1323,11 +1516,12 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             {
                 // The reference row: the hinge moment coefficients of the intercept's pressures.
                 const std::vector<double> rigidHinge =
-                    hinges.coefficientsOf(std::span<const double>(&rigidIntercept(0, 0), n));
+                    hingeCoefficientsOf(std::span<const double>(&rigidIntercept(0, 0), n), givenIntercept);
                 const std::vector<double> restrainedHinge =
-                    hinges.coefficientsOf(std::span<const double>(&restrainedIntercept(0, 0), n));
+                    hingeCoefficientsOf(std::span<const double>(&restrainedIntercept(0, 0), n), givenIntercept);
                 const std::vector<double> unrestrainedHinge =
-                    r > 0 ? hinges.coefficientsOf(std::span<const double>(&unrestrainedIntercept(0, 0), n))
+                    r > 0 ? hingeCoefficientsOf(std::span<const double>(&unrestrainedIntercept(0, 0), n),
+                                                givenIntercept)
                           : std::vector<double>(hinges.surfaceCount(), 0.0);
                 for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
                     result.hingeMomentDerivatives[surface].atReference = {rigidHinge[surface], restrainedHinge[surface],
@@ -1335,11 +1529,12 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             }
             for (std::size_t x = 0; x < m; ++x)
             {
-                const std::vector<double> rigidHinge = hinges.coefficientsOf(std::span<const double>(&rigid(0, x), n));
+                const std::vector<double> rigidHinge =
+                    hingeCoefficientsOf(std::span<const double>(&rigid(0, x), n), givenOf(x));
                 const std::vector<double> restrainedHinge =
-                    hinges.coefficientsOf(std::span<const double>(&restrained(0, x), n));
+                    hingeCoefficientsOf(std::span<const double>(&restrained(0, x), n), givenOf(x));
                 const std::vector<double> unrestrainedHinge =
-                    r > 0 ? hinges.coefficientsOf(std::span<const double>(&unrestrained(0, x), n))
+                    r > 0 ? hingeCoefficientsOf(std::span<const double>(&unrestrained(0, x), n), givenOf(x))
                           : std::vector<double>(hinges.surfaceCount(), 0.0);
                 for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
                     result.hingeMomentDerivatives[surface].perVariable.push_back(
@@ -1355,32 +1550,46 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             result.limitsReached = trimSolution.atLimit;
             result.printsPressures = plans[s].isAeroPressureRequested();
             result.printsForces = plans[s].isAeroForceRequested();
-            result.pressures = appliedPressures;
-            result.pressures.resize(n, 0.0);
+            // The trimmed pressures of the lattice (`latticePressures`: with those given beside them, unless they are
+            // kept apart) and the pressures kept apart at the trimmed state (`givenPressures`, empty: none).
+            std::vector<double> latticePressures = appliedPressures; // bounded by the boxes
+            latticePressures.resize(n, 0.0);
+            std::vector<double> givenPressures = givenIntercept; // bounded by the boxes
+            if (hasGivenOfVariables)
+                givenPressures.resize(n, 0.0);
             result.supportAccelerations.assign(r, 0.0);
             for (std::size_t x = 0; x < m; ++x)
             {
                 for (std::size_t j = 0; j < n; ++j)
-                    result.pressures[j] += restrained(j, x) * values[x];
+                    latticePressures[j] += restrained(j, x) * values[x];
+                for (std::size_t j = 0; j < givenOf(x).size(); ++j)
+                    givenPressures[j] += given(j, x) * values[x];
                 for (std::size_t k = 0; k < r; ++k)
                     result.supportAccelerations[k] += accelerations(k, x) * values[x];
             }
             if (hasIntercept)
                 for (std::size_t j = 0; j < n; ++j)
-                    result.pressures[j] += restrainedIntercept(j, 0);
-            result.hingeMoments = hinges.momentsOf(result.pressures, q);
+                    latticePressures[j] += restrainedIntercept(j, 0);
+            result.pressures = latticePressures;
+            if (!givenPressures.empty())
+                addTo(result.pressures, givenPressures);
+            result.hingeMoments = hingeMomentsOf(latticePressures, givenPressures);
             {
                 std::vector<double> boxForces(n, 0.0); // bounded by the boxes
                 for (std::size_t j = 0; j < n; ++j)
-                    boxForces[j] = q * result.pressures[j] * boxes[j].area;
+                    boxForces[j] = q * latticePressures[j] * boxes[j].area;
                 linalg::DenseMatrix boxLoads(budget, gSize, 1, "trimmed box loads");
                 addPointLoads(structuralLoadsOf(splines, weighting, boxForces), dofMap,
                               std::span<double>(&boxLoads(0, 0), gSize));
-                // The user loads of the variables at their trimmed values, aerodynamic loads as those of the boxes.
+                // The user loads of the variables at their trimmed values, aerodynamic loads as those of the boxes,
+                // and those of the intercept's pressures kept apart.
                 for (std::size_t x = 0; x < m; ++x)
                     if (loadColumnOf[x] != NO_COLUMN)
                         for (std::size_t dof = 0; dof < gSize; ++dof)
                             boxLoads(dof, 0) += values[x] * userLoads(dof, loadColumnOf[x]);
+                if (interceptLoadColumn != NO_COLUMN)
+                    for (std::size_t dof = 0; dof < gSize; ++dof)
+                        boxLoads(dof, 0) += userLoads(dof, interceptLoadColumn);
                 // The applied loads of the outputs, the box loads and P − M·D_r·ü_r (the equivalent loads of the
                 // temperatures and of the enforced displacements are not loads of the model).
                 base::BudgetedBuffer<double> loads(budget, gSize, "trimmed loads");
@@ -1410,17 +1619,26 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             // The forces of the boxes at their aerodynamic grid points, the box centers (AEROF): the normal force
             // q·Δcp·A and its moment about the spanwise axis of the box, F·(x_c − x_f) (positive for a force along
             // the normal ahead of the center).
-            boxResultants(boxes, result.pressures, q, result.boxForces, result.boxMoments);
+            boxResultants(boxes, latticePressures, q, result.boxForces, result.boxMoments);
             // The forces q·Δcp·A of the lattice at the force points, before any weighting: what the structure and the
             // monitor points take through the weighting. With one, the forces and moments given at the centers are
-            // the weighted ones (the moment of the output is minus the one that works in the slope).
+            // the weighted ones (the moment of the output is minus the one that works in the slope), plus those of
+            // the pressures kept apart, as they are.
             const std::vector<double> theoreticalForces = result.boxForces; // bounded by the boxes
+            std::vector<double> givenForces;                                // bounded by the boxes; empty: none apart
             if (!weighting.isIdentity())
             {
                 const aero::CenterLoads weighted = weighting.centerLoadsOf(theoreticalForces);
                 result.boxForces = weighted.forces;
                 for (std::size_t j = 0; j < n; ++j)
                     result.boxMoments[j] = -weighted.moments[j];
+            }
+            if (!givenPressures.empty())
+            {
+                std::vector<double> givenMoments; // bounded by the boxes
+                boxResultants(boxes, givenPressures, q, givenForces, givenMoments);
+                addTo(result.boxForces, givenForces);
+                addTo(result.boxMoments, givenMoments);
             }
             if (!monitors.empty())
             {
@@ -1442,24 +1660,36 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     return loads;
                 };
                 // The loads of the boxes on an aerodynamic monitor point: their forces at their force points, or
-                // with a weighting the weighted loads at their centers.
+                // with a weighting the weighted loads at their centers and the forces of the pressures kept apart
+                // (which do not depend on the structure: the same on the rigid and on the elastic configuration).
                 const auto boxLoadsOn = [&](const output::MonitorPoint1& monitor, std::span<const double> boxForces)
                 {
                     if (weighting.isIdentity())
                         return monitor.loadsOfBoxes(boxForces);
                     const aero::CenterLoads weighted = weighting.centerLoadsOf(boxForces);
-                    return monitor.loadsOfCenterLoads(weighted.forces, weighted.moments);
+                    std::array<double, 6> loads = monitor.loadsOfCenterLoads(weighted.forces, weighted.moments);
+                    if (!givenForces.empty())
+                        addTo(loads, monitor.loadsOfBoxes(givenForces));
+                    return loads;
                 };
                 base::BudgetedBuffer<double> rigidLoads = structuralLoadsOf(rigidForces);
                 base::BudgetedBuffer<double> elasticLoads = structuralLoadsOf(theoreticalForces);
+                // The user loads of the variables at their trimmed values, and those of the intercept's pressures
+                // kept apart (of value 1).
+                const auto addUserLoads = [&](std::size_t column, double value)
+                {
+                    for (std::size_t dof = 0; dof < gSize; ++dof)
+                    {
+                        const double load = value * userLoads(dof, column);
+                        rigidLoads[dof] += load;
+                        elasticLoads[dof] += load;
+                    }
+                };
                 for (std::size_t x = 0; x < m; ++x)
                     if (loadColumnOf[x] != NO_COLUMN)
-                        for (std::size_t dof = 0; dof < gSize; ++dof)
-                        {
-                            const double load = values[x] * userLoads(dof, loadColumnOf[x]);
-                            rigidLoads[dof] += load;
-                            elasticLoads[dof] += load;
-                        }
+                        addUserLoads(loadColumnOf[x], values[x]);
+                if (interceptLoadColumn != NO_COLUMN)
+                    addUserLoads(interceptLoadColumn, 1.0);
                 base::BudgetedBuffer<double> inertialLoads(budget, gSize, "monitor point inertia");
                 std::fill(inertialLoads.data(), inertialLoads.data() + gSize, 0.0);
                 for (std::size_t k = 0; k < r; ++k)
@@ -1495,6 +1725,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 TrimSubcaseState state;
                 state.label = result.subcase;
                 state.group = groupIndex;
+                state.side = sideIndex;
                 state.dynamicPressure = q;
                 state.feedback = feedback;
                 state.trimCase = trimCase;

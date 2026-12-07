@@ -18,7 +18,8 @@ namespace oos::aero
 
 // The steady method the boxes of a model are laid out for: the doublet lattice below Mach 1 (DoubletLatticeSteady),
 // the panels of constant pressure above (ConstantPressurePanels). The two read the same boxes with their control and
-// force points at different places, so the boxes of a model serve one regime.
+// force points at different places, so a set of boxes serves one regime: a run with Mach numbers on both sides of 1
+// lays the boxes of its model out twice.
 enum class FlowRegime
 {
     Subsonic,
@@ -40,7 +41,8 @@ enum class FlowRegime
 //
 // In the supersonic regime the box is a panel of constant pressure (ConstantPressurePanels) between its four corners:
 // the boundary condition is met at 95 % of the chord at mid span and the pressure acts at the middle of that chord,
-// the center of the box; the quarter-chord line is not used.
+// the center of the box; `boundStart` and `boundEnd` are then the middles of its two sides, the line of that force
+// (SupersonicBodies takes the images of the box in the tubes of the bodies from it).
 struct AeroBox
 {
     std::int32_t id = 0;
@@ -86,8 +88,8 @@ class AeroBoxes
 {
 public:
     // The boxes laid out for a regime. Throws SolverError when the snapshot has no boxes table or a panel has no
-    // boxes (an AeroFactorList missing), what AeroBodies throws, in the supersonic regime for a model with bodies
-    // (not supported yet) or a box whose sides are not along the flow or that has no span, and UnsupportedCardError
+    // boxes (an AeroFactorList missing), what AeroBodies throws, in the supersonic regime for a box whose sides are
+    // not along the flow or that has no span, and UnsupportedCardError
     // for a panel other than AeroLiftingPanel1 and AeroBody2 (AeroMachBoxPanel3 Mach boxes, AeroStripPanel4 and
     // AeroPistonPanel5 strips: not supported yet).
     AeroBoxes(const input::ModelSnapshot& snapshot, const AeroReference& reference, base::MemoryBudget& budget,

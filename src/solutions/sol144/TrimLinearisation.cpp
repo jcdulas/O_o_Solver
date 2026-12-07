@@ -21,16 +21,18 @@ void requireGSize(std::span<const double> values, std::size_t gSize, const char*
                                                        " (the g set), found ", std::to_string(values.size())}));
 }
 
-// The g-set loads of the box forces q·Δcp_j·A_j through the splines (the trimmed loads of TrimSolution::run).
-std::vector<double> boxLoadsOf(const TrimLinearisation::State& state, std::span<const double> pressures, double q)
+// The g-set loads of the box forces q·Δcp_j·A_j through the splines (the trimmed loads of TrimSolution::run), on the
+// aerodynamic model `side` of the subcase.
+std::vector<double> boxLoadsOf(const TrimLinearisation::State& state, const AeroSide& side,
+                               std::span<const double> pressures, double q)
 {
     const assembly::DofMap& dofMap = state.model->dofMap();
-    const std::size_t n = state.boxes->size();
+    const std::size_t n = side.boxes->size();
     std::vector<double> forces(n, 0.0); // bounded by the boxes
     for (std::size_t j = 0; j < n; ++j)
-        forces[j] = q * pressures[j] * (*state.boxes)[j].area;
+        forces[j] = q * pressures[j] * (*side.boxes)[j].area;
     std::vector<double> loads(static_cast<std::size_t>(dofMap.gSetSize()), 0.0);
-    addPointLoads(state.splines->structuralLoads(forces), dofMap, loads);
+    addPointLoads(side.splines->structuralLoads(forces), dofMap, loads);
     return loads;
 }
 
@@ -129,7 +131,8 @@ std::vector<double> particularPressures(const TrimLinearisation::State& state, T
 {
     const assembly::DofMap& dofMap = state.model->dofMap();
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
-    const std::size_t n = state.boxes->size();
+    const AeroSide& side = *state.sides[subcase.side]; // the aerodynamic model of the subcase's Mach number
+    const std::size_t n = side.boxes->size();
     linalg::DenseMatrix loads(budget, gSize, 1, "trim derivative load");
     std::copy(load.begin(), load.end(), &loads(0, 0));
     const std::size_t r = group.structure->supportCount();
@@ -139,7 +142,7 @@ std::vector<double> particularPressures(const TrimLinearisation::State& state, T
     linalg::DenseMatrix displacements(budget, gSize, 1, "trim derivative deformation");
     group.structure->solve(loads.view(), motions.view(), displacements.view(), false, budget);
     linalg::DenseMatrix pressures(budget, n, 1, "trim derivative pressures");
-    slopesOf(*state.splines, dofMap, std::span<const double>(&displacements(0, 0), gSize), pressures.view(), 0);
+    slopesOf(*side.splines, dofMap, std::span<const double>(&displacements(0, 0), gSize), pressures.view(), 0);
     for (std::size_t j = 0; j < n; ++j)
         pressures(j, 0) = subcase.feedback * (pressures(j, 0) + (slopeRate.empty() ? 0.0 : slopeRate[j]));
     (isUnrestrained ? subcase.freeFactor : subcase.restrainedFactor)->solve(pressures.view());
@@ -169,9 +172,14 @@ bool TrimLinearisation::supportsTransferRates(bool movesElements) const
     for (const auto& subcase : m_state->staticSubcases)
         if (subcase.load)
             return false;
-    for (const auto& spline : m_state->splines->splines())
-        if (!spline.geometry && !spline.beamGeometry)
-            return false;
+    for (const auto& side : m_state->sides)
+    {
+        if (!side) // no subcase in this flow regime
+            continue;
+        for (const auto& spline : side->splines->splines())
+            if (!spline.geometry && !spline.beamGeometry)
+                return false;
+    }
     const auto& snapshot = m_state->model->snapshot();
     if (snapshot.hasTable(input::TableRole::RigidElements))
     {
@@ -184,10 +192,15 @@ bool TrimLinearisation::supportsTransferRates(bool movesElements) const
     return true;
 }
 
-aero::SplineMatrix TrimLinearisation::splineRate(const aero::SplineMatrix::Velocity& velocity,
+std::size_t TrimLinearisation::aerodynamicModelOf(std::size_t subcase) const
+{
+    return m_state->subcases.at(subcase).side;
+}
+
+aero::SplineMatrix TrimLinearisation::splineRate(std::size_t subcase, const aero::SplineMatrix::Velocity& velocity,
                                                  base::MemoryBudget& budget) const
 {
-    return m_state->splines->derivative(velocity, budget);
+    return m_state->sides[m_state->subcases.at(subcase).side]->splines->derivative(velocity, budget);
 }
 
 TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subcase, const aero::SplineMatrix& rate,
@@ -196,6 +209,7 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
                                                                 base::MemoryBudget& budget) const
 {
     const auto& state = m_state->subcases.at(subcase);
+    const AeroSide& side = *m_state->sides[state.side];
     const auto& system = *m_state->groups[state.group]->system;
     const auto& map = m_state->model->dofMap();
     const auto& gm = system.gm();
@@ -203,7 +217,7 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
     result.load.resize(gSetSize());
     std::vector<double> forces(pressures.size());
     for (std::size_t i = 0; i < forces.size(); ++i)
-        forces[i] = state.dynamicPressure * pressures[i] * (*m_state->boxes)[i].area;
+        forces[i] = state.dynamicPressure * pressures[i] * (*side.boxes)[i].area;
     addPointLoads(rate.structuralLoads(forces), map, result.load);
     linalg::DenseMatrix slopes(budget, forces.size(), 1, "explicit spline normalwash rate");
     slopesOf(rate, map, state.displacements, slopes.view(), 0);
@@ -214,7 +228,8 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
         // dE^T(P-Ku) - E^T K dE v in addition to the derivative of the applied aero load.
         result.imposed = assembly::imposedRate(gm, spiders, state.displacements);
         system.fillExcluded(result.imposed);
-        std::vector<double> product(gSetSize()), residual = boxLoadsOf(*m_state, pressures, state.dynamicPressure);
+        std::vector<double> product(gSetSize());
+        std::vector<double> residual = boxLoadsOf(*m_state, side, pressures, state.dynamicPressure);
         system.kgg().multiply(result.imposed, product);
         for (std::size_t i = 0; i < product.size(); ++i)
             result.load[i] -= product[i];
@@ -228,7 +243,7 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
             for (std::size_t i = 0; i < spider.size(); ++i)
                 for (const auto& term : spider.row(i))
                     result.load[term.dof] += term.coefficient * residual[spider.dependents[i]];
-        slopesOf(*m_state->splines, map, result.imposed, slopes.view(), 0);
+        slopesOf(*side.splines, map, result.imposed, slopes.view(), 0);
         for (std::size_t i = 0; i < forces.size(); ++i)
             result.slopes[i] += slopes(i, 0);
     }
@@ -238,17 +253,20 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
 std::vector<double> TrimLinearisation::dynamicPressureLoad(std::size_t subcase, std::span<const double> trimmed,
                                                            std::optional<std::size_t> variable, bool unrestrained) const
 {
-    if (!variable)
-        return boxLoadsOf(*m_state, trimmed, 1.0);
     const auto& state = m_state->subcases.at(subcase);
+    const AeroSide& side = *m_state->sides[state.side];
+    if (!variable)
+        return boxLoadsOf(*m_state, side, trimmed, 1.0);
     const auto& columns = unrestrained ? state.unrestrained : state.restrained;
-    return boxLoadsOf(*m_state, {columns.data() + *variable * columns.leadingDimension(), columns.rows()}, 1.0);
+    return boxLoadsOf(*m_state, side, {columns.data() + *variable * columns.leadingDimension(), columns.rows()}, 1.0);
 }
 
-void TrimLinearisation::recoverLoadDerivative(StateDerivative& derivative, double dynamicPressure) const
+void TrimLinearisation::recoverLoadDerivative(std::size_t subcase, StateDerivative& derivative,
+                                              double dynamicPressure) const
 {
-    boxResultants(*m_state->boxes, derivative.pressures, dynamicPressure, derivative.boxForces, derivative.boxMoments);
-    derivative.hingeMoments = m_state->hinges->momentsOf(derivative.pressures, dynamicPressure);
+    const AeroSide& side = *m_state->sides[m_state->subcases.at(subcase).side];
+    boxResultants(*side.boxes, derivative.pressures, dynamicPressure, derivative.boxForces, derivative.boxMoments);
+    derivative.hingeMoments = side.hinges->momentsOf(derivative.pressures, dynamicPressure);
 }
 
 TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
@@ -257,10 +275,11 @@ TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
 {
     TrimSubcaseState& state = m_state->subcases.at(subcase);
     TrimGroup& group = *m_state->groups[state.group];
+    GroupSide& groupSide = *group.sides[state.side]; // the set on the aerodynamic model of the subcase
     const std::size_t gSize = gSetSize();
     requireGSize(stiffnessLoad, gSize, "stiffness pseudo-loads");
     requireGSize(inertialLoad, gSize, "inertial pseudo-loads");
-    const std::size_t n = m_state->boxes->size();
+    const std::size_t n = m_state->sides[state.side]->boxes->size();
     const std::size_t r = group.structure->supportCount();
     const std::size_t m = state.trimCase.settings.size();
     const double q = state.dynamicPressure;
@@ -279,7 +298,7 @@ TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
     {
         double aerodynamic = 0.0;
         for (std::size_t j = 0; j < n; ++j)
-            aerodynamic += group.flexibility.supportLoads(k, j) * particular[j];
+            aerodynamic += groupSide.flexibility.supportLoads(k, j) * particular[j];
         double inertial = 0.0;
         for (std::size_t dof = 0; dof < gSize; ++dof)
             inertial += modes(dof, k) * inertialLoad[dof];
@@ -306,7 +325,7 @@ TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
         return derivative;
 
     // du = K⁻¹·(q·T·dΔcp − M·D_r·dü_r + Q), every DOF the outputs read (the condensed path recovers its units).
-    const std::vector<double> boxLoads = boxLoadsOf(*m_state, derivative.pressures, q);
+    const std::vector<double> boxLoads = boxLoadsOf(*m_state, *m_state->sides[state.side], derivative.pressures, q);
     linalg::DenseMatrix loads(budget, gSize, 1, "trim derivative loads");
     for (std::size_t dof = 0; dof < gSize; ++dof)
         loads(dof, 0) = boxLoads[dof] + load[dof];
@@ -327,6 +346,7 @@ TrimLinearisation::Directions TrimLinearisation::coefficientState(std::size_t su
 {
     TrimSubcaseState& state = m_state->subcases.at(subcase);
     TrimGroup& group = *m_state->groups[state.group];
+    GroupSide& groupSide = *group.sides[state.side]; // the set on the aerodynamic model of the subcase
     if (variable >= state.trimCase.settings.size())
         throw std::invalid_argument(base::concatenate({"TrimLinearisation: expected a variable of the trim case (",
                                                        std::to_string(state.trimCase.settings.size()),
@@ -341,10 +361,11 @@ TrimLinearisation::Directions TrimLinearisation::coefficientState(std::size_t su
         return {found->second.first, found->second.second};
 
     const std::size_t gSize = gSetSize();
-    const std::size_t n = m_state->boxes->size();
+    const std::size_t n = m_state->sides[state.side]->boxes->size();
     const double q = state.dynamicPressure;
     linalg::DenseMatrix& column = isUnrestrained ? state.unrestrained : state.restrained;
-    const std::vector<double> boxLoads = boxLoadsOf(*m_state, std::span<const double>(&column(0, variable), n), q);
+    const std::vector<double> boxLoads =
+        boxLoadsOf(*m_state, *m_state->sides[state.side], std::span<const double>(&column(0, variable), n), q);
     // ü_r(x) restrained; a_x = m_rr⁻¹·D_rᵀ·q·T·Δcp_x unrestrained (the inertia of the free body).
     linalg::DenseMatrix accelerations(budget, r, r > 0 ? 1 : 0, "coefficient accelerations");
     for (std::size_t k = 0; k < r; ++k)
@@ -356,11 +377,11 @@ TrimLinearisation::Directions TrimLinearisation::coefficientState(std::size_t su
         }
         double work = 0.0;
         for (std::size_t j = 0; j < n; ++j)
-            work += group.flexibility.supportLoads(k, j) * column(j, variable);
+            work += groupSide.flexibility.supportLoads(k, j) * column(j, variable);
         accelerations(k, 0) = q * work;
     }
     if (isUnrestrained)
-        group.supportMass->solve(accelerations.view());
+        groupSide.supportMass->solve(accelerations.view());
     linalg::DenseMatrix loads(budget, gSize, 1, "coefficient loads");
     std::copy(boxLoads.begin(), boxLoads.end(), &loads(0, 0));
     linalg::DenseMatrix displacements(budget, gSize, 1, "coefficient displacements");
@@ -392,6 +413,7 @@ TrimLinearisation::CoefficientDerivative TrimLinearisation::coefficientStateDeri
 {
     TrimSubcaseState& state = m_state->subcases.at(subcase);
     TrimGroup& group = *m_state->groups[state.group];
+    GroupSide& groupSide = *group.sides[state.side]; // the set on the aerodynamic model of the subcase
     const std::size_t gSize = gSetSize();
     requireGSize(stiffnessLoad, gSize, "stiffness pseudo-loads");
     requireGSize(inertialLoad, gSize, "inertial pseudo-loads");
@@ -411,7 +433,7 @@ TrimLinearisation::CoefficientDerivative TrimLinearisation::coefficientStateDeri
                 work += modes(dof, k) * inertialLoad[dof];
             projection(k, 0) = work;
         }
-        group.supportMass->solve(projection.view());
+        groupSide.supportMass->solve(projection.view());
         relief.assign(&projection(0, 0), &projection(0, 0) + r);
     }
     std::vector<double> load(gSize, 0.0);
@@ -421,13 +443,13 @@ TrimLinearisation::CoefficientDerivative TrimLinearisation::coefficientStateDeri
         particularPressures(*m_state, group, state, load, relief, isUnrestrained, budget);
     CoefficientDerivative derivative;
     derivative.coefficients = aero::ReferenceCoefficients::of(
-        m_state->reference, combine(group.flexibility.structuralResultant, pressures));
+        m_state->reference, combine(groupSide.flexibility.structuralResultant, pressures));
     if (!withDisplacements)
         return derivative;
 
     // m_rr * a_x' = D_r^T (q T cp_x' - M' w_x). The second term is inertialLoad, whose projected
     // contribution was already used in relief above. Restrained coefficient accelerations are prescribed.
-    const auto boxLoads = boxLoadsOf(*m_state, pressures, state.dynamicPressure);
+    const auto boxLoads = boxLoadsOf(*m_state, *m_state->sides[state.side], pressures, state.dynamicPressure);
     linalg::DenseMatrix accelerations(budget, r, r > 0 ? 1 : 0, "coefficient tangent accelerations");
     if (isUnrestrained)
     {
@@ -439,7 +461,7 @@ TrimLinearisation::CoefficientDerivative TrimLinearisation::coefficientStateDeri
                 work += modes(dof, k) * (boxLoads[dof] + inertialLoad[dof]);
             accelerations(k, 0) = work;
         }
-        group.supportMass->solve(accelerations.view());
+        groupSide.supportMass->solve(accelerations.view());
     }
     else
         for (std::size_t k = 0; k < r; ++k)

@@ -394,10 +394,93 @@ test("a weighting that adds to the moment of each box a length times its force m
   assert.ok(Math.abs(weighted[4] - expected) < SAME * Math.abs(expected), `${weighted[4]} for ${expected}`);
 });
 
-test("a weighting together with a pressure matrix is refused, naming the two", () => {
-  const text = plateWing({ extra: [...weighting(() => [1.2]), ...uniformMatrix("AeroPressureMatrix", 0.05)] });
-  assert.throws(() => withRun(text, () => null),
-    /AeroWeightingMatrix[^\n]*together with pressures[^\n]*AeroPressureMatrix/);
+// A weighting leaves the pressures given beside the lattice's as they are. With a uniform weighting FACTOR, the forces
+// of the lattice are those of a dynamic pressure FACTOR times higher; at that pressure, pressures FACTOR times lower
+// give the same forces q Δcp_e A: the two models carry the same loads everywhere.
+const FACTOR = 1.2;
+const GIVEN = 0.05; // the pressure coefficient given on every box
+const atHigherPressure = (text) =>
+  text.replace(`AeroTrim;5;0.3;${PRESSURE}.`, `AeroTrim;5;0.3;${PRESSURE * FACTOR}.`);
+
+// The two runs carry the same loads: displacements, box forces and moments, hinge moments and monitor points; their
+// pressures are the same but for the given ones, `given` in the first and `given` / FACTOR in the second.
+function assertSameLoads(weighted, faster, given) {
+  const [a] = weighted.aeroelastic.subcases;
+  const [b] = faster.aeroelastic.subcases;
+  assert.ok(largestDifference(a.boxForces, b.boxForces) < SAME);
+  assert.ok(largestDifference(a.boxMoments, b.boxMoments) < SAME);
+  assert.ok(largestDifference(a.hingeMoments, b.hingeMoments) < SAME);
+  assert.ok(largestDifference(nodalValues(weighted, "displacements", WING_NODES),
+    nodalValues(faster, "displacements", WING_NODES)) < SAME);
+  assert.equal(a.monitorLoads.length, b.monitorLoads.length);
+  for (let point = 0; point < a.monitorLoads.length; ++point)
+    assert.ok(largestDifference(a.monitorLoads[point].loads, b.monitorLoads[point].loads) < SAME, `point ${point}`);
+  const lattice = (trim, value) => Array.from(trim.pressures, (pressure) => pressure - value);
+  assert.ok(largestDifference(lattice(a, given), lattice(b, given / FACTOR)) < SAME);
+}
+
+test("a weighting weights the forces of the lattice and leaves a pressure matrix as it is", () => {
+  const cards = (given) => [...FLAP, ...uniformMatrix("AeroPressureMatrix", given)];
+  const weighted = withRun(plateWing({ trim: ["Flap", DEFLECTION],
+    extra: [...cards(GIVEN), ...weighting(() => [FACTOR])] }), (run) => run);
+  const faster = withRun(atHigherPressure(plateWing({ trim: ["Flap", DEFLECTION], extra: cards(GIVEN / FACTOR) })),
+    (run) => run);
+  assertSameLoads(weighted, faster, GIVEN);
+  // The given pressures are in the results as they were given: their part of the box forces is q Δcp_e A.
+  const alone = withRun(plateWing({ trim: ["Flap", DEFLECTION], extra: [...FLAP, ...weighting(() => [FACTOR])] })
+    .replace(/IsoMat;1;1.e6;/, "IsoMat;1;1.e12;"), (run) => run.aeroelastic.subcases[0]);
+  const stiff = withRun(plateWing({ trim: ["Flap", DEFLECTION],
+    extra: [...cards(GIVEN), ...weighting(() => [FACTOR])] }).replace(/IsoMat;1;1.e6;/, "IsoMat;1;1.e12;"),
+  (run) => run.aeroelastic.subcases[0]);
+  const boxArea = CHORD * SPAN / BOX_COUNT;
+  for (let box = 0; box < BOX_COUNT; ++box) {
+    const added = stiff.boxForces[box] - alone.boxForces[box];
+    assert.ok(Math.abs(added - PRESSURE * GIVEN * boxArea) < 1e-5 * PRESSURE * GIVEN * boxArea, `box ${box}: ${added}`);
+  }
+});
+
+test("a weighting leaves a pressure matrix as it is in a free trim, which finds the same flap", () => {
+  const cards = (given) => [`AeroBoxList;26;${TRAILING.join(";")}`, "AeroControlSurface;80;Flap;7;26",
+    ...uniformMatrix("AeroPressureMatrix", given)];
+  const weighted = withRun(slidingWing([...cards(GIVEN), ...weighting(() => [FACTOR])]), (run) => run);
+  const faster = withRun(atHigherPressure(slidingWing(cards(GIVEN / FACTOR))), (run) => run);
+  assertSameLoads(weighted, faster, GIVEN);
+  const flapOf = (run) => run.aeroelastic.subcases[0].variables.find((variable) => variable.label === "Flap");
+  assert.equal(flapOf(weighted).state, "free");
+  assert.ok(Math.abs(flapOf(weighted).value) > 1e-3);
+  assert.ok(Math.abs(flapOf(weighted).value / flapOf(faster).value - 1) < SAME);
+});
+
+test("a weighting leaves the pressure vector of a controller as it is", () => {
+  // The vector at the magnitude 2 of the controller: twice the pressures of a unit of it.
+  const cards = (given) => [...FLAP, ...CONTROLLER, ...uniformMatrix("PCAMB", 2 * given / SETTING),
+    "AeroPressureVector;0.3;Asymmetric;Asymmetric;95;PCAMB"];
+  const trim = ["Flap", DEFLECTION, "Camber", SETTING];
+  const weighted = withRun(plateWing({ trim, extra: [...cards(GIVEN), ...weighting(() => [FACTOR])] }), (run) => run);
+  const faster = withRun(atHigherPressure(plateWing({ trim, extra: cards(GIVEN / FACTOR) })), (run) => run);
+  assertSameLoads(weighted, faster, GIVEN);
+});
+
+test("a weighting that moves the forces of the lattice along the flow does not move the given pressures", () => {
+  // The intercept of a model with a pressure matrix alone carries the given pressures and nothing of the lattice on
+  // the rigid shape: its coefficients are those of the forces Δcp_e A at the quarter chords, with or without the
+  // weighting that shifts the lattice's forces by SHIFT.
+  const SHIFT = 0.1;
+  const shifted = (column) => column % 2 === 1 ? [1, SHIFT] : [1];
+  const referenceOf = (extra) => withRun(plateWing({ extra: [...FLAP, ...uniformMatrix("AeroPressureMatrix", GIVEN),
+    ...extra] }), (run) => run.aeroelastic.subcases[0]);
+  const plain = referenceOf([]);
+  const weighted = referenceOf(weighting(shifted));
+  // The reference area is that of the wing: CZ is the pressure coefficient itself.
+  assert.ok(Math.abs(Math.abs(plain.reference.rigidUnsplined[2]) - GIVEN) < SAME * GIVEN);
+  assert.ok(largestDifference(weighted.reference.rigidUnsplined, plain.reference.rigidUnsplined) < SAME);
+  assert.ok(largestDifference(weighted.reference.rigidSplined, plain.reference.rigidSplined) < SAME);
+  const [hinge] = plain.hingeMomentDerivatives;
+  assert.ok(Math.abs(hinge.atReference[0]) > 0);
+  assert.ok(Math.abs(weighted.hingeMomentDerivatives[0].atReference[0] / hinge.atReference[0] - 1) < SAME);
+  // While the lattice's own forces do move: the pitching moment of the angle of attack changes.
+  const pitchOf = (trim) => trim.derivatives.find((row) => row.label === "AngleOfAttack").rigidUnsplined[4];
+  assert.ok(Math.abs(pitchOf(weighted) - pitchOf(plain)) > 1e-3 * Math.abs(pitchOf(plain)));
 });
 
 // --- 7. The monitor points a model declares --------------------------------------------------------------------------

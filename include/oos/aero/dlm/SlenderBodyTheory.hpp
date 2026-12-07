@@ -5,6 +5,8 @@
 #include "oos/aero/trim/ForceWeighting.hpp"
 #include "oos/base/math/Vec3.hpp"
 
+#include <array>
+#include <cstddef>
 #include <vector>
 
 namespace oos::aero
@@ -21,7 +23,13 @@ namespace oos::aero
 // line of such doublets of constant strength on the axis, known from the crossflow at its middle, not solved for:
 // ε = −w with w the normalwash of the element (the convention of the boxes: minus the onset flow along the normal). An
 // elliptic section of half-width a and half-height AR·a has π·(1 + AR)·a² along z and π·AR·(1 + AR)·a² along y in place
-// of 2π·a², on one line (the refinement of the reports for flat sections, two lines or a vortex, is not made).
+// of 2π·a². Its plane flow is that strength over the ζ of the map of Joukowski (EllipseImage), which is, seen from the
+// plane of the section, doublets along the segment between the foci, of half-length c = a·√|1 − AR²| (along y for a
+// flat section, along z for a tall one), with the density √(c² − t²). The body carries them on the lines of the
+// quadrature of Gauss and Chebyshev of that density: K lines at t_k = c·cos(k·π / (K + 1)) with the shares
+// 2·sin²(k·π / (K + 1)) / (K + 1) of the strength (the two lines of half the strength at ±c/2 of the reports are the
+// rule of two nodes). K brings the error of the flow on the section, about 2·K·(|1 − AR| / (1 + AR))^K of the
+// crossflow, under SECTION_TOLERANCE: one line for a circle, 12 for an aspect ratio of 0.5 or 2.
 //
 // The potential of a segment x1..x2 of doublets of strength m along z, with the compressibility of Prandtl and
 // Glauert (β² = 1 − M²), is at the offsets (y0, z0) from the axis
@@ -44,18 +52,42 @@ namespace oos::aero
 class SlenderBodyTheory
 {
 public:
+    static constexpr double SECTION_TOLERANCE = 1.0e-4;
+    static constexpr std::size_t MOST_SECTION_LINES = 32;
+
+    // The lines of doublets of a section (the class comment): their places along the segment between the foci, from
+    // the axis, and their shares of the strength.
+    struct SectionLines
+    {
+        std::size_t count = 1;
+        bool isAlongZ = false; // the foci of a tall section are on the z axis
+        std::array<double, MOST_SECTION_LINES> places{};
+        std::array<double, MOST_SECTION_LINES> shares{1.0};
+    };
+    // The lines of a section of half-width `halfWidth` and of aspect ratio `aspectRatio`: one on the axis for a
+    // circle.
+    [[nodiscard]] static SectionLines sectionLines(double halfWidth, double aspectRatio);
+
     // The doublet strength per unit length, over U, of the element of `dof` for a unit crossflow angle.
     [[nodiscard]] static double doubletStrength(const AeroBodies& bodies, const SlenderDof& dof);
+    // The same for a section of half-width `halfWidth` and of aspect ratio `aspectRatio`, along z or y.
+    [[nodiscard]] static double sectionStrength(double halfWidth, double aspectRatio, bool isAlongY);
     // The velocity over U at `point` (aerodynamic frame) of the element of `dof` carrying a unit doublet strength
     // (per unit length, over U), at the Mach number of `beta` = √(1 − M²); `mirrorSign` not zero adds that many times
     // the element mirrored in the xz plane (a body on that plane has no mirror). Zero on the axis itself.
     [[nodiscard]] static base::Vec3 inducedVelocity(const AeroBodies& bodies, const SlenderDof& dof, base::Vec3 point,
                                                     double beta, int mirrorSign);
-    // The same for a line of doublets of unit strength on the axis of `body` from x1 to x2, along z or y (a slender
-    // element, or an interference element); `withBodyItself` false leaves the line out and keeps its mirror.
-    [[nodiscard]] static base::Vec3 lineVelocity(const AeroBody& body, double x1, double x2, bool isAlongY,
-                                                 base::Vec3 point, double beta, int mirrorSign,
+    // The same for the doublets of unit strength, along z or y, of a section of `body` of half-width `halfWidth` from
+    // x1 to x2 (a slender element, or an interference element): the lines of the section. `withBodyItself` false
+    // leaves them out and keeps their mirror.
+    [[nodiscard]] static base::Vec3 lineVelocity(const AeroBody& body, double halfWidth, double x1, double x2,
+                                                 bool isAlongY, base::Vec3 point, double beta, int mirrorSign,
                                                  bool withBodyItself = true);
+    // The velocity over U at `point` of a line of doublets along the flow from `start` downstream without end, of the
+    // strengths `alongY` and `alongZ` per unit length, over U: the gradient of
+    // (alongY·y0 + alongZ·z0)·(1 + x0/R) / (4π·r²). Zero on the line itself.
+    [[nodiscard]] static base::Vec3 trailingLineVelocity(base::Vec3 start, double alongY, double alongZ,
+                                                         base::Vec3 point, double beta);
     // Whether the body is on the plane of symmetry of a half model (`symmetryXz` not zero): it has no mirror.
     [[nodiscard]] static bool isOnSymmetryPlane(const AeroBody& body, int symmetryXz);
     // The share of the loads of the body the model carries: a half on the plane of symmetry of a half model.

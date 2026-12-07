@@ -213,7 +213,8 @@ private:
                                 return w.type != ResponseType::AeroPressureCoefficient &&
                                        w.type != ResponseType::AeroPressure;
                             }))
-                m_trim.recoverLoadDerivative(part, m_evaluation.analysis.trim->subcases[subcase].dynamicPressure);
+                m_trim.recoverLoadDerivative(subcase, part,
+                                             m_evaluation.analysis.trim->subcases[subcase].dynamicPressure);
             for (const auto& load : loads)
             {
                 value += load.weight * trimLoadValue(load.type, part, load.index,

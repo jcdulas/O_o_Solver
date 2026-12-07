@@ -120,6 +120,37 @@ test("above Mach 1 the divergence pressure of the pivoted wing is still the spri
   });
 });
 
+test("one run takes the Mach numbers below and above 1 of its trims and of its divergence card", () => {
+  // The pivoted wing trimmed at Mach 0.3 and at Mach 1.5, its divergence asked at both: each is what its own run of
+  // one flow regime gives (the two tests above).
+  const SUPERSONIC = 1.5;
+  const cases = ["SinglePointConstrSelection;1", "SubcaseStart;1", "TrimSelection;5", "DivergenceSelection;7",
+    "SubcaseStart;2", "TrimSelection;6"];
+  const text = pivotedWing(cases, `AeroDivergence;7;2;${MACH};${SUPERSONIC}`) +
+    `AeroTrim;6;${SUPERSONIC};${TRIM_PRESSURE}.;AngleOfAttack;0.05\n`;
+  const alone = (mach) => withModel(pivotedWing(PIVOTED_CASES, `AeroDivergence;7;2;${mach}`, mach), (model) => {
+    const run = solver.run(model, "aeroelastic");
+    return { pressure: run.aeroelastic.divergence[0].machs[0].dynamicPressures[0],
+      alpha: Array.from(run.aeroelastic.subcases[0].derivatives[0].elasticRestrained) };
+  });
+  withModel(text, (model) => {
+    const run = solver.run(model, "aeroelastic");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    const { subcases, divergence } = run.aeroelastic;
+    assert.deepEqual(subcases.map((s) => s.mach), [MACH, SUPERSONIC]);
+    assert.deepEqual(divergence[0].machs.map((m) => m.mach), [MACH, SUPERSONIC]);
+    [MACH, SUPERSONIC].forEach((mach, k) => {
+      const expected = alone(mach);
+      near(divergence[0].machs[k].dynamicPressures[0], expected.pressure, 1e-12, `q_D at Mach ${mach}`);
+      // The elastic derivatives carry the feedback of the spring through the aerodynamic model of the subcase.
+      Array.from(subcases[k].derivatives[0].elasticRestrained).forEach((value, i) =>
+        assert.ok(Math.abs(value - expected.alpha[i]) <= 1e-12 * Math.max(1, Math.abs(expected.alpha[i])),
+          `elastic derivative ${i} at Mach ${mach}: ${value} differs from ${expected.alpha[i]}`));
+    });
+    assert.notEqual(divergence[0].machs[0].dynamicPressures[0], divergence[0].machs[1].dynamicPressures[0]);
+  });
+});
+
 test("a divergence selection without its card, or a Mach number of 1, is refused by name", () => {
   const cases = ["SinglePointConstrSelection;1", "SubcaseStart;1", "DivergenceSelection;7"];
   withModel(pivotedWing(cases, "AeroDivergence;8;1;0.3"), (model) => {

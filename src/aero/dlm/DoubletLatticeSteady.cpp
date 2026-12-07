@@ -80,12 +80,21 @@ struct Horseshoe
     double coreLength = 0.0;
 };
 
+// A horseshoe of the image of a box, with its circulation for a unit circulation of the box.
+struct ImageHorseshoe
+{
+    Horseshoe line;
+    double circulation = 0.0;
+};
+
 // The vortices of a box: its horseshoe, and the images of it in the tubes of the bodies of its interference group
-// (BodyInterference), whose circulation is the opposite of its own.
+// (BodyInterference): horseshoes and, in the tubes that are not circles, lines of doublets, in the stretched
+// geometry.
 struct BoxVortices
 {
     Horseshoe own;
-    std::vector<Horseshoe> images; // bounded by the bodies of the group
+    std::vector<ImageHorseshoe> images;       // bounded by the bodies of the group times EllipseImage::MOST_NODES
+    std::vector<ImageDoublets> imageDoublets; // the same, twice
 };
 
 Horseshoe stretchedHorseshoe(base::Vec3 start, base::Vec3 end, double beta)
@@ -100,8 +109,13 @@ BoxVortices vorticesOf(const AeroBoxes& boxes, std::size_t box, double beta)
     BoxVortices vortices;
     vortices.own = stretchedHorseshoe(source.boundStart, source.boundEnd, beta);
     for (const AeroBody& body : boxes.bodies().bodies())
-        if (const std::optional<VortexImage> image = BodyInterference::imageOf(source, body))
-            vortices.images.push_back(stretchedHorseshoe(image->start, image->end, beta));
+        if (const std::optional<BoxImage> image = BodyInterference::imageOf(source, body))
+        {
+            for (const ImageVortex& vortex : image->vortices)
+                vortices.images.push_back({stretchedHorseshoe(vortex.start, vortex.end, beta), vortex.circulation});
+            for (const ImageDoublets& line : image->doublets)
+                vortices.imageDoublets.push_back({stretched(line.start, beta), line.alongY, line.alongZ});
+        }
     return vortices;
 }
 
@@ -129,12 +143,32 @@ base::Vec3 velocityWithMirrors(base::Vec3 point, const Horseshoe& horseshoe, std
     return velocity;
 }
 
+// The velocity at `point` of a line of doublets of the image of a box (stretched geometry, where the flow is that of
+// Mach 0) with its mirror in the xz plane. The mirror of a horseshoe, −s times the horseshoe between the mirrored
+// ends, turns a horseshoe along y over: doublets along z are those of the line times s, doublets along y times −s.
+// A model with bodies has no symmetry about the xy plane.
+base::Vec3 doubletsWithMirror(base::Vec3 point, const ImageDoublets& line, std::int32_t symmetryXz)
+{
+    constexpr double INCOMPRESSIBLE = 1.0;
+    base::Vec3 velocity =
+        SlenderBodyTheory::trailingLineVelocity(line.start, line.alongY, line.alongZ, point, INCOMPRESSIBLE);
+    if (symmetryXz != 0)
+    {
+        const double sign = static_cast<double>(symmetryXz);
+        velocity = velocity + SlenderBodyTheory::trailingLineVelocity(mirroredXz(line.start), -sign * line.alongY,
+                                                                      sign * line.alongZ, point, INCOMPRESSIBLE);
+    }
+    return velocity;
+}
+
 // The velocity at `point` (stretched geometry) of the vortices of a box carrying a unit circulation.
 base::Vec3 velocityOf(const BoxVortices& vortices, base::Vec3 point, std::int32_t symmetryXz, std::int32_t symmetryXy)
 {
     base::Vec3 velocity = velocityWithMirrors(point, vortices.own, symmetryXz, symmetryXy);
-    for (const Horseshoe& image : vortices.images)
-        velocity = velocity - velocityWithMirrors(point, image, symmetryXz, symmetryXy);
+    for (const ImageHorseshoe& image : vortices.images)
+        velocity = velocity + image.circulation * velocityWithMirrors(point, image.line, symmetryXz, symmetryXy);
+    for (const ImageDoublets& line : vortices.imageDoublets)
+        velocity = velocity + doubletsWithMirror(point, line, symmetryXz);
     return velocity;
 }
 
@@ -159,12 +193,12 @@ void fillTubeRows(const AeroBoxes& boxes, const std::vector<BoxVortices>& vortic
                 mean += point.weight * base::dot(point.normal, velocityAt(point.point));
             return mean;
         };
-        // A line of doublets of another body of the group, or the mirror of one of this body.
-        const auto meanOfLine = [&](std::size_t sourceBody, double x1, double x2, bool isAlongY)
+        // The doublets of a section of another body of the group, or the mirror of those of this body.
+        const auto meanOfLine = [&](std::size_t sourceBody, double halfWidth, double x1, double x2, bool isAlongY)
         {
             const AeroBody& source = bodies.bodies()[sourceBody];
             return meanOf([&](base::Vec3 point) {
-                return SlenderBodyTheory::lineVelocity(source, x1, x2, isAlongY, point, beta, symmetryXz,
+                return SlenderBodyTheory::lineVelocity(source, halfWidth, x1, x2, isAlongY, point, beta, symmetryXz,
                                                        sourceBody != dof.body);
             });
         };
@@ -181,8 +215,9 @@ void fillTubeRows(const AeroBoxes& boxes, const std::vector<BoxVortices>& vortic
             const AeroBody& sourceBody = bodies.bodyOf(source);
             // The doublet strength of a slender element is minus that of a unit angle times its normalwash.
             d(row, j) = SlenderBodyTheory::doubletStrength(bodies, source) *
-                        meanOfLine(source.body, sourceBody.stations[source.element],
-                                   sourceBody.stations[source.element + 1], source.isAlongY);
+                        meanOfLine(source.body, sourceBody.halfWidthOf(source.element),
+                                   sourceBody.stations[source.element], sourceBody.stations[source.element + 1],
+                                   source.isAlongY);
         }
         for (std::size_t j = firstTube; j < boxes.size(); ++j)
         {
@@ -190,7 +225,8 @@ void fillTubeRows(const AeroBoxes& boxes, const std::vector<BoxVortices>& vortic
                 continue;
             const InterferenceDof& source = boxes.interferenceDofOf(j);
             const AeroBody& sourceBody = bodies.bodies()[source.body];
-            d(row, j) = -meanOfLine(source.body, sourceBody.tubeStations[source.element],
+            d(row, j) = -meanOfLine(source.body, sourceBody.tubeRadii[source.element],
+                                    sourceBody.tubeStations[source.element],
                                     sourceBody.tubeStations[source.element + 1], source.isAlongY);
         }
         d(row, row) += BodyInterference::crossflowOfUnitStrength(body, dof);
@@ -254,7 +290,8 @@ linalg::DenseMatrix DoubletLatticeSteady::normalwashFactors(const AeroBoxes& box
         for (std::size_t i = 0; i < lifting; ++i)
             if (boxes[i].groupId == boxes[j].groupId)
                 d(i, j) = base::dot(boxes[i].normal,
-                                    SlenderBodyTheory::lineVelocity(body, body.tubeStations[dof.element],
+                                    SlenderBodyTheory::lineVelocity(body, body.tubeRadii[dof.element],
+                                                                    body.tubeStations[dof.element],
                                                                     body.tubeStations[dof.element + 1], dof.isAlongY,
                                                                     boxes[i].controlPoint, beta, symmetryXz));
     }

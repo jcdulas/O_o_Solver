@@ -20,19 +20,25 @@ the folders in that order, which is the order in which the pieces depend on one 
   (the doublet line, at k = 0 the bound vortex) oriented along n × x, the control point at three quarters of the
   chord at mid span, the force point at the middle of the quarter-chord line, with the interference group of the
   panel (boxes and bodies of different groups do not act on each other), and its four corners. Laid out for the
-  supersonic regime (`FlowRegime`, from the Mach numbers of the run), a box has its control point at 95 % of its
-  chord at mid span and its force point at its center; its sides must be along the flow, and bodies are refused.
+  supersonic regime (`FlowRegime`, from a Mach number; a run with both regimes lays the boxes out twice), a box
+  has its control point at 95 % of its chord at mid span and its force point at its center, and its sides must be
+  along the flow.
   Other panels (AeroMachBoxPanel3 to AeroPistonPanel5) are refused.
 
 ## `dlm/`
 
 - `BodyInterference`: the effect of the lifting surfaces on the bodies of their interference group, by the method
-  of images (Giesing, Kalman and Rodden; Lennertz): the image of the horseshoe of a box in the circular tube of a body,
-  the points where the mean flow through an interference element is read, and the loads the images and the doublets
-  of the interference elements give the bodies, as terms of the force map.
+  of images (Giesing, Kalman and Rodden; Lennertz): the image of the horseshoe of a box in the tube of a body (a
+  horseshoe in a circle; horseshoes and lines of doublets in an ellipse), the points where the mean flow through an
+  interference element is read, and the loads the images and the doublets of the interference elements give the
+  bodies, as terms of the force map.
+- `EllipseImage`: the plane image of the two legs of a horseshoe in an ellipse, by the map of Joukowski: image
+  vortices at points of the section, doublets on a contour around the foci, and the points of the force on the
+  image.
 - `SlenderBodyTheory`: the steady slender body theory beside the lattice (Munk; Giesing, Kalman and Rodden): the
-  doublet strength of a slender element from its normalwash, the velocity a segment of doublets induces at a box, and
-  the forces of the elements as terms of the force map (`ForceWeighting`).
+  doublet strength of a slender element from its normalwash, the velocity the doublets of a section induce at a box
+  (one line on the axis of a circle, lines between the foci of an ellipse), and the forces of the elements as terms
+  of the force map (`ForceWeighting`).
 - `DoubletLatticeSteady`: the normalwash factors D at k = 0, the horseshoe vortex of the vortex-lattice method with
   the Prandtl-Glauert stretch and the images of the symmetry keys; `solvePressures` on `linalg::DenseLu`.
 
@@ -44,6 +50,13 @@ the folders in that order, which is the order in which the pieces depend on one 
   and off it, derived in the header from the supersonic vortex; the images of the symmetry keys and the interference
   groups as in the lattice. `steadyNormalwashFactors` gives the factors of the boxes by the method of their regime,
   the doublet lattice or these panels: it is what the trim, the divergence and the rigid derivatives call.
+- `SupersonicLineDoublets`: the flow of a line of doublets along the stream whose strength varies as a spline of
+  degree 2 (closed form behind the Mach cone of each knot), the splines of the elements of a body and the rise of a
+  strength over a chord.
+- `SupersonicBodies`: the slender bodies beside the panels, with the elements and the unknowns of the lattice: the
+  image of a box in a tube as panels of constant pressure (and lines of doublets in an ellipse), the columns of the
+  slender and of the interference elements, and the equation of an interference element; the header gives what was
+  measured against the linearised flow and the limits.
 
 ## `splines/`
 

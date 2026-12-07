@@ -296,15 +296,17 @@ struct TrimResults
 // The weighting of the theoretical forces (aero::ForceWeighting, the AeroWeightingMatrix of the direct matrix input):
 // the forces and moments of the boxes at their centers are weighted before they load the structure (the slopes E, so
 // the trim, its derivatives and the divergence), before their resultants and hinge moments are taken, and in the box
-// forces and moments of the results; the pressures are not changed.
+// forces and moments of the results; the pressures are not changed. The pressures given beside the lattice's
+// (AeroPressureMatrix, AeroPressureVector) are not theoretical: with a weighting, or with the force map of slender
+// bodies, their forces q·Δcp_e·A at the force points of their boxes are loads of their own on the structure, and join
+// the resultants, the hinge moments, the monitor points and the box forces unweighted.
 //
-// Not supported by this version (each refused naming it): a weighting together with pressures given beside the
-// lattice's (AeroPressureMatrix, AeroPressureVector) or with design derivatives; the design derivatives of a model
-// with DownwashMatrix or
-// AeroPressureMatrix, of a subcase with thermal loads, enforced displacements, scheduled or redundant control
-// surfaces; applied loads, thermal loads and enforced displacements on the condensed path; the trim variables of
-// AeroController or of other AeroRigidTrimVariable labels when free (they act only through user matrices); panels
-// other than AeroLiftingPanel1, the splines aero::SplineMatrix refuses.
+// Not supported by this version (each refused naming it): a weighting with design derivatives; a pressure given on an
+// element of a slender body; the design derivatives of a model with DownwashMatrix or AeroPressureMatrix, of a
+// subcase with thermal loads, enforced displacements, scheduled or redundant control surfaces; applied loads, thermal
+// loads and enforced displacements on the condensed path; the trim variables of AeroController or of other
+// AeroRigidTrimVariable labels when free (they act only through user matrices); panels other than AeroLiftingPanel1,
+// the splines aero::SplineMatrix refuses.
 //
 // Determinism: the assembly, factor, solves and the dense algebra (serial, fixed order) give the same bits for any
 // number of threads, for a given kernel family.

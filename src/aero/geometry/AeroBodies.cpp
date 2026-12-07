@@ -5,6 +5,7 @@
 #include "oos/input/contract/TableRole.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -28,8 +29,6 @@ constexpr std::size_t SMALLEST_ELEMENT_COUNT = 2;
 constexpr double DEGREE = std::numbers::pi / 180.0;
 // The mean flow through a tube along one direction needs three points of its section at least.
 constexpr std::size_t SMALLEST_ANGLE_COUNT = 3;
-// The images of the boxes in the tube are those of a circle: a section of aspect ratio 1.
-constexpr double CIRCLE_ASPECT_RATIO = 1.0;
 
 // The numbers of the AeroFactorList `listId`; throws when the snapshot does not have it.
 std::vector<double> listNumbers(const input::ModelSnapshot& snapshot, std::int32_t listId, const std::string& name,
@@ -131,6 +130,11 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
         body.movesAlongZ = orientation != ORIENTATION_Y;
         body.movesAlongY = orientation == ORIENTATION_Y || orientation == ORIENTATION_ZY;
         body.aspectRatio = fields.values<double>("aspectRatio")[propertyRow];
+        if (!(body.aspectRatio > 0.0) || !std::isfinite(body.aspectRatio))
+            throw base::SolverError(base::concatenate(
+                {name, ": expected a positive aspect ratio of its section (AeroBodyProp2.aspectRatio, the height "
+                       "over the width), found ",
+                 std::to_string(body.aspectRatio), "; give 1 for a circle"}));
         const std::int32_t widthList = fields.values<std::int32_t>("slenderHalfWidthListId")[propertyRow];
         if (widthList == 0)
             body.halfWidths.assign(body.stations.size(), fields.values<double>("width")[propertyRow]);
@@ -193,7 +197,7 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
             const bool hasEveryAngle =
                 std::all_of(body.tubeAngles.begin(), body.tubeAngles.end(),
                             [](const std::vector<double>& angles) { return angles.size() >= SMALLEST_ANGLE_COUNT; });
-            body.isTubeComputed = hasEveryAngle && body.aspectRatio == CIRCLE_ASPECT_RATIO;
+            body.isTubeComputed = hasEveryAngle;
         }
 
         m_firstDofOfBody.push_back(m_dofs.size());

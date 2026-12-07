@@ -271,8 +271,10 @@ Craig-Bampton (the reduction: src/reduction/README.md):
 
 `sol144/TrimSolution`: the structure of each constraint set (AnalysisModel, ConstrainedSystem, FsetSolver on the l set,
 the mass) coupled with the steady aerodynamics (the doublet lattice below Mach 1, the panels of constant pressure
-above: `aero::steadyNormalwashFactors`, on boxes laid out for the regime of the Mach numbers of the run, which is one
-of the two) through the splines in the space of the boxes: one solve per box gives the
+above: `aero::steadyNormalwashFactors`, on boxes laid out for the regime of the Mach number; a run with Mach numbers on
+both sides of 1 keeps one aerodynamic model a regime, `trim::AeroSide`, and what a constraint set has in the space of
+its boxes, `trim::GroupSide`, and each subcase reads those of its Mach number) through the splines in the space of the
+boxes: one solve per box gives the
 slopes E = S·K_ll⁻¹·T, then per subcase the pressures of each trim variable on the rigid, restrained and free
 structure (dense LU of D − AEQR·q·E), the derivative table (rigid unsplined and splined, elastic and inertial,
 restrained and unrestrained), the trim (aero::TrimSystem on the equilibrium of the supported motions), the hinge

@@ -90,7 +90,11 @@ public:
     };
     [[nodiscard]] bool supportsTransferRates(bool movesElements) const;
     [[nodiscard]] const assembly::ElementSet& elementSet() const;
-    [[nodiscard]] aero::SplineMatrix splineRate(const Velocity& velocity, base::MemoryBudget& budget) const;
+    // The aerodynamic model of a subcase, that of the flow regime of its Mach number (0 below Mach 1, 1 above): the
+    // rate of the splines is that of the model of the subcase it is used for.
+    [[nodiscard]] std::size_t aerodynamicModelOf(std::size_t subcase) const;
+    [[nodiscard]] aero::SplineMatrix splineRate(std::size_t subcase, const Velocity& velocity,
+                                                base::MemoryBudget& budget) const;
     [[nodiscard]] TransferRate transferRate(std::size_t subcase, const aero::SplineMatrix& rate,
                                             std::span<const assembly::LocalConstraintRows> spiders,
                                             std::span<const double> pressures, base::MemoryBudget& budget) const;
@@ -99,7 +103,7 @@ public:
     // uses its own pressure distribution; the trimmed state uses the converged distribution.
     [[nodiscard]] std::vector<double> dynamicPressureLoad(std::size_t subcase, std::span<const double> trimmed,
                                                           std::optional<std::size_t> variable, bool unrestrained) const;
-    void recoverLoadDerivative(StateDerivative& derivative, double dynamicPressure) const;
+    void recoverLoadDerivative(std::size_t subcase, StateDerivative& derivative, double dynamicPressure) const;
 
     struct CoefficientDerivative
     {

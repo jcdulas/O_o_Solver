@@ -6,6 +6,7 @@
 #include "oos/base/errors/OptimisationError.hpp"
 
 #include <algorithm>
+#include <map>
 #include <string>
 
 namespace oos::design::detail
@@ -226,13 +227,18 @@ void TrimItems::addTransferRate(const solutions::TrimLinearisation::Velocity& ve
 {
     if (!m_linearisation->supportsTransferRates(movesElements))
         throw base::OptimisationError("moving spline supports require a restrained full-path trim with fixed formulation constraints");
-    const auto rate = m_linearisation->splineRate(velocity, *m_in.budget);
+    // The rate of the splines of each aerodynamic model (below and above Mach 1), made for the first subcase on it.
+    std::map<std::size_t, aero::SplineMatrix> rates;
     for (auto& direction : m_directions)
     {
         if (!direction.isState)
             throw base::OptimisationError("stability coefficient shape derivatives require full trim differences");
-        direction.transfer = m_linearisation->transferRate(
-            direction.subcase, rate, spiders, m_in.trim->subcases.at(direction.subcase).pressures, *m_in.budget);
+        const std::size_t model = m_linearisation->aerodynamicModelOf(direction.subcase);
+        if (rates.find(model) == rates.end())
+            rates.emplace(model, m_linearisation->splineRate(direction.subcase, velocity, *m_in.budget));
+        direction.transfer = m_linearisation->transferRate(direction.subcase, rates.at(model), spiders,
+                                                           m_in.trim->subcases.at(direction.subcase).pressures,
+                                                           *m_in.budget);
         direction.isTouched = true;
     }
 }
@@ -279,7 +285,7 @@ void TrimItems::finishQuantity(std::size_t quantity, const LinearisedItems& line
                                        item.type != ResponseType::AeroPressureCoefficient &&
                                        item.type != ResponseType::AeroPressure;
                             }))
-                m_linearisation->recoverLoadDerivative(derivative,
+                m_linearisation->recoverLoadDerivative(direction.subcase, derivative,
                                                        m_in.trim->subcases[direction.subcase].dynamicPressure);
             if (preload != m_preloadRates.end())
                 preload->second(quantity, derivative.displacements);

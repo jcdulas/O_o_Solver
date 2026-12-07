@@ -121,3 +121,59 @@ test("analytic trim free-body stability Hessian differentiates mass relief", () 
 test("analytic trim free-variable Hessian differentiates support accelerations", () => {
   check(build({ free: true, response: "variables", inertia: true }), { 10: [1] });
 });
+
+// One trim below Mach 1 and one above in the same design: each subcase is differentiated on the aerodynamic model of
+// its flow regime, so its gradients and its curvature are those of the design that has this subcase alone.
+test("a design with trims below and above Mach 1 has the derivatives of each trim alone", () => {
+  const MACHS = [0.1, 1.6];
+  const deck = wing({ load: true });
+  deck.addCard({ type: "SpringDofInline", fields: [2, 1000, 1, 3, 3, 3, null, 2] });
+  const base = deck.toModelText();
+  deck.delete();
+  const x = [0.1, 1000];
+  const derivativesOf = (machs) => {
+    const text = base.replace("TrimSelection;5\n", "")
+      .replace("[model]", machs.map((_, k) => `SubcaseStart;${k + 1}\nTrimSelection;${k + 5}\n`).join("") + "[model]")
+      .replace(/AeroTrim;[^\n]+\n/,
+        machs.map((mach, k) => `AeroTrim;${k + 5};${mach};10.;AngleOfAttack;0.05\n`).join(""));
+    oor.writeFile("/work/trim-two-regimes.oos", text);
+    const source = oor.readModel("/work/trim-two-regimes.oos", { strict: true });
+    const model = solver.modelFromReader(oor, source);
+    let problem, point;
+    try {
+      problem = solver.createOptimization(model, {
+        variables: [...x.map((value, i) => ({ id: i + 1, initialValue: value, lower: value / 2, upper: value * 2 })),
+          { id: 3, initialValue: 0, lower: -0.05, upper: 0.05 }],
+        relations: [
+          { id: 1, targetKind: "property", targetCard: "ShellProp", targetId: 1, field: "thickness",
+            terms: [{ variableId: 1, coefficient: 1 }] },
+          { id: 2, targetKind: "element", targetCard: "SpringDofInline", targetId: 2, field: "stiffness",
+            terms: [{ variableId: 2, coefficient: 1 }] },
+        ],
+        // A corner of the wing moves in its plane and out of it: the splines and the structure change with it.
+        shapes: [{ variableId: 3, gridId: 3, direction: [1, 0.5, 0.2] }],
+        responses: [{ id: 10, type: "Displacement", attributeA: 3, targets: [3] },
+          { id: 11, type: "StabilityDerivative", attributeA: 70, attributeB: 1, targets: [3] }],
+      }, { analyses: { aeroelastic: machs.map((_, k) => k + 1) } });
+      point = problem.evaluate();
+      const gradients = point.gradients().responses.map((response) => Array.from(response.values));
+      // The curvature of each item of the displacement: its Hessian, by the products with the unit directions.
+      const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      const curvatures = machs.map((_, k) => Array.from(point.hessianVector(
+        { responses: { 10: machs.map((__, item) => +(item === k)) } }, identity, 3).values));
+      return { gradients, curvatures };
+    } finally { point?.delete(); problem?.delete(); model.delete(); source.delete(); }
+  };
+  const together = derivativesOf(MACHS);
+  const n = x.length + 1;
+  MACHS.forEach((mach, k) => {
+    const alone = derivativesOf([mach]);
+    alone.gradients.forEach((values, response) => values.forEach((value, i) => {
+      assert.notEqual(value, 0, `the fixture must move response ${response} with variable ${i}`);
+      near(together.gradients[response][k * n + i], value, 1e-10);
+    }));
+    assert.ok(alone.curvatures[0].some((value) => Math.abs(value) > 1e-8), "the fixture must have curvature");
+    alone.curvatures[0].forEach((value, i) => near(together.curvatures[k][i], value, 1e-10));
+  });
+  assert.notEqual(together.gradients[0][0], together.gradients[0][n]);
+});
