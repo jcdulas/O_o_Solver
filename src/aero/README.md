@@ -54,9 +54,10 @@ the folders in that order, which is the order in which the pieces depend on one 
   degree 2 (closed form behind the Mach cone of each knot), the splines of the elements of a body and the rise of a
   strength over a chord.
 - `SupersonicBodies`: the slender bodies beside the panels, with the elements and the unknowns of the lattice: the
-  image of a box in a tube as panels of constant pressure (and lines of doublets in an ellipse), the columns of the
-  slender and of the interference elements, and the equation of an interference element; the header gives what was
-  measured against the linearised flow and the limits.
+  image of a box in a tube as panels of constant pressure (and lines of doublets in an ellipse; a swept box by the
+  mean circulation of its two sides, a tapered one by strips along its span), the columns of the slender and of the
+  interference elements, and the equation of an interference element; the header gives what was measured against
+  the linearised flow, about circular and elliptic sections, and the limits.
 
 ## `splines/`
 

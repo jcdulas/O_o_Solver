@@ -42,10 +42,16 @@ namespace oos::aero
 // falls to nothing over the element behind the tail. The jumps of f'' at the four knots t_0 … t_3 are
 // c_k = −2·(t_3 − t_0) / Π_{m≠k} (t_k − t_m), and the integral of N_j is (t_3 − t_0) / 3.
 //
-// The rise over a chord (riseOver): from 0 to 1 between two stations with f' continuous, two arcs of parabola that
-// meet at the middle: jumps 4/c², −8/c², 4/c² at the start, the middle and the end of the length c. It is the
-// circulation of the trailing vortex of a side of a panel of constant pressure, which grows along the chord of the
-// side, with the corners of its ends rounded.
+// The rise over a chord (riseOver): from 0 to 1 between two stations with f' continuous. It stands for the
+// circulation of the trailing vortex of a side of a panel of constant pressure, which grows evenly along the chord
+// of the side: a line between two arcs of parabola that round its two corners, each over an eighth of the chord and
+// inside it, so that nothing acts ahead of the Mach cone of the start. With r the rounded length and c the chord,
+// the jumps of f'' are +j at the start, −j at r behind it, −j at r ahead of the end and +j at the end,
+// j = 1 / (r·(c − r)). The rise is within r·(c − r) / (2c²) of the even one: 0.055. A rise of two arcs that meet at
+// the middle of the chord (r = c/2, within 0.125) was used first: beside a tube half as high as wide, with boxes as
+// large as the radius of curvature of the section where the wing meets it (8 × 8 a wing), the lift of the wings
+// moved by 5 % with the length of the interference elements (an eighth to a half of the half-width), and moves by
+// 0.8 % with this one.
 //
 // Accuracy, measured against the linearised supersonic flow about a cylinder whose crossflow angle rises along it
 // (the wave equation in the plane across the stream, marched along it, outside this repository): far behind the
@@ -66,7 +72,7 @@ public:
         double jump = 0.0;
     };
     using ElementSpline = std::array<Knot, 4>;
-    using Rise = std::array<Knot, 3>;
+    using Rise = std::array<Knot, 4>;
 
     // The strength N_j of a unit strength of the element `element` of the elements between `stations` (two stations
     // at least, increasing).

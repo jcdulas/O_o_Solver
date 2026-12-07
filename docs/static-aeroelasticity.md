@@ -271,50 +271,105 @@ the same results as below.
   body takes the same force 2π·q·α·(a2² − a1²), a wing gives its body the same share of its lift through its images
   (a²/(y1·y2) of the lift of a box beside a circular tube), and an interference element takes a moment and no force.
 - **What changes.** A body acts on a box only behind its Mach cones: a box ahead of the cone of the nose of a body
-  does not feel it. The image of a box in a tube is a panel of constant pressure between the images of its two
-  sides, at the stations of the box; the doublets of the slender and of the interference elements act by their
-  supersonic flow, with a strength that varies smoothly along the body. Each interference element still answers the
-  mean flow through its tube at its mid section, as below Mach 1. Far behind a change the flow is the plane flow of
-  the subsonic method: a small wing far behind the nose of a long cylinder sees the incidence raised by α·a²/y² at
-  any Mach number.
+  does not feel it, and an interference element ahead of the cones of the lifting surfaces carries nothing. The
+  image of a box in a tube is a panel of constant pressure between the images of its two sides, at the stations of
+  the box; the doublets of the slender and of the interference elements act by their supersonic flow, with a
+  strength that varies smoothly along the body. Each interference element still answers the mean flow through its
+  tube at its mid section, as below Mach 1. Far behind a change the flow is the plane flow of the subsonic method:
+  a small wing far behind the nose of a long cylinder sees the incidence raised by α·a²/y² at any Mach number.
+- **Swept and tapered boxes.** The image of a box follows its sweep, and a tapered box is imaged strip by strip
+  along its span, with the vorticity it sheds between its two sides: nothing to do in the model.
 - **How to model.** Start the interference tube ahead of the lifting surfaces by B times its half-width or more,
   and carry it behind them as far as their Mach cones stay on the body. Cut it into elements of a quarter to a half
-  of its half-width beside the surfaces. Beside an elliptic tube, keep the boxes smaller than the radius of curvature
-  of the section where the surface meets it.
+  of its half-width beside the surfaces. Beside an elliptic tube, read the tube at more angles (72 around it in
+  place of 24) and expect a longer run: the image of a box in an ellipse is some sixty lines of doublets a side.
 
 The method was checked against the linearised supersonic flow itself, computed apart from the solver by marching
 the equation of the flow along the stream about a cylinder with two wings. Two rectangular wings of chord 2a and
-span 2a on a cylinder of radius a, all at the same incidence, with 24 by 24 boxes a wing and interference elements
-a/4 long; lift over the dynamic pressure and the incidence, for a = 1:
+span 2a on a cylinder of half-width a, all at the same incidence, with 24 by 24 boxes a wing and interference
+elements a/4 long read at 24 angles; lift over the dynamic pressure and the incidence, for a = 1.
+
+Circular section:
 
 | Mach | | Wings alone | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1.118 (B = 0.5) | linearised flow | 12.69 | 34.40 | 13.24 | 15.64 | 2.90 |
-| | solver | 13.81 | 32.76 | 12.98 | 16.04 | 3.03 |
+| | solver | 13.81 | 33.03 | 13.04 | 16.10 | 3.04 |
 | 1.414 (B = 1) | linearised flow | 16 | 30.48 | 11.70 | 18.97 | 3.50 |
-| | solver | 16.31 | 31.27 | 11.81 | 19.49 | 3.63 |
+| | solver | 16.31 | 31.23 | 11.79 | 19.49 | 3.63 |
 | 2.236 (B = 2) | linearised flow | 12 | 18.55 | 7.04 | 14.15 | 2.62 |
 | | solver | 12.23 | 19.12 | 7.32 | 14.47 | 2.70 |
 
 The wings alone show what the panels miss by themselves (2 % at B = 1 and 2, 9 % at B = 0.5, where the tips act on
-the whole wing). With the body the lift of the wings is within 3 % and that of the body within 4 %, except near
-Mach 1: at Mach 1.118 the wings that start on the tube keep 5 % too little lift however fine the boxes.
+the whole wing). With the body, at Mach 1.414 and 2.236, the lift of the wings is within 3.1 % and that of the
+body within 4 %. Near Mach 1 it is less: at Mach 1.118 the wings that start on the tube keep 4 % too little lift
+however fine the boxes (32.95 with 40 by 40), and the body of the wings from 1.5a takes 4.5 % too much.
+
+Elliptic section of half-width a and half-height b, the wings from the side of the section or from 1.5a:
+
+| b / a | Mach | | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 1.414 | linearised flow | 29.11 | 12.69 | 18.47 | 2.93 |
+| | | solver | 27.79 | 11.80 | 18.84 | 3.00 |
+| 0.8 | 1.414 | linearised flow | 30.13 | 12.17 | | |
+| | | solver | 30.01 | 11.73 | | |
+| 1.25 | 1.414 | linearised flow | 30.69 | 11.02 | | |
+| | | solver | 31.74 | 11.37 | | |
+| 2 | 1.414 | linearised flow | 30.20 | 8.94 | 19.06 | 3.63 |
+| | | solver | 30.94 | 9.12 | 19.63 | 3.76 |
+| 0.5 | 1.118 | linearised flow | 34.23 | 15.66 | | |
+| | | solver | 36.32 | 16.37 | | |
+| 0.5 | 2.236 | linearised flow | 18.49 | 8.09 | | |
+| | | solver | 18.78 | 8.12 | | |
+| 2 | 1.118 | linearised flow | 37.12 | 10.89 | | |
+| | | solver | 37.02 | 10.77 | | |
+| 2 | 2.236 | linearised flow | 17.84 | 5.16 | | |
+| | | solver | 18.14 | 5.24 | | |
+
+Tapered wings (chord 2a at the root and a at the tip, whose leading edge is a behind that of the root), Mach 1.414:
+
+| b / a | | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
+| --- | --- | --- | --- | --- | --- |
+| 1 | linearised flow | 27.05 | 10.07 | 17.67 | 3.18 |
+| | solver | 27.95 | 10.43 | 18.05 | 3.29 |
+| 0.5 | linearised flow | 26.30 | 11.05 | 17.19 | 2.65 |
+| | solver | 25.50 | 10.47 | 17.57 | 2.74 |
+| 2 | linearised flow | 26.45 | 7.65 | | |
+| | solver | 26.86 | 7.76 | | |
+
+Tall sections, and wings away from the section, are as accurate as the circle (within 3.6 %). A flat section with
+wings from its side is the least accurate: for a section half as high as wide, 4.5 % too little lift on the wings
+and 7 % on the body at Mach 1.414, 6 % too much on the wings at Mach 1.118.
 
 **Limits of the bodies above Mach 1.**
 
-- The lift a wing gives its body is put at the stations of the boxes that give it. In the flow it comes with the
-  waves, up to B times the radius further back: the sum is right, the bending of the body just behind a wing is
-  taken a little early.
-- A tapered box sheds vorticity between its two sides, and its image takes it on a straight line where the exact
-  image is curved: an error of the second order in the span of the box (for a box as wide as the radius of the tube
-  whose chord loses a sixth from one side to the other, 1.4 % of the flow of the box through the tube).
-- Beside an elliptic tube, boxes as large as the radius of curvature of the section where the wing meets it make
-  the lift depend on the length of the interference elements (3 % for a tube half as high as wide and boxes of a
-  quarter of its half-width; 0.1 % with boxes of an eighth).
-- The slender elements keep the strength of the slender body theory, which the flow follows over a length of B
+- **Where the lift comes on the body.** The lift a wing gives its body is put at the stations of the boxes that give
+  it, and the moments of the interference elements move it along the body; in the flow it comes with the waves. For
+  the rectangular wings from the circular tube at Mach 1.414, the lift of the body up to the station x behind the
+  leading edge of the wings is
+
+  | x / a | 0.25 | 0.75 | 1.25 | 1.75 | 2.25 | 2.75 | 3.25 | 3.75 | 4.25 | 5.25 | 6.25 | 7.75 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | linearised flow | 0.03 | 0.66 | 2.28 | 4.80 | 7.93 | 10.75 | 12.73 | 13.88 | 14.34 | 14.10 | 13.36 | 12.45 |
+  | solver | 1.37 | 2.20 | 0.54 | 2.98 | 7.38 | 11.44 | 14.90 | 15.52 | 14.91 | 13.55 | 12.75 | 12.31 |
+
+  (16 by 16 boxes, elements a/2 long; the solver's line is its forces up to x and twice the strength of its doublets
+  there). From two chords behind the leading edge on, the two agree within 5 %; before, the solver is off by up to a
+  fifth of the lift the body carries. The centre of the whole lift of the body agrees (0.94 a behind the leading
+  edge for 0.96): the pitching moment of the configuration is right, the shear and the bending of the body beside
+  the wing and just behind it are approximate.
+- **A flat section with wings from its side** keeps too little lift, as above; the lift of the wings also moves by
+  1.4 % with the boxes (8 to 24 a wing) and the length of the interference elements (a/8 to a/2).
+- **Near Mach 1** the wings that start on the tube keep 4 % too little lift.
+- **The moments of the interference elements beside an elliptic tube** depend on the angles where the tube is read:
+  for the wings from 1.5a beside a section twice as high as wide, the centre of the lift of the body moved between
+  0.78 a and 1.13 a with the boxes and the elements for 24 angles, between 0.86 a and 0.97 a for 72 (between 0.88 a
+  and 0.91 a beside the circular tube, for 24).
+- **The slender elements** keep the strength of the slender body theory, which the flow follows over a length of B
   times the radius: beside a body whose incidence changes over four radii at Mach 1.41, the flow at a quarter of a
   radius from its side differs by up to a tenth of the change while it changes, and by 0.3 % far behind.
-- No elliptic tube was checked against an independent flow above Mach 1; the circular tube was, as above.
+- **Run time beside an elliptic tube**: the cases above took 13 to 47 s where those of the circular tube took 1 to
+  2 s.
 
 ## Splines
 

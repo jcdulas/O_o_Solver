@@ -14,6 +14,8 @@ namespace
 constexpr double TWO_PI = 2.0 * std::numbers::pi;
 // A point nearer to a line than this share of the length of its knots is on the line (SlenderBodyTheory).
 constexpr double ON_LINE_RATIO = 1.0e-9;
+// The share of a chord over which each of the two corners of a rise is rounded (riseOver).
+constexpr double RISE_ROUNDED_SHARE = 0.125;
 
 // The velocity across the stream, at the offset (y0, z0) from the line and x0 behind the knot, of a unit jump of the
 // second derivative of the strength along (alongY, alongZ): the class comment. Nothing outside the cone of the knot.
@@ -58,8 +60,11 @@ SupersonicLineDoublets::ElementSpline SupersonicLineDoublets::elementSpline(std:
 SupersonicLineDoublets::Rise SupersonicLineDoublets::riseOver(double start, double end)
 {
     const double length = end - start;
-    const double jump = 4.0 / (length * length);
-    return {Knot{start, jump}, Knot{0.5 * (start + end), -2.0 * jump}, Knot{end, jump}};
+    const double rounded = RISE_ROUNDED_SHARE * length;
+    // f'' is +jump over the first rounded length and −jump over the last, so that f' is jump·rounded in between and
+    // f rises by jump·rounded·(length − rounded).
+    const double jump = 1.0 / (rounded * (length - rounded));
+    return {Knot{start, jump}, Knot{start + rounded, -jump}, Knot{end - rounded, -jump}, Knot{end, jump}};
 }
 
 double SupersonicLineDoublets::strengthAt(std::span<const Knot> knots, double x)
