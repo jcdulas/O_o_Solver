@@ -33,7 +33,8 @@ template <typename Data>
 
 } // namespace
 
-// The rows of the centre (ShellTria3DrillingPlate::centreState), in the element frame (ShellRecovery).
+// The rows of the centre and of the three corners (ShellTria3DrillingPlate::placeStates), in the element frame
+// (ShellRecovery); the output keeps the corner rows when they are asked for (ElementResultBuilder).
 void ShellTria3DrillingElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                                const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
@@ -48,7 +49,8 @@ void ShellTria3DrillingElement::recoverLayers(const ElementBatchView& view, Elem
     recoverOutputs(view, range, outputs, displacements, std::span<ElementResultBlock>(&block, 1));
 }
 
-// Every output from one resolution, one plate and one centre state per element, as ShellQuad4DrillingElement's.
+// Every output from one resolution, one plate and one set of place states per element, as ShellQuad4DrillingElement's.
+// The ply rows of a laminate are those of the centre (appendShellOutputRows).
 void ShellTria3DrillingElement::recoverOutputs(const ElementBatchView& view, ElementRange range,
                                       std::span<const RecoveryOutput> outputs, const NodalDisplacements& displacements,
                                       std::span<ElementResultBlock> blocks) const
@@ -66,8 +68,8 @@ void ShellTria3DrillingElement::recoverOutputs(const ElementBatchView& view, Ele
             continue;
         const ShellTria3DrillingPlate plate(data.geometry, data.section, data.thickness);
         const std::array<double, 18> q = data.frames.localDisplacements(displacements);
-        const std::array<ShellPlaceState, 1> states{
-            plate.centreState(q, temperatureOf(view, row, data, displacements))};
+        const std::array<ShellPlaceState, 4> states =
+            plate.placeStates(q, data.gridIds, temperatureOf(view, row, data, displacements));
         for (std::size_t k = 0; k < outputs.size(); ++k)
             appendShellOutputRows(blocks[k], row, view.elementId(row), states, data.section, outputs[k], composite,
                                   ShellRowValues::All);
@@ -101,7 +103,7 @@ std::vector<ColumnForm> ShellTria3DrillingElement::layerOutputColumnForms(LayerO
     return laminateOutputColumnForms(output);
 }
 
-// The recovery matrices of the element (shellRecoverySlopes): the plate built once, its centre state at the unit local
+// The recovery matrices of the element (shellRecoverySlopes): the plate built once, its place states at the unit local
 // displacements (as ShellQuad4DrillingElement::recoverySlopes).
 bool ShellTria3DrillingElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
                                       RecoverySlopes& slopes) const
@@ -112,15 +114,16 @@ bool ShellTria3DrillingElement::recoverySlopes(const ElementBatchView& view, std
     const ShellTria3DrillingPlate plate(data.geometry, data.section, data.thickness);
     const CompositeOutput composite = compositeOutputOf(view.snapshot());
     const std::int32_t elementId = view.elementId(row);
-    // The centre state's parts that do not depend on the displacements, once for every unit displacement.
-    const ShellTria3DrillingPlate::CentreOperators operators = plate.centreOperators();
-    const ThermalResultants atRest = plate.centreThermal({});
+    // The place states' parts that do not depend on the displacements, once for every unit displacement.
+    const ShellTria3DrillingPlate::PlaceOperators operators = plate.placeOperators();
+    const std::array<ThermalResultants, 4> atRest = plate.placeThermal(operators, {});
     shellRecoverySlopes<3>(
         data.frames, shellOutputColumnForms(output), outputColumns(output),
         [&](const std::array<double, 18>& q, ElementResultBlock& block)
         {
-            appendShellRows(block, row, elementId, plate.centreState(operators, atRest, q, {}), data.section, output,
-                            composite, ShellRowValues::LinearOnly);
+            for (const ShellPlaceState& state : plate.placeStates(operators, atRest, q, data.gridIds, {}))
+                appendShellRows(block, row, elementId, state, data.section, output, composite,
+                                ShellRowValues::LinearOnly);
         },
         slopes);
     return true;
@@ -149,7 +152,7 @@ bool ShellTria3DrillingElement::layerRecoverySlopes(const ElementBatchView& view
     return true;
 }
 
-// The slopes of several outputs from one plate and one centre state per unit displacement (as
+// The slopes of several outputs from one plate and one set of place states per unit displacement (as
 // ShellQuad4DrillingElement::recoverySlopesOfOutputs).
 bool ShellTria3DrillingElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
                                                std::span<const RecoveryOutput> outputs,
@@ -169,14 +172,14 @@ bool ShellTria3DrillingElement::recoverySlopesOfOutputs(const ElementBatchView& 
     const ShellTria3DrillingPlate plate(data.geometry, data.section, data.thickness);
     const CompositeOutput composite = compositeOutputOf(view.snapshot());
     const std::int32_t elementId = view.elementId(row);
-    // The centre state's parts that do not depend on the displacements, once for every unit displacement.
-    const ShellTria3DrillingPlate::CentreOperators operators = plate.centreOperators();
-    const ThermalResultants atRest = plate.centreThermal({});
+    // The place states' parts that do not depend on the displacements, once for every unit displacement.
+    const ShellTria3DrillingPlate::PlaceOperators operators = plate.placeOperators();
+    const std::array<ThermalResultants, 4> atRest = plate.placeThermal(operators, {});
     shellRecoverySlopesOfOutputs<3>(
         data.frames, forms, columns,
         [&](const std::array<double, 18>& q, std::span<ElementResultBlock> blocks)
         {
-            const std::array<ShellPlaceState, 1> states{plate.centreState(operators, atRest, q, {})};
+            const std::array<ShellPlaceState, 4> states = plate.placeStates(operators, atRest, q, data.gridIds, {});
             for (std::size_t k = 0; k < outputs.size(); ++k)
                 appendShellOutputRows(blocks[k], row, elementId, states, data.section, outputs[k], composite);
         },

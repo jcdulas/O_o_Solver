@@ -639,11 +639,70 @@ ShellPlaceState ShellTria3DrillingPlate::centreState(const CentreOperators& oper
                                             const std::array<double, 18>& q,
                                             const ShellTemperatureChange& temperature) const
 {
+    return stateAt(operators, thermal, q, temperature, m_centreThickness);
+}
+
+ShellTria3DrillingPlate::PlaceOperators ShellTria3DrillingPlate::placeOperators() const
+{
+    PlaceOperators operators;
+    operators.places.fill(centreOperators());
+    operators.thickness[0] = m_centreThickness;
+    for (std::size_t corner = 0; corner < NODES; ++corner)
+    {
+        CentreOperators& place = operators.places[corner + 1];
+        std::array<double, 3> areaCoordinates{};
+        areaCoordinates[corner] = 1.0;
+        if (m_membrane)
+            place.membrane = m_membrane->strainMatrix(areaCoordinates);
+        if (m_section.hasBending)
+            place.bending = m_section.bendingStiffness(m_thickness[corner]);
+        operators.thickness[corner + 1] = m_thickness[corner];
+    }
+    return operators;
+}
+
+std::array<ThermalResultants, 4> ShellTria3DrillingPlate::placeThermal(const PlaceOperators& operators,
+                                                                       const ShellTemperatureChange& temperature) const
+{
+    std::array<ThermalResultants, 4> thermal{};
+    for (std::size_t place = 0; place < thermal.size(); ++place)
+        thermal[place] =
+            m_section.thermalResultants(temperature.deltaT, temperature.gradient, operators.thickness[place]);
+    return thermal;
+}
+
+std::array<ShellPlaceState, 4> ShellTria3DrillingPlate::placeStates(const PlaceOperators& operators,
+                                                                    const std::array<ThermalResultants, 4>& thermal,
+                                                                    const std::array<double, 18>& q,
+                                                                    const std::array<std::int32_t, 3>& gridIds,
+                                                                    const ShellTemperatureChange& temperature) const
+{
+    std::array<ShellPlaceState, 4> states{};
+    for (std::size_t place = 0; place < states.size(); ++place)
+    {
+        states[place] = stateAt(operators.places[place], thermal[place], q, temperature, operators.thickness[place]);
+        states[place].nodeId = place == 0 ? 0 : gridIds[place - 1];
+    }
+    return states;
+}
+
+std::array<ShellPlaceState, 4> ShellTria3DrillingPlate::placeStates(const std::array<double, 18>& q,
+                                                                    const std::array<std::int32_t, 3>& gridIds,
+                                                                    const ShellTemperatureChange& temperature) const
+{
+    const PlaceOperators operators = placeOperators();
+    return placeStates(operators, placeThermal(operators, temperature), q, gridIds, temperature);
+}
+
+ShellPlaceState ShellTria3DrillingPlate::stateAt(const CentreOperators& operators, const ThermalResultants& thermal,
+                                                 const std::array<double, 18>& q,
+                                                 const ShellTemperatureChange& temperature, double thickness) const
+{
     std::array<double, 9> bendingDofs{};
     for (std::size_t b = 0; b < 9; ++b)
         bendingDofs[b] = q[bendingDof(b)];
     ShellPlaceState state;
-    state.thickness = m_centreThickness;
+    state.thickness = thickness;
     state.temperature = temperature;
     if (m_membrane)
     {
@@ -667,7 +726,7 @@ ShellPlaceState ShellTria3DrillingPlate::centreState(const CentreOperators& oper
         // N = t G1 ε − N_T.
         const std::array<double, 3> force = m_section.membraneMatrix * state.membraneStrain;
         for (std::size_t c = 0; c < 3; ++c)
-            state.membraneForce[c] = m_centreThickness * force[c] - thermal.force[c];
+            state.membraneForce[c] = thickness * force[c] - thermal.force[c];
     }
     if (m_section.hasBending)
     {

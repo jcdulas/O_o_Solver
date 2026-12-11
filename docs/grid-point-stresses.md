@@ -98,7 +98,8 @@ The stress of a sector is the mean of the stresses its shells have at the grid p
 plane of the sector (the plane normal to the mean of their normals), so that the flat elements of a curved surface are
 compared in one plane. In `MixedHybridFormulation` the shells of a sector agree at the grid point, and the mean is the
 stress of each. In `ClassicFormulation` it is the usual mean of the corner stresses; a `ShellTria3` gives its centre
-stress to its three corners.
+stress to its three corners (a `ShellTria3Drilling` has stresses of its own at its corners: the membrane strains of
+its quadratic field there, its constant curvatures).
 
 The plies of a laminate have no row in this table.
 

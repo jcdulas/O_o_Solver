@@ -28,6 +28,7 @@
 #include <numbers>
 #include <numeric>
 #include <set>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -125,6 +126,12 @@ constexpr std::int32_t FIRST_MODE_RESPONSE = 40;
 constexpr double TRACKED_AREA = 6.0;
 constexpr double TRACKED_EIGENVALUE = 2000.0;
 constexpr double OTHER_ROD_EIGENVALUE = 1000.0 * 4.0 / 3.0;
+
+// A square plate of 100 by 100 and of thickness 2 cut along a diagonal into two ShellTria3Drilling, held along x on
+// its left side and pulled by 100 along x on its right one: a uniform stress of 100 / (100 · 2) along x, which the
+// centre and every corner of both triangles give.
+constexpr double TRIANGLE_PULL_STRESS = 0.5;
+constexpr double TRIANGLE_STRESS_TOLERANCE = 1.0e-9;
 
 // A card without a comment, in the form its fields select.
 oor::api::CardInput card(std::string type, std::vector<Field> fields)
@@ -1216,4 +1223,78 @@ CHECK_CASE("bridge: the mode tracking asked for a subcase follows a mode of a de
                   }
                   runner.expect(isRefused, "a criterion of 0 is refused");
               });
+}
+
+CHECK_CASE("bridge: a ShellTria3Drilling gives its corners when they are asked, equal to its centre in a uniform state")
+{
+    reporting(
+        runner,
+        [&]
+        {
+            const Cards cards = {
+                {"ShellProp", {integer(1), integer(1), real(2), integer(1), {}, integer(1)}, {}, {}},
+                {"IsoMat", {integer(1), real(70000), {}, real(0.3)}, {}, {}},
+                {"Node", {integer(1), {}, real(0), real(0), real(0)}, {}, {}},
+                {"Node", {integer(2), {}, real(100), real(0), real(0)}, {}, {}},
+                {"Node", {integer(3), {}, real(100), real(100), real(0)}, {}, {}},
+                {"Node", {integer(4), {}, real(0), real(100), real(0)}, {}, {}},
+                {"ShellTria3Drilling", {integer(1), integer(1), integer(1), integer(2), integer(3)}, {}, {}},
+                {"ShellTria3Drilling", {integer(2), integer(1), integer(1), integer(3), integer(4)}, {}, {}},
+                {"SinglePointConstrList", {integer(1), integer(123456), integer(1)}, {}, {}},
+                {"SinglePointConstrList", {integer(1), integer(13456), integer(4)}, {}, {}},
+                {"SinglePointConstrList", {integer(1), integer(3456), integer(2), integer(3)}, {}, {}},
+                card("PointForceLoad", {integer(2), integer(2), integer(0), real(50), real(1), real(0), real(0)}),
+                card("PointForceLoad", {integer(2), integer(3), integer(0), real(50), real(1), real(0), real(0)})};
+            Deck deck = oor::api::Deck::createModel();
+            oor::api::setSolution(*deck, "LinearStatics");
+            const std::vector<oor::api::ControlRecord> controls = {{"SinglePointConstrSelection", {"1"}, {}},
+                                                                   {"StressOutput", {"All"}, {}},
+                                                                   {"SubcaseStart", {"1"}, {}},
+                                                                   {"StaticLoadSelection", {"2"}, {}}};
+            oor::api::setCaseControl(*deck, controls);
+            oor::api::insertCards(*deck, cards);
+            deck->applyDefaults();
+            const auto model = oos::api::modelFromDeck(deck);
+            for (const bool corners : {true, false})
+            {
+                oos::api::AnalysisSettings settings;
+                settings.cornerResults = corners;
+                const auto run = oos::api::runAnalysis(*model, oos::api::Analysis::Statics, settings);
+                const oos::output::ElementResultTable* stress = nullptr;
+                for (const auto& table : run.tables.elementTables)
+                    if (table.kind == "stress" && table.elementType == "ShellTria3Drilling")
+                        stress = &table;
+                runner.expect(stress != nullptr, "the stresses of the triangles");
+                if (stress == nullptr)
+                    return;
+                // two fibres at each place: the centre, then the three corners when they are asked
+                runner.expect(stress->rowCount() == (corners ? 2U * 2U * 4U : 2U * 2U),
+                              "the rows of the places: " + std::to_string(stress->rowCount()));
+                // Each triangle gives its stresses in its own frame (the second is turned by 45 degrees): the
+                // largest principal stress is the pull, and every place of a triangle has the values of its
+                // centre at the same fibre.
+                const std::size_t count = stress->componentCount();
+                const auto major =
+                    static_cast<std::size_t>(std::find(stress->components.begin(), stress->components.end(), "omax") -
+                                             stress->components.begin());
+                const std::span<const double> values = stress->values.span();
+                const std::size_t rowsPerElement = stress->rowCount() / 2;
+                for (std::size_t row = 0; row < stress->rowCount(); ++row)
+                {
+                    const std::string place = "element " + std::to_string(stress->ids.span()[row]) + " at node " +
+                                              std::to_string(stress->nodeIds.span()[row]);
+                    runner.expectNear(values[row * count + major], TRIANGLE_PULL_STRESS, TRIANGLE_STRESS_TOLERANCE,
+                                      "the largest principal stress of " + place);
+                    const std::size_t centre = row - row % rowsPerElement + row % 2; // the same fibre
+                    for (std::size_t c = 0; c < count; ++c)
+                        runner.expectNear(values[row * count + c], values[centre * count + c],
+                                          TRIANGLE_STRESS_TOLERANCE,
+                                          stress->components[c] + " of " + place + " against its centre");
+                }
+                if (corners)
+                    runner.expect(stress->nodeIds.span()[2] == 1 && stress->nodeIds.span()[4] == 2 &&
+                                      stress->nodeIds.span()[6] == 3,
+                                  "the corners named by their grid points");
+            }
+        });
 }

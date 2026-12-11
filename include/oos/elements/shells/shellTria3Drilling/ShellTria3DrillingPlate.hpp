@@ -129,6 +129,34 @@ public:
                                               const std::array<double, 18>& q,
                                               const ShellTemperatureChange& temperature) const;
 
+    // The states at the centre (centreState) and at the three corners, node 0 then the corners named by `gridIds`,
+    // under the temperature change of the element. At a corner:
+    // - the membrane strains of Allman's field at the corner (its strain matrix at the area coordinates of the
+    //   corner: the strains of the quadratic field vary linearly over the triangle);
+    // - the curvatures and the transverse shear forces of the element (constant curvatures, the edge shear's
+    //   forces at the centre: the bending field has no other value);
+    // - the resultants with the thickness of the corner (N = t G1 ε − N_T, M = −(D κ + M_T), D and the thermal
+    //   resultants at that thickness).
+    // The formats of results write this element with its corners, as the four-node one (ShellQuad4DrillingPlate).
+    // Status: checked on states that are uniform over the element (the corners equal the centre); no published
+    // values at the corners of this element were found.
+    struct PlaceOperators
+    {
+        std::array<CentreOperators, 4> places; // the centre, then the corners
+        std::array<double, 4> thickness{};
+    };
+    [[nodiscard]] PlaceOperators placeOperators() const;
+    [[nodiscard]] std::array<ThermalResultants, 4> placeThermal(const PlaceOperators& operators,
+                                                                const ShellTemperatureChange& temperature) const;
+    [[nodiscard]] std::array<ShellPlaceState, 4> placeStates(const PlaceOperators& operators,
+                                                             const std::array<ThermalResultants, 4>& thermal,
+                                                             const std::array<double, 18>& q,
+                                                             const std::array<std::int32_t, 3>& gridIds,
+                                                             const ShellTemperatureChange& temperature) const;
+    [[nodiscard]] std::array<ShellPlaceState, 4> placeStates(const std::array<double, 18>& q,
+                                                             const std::array<std::int32_t, 3>& gridIds,
+                                                             const ShellTemperatureChange& temperature = {}) const;
+
     // The mass on the local DOFs: lumped HRZ translations, or the consistent translations and the rotary inertia
     // ρ t̄³/12 on θx, θy; `areaMass` the non-structural mass per unit area added to the section's.
     [[nodiscard]] base::MatN<18> mass(MassFormulation formulation, double areaMass) const;
@@ -143,6 +171,10 @@ private:
     // The strains (εx, εy, γxy) of the linear (u, v) field (3 × 6 over u, v per corner).
     [[nodiscard]] base::MatN<3, 6> linearStrainMatrix() const;
     [[nodiscard]] base::MatN<3, 9> curvatureMatrix() const;
+    // The state of a place from its operators, its thermal resultants and its thickness (centreState, placeStates).
+    [[nodiscard]] ShellPlaceState stateAt(const CentreOperators& operators, const ThermalResultants& thermal,
+                                          const std::array<double, 18>& q, const ShellTemperatureChange& temperature,
+                                          double thickness) const;
     // Builds m_edgeShear and m_shearForce from the bending stiffness D at the centroid.
     void setEdgeShear(const base::Mat3& d);
     // d²W/dT² of the edge shear's rigidity W = Z⁻¹ (thicknessSecondRate).
