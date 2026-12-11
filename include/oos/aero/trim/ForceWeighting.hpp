@@ -30,6 +30,12 @@ struct WeightTerm
     double value = 0.0;
 };
 
+// The terms of W·B: the loads a map B gives (the forces of the slender bodies, SlenderBodyTheory::forceTerms), weighted
+// by W (AeroWeightingMatrix), both as terms of the k set. A term of the product is w·b for each term w of W whose
+// column is the row of a term b of B; a product without a term is given one of zero (no load, not the identity).
+[[nodiscard]] std::vector<WeightTerm> weightedMap(std::span<const WeightTerm> weighting,
+                                                  std::span<const WeightTerm> map);
+
 // The weighting of the theoretical aerodynamic forces (the matrix AeroWeightingMatrix, or AeroWeightingFactor, of the
 // direct matrix input): the forces and moments the lattice gives at the centers of the boxes, P_k, are replaced by
 // W_kk·P_k before they load the structure and before they are summed, so that measured or computed corrections of the

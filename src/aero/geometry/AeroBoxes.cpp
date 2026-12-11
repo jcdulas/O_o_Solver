@@ -234,4 +234,14 @@ std::vector<std::size_t> AeroBoxes::findAll(std::int32_t id) const
     return places;
 }
 
+double AeroBoxes::projectedAreaOf(std::size_t box) const noexcept
+{
+    const SlenderDof& dof = slenderDofOf(box);
+    const AeroBody& body = m_bodies.bodyOf(dof);
+    // The section is an ellipse of half-width a (along y) and half-height AR·a (along z): seen along z it is 2a wide,
+    // seen along y 2·AR·a high.
+    const double extent = 2.0 * body.halfWidthOf(dof.element) * (dof.isAlongY ? body.aspectRatio : 1.0);
+    return m_boxes[box].chord * extent;
+}
+
 } // namespace oos::aero

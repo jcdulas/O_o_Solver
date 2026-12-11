@@ -119,10 +119,27 @@ private:
     // The analyses each response is evaluated in, one bit per SubcaseAnalysis (analysisBit).
     std::map<std::int32_t, std::uint8_t> m_analyses;
 
-    static constexpr std::uint8_t EVERY_ANALYSIS = 0b1111;
+    static constexpr std::uint8_t EVERY_ANALYSIS = 0b111111;
     [[nodiscard]] static constexpr std::uint8_t analysisBit(SubcaseAnalysis analysis) noexcept
     {
         return static_cast<std::uint8_t>(1U << static_cast<unsigned>(analysis));
+    }
+    // The subcases a type of `analysis` is evaluated in: a static type in the STATICS subcases and in those of a
+    // trim (the trimmed state), a trim type in the subcases of a trim, a divergence pressure in those of a
+    // divergence analysis, with or without a trim; the others in their analysis'.
+    [[nodiscard]] static constexpr std::uint8_t analysesOf(SubcaseAnalysis analysis) noexcept
+    {
+        const std::uint8_t both = analysisBit(SubcaseAnalysis::TrimAndDivergence);
+        switch (analysis)
+        {
+        case SubcaseAnalysis::Statics:
+            return static_cast<std::uint8_t>(analysisBit(analysis) | analysisBit(SubcaseAnalysis::Aeroelastic) | both);
+        case SubcaseAnalysis::Aeroelastic:
+        case SubcaseAnalysis::Divergence:
+            return static_cast<std::uint8_t>(analysisBit(analysis) | both);
+        default:
+            return analysisBit(analysis);
+        }
     }
 };
 

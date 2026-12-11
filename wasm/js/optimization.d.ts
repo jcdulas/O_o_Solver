@@ -56,6 +56,10 @@ export interface OptimizationDeclarations {
   responses?: DesignResponse[];
   zones?: ZoneDefinition[];
   zoneSubcases?: { subcase: number; spcSet?: number; loadSet?: number }[];
+  // The subcases whose eigenvalue responses follow their modes, as `tracksMode` does for one response: the mode is
+  // looked for among the modes `lowMode` to `highMode` (from 1; 0 or absent: no bound), and a match under
+  // `minimumMac` (0.9 when absent) is reported as uncertain.
+  modeTracking?: { subcase: number; lowMode?: number; highMode?: number; minimumMac?: number }[];
   // An equation response takes one of `equationId` (a DesignEquation), `callable` (a registered callable) or
   // `function`, a built-in function of every argument value: an aggregate of any number of response items.
   // "KreisselmeierSteinhauser" is a smooth maximum never below the largest argument (`method: "Minimum"`: a smooth

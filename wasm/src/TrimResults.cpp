@@ -98,6 +98,39 @@ val trimResultsObject(const solutions::TrimResults& results)
             "push", monitorDefinition(point.name, point.label, point.positionFrameId, point.displacementFrameId,
                                       point.pointInPositionFrame));
     result.set("monitorPoints3", monitorDefinitions3);
+    auto displacementDefinitions = val::array();
+    for (const auto& point : results.monitorDisplacements)
+    {
+        auto item = monitorDefinition(point.name, point.label, point.positionFrameId, point.displacementFrameId,
+                                      point.pointInPositionFrame);
+        item.set("component", point.component);
+        item.set("isAerodynamic", point.isAerodynamic);
+        item.set("axes", point.axes);
+        item.set("sampledComponents", point.sampledComponents);
+        displacementDefinitions.call<void>("push", item);
+    }
+    result.set("monitorDisplacements", displacementDefinitions);
+    auto chordStrips = val::array();
+    for (const auto& point : results.chordStrips)
+    {
+        auto item = val::object();
+        item.set("name", point.definition.name);
+        item.set("label", point.definition.label);
+        item.set("momentChordFraction", point.definition.momentChordFraction);
+        auto strips = val::array();
+        for (const auto& source : point.strips)
+        {
+            auto strip = val::object();
+            strip.set("boxIds", array<std::int32_t>("Int32Array", source.boxIds));
+            strip.set("leadingEdge", numbers(source.leadingEdge.components));
+            strip.set("chord", source.chord);
+            strip.set("area", source.area);
+            strips.call<void>("push", strip);
+        }
+        item.set("strips", strips);
+        chordStrips.call<void>("push", item);
+    }
+    result.set("chordStrips", chordStrips);
     auto subcases = val::array();
     for (const auto& source : results.subcases)
     {
@@ -170,6 +203,25 @@ val trimResultsObject(const solutions::TrimResults& results)
             monitor3.call<void>("push", value);
         }
         item.set("monitor3Loads", monitor3);
+        auto displacements = val::array();
+        for (std::size_t i = 0; i < source.monitorDisplacements.size(); ++i)
+        {
+            auto value = val::object();
+            value.set("name", results.monitorDisplacements.at(i).name);
+            value.set("displacements", numbers(source.monitorDisplacements[i]));
+            displacements.call<void>("push", value);
+        }
+        item.set("monitorDisplacements", displacements);
+        auto coefficients = val::array();
+        for (std::size_t i = 0; i < source.chordCoefficients.size(); ++i)
+        {
+            auto value = val::object();
+            value.set("name", results.chordStrips.at(i).definition.name);
+            value.set("rigid", numbers(source.chordCoefficients[i].rigid));
+            value.set("elasticRestrained", numbers(source.chordCoefficients[i].elasticRestrained));
+            coefficients.call<void>("push", value);
+        }
+        item.set("chordCoefficients", coefficients);
         subcases.call<void>("push", item);
     }
     result.set("subcases", subcases);

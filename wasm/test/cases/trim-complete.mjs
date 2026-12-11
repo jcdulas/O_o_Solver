@@ -18,16 +18,18 @@ const TIP_NODE = nodeOf(CHORD_CELLS, SPAN_CELLS); // the trailing edge at the ti
 const boxOf = (strip, c) => 100 + BOXES_A_STRIP * strip + c;
 const TRAILING = [0, 1, 2, 3].map((strip) => boxOf(strip, BOXES_A_STRIP - 1));
 
-function withRun(text, body, options) {
+// Runs the trim of `text` and gives body(run, model); `modelOptions` read the model (by default its components as
+// units when `options` ask for a condensation).
+function withRun(text, body, options, modelOptions = options?.condensation ? { condensation: true } : undefined) {
   const name = `/work/trim-complete-${withRun.count = (withRun.count ?? 0) + 1}.oos`;
   oor.writeFile(name, text);
   const deck = oor.readModel(name);
   let model;
   try {
-    model = solver.modelFromReader(oor, deck, options?.condensation ? { condensation: true } : undefined);
+    model = solver.modelFromReader(oor, deck, modelOptions);
     const run = solver.run(model, "aeroelastic", options);
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
-    return body(run);
+    return body(run, model);
   } finally { model?.delete(); deck.delete(); }
 }
 
@@ -187,11 +189,6 @@ test("an enforced displacement of the foot of a strut loads a trimmed wing as th
   }
 });
 
-test("thermal loads and enforced displacements of a trim are refused on the condensed path, naming the subcase", () => {
-  const heated = plateWing({ caseLines: ["TemperatureSelection;7;TemperatureLoadPart"], extra: [...STRUT, GROUNDED,
-    "DefaultTemperatureLoad;7;0.", `NodeTemperatureLoad;7;900;50.;${TIP_NODE};50.`] });
-  assert.throws(() => withRun(heated, () => null, { condensation: "all" }), /trim-applied-loads[^\n]*subcase 1/);
-});
 
 // --- 3. Scheduled control surfaces -----------------------------------------------------------------------------------
 
@@ -539,3 +536,411 @@ test("a monitor point whose component does not exist is left out with a warning,
     JSON.stringify(run.diagnostics));
   assert.ok(!run.aeroelastic.monitorPoints.some((point) => point.name === "LOST"));
 });
+
+// --- 8. The displacement of a monitor point, the strips of a panel, the inertia of a control surface ---------------
+
+// A MonitorDisplacement on `component` at `point` (basic system), reporting `axes`, sampling `sampled` (blank: 123).
+const displacementPoint = (name, axes, component, [x, y, z], sampled = "") =>
+  `MonitorDisplacement;${name};the motion of ${component};${axes};${component};0;${x};${y};${z};;${sampled}`;
+const meanOf = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+const largestOf = (values) => values.reduce((largest, value) => Math.max(largest, Math.abs(value)), 0);
+const FIT = 1e-10; // a least-squares fit of a few points, against the largest motion
+// The grid points of the tip row (along the chord, on a line) and of the row before it.
+const rowNodes = (j) => Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, j));
+const TIP_ROW = rowNodes(SPAN_CELLS);
+const OUTER_ROWS = [...rowNodes(SPAN_CELLS - 1), ...TIP_ROW];
+
+test("a displacement point at the middle of its grid points moves as their mean, one on a grid point as it", () => {
+  // At the centroid of the points, Σ r_i = 0, and the fit Σ_i (t + θ × r_i − u_i) = 0 gives t the mean of the u_i.
+  const centre = [CHORD / 2, SPAN * (SPAN_CELLS - 0.5) / SPAN_CELLS, 0];
+  const run = withRun(plateWing({ extra: [`IdListSet1;63;${OUTER_ROWS.join(";")}`, "AeroComponent;OUTER;IdListSet1;63",
+    displacementPoint("DOUTER", 123456, "OUTER", centre), `IdListSet1;64;${TIP_NODE}`,
+    "AeroComponent;CORNER;IdListSet1;64", displacementPoint("DCORNER", 123456, "CORNER", [CHORD, SPAN, 0], 123456)] }),
+  (r) => r);
+  assert.ok(!run.diagnostics.some((d) => d.code === "monitor-displacement-undetermined"),
+    JSON.stringify(run.diagnostics));
+  assert.deepEqual(run.aeroelastic.monitorDisplacements.map((point) => point.name), ["DOUTER", "DCORNER"]);
+  const [outer, corner] = run.aeroelastic.subcases[0].monitorDisplacements
+    .map((point) => Array.from(point.displacements));
+  const grid = nodalValues(run, "displacements", OUTER_ROWS);
+  const scale = largestOf(grid);
+  assert.ok(scale > 0);
+  for (let c = 0; c < 3; ++c) {
+    const mean = meanOf(OUTER_ROWS.map((_, k) => grid[6 * k + c]));
+    assert.ok(Math.abs(outer[c] - mean) <= FIT * scale, `T${c + 1}: ${outer[c]} for ${mean}`);
+  }
+  assert.ok(outer.every(Number.isFinite));
+  // On its one grid point, sampling its six components: that point's motion.
+  const tip = nodalValues(run, "displacements", [TIP_NODE]);
+  assert.ok(largestDifference(corner, tip) < FIT);
+});
+
+test("a displacement point on the line of its grid points leaves the rotation about that line undetermined", () => {
+  const run = withRun(plateWing({ extra: [`IdListSet1;63;${TIP_ROW.join(";")}`, "AeroComponent;EDGE;IdListSet1;63",
+    displacementPoint("DEDGE", 123456, "EDGE", [CHORD / 2, SPAN, 0])] }), (r) => r);
+  const warning = run.diagnostics.find((d) => d.code === "monitor-displacement-undetermined");
+  assert.ok(warning && /components 4 of the MonitorDisplacement DEDGE/.test(warning.message),
+    JSON.stringify(run.diagnostics));
+  const [edge] = run.aeroelastic.subcases[0].monitorDisplacements.map((point) => Array.from(point.displacements));
+  // The tip row runs along x: a rotation about x moves none of its points.
+  assert.ok(Number.isNaN(edge[3]));
+  assert.ok([0, 1, 2, 4, 5].every((c) => Number.isFinite(edge[c])), `${edge}`);
+  const grid = nodalValues(run, "displacements", TIP_ROW);
+  const mean = meanOf(TIP_ROW.map((_, k) => grid[6 * k + 2]));
+  assert.ok(Math.abs(edge[2] - mean) <= FIT * largestOf(grid));
+});
+
+// The plate cut between its second and third rows of elements into two components joined by stiff springs: the grid
+// points of the cut repeated (TWIN more) for the outer elements, the springs on their five stiff components.
+const CUT_ROW = 2;
+const TWIN = 100;
+function cutWing(text) {
+  let cut = text;
+  for (let i = 0; i < CHORD_CELLS; ++i) {
+    const element = 1 + i + CHORD_CELLS * CUT_ROW;
+    cut = cut.replace(`ShellQuad4;${element};1;${nodeOf(i, CUT_ROW)};${nodeOf(i + 1, CUT_ROW)};`,
+      `ShellQuad4;${element};1;${TWIN + nodeOf(i, CUT_ROW)};${TWIN + nodeOf(i + 1, CUT_ROW)};`);
+  }
+  const added = rowNodes(CUT_ROW).flatMap((node, i) => [
+    `Node;${TWIN + node};;${i * CHORD / CHORD_CELLS};${CUT_ROW * SPAN / SPAN_CELLS};0.`,
+    ...[1, 2, 3, 4, 5].map((c) => `SpringDofInline;${500 + 5 * i + c};1.e4;${node};${c};${TWIN + node};${c}`)]);
+  return cut.replace("[model]\n", `[model]\n${added.join("\n")}\n`);
+}
+
+test("a displacement point on interior grid points of a condensed unit moves as on the full path", () => {
+  // The spline on the leading and trailing edges alone: the middle grid points are interior to the units of the two
+  // components, and no output asks for them. They lie on a line along y: the rotation about y is left free (NaN on
+  // both paths).
+  const isMiddle = (node) => (node - 1) % (CHORD_CELLS + 1) === 1;
+  const middle = WING_NODES.filter(isMiddle);
+  const text = cutWing(plateWing({ extra: [`IdListSet1;63;${middle.join(";")}`, "AeroComponent;MIDDLE;IdListSet1;63",
+    displacementPoint("DMIDDLE", 123456, "MIDDLE", [CHORD / 2, SPAN / 2, 0])] })
+    .replace(`IdListSet1;50;${WING_NODES.join(";")}`,
+      `IdListSet1;50;${WING_NODES.filter((n) => !isMiddle(n)).join(";")}`)
+    .replace("DisplacementOutput;All\nSinglePointConstrForceOutput;All\n", ""));
+  const motionOf = (run) => Array.from(run.aeroelastic.subcases[0].monitorDisplacements[0].displacements);
+  const full = withRun(text, motionOf);
+  const condensed = withRun(text, (run) => {
+    assert.deepEqual(run.condensation.condensedUnits, [1, 2], JSON.stringify(run.condensation));
+    return motionOf(run);
+  }, { condensation: "all" });
+  const FREE = 4; // R2
+  assert.ok(Number.isNaN(full[FREE]) && Number.isNaN(condensed[FREE]));
+  const fixed = (motion) => motion.filter((_, c) => c !== FREE);
+  assert.ok(largestDifference(fixed(condensed), fixed(full)) < 1e-9, `${condensed} for ${full}`);
+});
+
+test("a displacement point on boxes moves as the mean plunge of their centres, and leaves the rest free", () => {
+  // Every box of the panel; the point at the middle of their centres. A box only plunges along its normal (z): the
+  // translations in the plane and the turn about z stay free.
+  const text = plateWing({ extra: ["AeroComponent;PANEL;AeroPanels;100",
+    displacementPoint("DPANEL", 345, "PANEL", [CHORD / 2, SPAN / 2, 0])] });
+  const { displacements, plunge } = withRun(text, (run, model) => {
+    const transfer = model.aeroTransfer();
+    try {
+      const motion = transfer.boxMotion(nodalValues(run, "displacements", Array.from(transfer.nodeIds)));
+      assert.deepEqual(Array.from(transfer.boxIds), Array.from(run.aeroelastic.boxIds));
+      return { displacements: Array.from(run.aeroelastic.subcases[0].monitorDisplacements[0].displacements),
+        plunge: Array.from(motion.plunge) };
+    } finally { transfer.delete(); }
+  });
+  assert.ok(largestOf(plunge) > 0);
+  assert.ok(Math.abs(displacements[2] - meanOf(plunge)) <= FIT * largestOf(plunge), `${displacements[2]}`);
+  assert.ok([0, 1, 5].every((c) => Number.isNaN(displacements[c])), `${displacements}`);
+  assert.ok([3, 4].every((c) => Number.isFinite(displacements[c])), `${displacements}`);
+});
+
+const INERTIAL = 2; // the inertial contribution among those of a monitor point
+const ABOUT_HINGE = 4; // the moment about the y axis of the hinge system
+
+test("the structure of a control surface adds its inertia to its hinge moment, as a point on it would", () => {
+  // The wing on its vertical slide, the flap deflected: the acceleration that balances the lift is free. The trailing
+  // edge grid points are the structure of the flap; a monitor point on them at the hinge, in the hinge system.
+  const flapNodes = Array.from({ length: SPAN_CELLS + 1 }, (_, j) => nodeOf(CHORD_CELLS, j));
+  const sliding = (extra) => plateWing({ trim: ["Flap", DEFLECTION], extra: [...HINGES,
+    `AeroBoxList;26;${TRAILING.join(";")}`, "AeroControlSurface;80;Flap;7;26", "AeroRigidTrimVariable;71;RigidAccelZ",
+    "FreeBodySupport;1;3", `IdListSet1;61;${flapNodes.join(";")}`, "AeroComponent;FLAPS;IdListSet1;61",
+    "MonitorIntegratedLoad1;MFLAP;the flap structure;5;FLAPS;7;0.;0.;0.", ...extra] })
+    .replace(/SinglePointConstrList;1;123456;/, "SinglePointConstrList;1;12456;");
+  const loadsOf = (run, name) => {
+    const index = run.aeroelastic.monitorPoints.findIndex((point) => point.name === name);
+    assert.ok(index >= 0, `the monitor point ${name}`);
+    return Array.from(run.aeroelastic.subcases[0].monitorLoads[index].loads);
+  };
+  const withNodes = withRun(sliding(["AeroControlSurfaceNodes;5;Flap;61"]), (r) => r);
+  const without = withRun(sliding([]), (r) => r);
+  assert.ok(Math.abs(withNodes.aeroelastic.subcases[0].supportAccelerations[0]) > 0);
+  const hinge = loadsOf(withNodes, "Flap");
+  const moment = hinge[6 * INERTIAL + ABOUT_HINGE];
+  assert.ok(Math.abs(moment) > 0);
+  assert.ok(Math.abs(moment - loadsOf(withNodes, "MFLAP")[6 * INERTIAL + ABOUT_HINGE]) <= 1e-12 * Math.abs(moment));
+  // Without the card the hinge moment point has no inertia, and the air on the flap is the same with it.
+  const plain = loadsOf(without, "Flap");
+  assert.ok(plain.slice(6 * INERTIAL, 6 * INERTIAL + 6).every((value) => value === 0));
+  assert.ok(largestDifference(hinge.slice(0, 6 * INERTIAL), plain.slice(0, 6 * INERTIAL)) < SAME);
+});
+
+// Cn and Cm of strip s of a MonitorChordNormalCoeffs: Σ F/(q·A) and Σ (F·(x_m − x_c) + M)/(q·A·c) of the box loads of
+// the results at the centres of the boxes (the boxes of the plate are flat, along the flow).
+function stripCoefficients(run, strip, fraction) {
+  const trim = run.aeroelastic.subcases[0];
+  const boxIds = Array.from(run.aeroelastic.boxIds);
+  const leading = strip.leadingEdge[0];
+  const momentPoint = leading + fraction * strip.chord;
+  let force = 0;
+  let moment = 0;
+  for (const id of strip.boxIds) {
+    const j = boxIds.indexOf(id);
+    const position = j % BOXES_A_STRIP; // its place along the chord, in the single panel
+    const centre = leading + (position + 0.5) * strip.chord / BOXES_A_STRIP;
+    force += trim.boxForces[j];
+    moment += trim.boxForces[j] * (momentPoint - centre) + trim.boxMoments[j];
+  }
+  const scale = trim.dynamicPressure * strip.area;
+  return [force / scale, moment / (scale * strip.chord)];
+}
+
+test("the strip coefficients of a panel are those of its box loads, and their lift is the panel's", () => {
+  const run = withRun(plateWing({ extra: ["MonitorChordNormalCoeffs;QUARTER;at a quarter of the chord;;100",
+    "MonitorChordNormalCoeffs;HALF;at half the chord;0.5;All"] }), (r) => r);
+  const [trim] = run.aeroelastic.subcases;
+  const [quarter, half] = run.aeroelastic.chordStrips;
+  assert.deepEqual([quarter.name, quarter.momentChordFraction, half.momentChordFraction], ["QUARTER", 0.25, 0.5]);
+  // A strip of the panel at each of its four span stations, its boxes from the leading edge.
+  assert.deepEqual(quarter.strips.map((strip) => Array.from(strip.boxIds)),
+    [0, 1, 2, 3].map((s) => [0, 1, 2, 3].map((c) => boxOf(s, c))));
+  for (const strip of quarter.strips) {
+    assert.ok(Math.abs(strip.chord - CHORD) < 1e-12 && Math.abs(strip.area - CHORD * SPAN / 4) < 1e-12);
+    assert.ok(Math.abs(strip.leadingEdge[0]) < 1e-12);
+  }
+  const [quarterValues, halfValues] = trim.chordCoefficients;
+  quarter.strips.forEach((strip, s) => {
+    const [cn, cm] = stripCoefficients(run, strip, 0.25);
+    const computed = quarterValues.elasticRestrained.subarray(2 * s, 2 * s + 2);
+    assert.ok(Math.abs(computed[0] - cn) < 1e-12 * Math.abs(cn) && Math.abs(computed[1] - cm) < 1e-12 * Math.abs(cn),
+      `strip ${s}: ${computed} for ${[cn, cm]}`);
+    // A quarter of the chord further aft, the moment grows by a quarter of the normal force.
+    const atHalf = halfValues.elasticRestrained.subarray(2 * s, 2 * s + 2);
+    assert.ok(Math.abs(atHalf[0] - cn) < 1e-12 * Math.abs(cn));
+    assert.ok(Math.abs(atHalf[1] - (computed[1] + 0.25 * cn)) < 1e-12 * Math.abs(cn));
+  });
+  // The strips carry the lift of the panel: the trimmed one, and the rigid one of the vehicle point on the boxes.
+  const liftOf = (values) => quarter.strips.reduce((sum, strip, s) => sum + values[2 * s] * trim.dynamicPressure *
+    strip.area, 0);
+  const lift = trim.boxForces.reduce((sum, force) => sum + force, 0);
+  assert.ok(Math.abs(liftOf(quarterValues.elasticRestrained) - lift) < 1e-12 * Math.abs(lift));
+  const vehicle = run.aeroelastic.monitorPoints.findIndex((point) => point.pointClass === "vehicleCoefficients" &&
+    point.isAerodynamic);
+  const rigidLift = trim.monitorLoads[vehicle].loads[2];
+  assert.ok(Math.abs(rigidLift) > 0 && Math.abs(rigidLift - lift) > 1e-6 * Math.abs(lift), "the wing is elastic");
+  assert.ok(Math.abs(liftOf(quarterValues.rigid) - rigidLift) < 1e-12 * Math.abs(rigidLift));
+});
+
+test("a strip of a panel continues in the panel behind it", () => {
+  // The panel cut at three quarters of its chord into two panels: the boxes are the same, and so are the strips.
+  const whole = withRun(plateWing({ extra: ["MonitorChordNormalCoeffs;STRIPS;every strip;;All"] }), (r) => r);
+  const split = withRun(plateWing({ extra: ["MonitorChordNormalCoeffs;STRIPS;every strip;;All"] })
+    .replace(/AeroLiftingPanel1;100;[^\n]*/, `AeroLiftingPanel1;100;10;;4;3;;;1;0.;0.;0.;0.75;0.;${SPAN}.;0.;0.75\n` +
+      `AeroLiftingPanel1;200;10;;4;1;;;1;0.75;0.;0.;0.25;0.75;${SPAN}.;0.;0.25`)
+    .replace("AeroSurfaceSpline1;60;100;100;115;50",
+      "AeroSurfaceSpline1;60;100;100;111;50\nAeroSurfaceSpline1;61;200;200;203;50"), (r) => r);
+  const [strips] = split.aeroelastic.chordStrips;
+  assert.deepEqual(strips.strips.map((strip) => Array.from(strip.boxIds)),
+    [0, 1, 2, 3].map((s) => [100 + 3 * s, 101 + 3 * s, 102 + 3 * s, 200 + s]));
+  for (const strip of strips.strips)
+    assert.ok(Math.abs(strip.chord - CHORD) < 1e-12);
+  const [a] = split.aeroelastic.subcases[0].chordCoefficients;
+  const [b] = whole.aeroelastic.subcases[0].chordCoefficients;
+  assert.ok(largestDifference(a.elasticRestrained, b.elasticRestrained) < SAME);
+  assert.ok(largestDifference(a.rigid, b.rigid) < SAME);
+});
+
+// --- 9. The loads of a trim on the condensed path --------------------------------------------------------------------
+
+// The cut wing with the spline on its leading and trailing edges alone: the middle grid points are interior to the
+// units of its two components. INTERIOR and OTHER_INTERIOR are in the outer one; CUT_SUPPORT is a grid point of the
+// cut, on the interface.
+const MIDDLE_NODES = WING_NODES.filter((node) => (node - 1) % (CHORD_CELLS + 1) === 1);
+const INTERIOR = nodeOf(1, SPAN_CELLS - 1);
+const OTHER_INTERIOR = nodeOf(1, SPAN_CELLS);
+const CUT_SUPPORT = TWIN + nodeOf(CHORD_CELLS, CUT_ROW);
+const onEdgeSpline = (text) => text.replace(`IdListSet1;50;${WING_NODES.join(";")}`,
+  `IdListSet1;50;${WING_NODES.filter((node) => !MIDDLE_NODES.includes(node)).join(";")}`);
+const edgeSplineWing = (options) => cutWing(onEdgeSpline(plateWing(options)));
+
+// What `read` takes of the run of `text` on the full path and on the condensed path (which condenses units).
+function onBothPaths(text, read) {
+  const full = withRun(text, read);
+  const condensed = withRun(text, (run) => {
+    assert.ok(run.condensation.condensedUnits.length > 0, JSON.stringify(run.condensation));
+    return read(run);
+  }, { condensation: "all" });
+  return { full, condensed };
+}
+
+const CONDENSED = 1e-9; // the same structure solved as a whole or by its units: the same numbers but for round-off
+
+// The pressures, the displacements and the SPC forces of `nodes` of both runs agree.
+function assertSameTrim({ full, condensed }, nodes, label) {
+  assert.ok(largestDifference(condensed.aeroelastic.subcases[0].pressures, full.aeroelastic.subcases[0].pressures) <
+    CONDENSED, `${label}: pressures`);
+  for (const kind of ["displacements", "singlePointConstrForces"])
+    assert.ok(largestDifference(nodalValues(condensed, kind, nodes), nodalValues(full, kind, nodes)) < CONDENSED,
+      `${label}: ${kind}`);
+}
+
+// Applied loads of the subcase (a point load and the weight) and the force vector of a controller, on interior points.
+const INTERIOR_LOADS = {
+  trim: ["Camber", SETTING], caseLines: ["StaticLoadSelection;9"], extra: [...CONTROLLER,
+    `PointForceLoad;9;${INTERIOR};;2.;0.;0.;1.`, "GravityLoad;9;;0.5;0.;0.;-1.",
+    `PointForceLoad;8;${OTHER_INTERIOR};;4.;0.;0.;1.`,
+    "AeroForceVector;0.3;Asymmetric;Asymmetric;95;Structure;8;;PerDynamicPressure"] };
+
+test("applied loads and force vectors of a trim inside condensed units act as on the full path", () => {
+  const runs = onBothPaths(edgeSplineWing(INTERIOR_LOADS), (run) => run);
+  assertSameTrim(runs, WING_NODES, "interior loads");
+  // The loads move the wing: its pressures are not those of the wing without them.
+  const plain = withRun(edgeSplineWing({ trim: ["Camber", SETTING], extra: CONTROLLER }), (run) => run);
+  assert.ok(largestDifference(runs.full.aeroelastic.subcases[0].pressures, plain.aeroelastic.subcases[0].pressures) >
+    1e-3);
+  // The derivatives of the controller hold its force vector.
+  const camberOf = (run) => run.aeroelastic.subcases[0].derivatives.find((row) => row.label === "Camber");
+  const [full, condensed] = [camberOf(runs.full), camberOf(runs.condensed)];
+  assert.ok(largestDifference(condensed.elasticRestrained, full.elasticRestrained) < CONDENSED);
+});
+
+test("a point of the cut balances the loads inside a condensed unit not recovered as on the full path", () => {
+  // No output but the grid point forces of a grid point of the cut: no unit is recovered, and the force of the outer
+  // unit on that point (its row of the unit) holds the condensed loads of its interior.
+  const text = edgeSplineWing(INTERIOR_LOADS).replace("DisplacementOutput;All\nSinglePointConstrForceOutput;All\n",
+    `SetDefinition;20;${CUT_SUPPORT}\nNodeForceOutput;20\n`);
+  const { full, condensed } = onBothPaths(text, (run) => {
+    const [table] = run.gridPointForces;
+    return Array.from(table.nodeIds, (_, r) => ({ element: table.elementIds[r],
+      name: table.names[table.nameIndices[r]], values: Array.from(table.values.slice(6 * r, 6 * r + 6)) }));
+  });
+  const sumOf = (rows) => rows.reduce((sum, row) => sum.map((value, c) => value + row.values[c]), new Array(6).fill(0));
+  const scale = Math.max(...full.flatMap((row) => row.values.map(Math.abs)));
+  // The row of the unit is the sum of the rows of its elements on the full path; the springs and the applied load
+  // are the same rows; both balance.
+  const unitRow = sumOf(condensed.filter((row) => row.name === "condensedUnit"));
+  const elementRows = sumOf(full.filter((row) => row.name === "ShellQuad4"));
+  assert.ok(Math.abs(elementRows[2]) > 0.1 * scale, "the elements of the unit carry the point");
+  for (const [a, b] of [[unitRow, elementRows],
+    ...["appliedLoad", "SpringDofInline", "total"].map((name) =>
+      [sumOf(condensed.filter((row) => row.name === name)), sumOf(full.filter((row) => row.name === name))])])
+    for (let c = 0; c < 6; ++c) assert.ok(Math.abs(a[c] - b[c]) < CONDENSED * scale, `${a} for ${b}`);
+});
+
+test("thermal loads and enforced displacements of a trim act on the condensed path as on the full path", () => {
+  const RISE = 50;
+  const RAISE = 0.01;
+  const cases = {
+    heated: edgeSplineWing({ caseLines: ["TemperatureSelection;7;TemperatureLoadPart"], extra: [...STRUT, GROUNDED,
+      "DefaultTemperatureLoad;7;0.", `NodeTemperatureLoad;7;900;${RISE}.;${TIP_NODE};${RISE}.`] }),
+    byLoadSet: edgeSplineWing({ caseLines: ["StaticLoadSelection;9"], extra: [...STRUT,
+      "SinglePointConstrList;1;12456;900", `EnforcedMotionConstr;9;900;3;${RAISE}`] }),
+    byConstraint: edgeSplineWing({ extra: [...STRUT, "SinglePointConstrList;1;12456;900",
+      `SinglePointConstr;1;900;3;${RAISE}`] }),
+  };
+  for (const [label, text] of Object.entries(cases))
+    assertSameTrim(onBothPaths(text, (run) => run), [...WING_NODES, 900], label);
+});
+
+test("a force vector beside enforced displacements of the load set is refused on the condensed path, naming it", () => {
+  const text = edgeSplineWing({ ...INTERIOR_LOADS, extra: [...INTERIOR_LOADS.extra, ...STRUT,
+    "SinglePointConstrList;1;12456;900", "EnforcedMotionConstr;9;900;3;0.01"] });
+  assert.throws(() => withRun(text, () => null, { condensation: "all" }),
+    /trim-enforced[^\n]*AeroForceVector[^\n]*EnforcedMotionConstr/);
+});
+
+// The bound that cuts the wing of one component into two automatic units.
+const WING_UNIT_BYTES = 5e3;
+
+test("automatic units cut a trimmed wing, whose loads inside them act as on the full path", () => {
+  // The wing of one component cut by the solver (modelFromReader's condensation: "automatic"), whose planner reads
+  // the aerodynamic cards as a trim does.
+  const text = onEdgeSpline(plateWing(INTERIOR_LOADS));
+  const full = withRun(text, (run) => run);
+  const condensed = withRun(text, (run, model) => {
+    assert.equal(model.condensationUnits().unitCount, 2);
+    assert.equal(run.condensation.condensedUnits.length, 2, JSON.stringify(run.condensation));
+    return run;
+  }, { condensation: "all" }, { condensation: { units: "automatic", maxUnitBytes: WING_UNIT_BYTES } });
+  assertSameTrim({ full, condensed }, WING_NODES, "automatic units");
+});
+
+// --- 10. A force vector on the aerodynamic mesh ----------------------------------------------------------------------
+
+// The forces of the pressure coefficient VECTOR_PRESSURE on every box at the magnitude 2 of the controller, as a
+// column of the k set by box ID (DirectMatrixAeroK), per unit dynamic pressure: on each box the force Δcp·A along its
+// normal (component 3) and its moment about the span of the box (component 5, nose up), that of the force at the
+// quarter chord of the box, a quarter of the chord of the box ahead of its center.
+const VECTOR_PRESSURE = 0.2;
+const BOX_AREA = CHORD * SPAN / BOX_COUNT;
+const AHEAD = 0.25 * CHORD / BOXES_A_STRIP;
+function kSetForces(name) {
+  const force = VECTOR_PRESSURE * BOX_AREA;
+  const terms = Array.from({ length: BOX_COUNT }, (_, k) => [`${100 + k};3;${force}`, `${100 + k};5;${force * AHEAD}`]);
+  return [`DirectMatrixAeroK;${name};0;9;1;0;;1`, `DirectMatrixAeroK;${name};1;1;${terms.flat().join(";;")}`];
+}
+const ON_MESH = [...CONTROLLER, ...kSetForces("FCAMB"), "AeroForceVector;0.3;Asymmetric;Asymmetric;95;AeroMesh;;FCAMB"];
+const AS_PRESSURES = [...CONTROLLER, ...uniformMatrix("PCAMB", VECTOR_PRESSURE),
+  "AeroPressureVector;0.3;Asymmetric;Asymmetric;95;PCAMB"];
+
+// The two runs carry the same loads, and the controller the same coefficients; the pressures of the second are those
+// of the first plus the pressures of its vector at the setting, which the force vector does not report as pressures.
+function assertSameAsPressures(onMesh, asPressures, label) {
+  const [a] = onMesh.aeroelastic.subcases;
+  const [b] = asPressures.aeroelastic.subcases;
+  assert.ok(largestDifference(nodalValues(onMesh, "displacements", WING_NODES),
+    nodalValues(asPressures, "displacements", WING_NODES)) < SAME, label);
+  for (const field of ["boxForces", "boxMoments", "hingeMoments"])
+    assert.ok(largestDifference(a[field], b[field]) < SAME, `${label}: ${field}`);
+  assert.equal(a.monitorLoads.length, b.monitorLoads.length);
+  for (let point = 0; point < a.monitorLoads.length; ++point)
+    assert.ok(largestDifference(a.monitorLoads[point].loads, b.monitorLoads[point].loads) < SAME,
+      `${label}: monitor point ${point}`);
+  const camberOf = (trim) => trim.derivatives.find((row) => row.label === "Camber");
+  const fields = ["rigidUnsplined", "rigidSplined", "elasticRestrained", ...(a.hasUnrestrained ?
+    ["elasticUnrestrained", "inertialUnrestrained"] : [])];
+  for (const field of fields)
+    assert.ok(largestDifference(camberOf(a)[field], camberOf(b)[field]) < SAME, `${label}: Camber ${field}`);
+  // Three hinge moment coefficients a variable: rigid, restrained, unrestrained.
+  const camber = a.variables.findIndex((variable) => variable.label === "Camber");
+  const ofCamber = (hinge) => Array.from(hinge.perVariable).slice(3 * camber, 3 * camber + 3);
+  for (let surface = 0; surface < a.hingeMomentDerivatives.length; ++surface)
+    assert.ok(largestDifference(ofCamber(a.hingeMomentDerivatives[surface]),
+      ofCamber(b.hingeMomentDerivatives[surface])) < SAME, `${label}: hinge derivatives`);
+  const given = 0.5 * VECTOR_PRESSURE * SETTING;
+  assert.ok(largestDifference(Array.from(a.pressures, (pressure) => pressure + given), b.pressures) < SAME, label);
+}
+
+test("a force vector of a controller on the aerodynamic mesh loads the wing as the pressures whose forces it gives",
+  () => {
+    const trim = ["Flap", DEFLECTION, "Camber", SETTING];
+    const extras = [[FLAP, "clamped"], [[...FLAP, ...weighting(() => [FACTOR])], "weighted"]];
+    for (const [extra, label] of extras) {
+      const onMesh = withRun(plateWing({ trim, extra: [...extra, ...COMPONENTS, ...POINTS, ...ON_MESH] }),
+        (run) => run);
+      const asPressures = withRun(plateWing({ trim, extra: [...extra, ...COMPONENTS, ...POINTS, ...AS_PRESSURES] }),
+        (run) => run);
+      assertSameAsPressures(onMesh, asPressures, label);
+    }
+    // A free body whose acceleration the forces of the vector change, supports and inertia relief included.
+    const freeBody = (cards) => plateWing({ trim, extra: [...FLAP, ...cards,
+      "FreeBodySupport;1;3", "AeroRigidTrimVariable;71;RigidAccelZ"] })
+      .replace(/SinglePointConstrList;1;123456;/, "SinglePointConstrList;1;12456;");
+    assertSameAsPressures(withRun(freeBody(ON_MESH), (run) => run), withRun(freeBody(AS_PRESSURES), (run) => run),
+      "free body");
+  });
+
+test("a force vector on the aerodynamic mesh on a point or a component the k set does not have is refused, naming it",
+  () => {
+    const cards = (terms) => [...CONTROLLER, "DirectMatrixAeroK;FCAMB;0;9;1;0;;1",
+      `DirectMatrixAeroK;FCAMB;1;1;${terms}`, "AeroForceVector;0.3;Asymmetric;Asymmetric;95;AeroMesh;;FCAMB"];
+    assert.throws(() => withRun(plateWing({ trim: ["Camber", SETTING], extra: cards("100;4;1.") }), () => null),
+      /DirectMatrixAeroK FCAMB[^\n]*component 4/);
+    assert.throws(() => withRun(plateWing({ trim: ["Camber", SETTING], extra: cards("999;3;1.") }), () => null),
+      /DirectMatrixAeroK FCAMB[^\n]*point 999/);
+  });

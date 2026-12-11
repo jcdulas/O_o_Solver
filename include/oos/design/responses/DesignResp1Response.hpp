@@ -146,6 +146,8 @@ private:
     void eigenValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const;
     void resolveAeroelastic(std::vector<base::Diagnostic>& problems);
     void aeroelasticValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const;
+    void resolveDivergence(std::vector<base::Diagnostic>& problems);
+    void divergenceValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const;
     [[nodiscard]] double massOfSelection(const input::ModelSnapshot& snapshot, ResponseContext& context) const;
     // COMPLIANCE, MEANDISP of a subcase; DEFLTHK, ROTATION of a grid point.
     [[nodiscard]] double selfAdjointValue(std::int32_t subcase, ResponseContext& context) const;

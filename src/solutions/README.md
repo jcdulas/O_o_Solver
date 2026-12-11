@@ -279,13 +279,17 @@ slopes E = S·K_ll⁻¹·T, then per subcase the pressures of each trim variable
 structure (dense LU of D − AEQR·q·E), the derivative table (rigid unsplined and splined, elastic and inertial,
 restrained and unrestrained), the trim (aero::TrimSystem on the equilibrium of the supported motions), the hinge
 moments and the trimmed displacements (u_r = 0). The rigid-body modes of the supports come from the geometry, not
-from the stiffness. On the full path of an analysis a subcase also takes thermal loads and enforced displacements
-(the value of an SPC card, an EnforcedMotionConstr of its load set): they deform the structure beside the applied
-loads, and two subcases share a constraint set only with the same enforced motions; the condensed path and the design
-derivatives refuse them subcase by subcase (`trim-applied-loads`, `trim-enforced`). The trim system takes the
+from the stiffness. A subcase also takes thermal loads and enforced displacements (the value of an SPC card, an
+EnforcedMotionConstr of its load set): they deform the structure beside the applied loads, and two subcases share a
+constraint set only with the same enforced motions; the design derivatives take them (the rates of the thermal
+loads, pressures and line loads with the design, the enforced values fixed). The trim system takes the
 schedules of the subcase's control surfaces (aero::ControlSchedules), the limits of a trim with redundant control
 surfaces and the user-defined vectors of its variables (aero::UserVectors). A subcase with a DivergenceSelection gives
-its divergence dynamic pressures from the same slopes E (aero::DivergenceSystem), with or without a trim.
+its divergence dynamic pressures from the same slopes E (aero::DivergenceSystem), with or without a trim. After the
+trim, each subcase gives the loads of the monitor points, the displacements of the MonitorDisplacement points (the
+boxes read through the splines, `trim::boxMotionOf`) and the strip coefficients of the MonitorChordNormalCoeffs, rigid
+and elastic restrained, from the loads at the box centres; the condensed path recovers the units that hold the grid
+points of a MonitorDisplacement (`CondensedStatics::Inputs::pointsToRecover`).
 
 ## External units on the full path
 
@@ -329,7 +333,18 @@ superelements of the external matrix file type, one level upstream of the residu
 `CondensedStatics::prepareLoadGroup`, the interface problem of a constraint set with its supports held, and
 `solveLoads`, loads at the interface points plus rigid-body accelerations by the units' condensed inertial patterns).
 The plan keeps the spline nodes on the boundaries (`trimRetainedPoints`). A load on a DOF a unit holds in every subcase
-goes to its support, as on the full path.
+goes to its support, as on the full path. The loads beside the air are load cases of `CondensedStatics`, solved by
+`solveCases` as the static solution solves a subcase (the units' load patterns condensed with them, so that they act
+on the interior points): a subcase's applied loads, thermal loads and enforced displacements (u_0 with its units
+recovered, P and P_T on the g set), and for each constraint set the load set of each `AeroForceVector` on the
+structure, a subcase of its own appended to the run's (the label, the constraints and the contact of the set's first
+subcase, `SpcSet::withoutEnforcedValues`, no output). The trimmed state is the solve of the loads at the interface
+points (the lattice's, the pressures kept apart) plus u_0 and the force vectors' displacements at the trimmed values;
+`addStructureForces` takes the same factors on the load patterns of the units not recovered
+(`CondensedStatics::CaseWeight`). Refused: force vectors with design derivatives (the linearisation solves their g-set
+loads) and beside an EnforcedMotionConstr of the subcase's load set (the force vector's case would not hold its DOFs,
+which the units then do not hold everywhere). The automatic units of a model with an aerodynamic model are cut by a
+planner of the trim (`api::KeptPlanner::analysis`), which a trim run takes as a static run takes its own.
 
 ## The element formulation on every path
 

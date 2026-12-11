@@ -79,11 +79,27 @@ void UserVectors::readCards(const input::ModelSnapshot& snapshot, const AeroRefe
             read.isOnStructure = reader.texts("mesh")[row] == STRUCTURE_MESH;
             read.loadSet = reader.values<std::int32_t>("loadSetId")[index];
             read.isPerDynamicPressure = reader.values<std::uint8_t>("perUnitPressure")[index] != 0;
+            // On the aerodynamic mesh: loads of the k set, per unit dynamic pressure whatever the card says.
+            if (!read.isOnStructure)
+                read.values = TrimCorrections::kSetVector(snapshot, boxes, matrixNames[row], purpose);
         }
         else
             read.values = TrimCorrections::boxVector(snapshot, boxes, matrixNames[row], purpose);
+        if (kind == Kind::Pressure)
+            TrimCorrections::scaleOnBodies(boxes, read.values, purpose);
         m_cards.push_back(std::move(read));
     }
+}
+
+std::vector<std::int32_t> UserVectors::structureLoadSets() const
+{
+    std::vector<std::int32_t> sets; // bounded by the cards
+    for (const Card& card : m_cards)
+        if (card.kind == Kind::Force && card.isOnStructure)
+            sets.push_back(card.loadSet);
+    std::sort(sets.begin(), sets.end());
+    sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+    return sets;
 }
 
 UserVectors::UserVectors(const input::ModelSnapshot& snapshot, const AeroReference& reference, const AeroBoxes& boxes)
@@ -165,14 +181,6 @@ std::vector<UserVariableVectors> UserVectors::forCase(const TrimCase& trimCase, 
                                    "; give one pair of a label and its magnitude"})));
             continue;
         }
-        if (card.kind == Kind::Force && !card.isOnStructure)
-        {
-            sink.report(vectorProblem(
-                name, card.controlVector, "user-vector-mesh",
-                base::concatenate({where, ": forces on the aerodynamic mesh (a matrix of the k set) are not read by "
-                                          "this version; give them as a load set of the structure (mesh Structure)"})));
-            continue;
-        }
         auto entry = std::find_if(found.begin(), found.end(),
                                   [&](const UserVariableVectors& item) { return item.variable == *variable; });
         if (entry == found.end())
@@ -193,6 +201,8 @@ std::vector<UserVariableVectors> UserVectors::forCase(const TrimCase& trimCase, 
             addScaled(entry->normalwash, -perUnit);
         else if (card.kind == Kind::Pressure)
             addScaled(entry->pressures, perUnit);
+        else if (!card.isOnStructure)
+            addScaled(entry->centerLoads, perUnit);
         else
             entry->loads.push_back({card.loadSet, perUnit, card.isPerDynamicPressure});
     }

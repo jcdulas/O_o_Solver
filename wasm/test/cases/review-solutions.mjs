@@ -205,28 +205,36 @@ function trimmedWing() {
     "SubcaseStart;2", "SinglePointConstrSelection;1", "TrimSelection;5", "StaticLoadSelection;9"], bulk);
 }
 
+// The displacement along z of grid point `node` in `subcase` of a run.
+function heaveOf(run, subcase, node) {
+  const table = run.nodalTables.find((t) => t.kind === "displacements" && t.subcase === subcase);
+  return table.values[table.components.length * Array.from(table.ids).indexOf(node) + 2];
+}
+
 test("a trim subcase whose load set brings an enforced displacement applies it, in that subcase alone", () => {
   withModel(trimmedWing(), (model) => {
     const run = solver.run(model, "aeroelastic");
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
     // The root grid point 1 moves along z by the enforced value in subcase 2, and stays where it is held in subcase 1.
-    const moved = (subcase) => {
-      const table = run.nodalTables.find((t) => t.kind === "displacements" && t.subcase === subcase);
-      return table.values[table.components.length * Array.from(table.ids).indexOf(1) + 2];
-    };
-    assert.equal(moved(1), 0);
-    assert.equal(moved(2), 0.01);
+    assert.equal(heaveOf(run, 1, 1), 0);
+    assert.equal(heaveOf(run, 2, 1), 0.01);
   });
 });
 
-test("the load set of a trim subcase is refused on the condensed path, naming the subcase", () => {
+test("the load set of a trim subcase acts on the condensed path as on the full path, in that subcase alone", () => {
   withModel(trimmedWing(), (model) => {
-    assert.throws(() => solver.run(model, "aeroelastic", { condensation: "all" }), (error) => {
-      const message = String(error?.message ?? error);
-      assert.match(message, /\[trim-applied-loads\][^\n]*subcase 2:/);
-      assert.doesNotMatch(message, /\[trim-applied-loads\][^\n]*subcase 1:/);
-      return true;
-    });
+    const full = solver.run(model, "aeroelastic");
+    const condensed = solver.run(model, "aeroelastic", { condensation: "all" });
+    assert.ok(!condensed.diagnostics.some((d) => d.severity === "error"), JSON.stringify(condensed.diagnostics));
+    assert.ok(condensed.condensation.condensedUnits.length > 0, JSON.stringify(condensed.condensation));
+    assert.equal(heaveOf(condensed, 1, 1), 0);
+    assert.equal(heaveOf(condensed, 2, 1), 0.01);
+    for (const subcase of [1, 2]) {
+      const [a, b] = [full, condensed].map((run) =>
+        run.nodalTables.find((t) => t.kind === "displacements" && t.subcase === subcase).values);
+      const scale = Math.max(...Array.from(a, Math.abs));
+      assert.ok(Array.from(a).every((value, k) => Math.abs(value - b[k]) < 1e-9 * scale), `subcase ${subcase}`);
+    }
   }, { condensation: true });
 });
 

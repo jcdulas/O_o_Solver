@@ -32,6 +32,8 @@ function runOf(splines) {
   const deck = oor.readModel(name);
   let model;
   try {
+    // A record the reader refuses drops its spline, and a box no spline holds stays rigid: check the reading.
+    assert.deepEqual(deck.diagnostics().filter((d) => d.severity === "error"), [], "the model file is read");
     model = solver.modelFromReader(oor, deck);
     const run = solver.run(model, "aeroelastic");
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
@@ -82,6 +84,18 @@ test("the radial interpolation of a surface spline is the plate spline on a rigi
   const reference = runOf(SURFACE);
   for (const functionKind of ["WendlandFunction2", "WendlandFunction0"])
     compare(runOf(radial(functionKind)), reference);
+});
+
+// The radial interpolation of a beam spline carries the rigid motions exactly, as the beam spline does: on the rigid
+// wing a beam spline along its leading edge, its two ends turned and their slopes attached, is the surface spline.
+// Its core radius is shorter than the edge: each end moves the boxes near it, the polynomial part every box.
+const radialBeam = (functionKind) => ["IdListSet1;51;1;4", `AeroBoxList;30;100;Through;${100 + BOX_COUNT - 1}`,
+  `AeroBeamSpline5;61;100;30;51;0.;1.;;0.;0.;Both;RigidSurfaceSpline;${functionKind};1.5`];
+
+test("the radial interpolation of a beam spline is the surface spline on a rigid wing, with either function", () => {
+  const reference = runOf(SURFACE);
+  for (const functionKind of ["WendlandFunction2", "WendlandFunction0"])
+    compare(runOf(radialBeam(functionKind)), reference);
 });
 
 // The finite plate spline carries a rigid motion exactly too: the plate through the four corners of the rigid wing

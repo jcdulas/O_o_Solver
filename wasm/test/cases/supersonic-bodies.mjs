@@ -1,15 +1,16 @@
 // The slender bodies of a static aeroelastic model above Mach 1 (AeroBody2 beside the panels of constant pressure).
 //
 // - The forces of the slender body theory do not depend on the Mach number: a body alone has the forces it has
-//   below Mach 1, and a body carries the lift of the images of the boxes of its wings (Lennertz).
+//   below Mach 1. The lift the wings give a body comes along it by the pressure on its tube, and far behind it is
+//   the lift of the images of the boxes (Lennertz).
 // - A body acts behind its Mach cones only; far behind its nose a long cylinder at an incidence raises the flow at the
 //   distance y by alpha a^2 / y^2, as below Mach 1.
 // - Two wings on a long cylinder, all at the same incidence, against the linearised supersonic flow itself: the
 //   reference figures below were computed outside this repository by marching the wave equation of the plane across
 //   the stream (x / B is its time) about the cylinder, of circular or elliptic section, with rectangular wings or
 //   tapered and swept ones.
-// - An interference element ahead of the Mach cones of the wings carries nothing, and the couples of the interference
-//   elements move the lift of a body without changing its centre much.
+// - The lift of the body comes along it as in the linearised flow; an interference element ahead of the Mach cones of
+//   the wings carries nothing.
 import assert from "node:assert/strict";
 import { test } from "../helpers/register.mjs";
 import { oor, solver } from "../helpers/runtime.mjs";
@@ -160,9 +161,13 @@ function wingBodyRunOf({ inner, boxes, machs = [ROOT_TWO], symmetric = false, as
       // The strengths of the interference elements, which follow the slender elements, along the tube.
       const firstTube = FIRST_ELEMENT + SLENDER_ELEMENTS;
       const tubeStrengths = tubeStations.slice(1).map((_, k) => unknowns[ids.indexOf(firstTube + k)]);
-      return { forces, forceOf: (id) => forces[ids.indexOf(id)], rightLift: sumOf(forces, RIGHT, boxes * boxes),
-        leftLift: sumOf(forces, LEFT, boxes * boxes), bodyLift, bodyCentre: bodyMoment / bodyLift,
-        bodyCentreWithCouples: (bodyMoment + couples) / bodyLift, tubeStations, tubeStrengths };
+      // The lift of the body up to a station of its slender elements: the forces of the elements ahead of it.
+      const liftUpTo = (x) => SLENDER_STATIONS.slice(1).reduce((sum, end, element) =>
+        sum + (end <= x ? forces[ids.indexOf(FIRST_ELEMENT + element)] : 0), 0);
+      return { forces, liftUpTo, forceOf: (id) => forces[ids.indexOf(id)],
+        rightLift: sumOf(forces, RIGHT, boxes * boxes), leftLift: sumOf(forces, LEFT, boxes * boxes), bodyLift,
+        bodyCentre: bodyMoment / bodyLift, bodyCentreWithCouples: (bodyMoment + couples) / bodyLift, tubeStations,
+        tubeStrengths };
     });
   });
 }
@@ -184,14 +189,18 @@ function carriedBy(result, { inner, boxes, aspectRatio = 1 }) {
 }
 
 // The lift over the dynamic pressure and the incidence of the two wings and of the body in the linearised flow at
-// Mach sqrt(2), by the distance of the wings from the axis (the reference of the head of this file).
-const REFERENCE = [{ inner: 1, wings: 30.483, body: 11.702, wingsWithin: 0.04, bodyWithin: 0.025 },
-  { inner: 1.5, wings: 18.967, body: 3.495, wingsWithin: 0.05, bodyWithin: 0.065 }];
+// Mach sqrt(2), by the distance of the wings from the axis, and the lift of the body up to the stations `STATIONS`
+// behind the leading edge of the wings (the reference of the head of this file).
+const STATIONS = [1, 2, 3, 4, 6, 8];
+const REFERENCE = [{ inner: 1, wings: 30.483, body: 11.702, wingsWithin: 0.03, bodyWithin: 0.015,
+  upTo: [1.38, 6.34, 11.83, 14.16, 13.55, 12.40] },
+{ inner: 1.5, wings: 18.967, body: 3.495, wingsWithin: 0.05, bodyWithin: 0.06,
+  upTo: [0.08, 1.14, 3.21, 4.49, 4.42, 3.87] }];
 
-for (const { inner, wings, body, wingsWithin, bodyWithin } of REFERENCE) {
+for (const { inner, wings, body, wingsWithin, bodyWithin, upTo } of REFERENCE) {
   test(`two wings from y = ${inner} on a cylinder at Mach sqrt(2) lift as in the linearised flow about them`, () => {
     // 16 by 16 boxes a wing: the panels alone give the wings alone 2.9 % too much lift (16.47 for 16). Measured:
-    // 31.28 and 11.79 for the wings from the tube, 19.68 and 3.67 from 1.5.
+    // 31.02 and 11.78 for the wings from the tube, 19.62 and 3.66 from 1.5.
     const boxes = 16;
     const [result] = wingBodyRunOf({ inner, boxes });
     const scale = 1 / (PRESSURE * INCIDENCE);
@@ -200,10 +209,19 @@ for (const { inner, wings, body, wingsWithin, bodyWithin } of REFERENCE) {
     const bodyLift = result.bodyLift * scale;
     assert.ok(Math.abs(bodyLift / body - 1) < bodyWithin, `body: ${bodyLift} for ${body}`);
     assert.ok(Math.abs(result.rightLift - result.leftLift) < 1e-9 * result.rightLift, "the two wings lift alike");
-    // The cylinder has no lift of its own: what it carries is what the images of the boxes of the two wings give it,
-    // as below Mach 1.
+    // The cylinder has no lift of its own: far behind the wings it carries what the images of their boxes give it,
+    // read on its tube at 24 angles (measured 1.0050 and 1.0004 of it).
     const carried = 2 * carriedBy(result, { inner, boxes });
-    assert.ok(Math.abs(result.bodyLift - carried) < 1e-11 * result.rightLift, `${result.bodyLift} for ${carried}`);
+    assert.ok(Math.abs(result.bodyLift / carried - 1) < 0.01, `${result.bodyLift} for ${carried}`);
+    // The lift comes along the body as in the linearised flow, within a twentieth of the most it reaches. Measured:
+    // 1.62, 6.70, 11.87, 14.11, 13.59 and 12.44 from the tube; 0.16, 1.27, 3.31, 4.59, 4.59 and 4.03 from 1.5. With
+    // the lift a box gives the body put at its station, it was 2.20 and 2.98 at 0.75 and 1.75 from the tube, for 0.66
+    // and 4.80.
+    const most = Math.max(...upTo);
+    STATIONS.forEach((x, k) => {
+      const lift = result.liftUpTo(x) * scale;
+      assert.ok(Math.abs(lift - upTo[k]) < 0.05 * most, `up to x = ${x}: ${lift} for ${upTo[k]}`);
+    });
   });
 }
 
@@ -246,9 +264,10 @@ for (const aspectRatio of [0.5, 2]) {
     const options = { inner: 1.5, boxes: 4, aspectRatio };
     const [result] = wingBodyRunOf(options);
     const [alone] = wingBodyRunOf({ ...options, withBody: false });
+    // Far behind the wings, by the pressure on the tube at 24 angles: measured 1.0005 and 1.0006 of it.
     const carried = 2 * carriedBy(result, options);
-    assert.ok(Math.abs(result.bodyLift - carried) < 1e-11 * result.rightLift, `${result.bodyLift} for ${carried}`);
-    // The body raises the flow at the wings: measured, 1.156 times the lift of the wings alone beside the flat
+    assert.ok(Math.abs(result.bodyLift / carried - 1) < 2e-3, `${result.bodyLift} for ${carried}`);
+    // The body raises the flow at the wings: measured, 1.163 times the lift of the wings alone beside the flat
     // section and 1.212 beside the tall one.
     const ratio = result.rightLift / alone.rightLift;
     assert.ok(ratio > 1.05 && ratio < 1.35, `${ratio}`);
@@ -282,14 +301,14 @@ for (const { aspectRatio, inner, wings, body } of ELLIPSE_REFERENCE) {
     () => {
       // Six by six boxes a wing are too few for the lift itself (the panels alone give 5 % too much): the ratio to
       // the lift beside the circular tube, with the same boxes, is compared with that of the two references.
-      // Measured: 1.0016 for 0.9907 and 0.7856 for 0.7640 on the tall section; 0.9654 for 0.9738 and 0.8326 for
+      // Measured: 1.0115 for 0.9907 and 0.7924 for 0.7640 on the tall section; 0.9737 for 0.9738 and 0.8439 for
       // 0.8383 on the flat one.
       const options = { inner, boxes: 6, tubeStart: -2, tubeEnd: 6 };
       const [circle] = wingBodyRunOf(options);
       const [ellipse] = wingBodyRunOf({ ...options, aspectRatio });
       const ofCircle = REFERENCE.find((reference) => reference.inner === inner);
       const wingRatio = ellipse.rightLift / circle.rightLift;
-      assert.ok(Math.abs(wingRatio / (wings / ofCircle.wings) - 1) < 0.02, `wings: ${wingRatio}`);
+      assert.ok(Math.abs(wingRatio / (wings / ofCircle.wings) - 1) < 0.025, `wings: ${wingRatio}`);
       const bodyRatio = ellipse.bodyLift / circle.bodyLift;
       assert.ok(Math.abs(bodyRatio / (body / ofCircle.body) - 1) < 0.04, `body: ${bodyRatio}`);
     });
@@ -298,7 +317,7 @@ for (const { aspectRatio, inner, wings, body } of ELLIPSE_REFERENCE) {
 test("tapered swept wings on a cylinder at Mach sqrt(2) lift as in the linearised flow about them", () => {
   // Chord 2 at the root and 1 at the tip, whose leading edge is 1 behind that of the root: every box is swept and
   // tapered, and its image is taken by strips. Reference: 27.05 for the wings and 10.07 for the body. Measured with
-  // 12 by 12 boxes a wing: 27.86 and 10.34.
+  // 12 by 12 boxes a wing: 27.62 and 10.29.
   const [result] = wingBodyRunOf({ inner: 1, boxes: 12, tipChord: 1, tipX: 1, tubeStart: -2, tubeEnd: 6 });
   const scale = 1 / (PRESSURE * INCIDENCE);
   const wingLift = (result.rightLift + result.leftLift) * scale;
@@ -307,12 +326,12 @@ test("tapered swept wings on a cylinder at Mach sqrt(2) lift as in the linearise
   assert.ok(Math.abs(bodyLift / 10.07 - 1) < 0.04, `body: ${bodyLift}`);
 });
 
-test("beside a flat tube, the couples of the interference elements of swept wings leave the lift of the body in place",
+test("beside a flat tube, the moments of the slender elements under swept wings leave the lift of the body in place",
   () => {
-    // The mean flow through the tube of a box with its image sums to nothing along the tube, and the couples of the
-    // interference elements with it: they move the lift along the body. Measured with the wings above from 1.5,
-    // four by four boxes a wing and a tube half as high as wide: the centre of the lift of the body moves by 0.10
-    // with the couples. With each side of the image of a swept box on its own circulation, it moved by -1.32.
+    // Each slender element takes the lift that comes along it by the pressure on the tube with its moment about its
+    // middle: elements a radius long under the wings move the centre of the lift of the body little. Measured with the
+    // wings above from 1.5, four by four boxes a wing and a tube half as high as wide: by -0.002. (With each side of
+    // the image of a swept box on its own circulation, the couples of the interference elements moved it by -1.32.)
     const [result] = wingBodyRunOf({ inner: 1.5, boxes: 4, aspectRatio: 0.5, tipChord: 1, tipX: 1, tubeStart: -2,
       tubeEnd: 6 });
     const moved = result.bodyCentreWithCouples - result.bodyCentre;

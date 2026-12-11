@@ -736,6 +736,35 @@ test("a modal design exposes frequency gradients and native-gradient curvature",
   } finally { point.delete(); problem.delete(); deck.delete(); }
 });
 
+test("the mode tracking asked for a subcase follows the responses of its modes", () => {
+  const deck = (() => {
+    const text = MODEL.replace("StaticLoadSelection;2", "EigenMethodSelection;3") + "LanczosEigenMethod;3;;;1\n";
+    oor.writeFile("/work/modal-tracking.oos", text);
+    return oor.readModel("/work/modal-tracking.oos", { strict: true });
+  })();
+  const declare = modeTracking => solver.optimizationFromReader(oor, deck, {
+    responses: [{ id: 30, type: "Frequency", attributeA: 1 }], objective: { responseId: 30, subcase: 1 },
+    modeTracking,
+  }, { analyses: { modes: [1] } });
+  const plain = declare(undefined);
+  const problem = declare([{ subcase: 1, minimumMac: 0.8 }]);
+  const unfollowed = plain.evaluate();
+  const point = problem.evaluate();
+  try {
+    assert.equal(unfollowed.values().trackedModes.length, 0); // the response is not declared to track its mode
+    const followed = point.values().trackedModes;
+    assert.equal(followed.length, 1);
+    assert.equal(followed[0].responseId, 30);
+    assert.equal(followed[0].mode, 1);
+    const next = problem.evaluate([2, 1100], followed);
+    try {
+      near(next.values().trackedModes[0].mac, 1);
+      assert.equal(next.values().trackedModes[0].isUncertain, false);
+    } finally { next.delete(); }
+    assert.throws(() => declare([{ subcase: 1, lowMode: 3, highMode: 2 }]), /mode tracking/);
+  } finally { point.delete(); unfollowed.delete(); problem.delete(); plain.delete(); deck.delete(); }
+});
+
 test("external optimizer callbacks reuse layout and avoid exporting full response values", () => {
   const deck = makeDeck("optimizer-callbacks");
   const problem = solver.prepareOptimization(oor, deck, declarations);

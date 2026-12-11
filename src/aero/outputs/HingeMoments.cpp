@@ -20,8 +20,6 @@ HingeMoments::HingeMoments(const AeroBoxes& boxes, const TrimVariables& variable
                                       base::dot(base::cross(boxes[j].forcePoint - source.hingeOriginAt(position),
                                                             boxes[j].normal),
                                                 source.hingeAt(position)));
-            if (m_weighting == nullptr)
-                continue;
             surface.centerFactors.push_back(
                 base::dot(base::cross(boxes[j].center - source.hingeOriginAt(position), boxes[j].normal),
                           source.hingeAt(position)));
@@ -43,16 +41,7 @@ std::vector<double> HingeMoments::momentsOf(std::span<const double> pressures, d
         std::vector<double> forces(m_boxes->size(), 0.0); // bounded by the boxes
         for (std::size_t j = 0; j < forces.size(); ++j)
             forces[j] = dynamicPressure * pressures[j] * (*m_boxes)[j].area;
-        const CenterLoads loads = m_weighting->centerLoadsOf(forces);
-        for (const Surface& surface : m_surfaces)
-        {
-            double moment = 0.0;
-            for (std::size_t k = 0; k < surface.boxes.size(); ++k)
-                moment += surface.centerFactors[k] * loads.forces[surface.boxes[k]] +
-                          surface.momentFactors[k] * loads.moments[surface.boxes[k]];
-            moments.push_back(moment);
-        }
-        return moments;
+        return momentsOf(m_weighting->centerLoadsOf(forces));
     }
     for (const Surface& surface : m_surfaces)
     {
@@ -64,9 +53,32 @@ std::vector<double> HingeMoments::momentsOf(std::span<const double> pressures, d
     return moments;
 }
 
+std::vector<double> HingeMoments::momentsOf(const CenterLoads& loads) const
+{
+    std::vector<double> moments;
+    moments.reserve(m_surfaces.size());
+    for (const Surface& surface : m_surfaces)
+    {
+        double moment = 0.0;
+        for (std::size_t k = 0; k < surface.boxes.size(); ++k)
+            moment += surface.centerFactors[k] * loads.forces[surface.boxes[k]] +
+                      surface.momentFactors[k] * loads.moments[surface.boxes[k]];
+        moments.push_back(moment);
+    }
+    return moments;
+}
+
 std::vector<double> HingeMoments::coefficientsOf(std::span<const double> pressures) const
 {
     std::vector<double> coefficients = momentsOf(pressures, 1.0);
+    for (std::size_t s = 0; s < m_surfaces.size(); ++s)
+        coefficients[s] /= m_surfaces[s].referenceProduct;
+    return coefficients;
+}
+
+std::vector<double> HingeMoments::coefficientsOf(const CenterLoads& loads) const
+{
+    std::vector<double> coefficients = momentsOf(loads);
     for (std::size_t s = 0; s < m_surfaces.size(); ++s)
         coefficients[s] /= m_surfaces[s].referenceProduct;
     return coefficients;

@@ -54,6 +54,10 @@ Supported weighted responses include trim variables, stability derivatives, box 
 supported von Mises columns use their full chain rule. Recovery blocks are shared with the modal implementation in
 `RecoveredFieldCurvature`. Dense and sparse response weights have the same meaning.
 
+A subcase whose thermal or distributed loads a designed field moves, and a divergence pressure, take the differences
+of the native gradients instead: the second-order loads above leave out the rates of those loads, and the curvature
+of a divergence root is not formed.
+
 The report sets `usesTrimTangents: true`, `perturbedLinearisations: 0` and `factorisations: 0`: the factors already
 belong to the accepted trim run. First-order trim mass rates also use the element's closed facet before selecting
 numerical element rates. Maximum and minimum design bounds do not require one-sided steps on the analytic path.

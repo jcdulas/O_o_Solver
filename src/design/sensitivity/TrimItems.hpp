@@ -44,6 +44,9 @@ namespace oos::design::detail
 // static items' weights are then cleared: their derivative is complete), so that the solves of the static subcases
 // and the equations that read the items see complete rows.
 // For an applied inertial load P = M*a, the trimmed state's pseudo-load also includes dM*a.
+// A divergence pressure of a subcase (with a trim or alone) is an eigenvalue of the slopes of the structure in the
+// space of the boxes: its derivative is the sum over the elements of scale·vᵀ·∂K_e·u, u and v the deformations of its
+// right and left vectors solved once (TrimLinearisation::divergenceDirections).
 //
 // Determinism: the directions, the quantities and the elements in a fixed order, every sum serial.
 //
@@ -69,14 +72,20 @@ public:
     [[nodiscard]] std::vector<std::int32_t> subcases() const;
 
     // Registers a TRIM or STABDER item (`label` as DesignResp1Response gives it: the subcase, the variable's ID, the
-    // component, the restraint flag). Throws OptimisationError for a variable the trim does not have.
+    // component, the restraint flag), a load of the trim, or a divergence pressure (the subcase, the root, the place
+    // of the Mach number on the card): its vectors are solved here (TrimLinearisation::divergenceDirections), and its
+    // derivative is the element sums scale·vᵀ·∂K_e·u, no solve per quantity. Throws OptimisationError for a variable
+    // the trim does not have, a root the analysis did not find or one without a derivative of its own.
     void add(const ItemKey& key, ResponseType type, const ResponseItem& label);
     // Registers a static item of a SAERO subcase whose displacement weights the static linearisation gave.
     void addStaticItem(const ItemKey& key, std::int32_t subcase);
     using PreloadRate = std::function<void(std::size_t, std::span<const double>)>;
     void addPreload(std::int32_t subcase, PreloadRate rate);
-    [[nodiscard]] bool isEmpty() const noexcept { return m_directions.empty(); }
-    [[nodiscard]] std::size_t itemCount() const noexcept { return m_items.size() + m_staticItems.size(); }
+    [[nodiscard]] bool isEmpty() const noexcept { return m_directions.empty() && m_divergenceItems.empty(); }
+    [[nodiscard]] std::size_t itemCount() const noexcept
+    {
+        return m_items.size() + m_staticItems.size() + m_divergenceItems.size();
+    }
 
     // The vectors of the directions; call once every item is added.
     void prepare();
@@ -87,6 +96,10 @@ public:
     using MassOf = std::function<ElementMatrixDerivative(const elements::MassOptions&)>;
     void addElement(std::size_t quantity, const elements::ElementFamily& family, base::EntityId elementId,
                     const elements::FieldUse& use, const ElementMatrixDerivative& stiffness, const MassOf& massOf);
+    // The rate ∂P/∂v of the applied loads of SAERO subcase `subcase` on an element's DOFs (its thermal loads, its
+    // pressures and line loads): a load of the trimmed state alone (the coefficients of the variables do not depend
+    // on it), which enters the support equilibrium as well as the elastic equations.
+    void addAppliedLoad(std::int32_t subcase, std::span<const base::DofIndex> dofs, std::span<const double> values);
     // Once every element of the quantity is added: the derivatives of every item along it.
     void addTransferRate(const solutions::TrimLinearisation::Velocity& velocity, std::span<const assembly::LocalConstraintRows> spiders, bool movesElements);
     void addPressureRate(std::int32_t trimSet);
@@ -127,6 +140,12 @@ private:
         ItemKey key;
         std::size_t subcase = 0;
     };
+    // A divergence pressure: dq_D = scale·vᵀ·∂K·u (TrimLinearisation::DivergenceDirections).
+    struct DivergenceItem
+    {
+        ItemKey key;
+        solutions::TrimLinearisation::DivergenceDirections directions;
+    };
 
     [[nodiscard]] std::size_t subcaseIndex(std::int32_t label) const;
     [[nodiscard]] std::size_t directionOf(std::size_t subcase, bool isState, std::size_t variable, bool isUnrestrained);
@@ -137,6 +156,9 @@ private:
     std::vector<Direction> m_directions;
     std::vector<Item> m_items;
     std::vector<StaticItem> m_staticItems;
+    std::vector<DivergenceItem> m_divergenceItems;
+    // Per divergence item and quantity: d(q_D)/dv.
+    std::map<std::pair<std::size_t, std::size_t>, double> m_divergenceByQuantity;
     std::map<std::size_t, PreloadRate> m_preloadRates;
     std::vector<elements::MassOptions> m_massOptions; // per subcase
     std::vector<double> m_weightToMass;               // per subcase

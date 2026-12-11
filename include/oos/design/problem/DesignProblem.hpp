@@ -169,7 +169,8 @@ public:
     // the relations given by functions at the initial design (FRMASS reads the mass there). Throws as
     // DesignResponses::evaluate, DesignConstraints::evaluate and objectiveValue.
     //
-    // The eigenvalue responses that track their mode take, in each subcase, the mode whose shape
+    // The eigenvalue responses that track their mode (declared to, or of a subcase asked to:
+    // ResponseParts::modeTracking) take, in each subcase, the mode whose shape
     // matches the shape of `references` best (ModeTracking: the modal assurance criterion), the mode of their ATTA
     // without a reference; the evaluation records the modes taken and their shapes (DesignEvaluation::trackedModes).
     [[nodiscard]] DesignEvaluation evaluateResponses(StaticDesignEvaluation analysis, const CallableRegistry& callables,
@@ -264,7 +265,8 @@ private:
     // the subcases of its analysis only (DesignResponses::isEvaluatedIn).
     [[nodiscard]] ResponseSubcases subcasesOfEvaluation(const StaticDesignEvaluation& analysis) const;
     // The mode each eigenvalue response that tracks its mode takes in each of its subcases (ModeTracking against
-    // `references`), into `tracked`, with a warning per uncertain match.
+    // `references`, among the modes and with the criterion the request of the subcase gives when it has one), into
+    // `tracked`, with a warning per uncertain match.
     void trackModes(const StaticDesignEvaluation& analysis, const ResponseSubcases& subcases,
                     const ModeReferences* references, std::vector<TrackedMode>& tracked,
                     std::vector<base::Diagnostic>& warnings) const;

@@ -639,6 +639,20 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
     return solution;
 }
 
+TrimSchedule TrimSchedule::tangentAt(double angle) const
+{
+    TrimSchedule tangent;
+    tangent.variable = variable;
+    if (angles.empty())
+    {
+        tangent.deflections = {0.0};
+        return tangent;
+    }
+    tangent.angles = {0.0, 1.0};
+    tangent.deflections = {0.0, lineOf(*this, angle).slope};
+    return tangent;
+}
+
 std::vector<double> TrimSystem::solve(const TrimCase& trimCase, const linalg::DenseMatrix& equations,
                                       std::span<const double> constant, base::MemoryBudget& budget)
 {

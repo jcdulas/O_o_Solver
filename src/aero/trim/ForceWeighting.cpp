@@ -1,5 +1,6 @@
 #include "oos/aero/trim/ForceWeighting.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -18,6 +19,28 @@ base::Vec3 flowInPlaneOf(const AeroBox& box)
 }
 
 } // namespace
+
+std::vector<WeightTerm> weightedMap(std::span<const WeightTerm> weighting, std::span<const WeightTerm> map)
+{
+    // The terms of W by column.
+    std::size_t columns = 0;
+    for (const WeightTerm& term : weighting)
+        columns = std::max(columns, term.column + 1);
+    std::vector<std::vector<WeightTerm>> byColumn(columns); // bounded by the k set
+    for (const WeightTerm& term : weighting)
+        byColumn[term.column].push_back(term);
+    std::vector<WeightTerm> product;
+    for (const WeightTerm& term : map)
+    {
+        if (term.row >= columns)
+            continue;
+        for (const WeightTerm& weight : byColumn[term.row])
+            product.push_back({weight.row, term.column, weight.value * term.value});
+    }
+    if (product.empty())
+        product.push_back({0, 0, 0.0}); // no load at all: a ForceWeighting without terms would be the identity
+    return product;
+}
 
 ForceWeighting::ForceWeighting(const AeroBoxes& boxes, std::vector<WeightTerm> terms)
     : m_boxes(&boxes), m_terms(std::move(terms))

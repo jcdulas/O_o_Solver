@@ -22,9 +22,9 @@ namespace oos::design
 // map: a design point never changes the topology), unweighted: the mass of the new point would be needed for the
 // cross-orthogonality, and the shapes of two points close enough to be tracked are told apart without it.
 //
-// The tracking is uncertain when the best match is below MODE_TRACKING_MIN_MAC, or when the next best is within
-// MODE_TRACKING_AMBIGUITY of it (a repeated root splits a shape over its copies, a crossing in progress mixes two):
-// the mode is still taken, and the evaluation reports it.
+// The tracking is uncertain when the best match is below MODE_TRACKING_MIN_MAC (or the value a request gives in its
+// place), or when the next best is within MODE_TRACKING_AMBIGUITY of it (a repeated root splits a shape over its
+// copies, a crossing in progress mixes two): the mode is still taken, and the evaluation reports it.
 //
 // Thread-safety: stateless. Ownership: none.
 class ModeTracking
@@ -52,6 +52,19 @@ public:
     // 0). Precondition: the reference has shapes.rows() values and there is at least one column.
     [[nodiscard]] static Match match(std::span<const double> reference, const linalg::DenseMatrix& shapes,
                                      std::size_t count = 0);
+
+    // Where a mode is looked for and how sure a match must be: the columns `firstColumn` (0-based) to `endColumn`
+    // (excluded; 0 or beyond the last: to the last column), and the criterion below which the match is uncertain.
+    struct Search
+    {
+        std::size_t firstColumn = 0;
+        std::size_t endColumn = 0;
+        double minimumMac = MODE_TRACKING_MIN_MAC;
+    };
+    // The same among the columns of `search`. Precondition: the reference has shapes.rows() values and `search` holds
+    // at least one column (search.firstColumn < shapes.columns()).
+    [[nodiscard]] static Match match(std::span<const double> reference, const linalg::DenseMatrix& shapes,
+                                     const Search& search);
 };
 
 } // namespace oos::design

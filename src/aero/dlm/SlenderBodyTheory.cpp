@@ -14,10 +14,10 @@ namespace
 
 constexpr double PI = std::numbers::pi;
 // A point nearer to the axis than this share of the element's length is on the axis: an element adds nothing there
-// (the flow about its own section is the doublet strength itself). A body nearer to the plane of symmetry than this
+// (the flow about its own section is the doublet strength itself). A body nearer to a plane of symmetry than this
 // share of its length is on it.
 constexpr double ON_AXIS_RATIO = 1.0e-9;
-// A half model carries half of the loads of a body on its plane of symmetry.
+// A model carries half of the loads of a body on one of its planes of symmetry.
 constexpr double HALF_MODEL_SHARE = 0.5;
 
 // An ellipse whose half-width and half-height differ by less than this share of their sum is a circle.
@@ -92,45 +92,49 @@ double SlenderBodyTheory::sectionStrength(double halfWidth, double aspectRatio, 
 }
 
 base::Vec3 SlenderBodyTheory::inducedVelocity(const AeroBodies& bodies, const SlenderDof& dof, base::Vec3 point,
-                                              double beta, int mirrorSign)
+                                              double beta, SymmetryKeys keys)
 {
     const AeroBody& body = bodies.bodyOf(dof);
     return lineVelocity(body, body.halfWidthOf(dof.element), body.stations[dof.element],
-                        body.stations[dof.element + 1], dof.isAlongY, point, beta, mirrorSign);
+                        body.stations[dof.element + 1], dof.isAlongY, point, beta, keys);
 }
 
 base::Vec3 SlenderBodyTheory::lineVelocity(const AeroBody& body, double halfWidth, double x1, double x2,
-                                           bool isAlongY, base::Vec3 point, double beta, int mirrorSign,
+                                           bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
                                            bool withBodyItself)
 {
     const double onAxis = ON_AXIS_RATIO * (x2 - x1);
     const SectionLines lines = sectionLines(halfWidth, body.aspectRatio);
-    // The lines of the body (side +1) or of its mirror in the xz plane (side −1), of the strength `strength`.
-    const auto from = [&](double side, double strength) -> base::Vec3
+    // The lines of the body, or of its copy in a mirror: the axis, the places of the lines and the axis of the
+    // doublets mirrored, times the factor of the mirror. In the xz plane the doublets along z keep their sense in a
+    // symmetric flow and those along y turn over; in the xy plane the reverse.
+    const auto from = [&](const PlaneMirror& mirror) -> base::Vec3
     {
-        const double fromAxisY = point.y() - side * body.nose.y();
-        const double fromAxisZ = point.z() - body.nose.z();
+        const base::Vec3 axis = mirror.of(body.nose);
+        const double fromAxisY = point.y() - axis.y();
+        const double fromAxisZ = point.z() - axis.z();
         if (fromAxisY * fromAxisY + fromAxisZ * fromAxisZ <= onAxis * onAxis)
             return {};
+        const base::Vec3 doublet = mirror.factor * mirror.of(isAlongY ? base::Vec3{0.0, 1.0, 0.0}
+                                                                     : base::Vec3{0.0, 0.0, 1.0});
         base::Vec3 velocity;
         for (std::size_t k = 0; k < lines.count; ++k)
         {
-            const double y0 = fromAxisY - (lines.isAlongZ ? 0.0 : side * lines.places[k]);
-            const double z0 = fromAxisZ - (lines.isAlongZ ? lines.places[k] : 0.0);
+            const base::Vec3 onSection =
+                lines.isAlongZ ? base::Vec3{0.0, 0.0, lines.places[k]} : base::Vec3{0.0, lines.places[k], 0.0};
+            const base::Vec3 place = mirror.of(onSection);
+            const double y0 = fromAxisY - place.y();
+            const double z0 = fromAxisZ - place.z();
             if (y0 * y0 + z0 * z0 <= onAxis * onAxis)
                 continue;
-            const double share = strength * lines.shares[k];
             velocity = velocity + segmentVelocity(point.x() - x1, point.x() - x2, y0, z0, beta,
-                                                  isAlongY ? share : 0.0, isAlongY ? 0.0 : share);
+                                                  lines.shares[k] * doublet.y(), lines.shares[k] * doublet.z());
         }
         return velocity;
     };
-    base::Vec3 velocity = withBodyItself ? from(1.0, 1.0) : base::Vec3{};
-    // The mirror of the body in the xz plane: its doublets along z keep their sense in a symmetric flow, those along
-    // y turn over.
-    if (mirrorSign != 0 && !isOnSymmetryPlane(body, mirrorSign))
-        velocity = velocity + from(-1.0, isAlongY ? -static_cast<double>(mirrorSign)
-                                                  : static_cast<double>(mirrorSign));
+    base::Vec3 velocity = withBodyItself ? from(PlaneMirror{}) : base::Vec3{};
+    for (const PlaneMirror& mirror : mirrorsOf(body, keys))
+        velocity = velocity + from(mirror);
     return velocity;
 }
 
@@ -144,18 +148,38 @@ base::Vec3 SlenderBodyTheory::trailingLineVelocity(base::Vec3 start, double alon
     return segmentVelocity(point.x() - start.x(), -WITHOUT_END, y0, z0, beta, alongY, alongZ);
 }
 
-bool SlenderBodyTheory::isOnSymmetryPlane(const AeroBody& body, int symmetryXz)
+bool SlenderBodyTheory::liesOnPlaneOf(const AeroBody& body, const PlaneMirror& mirror)
 {
-    const double length = body.stations.back() - body.stations.front();
-    return symmetryXz != 0 && std::abs(body.nose.y()) <= ON_AXIS_RATIO * length;
+    const double onPlane = ON_AXIS_RATIO * (body.stations.back() - body.stations.front());
+    return (mirror.inXz && std::abs(body.nose.y()) <= onPlane) || (mirror.inXy && std::abs(body.nose.z()) <= onPlane);
 }
 
-double SlenderBodyTheory::loadShareOf(const AeroBody& body, int symmetryXz)
+std::vector<PlaneMirror> SlenderBodyTheory::mirrorsOf(const AeroBody& body, SymmetryKeys keys)
 {
-    return isOnSymmetryPlane(body, symmetryXz) ? HALF_MODEL_SHARE : 1.0;
+    // A mirror in a plane the body lies on gives the body itself, or the copy of the mirror in the other plane.
+    std::vector<PlaneMirror> mirrors = planeMirrorsOf(keys);
+    std::erase_if(mirrors, [&body](const PlaneMirror& mirror) { return liesOnPlaneOf(body, mirror); });
+    return mirrors;
 }
 
-std::vector<WeightTerm> SlenderBodyTheory::forceTerms(const AeroBoxes& boxes, int symmetryXz)
+AeroBody SlenderBodyTheory::mirroredBody(const AeroBody& body, const PlaneMirror& mirror)
+{
+    AeroBody copy = body;
+    copy.nose = mirror.of(body.nose);
+    return copy;
+}
+
+double SlenderBodyTheory::loadShareOf(const AeroBody& body, SymmetryKeys keys)
+{
+    double share = 1.0;
+    if (keys.xz != 0 && liesOnPlaneOf(body, PlaneMirror{true, false}))
+        share *= HALF_MODEL_SHARE;
+    if (keys.xy != 0 && liesOnPlaneOf(body, PlaneMirror{false, true}))
+        share *= HALF_MODEL_SHARE;
+    return share;
+}
+
+std::vector<WeightTerm> SlenderBodyTheory::forceTerms(const AeroBoxes& boxes, SymmetryKeys keys)
 {
     std::vector<WeightTerm> terms;
     // The lifting boxes: their force and their moment as they are.
@@ -178,7 +202,7 @@ std::vector<WeightTerm> SlenderBodyTheory::forceTerms(const AeroBoxes& boxes, in
         const auto addEnd = [&](std::size_t station, double sign, std::size_t before, std::size_t after)
         {
             const double a = body.halfWidths[station];
-            const double coefficient = sign * 2.0 * PI * ratio * a * a * loadShareOf(body, symmetryXz);
+            const double coefficient = sign * 2.0 * PI * ratio * a * a * loadShareOf(body, keys);
             for (const std::size_t source : {before, after})
                 terms.push_back({row, 2 * (boxes.liftingCount() + bodies.indexOf(dofs[d], source)),
                                  0.5 * coefficient});

@@ -52,15 +52,31 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
                                                  std::to_string(definition.id), " twice"})));
         m_designResp1.emplace_back(definition, snapshot, catalog, problems);
         m_isGlobal[definition.id] = isGlobalType(definition.type);
-        // A static type in the STATICS and SAERO subcases (the trimmed state), the others in their analysis'.
         const SubcaseAnalysis analysis = definition.mode && definition.type != ResponseType::BucklingDisplacement
                                              ? SubcaseAnalysis::Modes
                                              : analysisOfType(definition.type);
-        m_analyses[definition.id] =
-            isGlobalType(definition.type) ? EVERY_ANALYSIS
-            : analysis == SubcaseAnalysis::Statics
-                ? static_cast<std::uint8_t>(analysisBit(analysis) | analysisBit(SubcaseAnalysis::Aeroelastic))
-                : analysisBit(analysis);
+        m_analyses[definition.id] = isGlobalType(definition.type) ? EVERY_ANALYSIS : analysesOf(analysis);
+    }
+    // The mode tracking of the subcases: one request per subcase, a range that holds a mode, a criterion in ]0, 1].
+    std::set<std::int32_t> trackedSubcases;
+    for (const ModeTrackingRequest& request : m_parts.modeTracking)
+    {
+        const bool isRange = request.lowMode >= 0 && request.highMode >= 0 &&
+                             (request.highMode == 0 || request.highMode >= std::max(request.lowMode, 1));
+        const bool isCriterion = request.minimumMac > 0.0 && request.minimumMac <= 1.0;
+        if (!trackedSubcases.insert(request.subcase).second)
+            problems.push_back(designProblem(
+                design_code::INVALID_RESPONSE, "ModeTracking", request.subcase, "subcase",
+                base::concatenate({"expected one mode tracking request per subcase, found two for subcase ",
+                                   std::to_string(request.subcase)})));
+        else if (!isRange || !isCriterion)
+            problems.push_back(designProblem(
+                design_code::INVALID_RESPONSE, "ModeTracking", request.subcase, isRange ? "minimumMac" : "lowMode",
+                base::concatenate({"expected the mode tracking of subcase ", std::to_string(request.subcase),
+                                   " to name modes from 1 (0: no bound), the highest not below the lowest, and a "
+                                   "modal assurance criterion above 0 and not above 1, found modes ",
+                                   std::to_string(request.lowMode), " to ", std::to_string(request.highMode),
+                                   " and a criterion of ", std::to_string(request.minimumMac)})));
     }
     // The external responses: their IDs unique too, their zones among the problem's.
     std::set<std::int32_t> externalIds;

@@ -2,7 +2,9 @@
 
 #include "../common/TableColumns.hpp"
 #include "oos/base/errors/UnsupportedCardError.hpp"
+#include "oos/solutions/sol101/StaticSubcases.hpp"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -15,6 +17,16 @@ namespace
 {
 
 using namespace table_columns;
+
+// The subcases a constraint is restricted to, as the analyses number them. O_o_Model lists the subcases whose
+// selection reaches the constraint; for a deck without SUBCASE that is its global section, subcase 0, which the
+// solutions solve as subcase 1 (StaticSubcases.hpp): the constraint acts there.
+std::vector<std::int32_t> analysedSubcasesOf(std::vector<std::int32_t> subcases)
+{
+    std::replace(subcases.begin(), subcases.end(), solutions::GLOBAL_SUBCASE,
+                 solutions::SUBCASE_OF_A_DECK_WITHOUT_SUBCASES);
+    return subcases;
+}
 
 } // namespace
 
@@ -67,7 +79,8 @@ ConstraintParts readConstraintTables(const base::ContractReader* constraints, co
                      ": DesignConstr.lowFrequency and DesignConstr.highFrequency select frequencies of "
                      "dynamic responses, outside the static analysis; "
                      "leave them blank"}));
-            parts.constraints.push_back({setIds[r], responses[r], lower[row], upper[row], restricted[row]});
+            parts.constraints.push_back(
+                {setIds[r], responses[r], lower[row], upper[row], analysedSubcasesOf(restricted[row])});
         }
     }
     if (sets != nullptr)
@@ -97,6 +110,9 @@ ConstraintParts readConstraintTables(const base::ContractReader* constraints, co
         std::optional<std::int32_t> globalDesglb;
         std::optional<std::int32_t> globalDesobj;
         std::string globalSense;
+        // A deck without SUBCASE has the row of its global section only: that section is then its one subcase.
+        parts.selection.hasSubcases =
+            std::any_of(ids.begin(), ids.end(), [](std::int32_t id) { return id != solutions::GLOBAL_SUBCASE; });
         for (std::int64_t row = 0; row < subcases->rowCount(); ++row)
         {
             if (ids[static_cast<std::size_t>(row)] != 0)

@@ -30,8 +30,12 @@ struct UserVariableVectors
 
     std::size_t variable = 0;       // an index of TrimCase::settings
     std::vector<double> normalwash; // per box, O_o_Solver's sign (minus the downwash); empty: none
-    std::vector<double> pressures;  // Δcp per box; empty: none
+    std::vector<double> pressures;  // Δcp per box, Δcp·S on an element of a body (TrimCorrections); empty: none
     std::vector<Load> loads;        // bounded by the AeroForceVector cards of the variable
+    // The loads of the AeroForceVector cards on the aerodynamic mesh, per unit dynamic pressure: two a box, its force
+    // along the normal and the moment that works in its slope (aero::CenterLoads, interleaved, as
+    // TrimCorrections::kSetVector gives them); empty: none.
+    std::vector<double> centerLoads;
 };
 
 // The user-defined aerodynamics of the trim variables: the AeroDownwash, AeroPressureVector and AeroForceVector cards,
@@ -49,7 +53,8 @@ struct UserVariableVectors
 // - an AeroDownwash is a downwash (radians at the control point of each box, a positive one a positive incidence, as
 //   DownwashMatrix) added to the normalwash of the variable; an AeroPressureVector is pressure coefficients added to
 //   those the lattice computes (as AeroPressureMatrix); an AeroForceVector on the structure is a load set, the force of
-//   the variable, absolute or per unit dynamic pressure; on the aerodynamic mesh (a matrix of the k set) it is refused.
+//   the variable, absolute or per unit dynamic pressure; on the aerodynamic mesh it is a matrix of the k set, a force
+//   and a moment on each box per unit dynamic pressure (its PERQ field is not read: TrimCorrections::kSetVector).
 //
 // Thread-safety: immutable. Ownership: its own copies.
 class UserVectors
@@ -65,10 +70,12 @@ public:
     [[nodiscard]] bool isEmpty() const noexcept { return m_cards.empty(); }
     // Whether a card of the model names the variable `label` (at any Mach number): such a variable acts through them.
     [[nodiscard]] bool names(std::string_view label) const;
-    // The vectors of the variables of `trimCase`, one entry per variable that has some. Reports to `sink` (errors
-    // `user-vector-control`, `user-vector-mesh`): a card of the case whose control vector is not one variable of the
-    // trim case with a magnitude, or that is on the aerodynamic mesh.
+    // The vectors of the variables of `trimCase`, one entry per variable that has some. Reports to `sink` (error
+    // `user-vector-control`): a card of the case whose control vector is not one variable of the trim case with a
+    // magnitude.
     [[nodiscard]] std::vector<UserVariableVectors> forCase(const TrimCase& trimCase, base::DiagnosticSink& sink) const;
+    // The load sets of the AeroForceVector cards on the structure, increasing, each once.
+    [[nodiscard]] std::vector<std::int32_t> structureLoadSets() const;
 
 private:
     enum class Kind : std::uint8_t
@@ -83,8 +90,8 @@ private:
         Kind kind = Kind::Downwash;
         double mach = 0.0;
         std::int32_t controlVector = 0;
-        std::vector<double> values; // per box: the downwash or the pressures
-        bool isOnStructure = true;  // a force: a load set of the structure
+        std::vector<double> values; // per box: the downwash or the pressures; two a box: the loads of the k set
+        bool isOnStructure = true;  // a force: a load set of the structure, or loads of the k set
         std::int32_t loadSet = 0;
         bool isPerDynamicPressure = false;
     };

@@ -2,6 +2,7 @@
 
 #include "oos/aero/geometry/AeroBodies.hpp"
 #include "oos/aero/geometry/AeroBoxes.hpp"
+#include "oos/aero/geometry/PlaneMirrors.hpp"
 #include "oos/aero/trim/ForceWeighting.hpp"
 #include "oos/base/math/Vec3.hpp"
 
@@ -45,8 +46,11 @@ namespace oos::aero
 // The effect of the lifting surfaces on the bodies (the images of the boxes in the tube of the body and its
 // interference elements, with the lift a wing carries over to its body) is BodyInterference's.
 //
-// Half models: a body on the plane of symmetry is whole in the model, which carries half of the configuration: its
-// doublets act with their whole strength, and half of its loads are those of the model (loadShareOf).
+// Half and quarter models (AeroStaticParams, PlaneMirrors): the model is the configuration seen through its mirrors in
+// the planes of symmetry, each with the flow of the model mirrored and times its key. A body beside a plane has its
+// mirror there, a copy of its own (mirroredBody). A body on a plane is whole in the model and is its own mirror in it:
+// its doublets act once, with their whole strength, and the model carries half of its loads, a quarter on the two
+// planes (loadShareOf).
 //
 // Thread-safety: stateless.
 class SlenderBodyTheory
@@ -73,30 +77,36 @@ public:
     // The same for a section of half-width `halfWidth` and of aspect ratio `aspectRatio`, along z or y.
     [[nodiscard]] static double sectionStrength(double halfWidth, double aspectRatio, bool isAlongY);
     // The velocity over U at `point` (aerodynamic frame) of the element of `dof` carrying a unit doublet strength
-    // (per unit length, over U), at the Mach number of `beta` = √(1 − M²); `mirrorSign` not zero adds that many times
-    // the element mirrored in the xz plane (a body on that plane has no mirror). Zero on the axis itself.
+    // (per unit length, over U), at the Mach number of `beta` = √(1 − M²), with the copies of the element in the
+    // mirrors of the body (mirrorsOf). Zero on the axis itself.
     [[nodiscard]] static base::Vec3 inducedVelocity(const AeroBodies& bodies, const SlenderDof& dof, base::Vec3 point,
-                                                    double beta, int mirrorSign);
+                                                    double beta, SymmetryKeys keys);
     // The same for the doublets of unit strength, along z or y, of a section of `body` of half-width `halfWidth` from
     // x1 to x2 (a slender element, or an interference element): the lines of the section. `withBodyItself` false
-    // leaves them out and keeps their mirror.
+    // leaves them out and keeps their mirrors.
     [[nodiscard]] static base::Vec3 lineVelocity(const AeroBody& body, double halfWidth, double x1, double x2,
-                                                 bool isAlongY, base::Vec3 point, double beta, int mirrorSign,
+                                                 bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
                                                  bool withBodyItself = true);
     // The velocity over U at `point` of a line of doublets along the flow from `start` downstream without end, of the
     // strengths `alongY` and `alongZ` per unit length, over U: the gradient of
     // (alongY·y0 + alongZ·z0)·(1 + x0/R) / (4π·r²). Zero on the line itself.
     [[nodiscard]] static base::Vec3 trailingLineVelocity(base::Vec3 start, double alongY, double alongZ,
                                                          base::Vec3 point, double beta);
-    // Whether the body is on the plane of symmetry of a half model (`symmetryXz` not zero): it has no mirror.
-    [[nodiscard]] static bool isOnSymmetryPlane(const AeroBody& body, int symmetryXz);
-    // The share of the loads of the body the model carries: a half on the plane of symmetry of a half model.
-    [[nodiscard]] static double loadShareOf(const AeroBody& body, int symmetryXz);
+    // Whether the body lies on a plane of the mirror (the xz plane: its axis at y = 0; the xy plane: at z = 0), so that
+    // the mirror gives no copy of its own: the body is its own mirror in that plane.
+    [[nodiscard]] static bool liesOnPlaneOf(const AeroBody& body, const PlaneMirror& mirror);
+    // The mirrors of the keys that give the body copies of its own, distinct from it and from each other: those in no
+    // plane the body lies on.
+    [[nodiscard]] static std::vector<PlaneMirror> mirrorsOf(const AeroBody& body, SymmetryKeys keys);
+    // The copy of the body in the mirror: its axis mirrored, the rest unchanged (its sections are symmetric).
+    [[nodiscard]] static AeroBody mirroredBody(const AeroBody& body, const PlaneMirror& mirror);
+    // The share of the loads of the body the model carries: a half for each plane of symmetry the body lies on.
+    [[nodiscard]] static double loadShareOf(const AeroBody& body, SymmetryKeys keys);
     // The loads of the boxes and of the bodies from their "forces" q·A·Δcp (a slender degree of freedom has the area
     // 1 and its normalwash in place of Δcp), as the terms of a weighting of the k set (aero::ForceWeighting): the
     // identity for the lifting boxes, the force of Munk for the slender elements (BodyInterference::forceTerms adds
     // what the lifting surfaces give the bodies).
-    [[nodiscard]] static std::vector<WeightTerm> forceTerms(const AeroBoxes& boxes, int symmetryXz);
+    [[nodiscard]] static std::vector<WeightTerm> forceTerms(const AeroBoxes& boxes, SymmetryKeys keys);
 };
 
 } // namespace oos::aero

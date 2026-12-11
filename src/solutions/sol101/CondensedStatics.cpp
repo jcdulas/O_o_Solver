@@ -2097,18 +2097,42 @@ void CondensedStatics::decideRecoveredUnits(const Inputs& inputs)
             unit.isRecovered = true;
         return;
     }
-    // The units of the elements of the section and cut loads, whatever recover= and the outputs say.
+    const reduction::PlannedUnits& planned = *units.planned;
+    // The interior points of a unit: those of its description that the plan makes interior to it (a generated fastener
+    // point is no point of the model, no output takes it).
+    const auto interiorOf = [&](const CondensedUnit& unit)
+    {
+        std::vector<base::EntityId> interior; // bounded by the unit's points
+        for (const base::EntityId nodeId : unit.description.nodeIds)
+            if (const std::optional<std::int32_t> node = nodeOfPoint(dofMap, nodeId))
+                if (const std::optional<std::size_t> owner = planned.unitOfInteriorNode(*node);
+                    owner && *owner == unit.planIndex)
+                    interior.push_back(nodeId);
+        return interior;
+    };
+    // The units of the elements of the section and cut loads, and of the interior points whose displacements a result
+    // reads, whatever recover= and the outputs say.
     const auto recoverSectionUnits = [&]
     {
-        if (inputs.elementsToRecover.empty())
+        if (inputs.elementsToRecover.empty() && inputs.pointsToRecover.empty())
             return;
         for (CondensedUnit& unit : units.units)
+        {
             for (const base::EntityId elementId : inputs.plan->units()[unit.planIndex].elementIds)
                 if (std::binary_search(inputs.elementsToRecover.begin(), inputs.elementsToRecover.end(), elementId))
                 {
                     unit.isRecovered = true;
                     break;
                 }
+            if (unit.isRecovered || inputs.pointsToRecover.empty())
+                continue;
+            for (const base::EntityId nodeId : interiorOf(unit))
+                if (std::binary_search(inputs.pointsToRecover.begin(), inputs.pointsToRecover.end(), nodeId))
+                {
+                    unit.isRecovered = true;
+                    break;
+                }
+        }
     };
     // The units a design point drives, whose pseudo-loads read the displacements of their elements.
     if (inputs.recoversDrivenUnits)
@@ -2142,18 +2166,10 @@ void CondensedStatics::decideRecoveredUnits(const Inputs& inputs)
     constexpr std::array<output::OutputKind, 4> ELEMENT_KINDS{output::OutputKind::Stress, output::OutputKind::Strain,
                                                               output::OutputKind::Force,
                                                               output::OutputKind::StrainEnergy};
-    const reduction::PlannedUnits& planned = *units.planned;
     for (CondensedUnit& unit : units.units)
     {
         const reduction::UnitPlan& plan = inputs.plan->units()[unit.planIndex];
-        // Its interior points: those of its description that the plan makes interior to it (a generated fastener
-        // point is no point of the model, no output takes it).
-        std::vector<base::EntityId> interior; // bounded by the unit's points
-        for (const base::EntityId nodeId : unit.description.nodeIds)
-            if (const std::optional<std::int32_t> node = nodeOfPoint(dofMap, nodeId))
-                if (const std::optional<std::size_t> owner = planned.unitOfInteriorNode(*node);
-                    owner && *owner == unit.planIndex)
-                    interior.push_back(nodeId);
+        const std::vector<base::EntityId> interior = interiorOf(unit);
         for (const output::OutputPlan& outputs : inputs.plans)
         {
             for (const output::OutputKind kind : NODAL_KINDS)
@@ -5573,7 +5589,6 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
 {
     const reduction::InterfaceProblem& interface = *group.interface;
     const assembly::DofMap& dofMap = m_inputs.model->dofMap();
-    const linalg::DenseKernels& kernels = *m_inputs.kernels;
     Units& units = *m_units;
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     const std::size_t columns = loadsG.columns;
@@ -5587,7 +5602,6 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
              std::to_string(displacementsG.rows), " x ", std::to_string(displacementsG.columns), ", accelerations ",
              std::to_string(accelerations.rows), " x ", std::to_string(accelerations.columns)}));
     const auto localDofs = static_cast<std::size_t>(interface.localDofCount());
-    const auto equations = static_cast<std::size_t>(interface.equationCount());
 
     // The loads on the interface's local DOFs: those at its points, then the inertial loads of the accelerations
     // (each unit's condensed inertial patterns f*, the interface elements' −M·Φ_r).
@@ -5646,15 +5660,46 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
                 }
     }
 
-    // The interface problem: P_n = P̄_n + Gmᵀ·P_m, its equations solved, u_m = Gm·u_n, the held DOFs zero.
-    interface.reduceLoads(local.view());
+    // The interface problem, then the interiors of the recovered units from their inertial loads.
     const linalg::DenseMatrix noEnforced(budget, localDofs, 0, "no enforced values");
+    const auto inertialLoadsOf = [&](std::size_t u, linalg::DenseMatrixView unitLoads, linalg::DenseMatrixView)
+    {
+        const CondensedUnit& unit = units.units[u];
+        for (std::size_t c = 0; c < columns && hasAccelerations; ++c)
+            for (std::size_t mode = 0; mode < RIGID_BODY_MODE_COUNT; ++mode)
+            {
+                const double a = accelerations(mode, c);
+                if (a == 0.0)
+                    continue;
+                for (std::size_t l = 0; l < unitLoads.rows; ++l)
+                    unitLoads(l, c) += unit.patternLoads(l, unit.loadPatternCount + mode) * a;
+            }
+    };
+    solveOnInterface(group, local, noEnforced.view(), false, inertialLoadsOf, recoversUnits, displacementsG, budget);
+}
+
+void CondensedStatics::solveOnInterface(const LoadGroup& group, linalg::DenseMatrix& local,
+                                        linalg::ConstDenseMatrixView enforcedLocal, bool hasUnitEnforced,
+                                        const UnitLoadsFill& unitLoadsOf, bool recoversUnits,
+                                        linalg::DenseMatrixView displacementsG, base::MemoryBudget& budget)
+{
+    const reduction::InterfaceProblem& interface = *group.interface;
+    const linalg::DenseKernels& kernels = *m_inputs.kernels;
+    Units& units = *m_units;
+    const auto gSize = static_cast<std::size_t>(m_inputs.model->dofMap().gSetSize());
+    const std::size_t columns = local.columns();
+    const auto localDofs = static_cast<std::size_t>(interface.localDofCount());
+    const auto equations = static_cast<std::size_t>(interface.equationCount());
+
+    // The interface problem: P_n = P̄_n + Gmᵀ·P_m, its equations solved, u_m = Gm·u_n, the held DOFs at their enforced
+    // values (zero without them).
+    interface.reduceLoads(local.view());
     linalg::DenseMatrix rhs(budget, equations, columns, "interface right-hand sides of the solution");
-    interface.equationLoads(local.view(), noEnforced.view(), rhs.view());
+    interface.equationLoads(local.view(), enforcedLocal, rhs.view());
     if (equations > 0)
         interface.solve(rhs.view(), kernels, m_inputs.cancellation);
     linalg::DenseMatrix displacementsLocal(budget, localDofs, columns, "interface displacements of the solution");
-    interface.expand(rhs.view(), noEnforced.view(), displacementsLocal.view());
+    interface.expand(rhs.view(), enforcedLocal, displacementsLocal.view());
     for (std::size_t c = 0; c < columns; ++c)
         for (std::size_t dof = 0; dof < gSize; ++dof)
             displacementsG(dof, c) = 0.0;
@@ -5665,7 +5710,8 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
     if (!recoversUnits)
         return;
 
-    // The interiors of the recovered units: u_o = K_oo⁻¹·(f_o − K_oa·u_a), f_o their inertial loads.
+    // The interiors of the recovered units: u_o = K_oo⁻¹·(f_o − K_oa·u_a), f_o their loads (and −K_os·Y of the DOFs
+    // they hold at an enforced value).
     for (std::size_t u = 0; u < units.units.size(); ++u)
     {
         CondensedUnit& unit = units.units[u];
@@ -5676,19 +5722,13 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
         const reduction::UnitSystem& system = *unit.system;
         const auto unitLocal = static_cast<std::size_t>(system.localDofCount());
         linalg::DenseMatrix unitLoads(budget, unitLocal, columns, "unit loads of the solution");
-        for (std::size_t c = 0; c < columns && hasAccelerations; ++c)
-            for (std::size_t mode = 0; mode < RIGID_BODY_MODE_COUNT; ++mode)
-            {
-                const double a = accelerations(mode, c);
-                if (a == 0.0)
-                    continue;
-                for (std::size_t l = 0; l < unitLocal; ++l)
-                    unitLoads(l, c) += unit.patternLoads(l, unit.loadPatternCount + mode) * a;
-            }
-        const linalg::DenseMatrix noUnitEnforced(budget, unitLocal, 0, "no unit enforced values");
+        linalg::DenseMatrix unitEnforced(budget, unitLocal, hasUnitEnforced ? columns : 0,
+                                         hasUnitEnforced ? "unit enforced values of the solution"
+                                                         : "no unit enforced values");
+        unitLoadsOf(u, unitLoads.view(), unitEnforced.view());
         linalg::DenseMatrix equationValues(budget, static_cast<std::size_t>(system.equationCount()), columns,
                                            "unit equations of the solution");
-        system.equationLoads(unitLoads.view(), noUnitEnforced.view(), equationValues.view(), budget);
+        system.equationLoads(unitLoads.view(), unitEnforced.view(), equationValues.view(), budget);
         const std::span<const std::int64_t> boundaryLocals = interface.unitLocalDofs(u);
         linalg::DenseMatrix boundaryValues(budget, boundaryLocals.size(), columns, "unit boundary displacements");
         for (std::size_t c = 0; c < columns; ++c)
@@ -5697,7 +5737,7 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
         ensureInteriorFactor(unit, m_record.units[u], kernels, m_inputs.cancellation, budget);
         unit.condensation->recover(equationValues.view(), boundaryValues.view(), kernels, m_inputs.cancellation);
         linalg::DenseMatrix unitDisplacements(budget, unitLocal, columns, "unit displacements of the solution");
-        system.expandSolution(equationValues.view(), noUnitEnforced.view(), unitDisplacements.view());
+        system.expandSolution(equationValues.view(), unitEnforced.view(), unitDisplacements.view());
         for (std::size_t l = 0; l < unitLocal; ++l)
         {
             const base::DofIndex dof = unit.modelDofOfLocal[l];
@@ -5714,6 +5754,108 @@ void CondensedStatics::solveLoads(const LoadGroup& group, linalg::ConstDenseMatr
     if (group.constraints != nullptr && group.constraints->formulation != nullptr)
         for (std::size_t c = 0; c < columns; ++c)
             group.constraints->formulation->fillExcluded(std::span<double>(&displacementsG(0, c), gSize));
+}
+
+CondensedStatics::CaseLoads CondensedStatics::solveCases(const LoadGroup& group,
+                                                         std::span<const std::size_t> subcases, bool recoversUnits,
+                                                         base::MemoryBudget& budget)
+{
+    const reduction::InterfaceProblem& interface = *group.interface;
+    const Units& units = *m_units;
+    const Loads& loads = *m_loads;
+    const auto gSize = static_cast<std::size_t>(m_inputs.model->dofMap().gSetSize());
+    const std::size_t columns = subcases.size();
+    const auto localDofs = static_cast<std::size_t>(interface.localDofCount());
+    // The load case of each column (the columns of the coefficients of the units' patterns and the interface's
+    // vectors).
+    std::vector<std::size_t> caseOf(columns); // bounded by the subcases
+    for (std::size_t c = 0; c < columns; ++c)
+    {
+        const bool isSolved = subcases[c] < loads.caseOfSubcase.size() &&
+                              loads.caseOfSubcase[subcases[c]] != static_cast<std::size_t>(-1);
+        if (!isSolved)
+            throw std::invalid_argument(base::concatenate({"CondensedStatics::solveCases: subcase index ",
+                                                           std::to_string(subcases[c]),
+                                                           " is not among the solved subcases of the run"}));
+        caseOf[c] = loads.caseOfSubcase[subcases[c]];
+    }
+    CaseLoads result{linalg::DenseMatrix(budget, gSize, columns, "condensed case displacements"),
+                     linalg::DenseMatrix(budget, gSize, columns, "condensed case applied loads"),
+                     linalg::DenseMatrix(budget, gSize, columns, "condensed case thermal loads")};
+
+    // The interface's vectors: their loads at the interface points (applied or thermal, and those of the interface
+    // problem's local DOFs) and their enforced values.
+    linalg::DenseMatrix local(budget, localDofs, columns, "interface loads of the cases");
+    linalg::DenseMatrix enforcedLocal(budget, localDofs, loads.hasEnforced ? columns : 0,
+                                      "interface enforced values of the cases");
+    const reduction::BasisCoefficients& interfaceAlpha = loads.interfaceBasis.coefficients();
+    for (std::size_t k = 0; k < loads.interfaceBasis.size(); ++k)
+        for (std::size_t c = 0; c < columns; ++c)
+        {
+            const double alpha = interfaceAlpha(k, caseOf[c]);
+            if (alpha == 0.0)
+                continue;
+            linalg::DenseMatrix& onPoints = loads.isThermalVector[k] != 0 ? result.thermal : result.applied;
+            for (auto t = loads.offsets[k]; t < loads.offsets[k + 1]; ++t)
+            {
+                const auto entry = static_cast<std::size_t>(t);
+                onPoints(static_cast<std::size_t>(loads.dofs[entry]), c) += alpha * loads.loadValues[entry];
+                const std::optional<std::int64_t> localDof = interface.localDofOf(loads.dofs[entry]);
+                if (!localDof)
+                    continue;
+                local(static_cast<std::size_t>(*localDof), c) += alpha * loads.loadValues[entry];
+                if (loads.hasEnforced)
+                    enforcedLocal(static_cast<std::size_t>(*localDof), c) += alpha * loads.enforcedValues[entry];
+            }
+        }
+    // Each unit's load patterns: condensed on its boundary (f*·α), and on its interior points as they are.
+    bool hasUnitEnforced = false;
+    for (std::size_t u = 0; u < units.units.size(); ++u)
+    {
+        const CondensedUnit& unit = units.units[u];
+        hasUnitEnforced = hasUnitEnforced || unit.hasEnforcedPatterns;
+        const reduction::BasisCoefficients& alphas = unit.basis.coefficients();
+        const linalg::DenseMatrix& condensed = unit.condensation->reducedUnit().patterns();
+        const std::span<const std::int64_t> boundaryLocals = interface.unitLocalDofs(u);
+        for (std::size_t k = 0; k < unit.loadPatternCount; ++k)
+            for (std::size_t c = 0; c < columns; ++c)
+            {
+                const double alpha = alphas(k, caseOf[c]);
+                if (alpha == 0.0)
+                    continue;
+                for (std::size_t i = 0; i < boundaryLocals.size(); ++i)
+                    local(static_cast<std::size_t>(boundaryLocals[i]), c) += condensed(i, k) * alpha;
+                linalg::DenseMatrix& onPoints = unit.isThermalPattern[k] != 0 ? result.thermal : result.applied;
+                for (std::size_t l = 0; l < unit.modelDofOfLocal.size(); ++l)
+                    if (unit.modelDofOfLocal[l] >= 0 && unit.isInteriorLocal[l] != 0)
+                        onPoints(static_cast<std::size_t>(unit.modelDofOfLocal[l]), c) +=
+                            alpha * unit.patternLoads(l, k);
+            }
+    }
+
+    // The interface problem, then the interiors of the recovered units from their patterns.
+    const auto patternLoadsOf =
+        [&](std::size_t u, linalg::DenseMatrixView unitLoads, linalg::DenseMatrixView unitEnforced)
+    {
+        const CondensedUnit& unit = units.units[u];
+        const reduction::BasisCoefficients& alphas = unit.basis.coefficients();
+        for (std::size_t k = 0; k < unit.loadPatternCount; ++k)
+            for (std::size_t c = 0; c < columns; ++c)
+            {
+                const double alpha = alphas(k, caseOf[c]);
+                if (alpha == 0.0)
+                    continue;
+                for (std::size_t l = 0; l < unitLoads.rows; ++l)
+                {
+                    unitLoads(l, c) += alpha * unit.patternLoads(l, k);
+                    if (unit.hasEnforcedPatterns)
+                        unitEnforced(l, c) += alpha * unit.patternEnforced(l, k);
+                }
+            }
+    };
+    solveOnInterface(group, local, enforcedLocal.view(), hasUnitEnforced, patternLoadsOf, recoversUnits,
+                     result.displacements.view(), budget);
+    return result;
 }
 
 void CondensedStatics::addInertialLoads(const LoadGroup& group, std::span<const double> acceleration,
@@ -5753,7 +5895,8 @@ void CondensedStatics::addInertialLoads(const LoadGroup& group, std::span<const 
 }
 
 void CondensedStatics::addStructureForces(const LoadGroup& group, std::span<const double> displacementsG,
-                                          std::span<const double> acceleration, std::span<double> forcesG,
+                                          std::span<const double> acceleration, std::span<const CaseWeight> cases,
+                                          std::span<double> forcesG,
                                           std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
                                           base::MemoryBudget& budget) const
 {
@@ -5761,6 +5904,13 @@ void CondensedStatics::addStructureForces(const LoadGroup& group, std::span<cons
     const AnalysisModel& model = *m_inputs.model;
     const assembly::DofMap& dofMap = model.dofMap();
     const Units& units = *m_units;
+    const Loads& loads = *m_loads;
+    for (const CaseWeight& weight : cases)
+        if (weight.subcase >= loads.caseOfSubcase.size() ||
+            loads.caseOfSubcase[weight.subcase] == static_cast<std::size_t>(-1))
+            throw std::invalid_argument(base::concatenate({"CondensedStatics::addStructureForces: subcase index ",
+                                                           std::to_string(weight.subcase),
+                                                           " is not among the solved subcases of the run"}));
     // K_e·u_e of the elements of the interface and of the recovered units.
     addElementForces(model.elementSet(), dofMap, displacementsG, units.excludedElements.span(), forcesG,
                      m_inputs.cancellation);
@@ -5778,6 +5928,10 @@ void CondensedStatics::addStructureForces(const LoadGroup& group, std::span<cons
             if (const std::optional<base::DofIndex> dof = interface.modelDofOf(locals[i]))
                 boundaryDisplacements(i, 0) = displacementsG[static_cast<std::size_t>(*dof)];
         linalg::DenseMatrix coefficients(budget, reduced.patterns().columns(), 1, "unit pattern coefficients");
+        const reduction::BasisCoefficients& alphas = unit.basis.coefficients();
+        for (const CaseWeight& weight : cases)
+            for (std::size_t k = 0; k < unit.loadPatternCount; ++k)
+                coefficients(k, 0) += weight.factor * alphas(k, loads.caseOfSubcase[weight.subcase]);
         for (std::size_t mode = 0; mode < RIGID_BODY_MODE_COUNT && !acceleration.empty() &&
                                    unit.loadPatternCount + mode < coefficients.rows();
              ++mode)

@@ -55,6 +55,7 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Modal derivatives](../wasm/test/cases/modal-derivatives.mjs) | Mode-selected fields, normalization, bordered derivatives and root/field Hessian products |
 | [Buckling derivatives](../wasm/test/cases/buckling-derivatives.mjs) | Mechanical preload tangents, load sharing, simple-root curvature and shell geometric stiffness |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |
+| [Trim design](../wasm/test/cases/trim-design.mjs) | Trims with a weighting of the forces, given pressures, controller vectors (forces on the structure or on the aerodynamic mesh), schedules, thermal loads, enforced displacements and slender bodies below and above Mach 1 (below, also with a weighting of their forces); divergence pressures (analytic spring case and differences); Hessian products of each |
 
 For example, run the bar/beam cases with the same watchdog as the full suite:
 

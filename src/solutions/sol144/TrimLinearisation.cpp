@@ -3,7 +3,10 @@
 
 #include "TrimStructure.hpp"
 
+#include "oos/aero/supersonic/ConstantPressurePanels.hpp"
+
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace oos::solutions
@@ -21,7 +24,8 @@ void requireGSize(std::span<const double> values, std::size_t gSize, const char*
                                                        " (the g set), found ", std::to_string(values.size())}));
 }
 
-// The g-set loads of the box forces q·Δcp_j·A_j through the splines (the trimmed loads of TrimSolution::run), on the
+// The g-set loads of the forces q·Δcp_j·A_j of the pressures of the lattice through the splines, weighted first with
+// a weighting of the forces and the force map of the slender bodies (the trimmed loads of TrimSolution::run), on the
 // aerodynamic model `side` of the subcase.
 std::vector<double> boxLoadsOf(const TrimLinearisation::State& state, const AeroSide& side,
                                std::span<const double> pressures, double q)
@@ -32,8 +36,122 @@ std::vector<double> boxLoadsOf(const TrimLinearisation::State& state, const Aero
     for (std::size_t j = 0; j < n; ++j)
         forces[j] = q * pressures[j] * (*side.boxes)[j].area;
     std::vector<double> loads(static_cast<std::size_t>(dofMap.gSetSize()), 0.0);
-    addPointLoads(side.splines->structuralLoads(forces), dofMap, loads);
+    addPointLoads(structuralLoadsOf(*side.splines, *side.weighting, forces), dofMap, loads);
     return loads;
+}
+
+// Adds Σ_x values_x·columns(:, c_x) to `loads`, c_x the column of the loads of variable x beside the lattice's
+// (TrimSubcaseState::loadColumnOf), `columns` its loads or their rates along q; `withIntercept`: the column of the
+// intercept too, of value 1.
+void addUserLoads(const TrimSubcaseState& subcase, const linalg::DenseMatrix& columns, std::span<const double> values,
+                  bool withIntercept, std::span<double> loads)
+{
+    if (columns.columns() == 0)
+        return;
+    const auto addColumn = [&](std::size_t column, double value)
+    {
+        for (std::size_t dof = 0; dof < loads.size(); ++dof)
+            loads[dof] += value * columns(dof, column);
+    };
+    for (std::size_t x = 0; x < values.size(); ++x)
+        if (subcase.loadColumnOf[x] != NO_COLUMN && values[x] != 0.0)
+            addColumn(subcase.loadColumnOf[x], values[x]);
+    if (withIntercept && subcase.interceptLoadColumn != NO_COLUMN)
+        addColumn(subcase.interceptLoadColumn, 1.0);
+}
+
+// Σ_x values_x·Δcp_e,x: the pressures a weighting keeps apart for the values `values` of the variables; empty when
+// the subcase keeps none apart.
+std::vector<double> givenPressuresOf(const TrimSubcaseState& subcase, std::span<const double> values)
+{
+    if (subcase.given.rows() == 0)
+        return {};
+    std::vector<double> pressures(subcase.given.rows(), 0.0); // bounded by the boxes
+    for (std::size_t x = 0; x < values.size(); ++x)
+        for (std::size_t j = 0; j < pressures.size(); ++j)
+            pressures[j] += subcase.given(j, x) * values[x];
+    return pressures;
+}
+
+// The forces q·Δcp·A of the pressures of the lattice at the force points of the boxes, through `rate` (the rate of
+// the splines along a shape), weighted first as the trimmed loads are; and those of the pressures kept apart and the
+// loads given at the centers per unit q (`center`, empty: none), as they are.
+std::vector<aero::SplineMatrix::PointLoad> boxLoadRatesOf(const AeroSide& side, const aero::SplineMatrix& rate,
+                                                          std::span<const double> lattice,
+                                                          std::span<const double> given,
+                                                          std::span<const double> center, double q)
+{
+    const std::size_t n = side.boxes->size();
+    std::vector<double> forces(n, 0.0); // bounded by the boxes
+    for (std::size_t j = 0; j < n; ++j)
+        forces[j] = q * lattice[j] * (*side.boxes)[j].area;
+    std::vector<aero::SplineMatrix::PointLoad> loads = structuralLoadsOf(rate, *side.weighting, forces);
+    if (!given.empty())
+    {
+        for (std::size_t j = 0; j < n; ++j)
+            forces[j] = q * given[j] * (*side.boxes)[j].area;
+        const std::vector<aero::SplineMatrix::PointLoad> apart = rate.structuralLoads(forces);
+        loads.insert(loads.end(), apart.begin(), apart.end());
+    }
+    if (!center.empty())
+    {
+        const aero::CenterLoads centerLoads = centerLoadsOf(center, q);
+        const std::vector<aero::SplineMatrix::PointLoad> apart =
+            rate.structuralLoads(centerLoads.forces, centerLoads.moments);
+        loads.insert(loads.end(), apart.begin(), apart.end());
+    }
+    return loads;
+}
+
+// The inverse iteration of the vectors of a divergence root (divergenceDirections). The shift σ = μ·(1 + 10⁻⁸): each
+// step multiplies the share of any other eigenvalue μ_i by |μ − σ|/|μ_i − σ|, 10⁻⁸·μ over the gap, while the pivots of
+// the factor of E − σ·D stay well above rounding. The steps stop when the vector changes by less than
+// DIVERGENCE_SETTLED (relative to its largest entry), at most DIVERGENCE_STEPS.
+constexpr double DIVERGENCE_SHIFT = 1e-8;
+constexpr double DIVERGENCE_SETTLED = 1e-13;
+constexpr int DIVERGENCE_STEPS = 30;
+// Two roots closer than this, relative to the larger, are one repeated root: its derivative is not that of one
+// eigenvalue (and the gap would slow the iteration down).
+constexpr double REPEATED_ROOT = 1e-6;
+// zᵀ·D·p below this share of |z|·|D·p| is a defective root (its left and right vectors orthogonal through D).
+constexpr double DEFECTIVE_ROOT = 1e-12;
+
+// The right eigenvector of the pencil (E, D) at the eigenvalue nearest the shift, `shifted` the factor of E − σ·D:
+// (E − σ·D)·x_{k+1} = D·x_k, x normalised by its largest entry. With `isLeft`, `shifted` the factor of (E − σ·D)ᵀ and
+// D read transposed: the left eigenvector.
+std::vector<double> inverseIteration(const linalg::DenseLu& shifted, const linalg::DenseMatrix& d, bool isLeft)
+{
+    const std::size_t n = d.rows();
+    std::vector<double> x(n, 0.0); // bounded by the boxes
+    std::vector<double> next(n, 0.0);
+    for (std::size_t j = 0; j < n; ++j)
+        x[j] = 1.0 + 0.5 * std::sin(1.0 + static_cast<double>(j)); // a start without the symmetry of the planform
+    for (int step = 0; step < DIVERGENCE_STEPS; ++step)
+    {
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            double sum = 0.0;
+            for (std::size_t j = 0; j < n; ++j)
+                sum += (isLeft ? d(j, i) : d(i, j)) * x[j];
+            next[i] = sum;
+        }
+        shifted.solve(linalg::DenseMatrixView{next.data(), n, 1, n});
+        std::size_t largest = 0;
+        for (std::size_t i = 1; i < n; ++i)
+            if (std::abs(next[i]) > std::abs(next[largest]))
+                largest = i;
+        const double scale = next[largest];
+        double change = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            next[i] /= scale;
+            change = std::max(change, std::abs(next[i] - x[i]));
+        }
+        x.swap(next);
+        if (change <= DIVERGENCE_SETTLED)
+            break;
+    }
+    return x;
 }
 
 } // namespace
@@ -169,8 +287,13 @@ bool TrimLinearisation::supportsTransferRates(bool movesElements) const
                               (formulation && !formulation->excludedDofs().empty())))
             return false;
     }
+    // Applied and thermal loads move with the grid points and the elements a shape moves.
     for (const auto& subcase : m_state->staticSubcases)
-        if (subcase.load)
+        if (subcase.load || subcase.temperatureLoad)
+            return false;
+    // The loads of a force vector are given on the structure: a shape moves the grid points they act on.
+    for (const TrimSubcaseState& subcase : m_state->subcases)
+        if (subcase.hasForceVectors)
             return false;
     for (const auto& side : m_state->sides)
     {
@@ -197,6 +320,23 @@ std::size_t TrimLinearisation::aerodynamicModelOf(std::size_t subcase) const
     return m_state->subcases.at(subcase).side;
 }
 
+bool TrimLinearisation::movesSplinePoints(const Velocity& velocity) const
+{
+    for (const auto& side : m_state->sides)
+    {
+        if (!side) // no subcase in this flow regime
+            continue;
+        for (const auto& spline : side->splines->splines())
+            for (const std::int32_t node : spline.nodes)
+            {
+                const base::Vec3 move = velocity(node);
+                if (move[0] != 0.0 || move[1] != 0.0 || move[2] != 0.0)
+                    return true;
+            }
+    }
+    return false;
+}
+
 aero::SplineMatrix TrimLinearisation::splineRate(std::size_t subcase, const aero::SplineMatrix::Velocity& velocity,
                                                  base::MemoryBudget& budget) const
 {
@@ -205,7 +345,6 @@ aero::SplineMatrix TrimLinearisation::splineRate(std::size_t subcase, const aero
 
 TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subcase, const aero::SplineMatrix& rate,
                                                                 std::span<const assembly::LocalConstraintRows> spiders,
-                                                                std::span<const double> pressures,
                                                                 base::MemoryBudget& budget) const
 {
     const auto& state = m_state->subcases.at(subcase);
@@ -213,23 +352,25 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
     const auto& system = *m_state->groups[state.group]->system;
     const auto& map = m_state->model->dofMap();
     const auto& gm = system.gm();
+    const std::size_t n = side.boxes->size();
     TransferRate result;
     result.load.resize(gSetSize());
-    std::vector<double> forces(pressures.size());
-    for (std::size_t i = 0; i < forces.size(); ++i)
-        forces[i] = state.dynamicPressure * pressures[i] * (*side.boxes)[i].area;
-    addPointLoads(rate.structuralLoads(forces), map, result.load);
-    linalg::DenseMatrix slopes(budget, forces.size(), 1, "explicit spline normalwash rate");
+    addPointLoads(boxLoadRatesOf(side, rate, state.latticePressures, state.givenPressures, state.givenCenterLoads,
+                                 state.dynamicPressure),
+                  map, result.load);
+    linalg::DenseMatrix slopes(budget, n, 1, "explicit spline normalwash rate");
     slopesOf(rate, map, state.displacements, slopes.view(), 0);
-    result.slopes.assign(slopes.data(), slopes.data() + forces.size());
+    result.slopes.assign(slopes.data(), slopes.data() + n);
     if (!spiders.empty())
     {
         // E expands independent DOFs. du = E dv + dE v. The reduced right hand side contains
-        // dE^T(P-Ku) - E^T K dE v in addition to the derivative of the applied aero load.
+        // dE^T(P-Ku) - E^T K dE v in addition to the derivative of the applied aero load. P: the trimmed loads of the
+        // lattice and those beside them (the pressures kept apart; force vectors have no rate here).
         result.imposed = assembly::imposedRate(gm, spiders, state.displacements);
         system.fillExcluded(result.imposed);
         std::vector<double> product(gSetSize());
-        std::vector<double> residual = boxLoadsOf(*m_state, side, pressures, state.dynamicPressure);
+        std::vector<double> residual = boxLoadsOf(*m_state, side, state.latticePressures, state.dynamicPressure);
+        addUserLoads(state, state.userLoads, state.values, true, residual);
         system.kgg().multiply(result.imposed, product);
         for (std::size_t i = 0; i < product.size(); ++i)
             result.load[i] -= product[i];
@@ -244,29 +385,74 @@ TrimLinearisation::TransferRate TrimLinearisation::transferRate(std::size_t subc
                 for (const auto& term : spider.row(i))
                     result.load[term.dof] += term.coefficient * residual[spider.dependents[i]];
         slopesOf(*side.splines, map, result.imposed, slopes.view(), 0);
-        for (std::size_t i = 0; i < forces.size(); ++i)
+        for (std::size_t i = 0; i < n; ++i)
             result.slopes[i] += slopes(i, 0);
     }
     return result;
 }
 
-std::vector<double> TrimLinearisation::dynamicPressureLoad(std::size_t subcase, std::span<const double> trimmed,
-                                                           std::optional<std::size_t> variable, bool unrestrained) const
+std::vector<double> TrimLinearisation::dynamicPressureLoad(std::size_t subcase, std::optional<std::size_t> variable,
+                                                           bool unrestrained) const
 {
     const auto& state = m_state->subcases.at(subcase);
     const AeroSide& side = *m_state->sides[state.side];
+    // The loads of the lattice are q times those of its pressures; beside them, the part of the user loads
+    // proportional to q (the pressures kept apart, the force vectors per unit of q).
     if (!variable)
-        return boxLoadsOf(*m_state, side, trimmed, 1.0);
+    {
+        std::vector<double> loads = boxLoadsOf(*m_state, side, state.latticePressures, 1.0);
+        addUserLoads(state, state.userLoadRates, state.values, true, loads);
+        return loads;
+    }
     const auto& columns = unrestrained ? state.unrestrained : state.restrained;
-    return boxLoadsOf(*m_state, side, {columns.data() + *variable * columns.leadingDimension(), columns.rows()}, 1.0);
+    std::vector<double> loads =
+        boxLoadsOf(*m_state, side, {columns.data() + *variable * columns.leadingDimension(), columns.rows()}, 1.0);
+    std::vector<double> unit(state.trimCase.settings.size(), 0.0);
+    unit[*variable] = 1.0;
+    addUserLoads(state, state.userLoadRates, unit, false, loads);
+    return loads;
 }
 
 void TrimLinearisation::recoverLoadDerivative(std::size_t subcase, StateDerivative& derivative,
                                               double dynamicPressure) const
 {
     const AeroSide& side = *m_state->sides[m_state->subcases.at(subcase).side];
-    boxResultants(*side.boxes, derivative.pressures, dynamicPressure, derivative.boxForces, derivative.boxMoments);
-    derivative.hingeMoments = side.hinges->momentsOf(derivative.pressures, dynamicPressure);
+    // The pressures of the lattice give the weighted forces and moments at the centers of the boxes, as the trimmed
+    // ones of TrimSolution::run (the moment of the output is minus the one that works in the slope); those kept apart
+    // their forces as they are.
+    std::vector<double> lattice = derivative.pressures; // bounded by the boxes
+    addGivenOnLiftingBoxes(*side.boxes, lattice, derivative.givenPressures, -1.0);
+    boxResultants(*side.boxes, lattice, dynamicPressure, derivative.boxForces, derivative.boxMoments);
+    if (!side.weighting->isIdentity())
+    {
+        const aero::CenterLoads weighted = side.weighting->centerLoadsOf(derivative.boxForces);
+        derivative.boxForces = weighted.forces;
+        for (std::size_t j = 0; j < derivative.boxMoments.size(); ++j)
+            derivative.boxMoments[j] = -weighted.moments[j];
+    }
+    derivative.hingeMoments = side.hinges->momentsOf(lattice, dynamicPressure);
+    // The loads given at the centers move with their variables, as they are.
+    if (!derivative.givenCenterLoads.empty())
+    {
+        const aero::CenterLoads center = centerLoadsOf(derivative.givenCenterLoads, dynamicPressure);
+        addCenterLoadsToResults(center, derivative.boxForces, derivative.boxMoments);
+        const std::vector<double> hinges = side.plainHinges->momentsOf(center);
+        for (std::size_t s = 0; s < hinges.size(); ++s)
+            derivative.hingeMoments[s] += hinges[s];
+    }
+    if (derivative.givenPressures.empty())
+        return;
+    std::vector<double> forces;  // bounded by the boxes
+    std::vector<double> moments; // bounded by the boxes
+    boxResultants(*side.boxes, derivative.givenPressures, dynamicPressure, forces, moments);
+    const std::vector<double> hinges = side.plainHinges->momentsOf(derivative.givenPressures, dynamicPressure);
+    for (std::size_t j = 0; j < forces.size(); ++j)
+    {
+        derivative.boxForces[j] += forces[j];
+        derivative.boxMoments[j] += moments[j];
+    }
+    for (std::size_t s = 0; s < hinges.size(); ++s)
+        derivative.hingeMoments[s] += hinges[s];
 }
 
 TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
@@ -304,14 +490,25 @@ TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
             inertial += modes(dof, k) * inertialLoad[dof];
         constant[k] = q * aerodynamic + inertial;
     }
-    // The free variables of the same trim system, the fixed ones held (their values do not move with the design).
+    // The free variables of the same trim system, the fixed ones held (their values do not move with the design), the
+    // linked ones by their links, and the scheduled ones by the slope of their schedule at the trimmed angle of attack
+    // (the line of the interval it is in moves with it).
     aero::TrimCase held = state.trimCase;
     for (aero::TrimSetting& setting : held.settings)
         if (setting.state == aero::TrimVariableState::Fixed)
             setting.value = 0.0;
+    const std::optional<std::size_t> angle = state.trimCase.find(aero::AERODYNAMIC_RIGID_BODY_LABELS[0]);
+    const double trimmedAngle = angle ? state.values[*angle] : 0.0;
+    std::vector<aero::TrimSchedule> tangents; // bounded by the control surfaces
+    for (const aero::TrimSchedule& schedule : state.schedules)
+        tangents.push_back(schedule.tangentAt(trimmedAngle));
+    aero::TrimSystemInputs inputs;
+    inputs.equations = &state.equations;
+    inputs.constant = constant;
+    inputs.schedules = tangents;
 
     StateDerivative derivative;
-    derivative.variables = aero::TrimSystem::solve(held, state.equations, constant, budget);
+    derivative.variables = aero::TrimSystem::solve(held, inputs, budget).values;
     derivative.supportAccelerations.assign(r, 0.0);
     derivative.pressures = particular;
     for (std::size_t x = 0; x < m; ++x)
@@ -321,11 +518,25 @@ TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
         for (std::size_t j = 0; j < n; ++j)
             derivative.pressures[j] += state.restrained(j, x) * derivative.variables[x];
     }
+    // The pressures a weighting keeps apart move with their variables; they join the pressures of the derivative (as
+    // the trimmed pressures hold them) after the loads of the lattice's are formed.
+    derivative.givenPressures = givenPressuresOf(state, derivative.variables);
+    derivative.givenCenterLoads = combinedColumns(state.givenCenter, derivative.variables);
+    const aero::AeroBoxes& boxes = *m_state->sides[state.side]->boxes;
+    const auto addGiven = [&derivative, &boxes]
+    { addGivenOnLiftingBoxes(boxes, derivative.pressures, derivative.givenPressures); };
     if (!withDisplacements)
+    {
+        addGiven();
         return derivative;
+    }
 
-    // du = K⁻¹·(q·T·dΔcp − M·D_r·dü_r + Q), every DOF the outputs read (the condensed path recovers its units).
-    const std::vector<double> boxLoads = boxLoadsOf(*m_state, *m_state->sides[state.side], derivative.pressures, q);
+    // du = K⁻¹·(q·T·dΔcp + Σ_x P_x·dx_x − M·D_r·dü_r + Q), every DOF the outputs read (the condensed path
+    // recovers its units); P_x the loads of variable x beside the lattice's (its force vectors, its pressures kept
+    // apart).
+    std::vector<double> boxLoads = boxLoadsOf(*m_state, *m_state->sides[state.side], derivative.pressures, q);
+    addUserLoads(state, state.userLoads, derivative.variables, false, boxLoads);
+    addGiven();
     linalg::DenseMatrix loads(budget, gSize, 1, "trim derivative loads");
     for (std::size_t dof = 0; dof < gSize; ++dof)
         loads(dof, 0) = boxLoads[dof] + load[dof];
@@ -364,9 +575,15 @@ TrimLinearisation::Directions TrimLinearisation::coefficientState(std::size_t su
     const std::size_t n = m_state->sides[state.side]->boxes->size();
     const double q = state.dynamicPressure;
     linalg::DenseMatrix& column = isUnrestrained ? state.unrestrained : state.restrained;
-    const std::vector<double> boxLoads =
+    // The loads of a unit value of the variable: those of its pressures, and P_x beside them (its force vectors, its
+    // pressures kept apart), which do not depend on the design.
+    std::vector<double> boxLoads =
         boxLoadsOf(*m_state, *m_state->sides[state.side], std::span<const double>(&column(0, variable), n), q);
-    // ü_r(x) restrained; a_x = m_rr⁻¹·D_rᵀ·q·T·Δcp_x unrestrained (the inertia of the free body).
+    std::vector<double> unit(state.trimCase.settings.size(), 0.0);
+    unit[variable] = 1.0;
+    addUserLoads(state, state.userLoads, unit, false, boxLoads);
+    const std::size_t loadColumn = state.loadColumnOf.empty() ? NO_COLUMN : state.loadColumnOf[variable];
+    // ü_r(x) restrained; a_x = m_rr⁻¹·D_rᵀ·(q·T·Δcp_x + P_x) unrestrained (the inertia of the free body).
     linalg::DenseMatrix accelerations(budget, r, r > 0 ? 1 : 0, "coefficient accelerations");
     for (std::size_t k = 0; k < r; ++k)
     {
@@ -378,7 +595,7 @@ TrimLinearisation::Directions TrimLinearisation::coefficientState(std::size_t su
         double work = 0.0;
         for (std::size_t j = 0; j < n; ++j)
             work += groupSide.flexibility.supportLoads(k, j) * column(j, variable);
-        accelerations(k, 0) = q * work;
+        accelerations(k, 0) = q * work + (loadColumn != NO_COLUMN ? state.userSupportLoads(k, loadColumn) : 0.0);
     }
     if (isUnrestrained)
         groupSide.supportMass->solve(accelerations.view());
@@ -476,6 +693,102 @@ TrimLinearisation::CoefficientDerivative TrimLinearisation::coefficientStateDeri
                                                        : std::span<const double>{};
     derivative.motions = supportMotion(subcase, supportValues);
     return derivative;
+}
+
+std::vector<base::EntityId> TrimLinearisation::divergenceSubcases() const
+{
+    std::vector<base::EntityId> labels;
+    for (const DivergenceSubcaseState& divergence : m_state->divergences)
+        labels.push_back(divergence.label);
+    return labels;
+}
+
+TrimLinearisation::DivergenceDirections TrimLinearisation::divergenceDirections(base::EntityId subcase,
+                                                                                std::size_t machIndex,
+                                                                                std::size_t root,
+                                                                                base::MemoryBudget& budget) const
+{
+    const auto isTheSubcase = [&](const DivergenceSubcaseState& candidate) { return candidate.label == subcase; };
+    const auto found = std::find_if(m_state->divergences.begin(), m_state->divergences.end(), isTheSubcase);
+    if (found == m_state->divergences.end() || machIndex >= found->machs.size())
+        throw base::SolverError(base::concatenate({"the derivative of a divergence pressure: subcase ",
+                                                   std::to_string(subcase),
+                                                   " has no divergence analysis at that Mach number"}));
+    const DivergenceMachResult& result = found->machs[machIndex];
+    const std::vector<double>& roots = result.dynamicPressures;
+    const std::string where = base::concatenate({"the derivative of divergence root ", std::to_string(root),
+                                                 " of subcase ", std::to_string(subcase), " at Mach ",
+                                                 std::to_string(result.mach)});
+    if (root < 1 || root > roots.size())
+        throw base::SolverError(base::concatenate({where, ": the analysis found ", std::to_string(roots.size()),
+                                                   " roots there"}));
+    const double q = roots[root - 1];
+    for (const std::size_t other : {root - 1, root + 1})
+        if (other >= 1 && other <= roots.size() &&
+            std::abs(roots[other - 1] - q) <= REPEATED_ROOT * std::max(std::abs(q), std::abs(roots[other - 1])))
+            throw base::SolverError(base::concatenate(
+                {where, ": roots ", std::to_string(std::min(root, other)), " and ",
+                 std::to_string(std::max(root, other)),
+                 " are one repeated root, whose pressure has no derivative of its own; constrain the lower one"}));
+
+    // The pencil (E, D) of the root: the slopes of its constraint set and the normalwash factors at its Mach number.
+    const std::size_t sideIndex = m_state->sideTable.indexOf(result.mach);
+    const AeroSide& side = *m_state->sides[sideIndex];
+    TrimGroup& group = *m_state->groups[found->group];
+    const linalg::DenseMatrix& slopes = group.sides[sideIndex]->flexibility.slopes;
+    const aero::AeroBoxes& boxes = *side.boxes;
+    const std::size_t n = boxes.size();
+    const linalg::DenseMatrix d = aero::steadyNormalwashFactors(boxes, result.mach, m_state->reference.symmetryXz,
+                                                                m_state->reference.symmetryXy, budget);
+    const double sigma = (1.0 + DIVERGENCE_SHIFT) / q;
+    linalg::DenseMatrix shifted(budget, n, n, "divergence shifted pencil");
+    linalg::DenseMatrix transposed(budget, n, n, "divergence shifted pencil, transposed");
+    for (std::size_t j = 0; j < n; ++j)
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            shifted(i, j) = slopes(i, j) - sigma * d(i, j);
+            transposed(j, i) = shifted(i, j);
+        }
+    const linalg::DenseLu rightFactor(std::move(shifted), budget);
+    const linalg::DenseLu leftFactor(std::move(transposed), budget);
+    if (rightFactor.isSingular() || leftFactor.isSingular())
+        throw base::SolverError(base::concatenate({where, ": the shifted pencil is singular"}));
+    const std::vector<double> p = inverseIteration(rightFactor, d, false);
+    const std::vector<double> z = inverseIteration(leftFactor, d, true);
+    double zDp = 0.0;
+    double zSize = 0.0;
+    double dpSize = 0.0;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        double dp = 0.0;
+        for (std::size_t j = 0; j < n; ++j)
+            dp += d(i, j) * p[j];
+        zDp += z[i] * dp;
+        zSize += std::abs(z[i]);
+        dpSize = std::max(dpSize, std::abs(dp));
+    }
+    if (std::abs(zDp) <= DEFECTIVE_ROOT * zSize * dpSize)
+        throw base::SolverError(base::concatenate({where, ": the root is defective (its left and right vectors are "
+                                                          "orthogonal), and its pressure has no derivative"}));
+
+    // u = K⁻¹·T·p (the forces p_j·A_j of the mode, weighted as the slopes E were made) and v = K⁻¹·Sᵀ·z, in one solve.
+    const assembly::DofMap& dofMap = m_state->model->dofMap();
+    const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
+    linalg::DenseMatrix loads(budget, gSize, 2, "divergence loads");
+    std::vector<double> forces(n, 0.0); // bounded by the boxes
+    for (std::size_t j = 0; j < n; ++j)
+        forces[j] = p[j] * boxes[j].area;
+    addPointLoads(structuralLoadsOf(*side.splines, *side.weighting, forces), dofMap,
+                  std::span<double>(&loads(0, 0), gSize));
+    addPointLoads(side.splines->slopeLoads(z), dofMap, std::span<double>(&loads(0, 1), gSize));
+    const linalg::DenseMatrix noAccelerations(budget, group.structure->supportCount(), 0, "no support accelerations");
+    linalg::DenseMatrix displacements(budget, gSize, 2, "divergence mode and adjoint");
+    group.structure->solve(loads.view(), noAccelerations.view(), displacements.view(), false, budget);
+    DivergenceDirections directions;
+    directions.mode.assign(&displacements(0, 0), &displacements(0, 0) + gSize);
+    directions.adjoint.assign(&displacements(0, 1), &displacements(0, 1) + gSize);
+    directions.scale = q * q / zDp;
+    return directions;
 }
 
 } // namespace oos::solutions

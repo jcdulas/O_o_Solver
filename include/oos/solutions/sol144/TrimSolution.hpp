@@ -15,6 +15,8 @@
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/linalg/kernels/KernelKind.hpp"
 #include "oos/output/arrays/ResultArrays.hpp"
+#include "oos/output/monitors/ChordStripCoefficients.hpp"
+#include "oos/output/monitors/MonitorDisplacementPoint.hpp"
 #include "oos/output/monitors/MonitorPoint1.hpp"
 #include "oos/output/monitors/MonitorPoint3.hpp"
 #include "oos/reduction/cache/CondensationCache.hpp"
@@ -58,6 +60,10 @@ struct TrimOptions
     std::vector<output::MonitorPoint1Definition> monitorPoints;
     // The MonitorNodeForceSum3 of the model, their GRIDSET and ELEMSET expanded (output::MonitorPoint3).
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
+    // The MonitorDisplacement of the model, their components resolved (output::MonitorDisplacementPoint).
+    std::vector<output::MonitorDisplacementDefinition> monitorDisplacements;
+    // The MonitorChordNormalCoeffs of the model, their panels resolved to their boxes (output::ChordStripCoefficients).
+    std::vector<output::ChordCoefficientsDefinition> chordCoefficients;
     // The aerodynamic configuration (Case Control AECONFIG; AEROSG2D by default).
     std::string configuration = "AEROSG2D";
     // The condensed path: stop after its memory plan (CondensedStatics::Inputs::plansOnly), nothing condensed nor
@@ -161,6 +167,19 @@ struct TrimSubcaseResult
     // The resultant of each MonitorNodeForceSum3 (TrimResults::monitorPoints3, in that order) in the trimmed state: the
     // six loads along and about the axes of its CD.
     std::vector<std::array<double, 6>> monitor3Loads;
+    // The displacement of each MonitorDisplacement (TrimResults::monitorDisplacements, in that order) in the trimmed
+    // state, relative to the supports: the translations along and the rotations about the axes of its CD, NaN on a
+    // component its points do not fix.
+    std::vector<std::array<double, 6>> monitorDisplacements;
+    // The strip coefficients of each MonitorChordNormalCoeffs (TrimResults::chordStrips, in that order): Cn and Cm of
+    // each strip, rigid (the pressures of the rigid configuration at the trimmed variables), then elastic restrained
+    // (the trimmed pressures).
+    struct ChordCoefficients
+    {
+        std::vector<double> rigid;             // Cn, Cm of each strip
+        std::vector<double> elasticRestrained; // Cn, Cm of each strip
+    };
+    std::vector<ChordCoefficients> chordCoefficients;
     // The trimmed displacements, g set (one value per DOF of assembly::DofMap): relative to the supports (u_r = 0),
     // the constrained DOFs zero, the m set from Gm.
     base::BudgetedBuffer<double> displacements;
@@ -224,6 +243,14 @@ struct TrimResults
     // hinge moments.
     std::vector<output::MonitorPoint1Definition> monitorPoints;
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
+    std::vector<output::MonitorDisplacementDefinition> monitorDisplacements;
+    // The MonitorChordNormalCoeffs: each with its strips (their boxes, leading edges, chords and areas).
+    struct ChordStripPoint
+    {
+        output::ChordCoefficientsDefinition definition;
+        std::vector<output::ChordStrip> strips;
+    };
+    std::vector<ChordStripPoint> chordStrips;
     std::vector<base::Diagnostic> diagnostics;
     std::vector<std::string> singularityTables;
     std::int64_t gSetSize = 0;

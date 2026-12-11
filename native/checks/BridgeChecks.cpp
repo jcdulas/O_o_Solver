@@ -112,6 +112,20 @@ constexpr double WING_SPRING = 1000.0;
 constexpr double WING_TRIM_MACH = 0.3;
 constexpr double DIVERGENCE_TOLERANCE = 1.0e-9;
 
+// The design of a deck without a subcase: the tip displacement of the rod is the objective and may not pass this
+// bound, both selected in the Case Control, whose global section is then the one subcase (solved as subcase 1).
+constexpr std::int32_t ROD_CONSTRAINT_SET = 30;
+constexpr double ROD_DISPLACEMENT_BOUND = 0.02;
+
+// Two rods side by side, each with a unit mass at its free end and nothing else that weighs: two modes, one per rod,
+// of eigenvalue E A / L. The area of the first rod is designed from 2 (its mode under the mode of the second rod, of
+// area 4) to 6 (above it): the mode of the first rod is the first mode at the initial design and the second at the
+// other, where its eigenvalue is 1000 x 6 / 3.
+constexpr std::int32_t FIRST_MODE_RESPONSE = 40;
+constexpr double TRACKED_AREA = 6.0;
+constexpr double TRACKED_EIGENVALUE = 2000.0;
+constexpr double OTHER_ROD_EIGENVALUE = 1000.0 * 4.0 / 3.0;
+
 // A card without a comment, in the form its fields select.
 oor::api::CardInput card(std::string type, std::vector<Field> fields)
 {
@@ -195,6 +209,69 @@ Cards rodDesignCards()
              {integer(ROD_RESPONSE), text("TIP"), text("Displacement"), {}, {}, integer(1), {}, integer(ROD_FREE_NODE)},
              {},
              {}}};
+}
+
+// The two rods of the mode tracking check, with the area of the first as the design variable and the eigenvalue of
+// the first mode as the response.
+Cards twoRodsCards()
+{
+    return {
+        {"Node", {integer(1), {}, real(0), real(0), real(0)}, {}, {}},
+        {"Node", {integer(2), {}, real(3), real(0), real(0)}, {}, {}},
+        {"Node", {integer(3), {}, real(0), real(1), real(0)}, {}, {}},
+        {"Node", {integer(4), {}, real(3), real(1), real(0)}, {}, {}},
+        {"Rod2", {integer(1), integer(1), integer(1), integer(2)}, {}, {}},
+        {"Rod2", {integer(2), integer(2), integer(3), integer(4)}, {}, {}},
+        {"RodProp", {integer(1), integer(1), real(2)}, {}, {}},
+        {"RodProp", {integer(2), integer(1), real(4)}, {}, {}},
+        {"IsoMat", {integer(1), real(1000), {}, real(0.3), real(0)}, {}, {}},
+        {"PointMassInertia", {integer(11), integer(2), {}, real(1)}, {}, {}},
+        {"PointMassInertia", {integer(12), integer(4), {}, real(1)}, {}, {}},
+        {"SinglePointConstrList", {integer(1), integer(123456), integer(1), integer(3)}, {}, {}},
+        {"SinglePointConstrList", {integer(1), integer(23456), integer(2), integer(4)}, {}, {}},
+        {"LanczosEigenMethod", {integer(10), {}, {}, integer(2)}, {}, {}},
+        {"DesignVar", {integer(1), text("AREA"), real(2), real(0.5), real(10)}, {}, {}},
+        {"DesignPropRelation1",
+         {integer(1), text("RodProp"), integer(1), text("area"), {}, {}, {}, integer(1), real(1)},
+         {},
+         {}},
+        {"DesignResp1", {integer(FIRST_MODE_RESPONSE), text("L1"), text("Eigenvalue"), {}, {}, integer(1)}, {}, {}}};
+}
+
+// A deck of normal modes with one subcase: the constraints of set 1, the eigenvalue method 10.
+Deck modesDeck(const Cards& cards)
+{
+    Deck deck = oor::api::Deck::createModel();
+    oor::api::setSolution(*deck, "NormalModes");
+    const std::vector<oor::api::ControlRecord> controls = {
+        {"SinglePointConstrSelection", {"1"}, {}}, {"EigenMethodSelection", {"10"}, {}}, {"SubcaseStart", {"1"}, {}}};
+    oor::api::setCaseControl(*deck, controls);
+    oor::api::insertCards(*deck, cards);
+    deck->applyDefaults();
+    return deck;
+}
+
+// The value of the response of the first mode of the two rods at the area `area`, with the shapes the responses of
+// `before` followed as references, and the mode the response took (0 when it follows none).
+struct FollowedValue
+{
+    double value = 0.0;
+    std::int32_t mode = 0;
+};
+
+FollowedValue firstModeResponseAt(oos::api::OptimizationProblem& problem, double area,
+                                  const oos::design::DesignEvaluation* before)
+{
+    oos::design::ModeReferences references;
+    if (before != nullptr)
+        for (const oos::design::TrackedMode& tracked : before->trackedModes)
+            references[{tracked.responseId, tracked.subcase}] = tracked.shape;
+    const auto point = problem.evaluate({area}, references);
+    FollowedValue found;
+    found.value = point->evaluation().responses.at(0).values.at(0);
+    if (!point->evaluation().trackedModes.empty())
+        found.mode = point->evaluation().trackedModes.front().mode;
+    return found;
 }
 
 // A square plate of divisions x divisions ShellQuad4 in one component, clamped along one side and loaded along the
@@ -1032,5 +1109,111 @@ CHECK_CASE("bridge: prepareOptimization condenses the components a design does n
                                     !cut->condensation()->fullUnits.empty(),
                                 "automatic units condensed and kept full");
                   expectDesignValues(runner, designValuesOf(*cut), expected, "on the automatic units");
+              });
+}
+
+CHECK_CASE("bridge: a deck without a subcase applies the constraints and the objective its Case Control selects")
+{
+    reporting(runner,
+              [&]
+              {
+                  Cards cards = rodCards();
+                  const Cards design = rodDesignCards();
+                  cards.insert(cards.end(), design.begin(), design.end());
+                  // The fields of the card: its set, its response, the lower bound as a value and as a table (none),
+                  // then the upper bound.
+                  cards.push_back(
+                      card("DesignConstr",
+                           {integer(ROD_CONSTRAINT_SET), integer(ROD_RESPONSE), {}, {}, real(ROD_DISPLACEMENT_BOUND)}));
+                  // No SubcaseStart: the selections are those of the global section, the one subcase of the deck.
+                  Deck deck = oor::api::Deck::createModel();
+                  oor::api::setSolution(*deck, "LinearStatics");
+                  const std::vector<oor::api::ControlRecord> controls = {
+                      {"SinglePointConstrSelection", {"1"}, {}},
+                      {"StaticLoadSelection", {"2"}, {}},
+                      {"SubcaseDesignConstrSelection", {std::to_string(ROD_CONSTRAINT_SET)}, {}},
+                      {"DesignObjectiveSelection", {std::to_string(ROD_RESPONSE)}, {}}};
+                  oor::api::setCaseControl(*deck, controls);
+                  oor::api::insertCards(*deck, cards);
+                  deck->applyDefaults();
+
+                  const auto problem = oos::api::prepareOptimization(deck);
+                  const auto point = problem->evaluate(problem->problem().initialValues());
+                  const oos::design::DesignEvaluation& evaluation = point->evaluation();
+                  runner.expect(evaluation.subcases == std::vector<std::int32_t>{1}, "the deck is solved as subcase 1");
+                  runner.expect(evaluation.constraints.size() == 1, "the constraint the global section selects");
+                  if (evaluation.constraints.size() == 1)
+                  {
+                      const oos::design::ConstraintValue& constraint = evaluation.constraints.front();
+                      runner.expect(constraint.label.subcase == 1, "the constraint acts in subcase 1");
+                      runner.expectNear(constraint.value, ROD_DISPLACEMENT, 1.0e-12, "the constrained displacement");
+                      runner.expectNear(constraint.bound, ROD_DISPLACEMENT_BOUND, 1.0e-12, "its bound");
+                  }
+                  runner.expect(evaluation.objective.has_value(), "the objective the global section selects");
+                  if (evaluation.objective)
+                      runner.expectNear(*evaluation.objective, ROD_DISPLACEMENT, 1.0e-12,
+                                        "the objective, a response of the one subcase");
+              });
+}
+
+CHECK_CASE("bridge: the mode tracking asked for a subcase follows a mode of a deck across a change of its rank")
+{
+    reporting(runner,
+              [&]
+              {
+                  const Deck deck = modesDeck(twoRodsCards());
+                  oos::api::OptimizationSettings settings;
+                  settings.analyses.statics.reset();
+                  settings.analyses.modes = std::vector<std::int32_t>{};
+
+                  // Without a request the response reads the first mode of each design: the other rod at the end.
+                  const auto plain = oos::api::prepareOptimization(deck, settings);
+                  const FollowedValue unfollowed = firstModeResponseAt(*plain, TRACKED_AREA, nullptr);
+                  runner.expect(unfollowed.mode == 0, "no mode followed unless asked");
+                  runner.expectNear(unfollowed.value, OTHER_ROD_EIGENVALUE, 1.0e-9, "the first mode of the design");
+
+                  // With the request of the subcase, the response keeps the mode of the designed rod.
+                  oos::api::OptimizationInput declarations;
+                  declarations.responses.modeTracking.push_back({1, 0, 0, 0.9});
+                  const auto followed = oos::api::prepareOptimization(deck, settings, {}, declarations);
+                  const auto start = followed->evaluate(followed->problem().initialValues());
+                  runner.expect(start->evaluation().trackedModes.size() == 1 &&
+                                    start->evaluation().trackedModes.front().mode == 1,
+                                "the mode of the response at the initial design");
+                  const FollowedValue moved = firstModeResponseAt(*followed, TRACKED_AREA, &start->evaluation());
+                  runner.expect(moved.mode == 2, "the mode followed is the second at the other design");
+                  runner.expectNear(moved.value, TRACKED_EIGENVALUE, 1.0e-9, "the eigenvalue of the designed rod");
+
+                  // A range that leaves the followed mode out: the best of what it holds is taken, and reported.
+                  declarations.responses.modeTracking.front().highMode = 1;
+                  const auto bounded = oos::api::prepareOptimization(deck, settings, {}, declarations);
+                  const auto boundedStart = bounded->evaluate(bounded->problem().initialValues());
+                  const auto boundedEnd = bounded->evaluate(
+                      {TRACKED_AREA},
+                      [&]
+                      {
+                          oos::design::ModeReferences references;
+                          for (const oos::design::TrackedMode& tracked : boundedStart->evaluation().trackedModes)
+                              references[{tracked.responseId, tracked.subcase}] = tracked.shape;
+                          return references;
+                      }());
+                  runner.expect(boundedEnd->evaluation().trackedModes.front().mode == 1,
+                                "the mode is looked for among the modes of the request only");
+                  runner.expect(boundedEnd->evaluation().trackedModes.front().isUncertain &&
+                                    !boundedEnd->evaluation().trackingWarnings.empty(),
+                                "a shape that is not recognised is reported");
+
+                  // A request that cannot be used is refused when the problem is prepared.
+                  declarations.responses.modeTracking.front().minimumMac = 0.0;
+                  bool isRefused = false;
+                  try
+                  {
+                      static_cast<void>(oos::api::prepareOptimization(deck, settings, {}, declarations));
+                  }
+                  catch (const oos::base::SolverError&)
+                  {
+                      isRefused = true;
+                  }
+                  runner.expect(isRefused, "a criterion of 0 is refused");
               });
 }

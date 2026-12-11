@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oos/aero/geometry/AeroBodies.hpp"
+#include "oos/aero/geometry/PlaneMirrors.hpp"
 #include "oos/base/math/Vec3.hpp"
 
 #include <array>
@@ -11,7 +12,8 @@ namespace oos::aero
 {
 
 // Lines of doublets along the stream in a supersonic flow: the doublets of the slender bodies above Mach 1 (their
-// slender elements, their interference elements, and the lines of the images of the boxes in an elliptic tube).
+// slender elements, and the lines of the images of the boxes in an elliptic tube; their interference elements are
+// sheets of sources on the wall of the tube: InterferenceSheet).
 // Bodies of revolution in a supersonic flow are lines of sources and of doublets on their axis since von Kármán and
 // Moore ("Resistance of slender bodies moving with supersonic velocities", Trans. ASME 54, 1932) and Tsien
 // ("Supersonic flow over an inclined body of revolution", J. Aeronaut. Sci. 5, 1938); Woodward (NASA CR-2228, 1973)
@@ -90,12 +92,20 @@ public:
     [[nodiscard]] static base::Vec3 lineVelocity(std::span<const Knot> knots, double y, double z, double alongY,
                                                  double alongZ, base::Vec3 point, double beta);
     // The same for the doublets, along z or y, of a section of `body` of half-width `halfWidth` (the lines of the
-    // section of SlenderBodyTheory), whose strength along the stream is that of the knots; `mirrorSign` not zero adds
-    // that many times the lines mirrored in the xz plane (a body on that plane has no mirror), `withBodyItself` false
-    // leaves the lines out and keeps their mirror.
+    // section of SlenderBodyTheory), whose strength along the stream is that of the knots, with the copies of the
+    // lines in the mirrors of the body (SlenderBodyTheory::mirrorsOf); `withBodyItself` false leaves the lines out and
+    // keeps their mirrors.
     [[nodiscard]] static base::Vec3 sectionVelocity(const AeroBody& body, double halfWidth, std::span<const Knot> knots,
-                                                    bool isAlongY, base::Vec3 point, double beta, int mirrorSign,
+                                                    bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
                                                     bool withBodyItself = true);
+
+    // The potential over U (a length) at `point` of the line of lineVelocity: c·(e·ρ) / (2π·r²)·P for each knot.
+    [[nodiscard]] static double linePotential(std::span<const Knot> knots, double y, double z, double alongY,
+                                              double alongZ, base::Vec3 point, double beta);
+    // The potential of the doublets of sectionVelocity, with the same mirrors.
+    [[nodiscard]] static double sectionPotential(const AeroBody& body, double halfWidth, std::span<const Knot> knots,
+                                                 bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
+                                                 bool withBodyItself = true);
 };
 
 } // namespace oos::aero

@@ -49,6 +49,9 @@ struct MonitorPoint1Definition
     std::int32_t positionFrameId = 0;
     base::Vec3 pointInPositionFrame; // X, Y, Z
     std::int32_t displacementFrameId = 0;
+    // The grid points whose inertial loads an aerodynamic point adds: those of the structure of a control surface
+    // (AeroControlSurfaceNodes) on its hinge moment point; empty on the other points.
+    std::vector<std::int32_t> inertiaGrids;
 };
 
 // The integrated loads of a MonitorIntegratedLoad1: the resultant of the forces of its component about its point, the
@@ -72,6 +75,9 @@ public:
 
     // The six loads of g-set loads (structural component).
     [[nodiscard]] std::array<double, 6> loadsOfStructure(std::span<const double> loadsG) const;
+    // The six loads of inertial g-set loads: those of the grid points of a structural component, or of the
+    // `inertiaGrids` of an aerodynamic point (zero without them).
+    [[nodiscard]] std::array<double, 6> inertialLoadsOf(std::span<const double> loadsG) const;
     // The six loads of box forces, one per box of AeroBoxes, along the normals at the force points (aerodynamic
     // component; the boxes are in the aerodynamic frame, turned to the basic one).
     [[nodiscard]] std::array<double, 6> loadsOfBoxes(std::span<const double> boxForces) const;
@@ -81,6 +87,10 @@ public:
                                                            std::span<const double> centerMoments) const;
 
 private:
+    // The six loads of the g-set loads at the grid rows `rows`.
+    [[nodiscard]] std::array<double, 6> loadsOfRows(std::span<const std::int32_t> rows,
+                                                    std::span<const double> loadsG) const;
+
     MonitorPoint1Definition m_definition;
     const assembly::DofMap* m_dofMap;
     const aero::AeroBoxes* m_boxes;
@@ -89,8 +99,9 @@ private:
     base::Mat3 m_aeroAxes; // the axes of ACSID in the basic system
     base::Vec3 m_aeroOrigin;
     std::array<bool, 6> m_isReported{};
-    std::vector<std::int32_t> m_rows;      // the grid rows of a structural component
-    std::vector<std::size_t> m_boxIndices; // the boxes of an aerodynamic component
+    std::vector<std::int32_t> m_rows;        // the grid rows of a structural component
+    std::vector<std::size_t> m_boxIndices;   // the boxes of an aerodynamic component
+    std::vector<std::int32_t> m_inertiaRows; // the grid rows of `inertiaGrids`
 };
 
 } // namespace oos::output

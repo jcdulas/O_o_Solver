@@ -180,8 +180,9 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             // them, the forms it does not take; a matrix of another name is read only when a user vector names it.
             "DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference", "DirectMatrixAeroK",
             // The monitor points and their components: O_o_Model's aeroMonitorPointsTable gives them resolved
-            // (output::monitorDefinitionsOf).
-            "MonitorIntegratedLoad1", "MonitorNodeForceSum3", "AeroComponent", "AeroComponentUnion"};
+            // (output::monitorDefinitionsOf), and its controlSurfacesTable the structure of each control surface.
+            "MonitorIntegratedLoad1", "MonitorNodeForceSum3", "MonitorDisplacement", "MonitorChordNormalCoeffs",
+            "AeroComponent", "AeroComponentUnion", "AeroControlSurfaceNodes"};
         for (const auto* card : AERO_CARDS)
             catalog.addCard(card);
     }
@@ -214,28 +215,9 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             "DesignElemRelation2", "DesignLoadRelation1",  "DesignResp1",          "DesignResp2",
             "DesignResp3",         "DesignConstr",         "DesignConstrUnion",    "DesignConstrScreen",
             "DesignConstants",     "DesignFieldConstants", "DesignEquation",       "DesignNodeMove",
-            "DesignShapeBasis",    "DesignOptimParams"};
+            "DesignShapeBasis",    "DesignOptimParams",    "ModeTracking"};
         const bool designDeclaration = std::find(std::begin(DESIGN_DECLARATIONS), std::end(DESIGN_DECLARATIONS),
                                                  diagnostic.card) != std::end(DESIGN_DECLARATIONS);
-        // An output of a static aeroelastic analysis that this version does not compute: the analysis runs, and the
-        // warning says what is missing (the displacement of a monitor point, the strip coefficients of a panel, the
-        // inertia of the structure of a control surface in its hinge moment).
-        constexpr std::string_view UNCOMPUTED_AERO_OUTPUTS[]{"MonitorDisplacement", "MonitorChordNormalCoeffs",
-                                                             "AeroControlSurfaceNodes"};
-        const bool isAeroelastic =
-            analysis == AnalysisKind::StaticAeroelastic || analysis == AnalysisKind::TrimPreloadedBuckling;
-        if (diagnostic.code == "unsupported-card" && isAeroelastic &&
-            std::find(std::begin(UNCOMPUTED_AERO_OUTPUTS), std::end(UNCOMPUTED_AERO_OUTPUTS), diagnostic.card) !=
-                std::end(UNCOMPUTED_AERO_OUTPUTS))
-        {
-            diagnostic.severity = base::Severity::Warning;
-            diagnostic.code = "output-not-computed";
-            diagnostic.message = base::concatenate(
-                {"the output the card ", diagnostic.card,
-                 " asks for is not computed by this version; the analysis runs without it"});
-            report.ignored.push_back(std::move(diagnostic));
-            continue;
-        }
         if (diagnostic.code != "unsupported-card" || (!isIgnoredByStaticRun(diagnostic.card) && !designDeclaration))
         {
             refusals.push_back(std::move(diagnostic));

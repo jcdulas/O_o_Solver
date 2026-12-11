@@ -4,6 +4,7 @@
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
+#include "oos/base/errors/SolverError.hpp"
 
 #include <algorithm>
 #include <map>
@@ -80,6 +81,23 @@ std::size_t TrimItems::directionOf(std::size_t subcase, bool isState, std::size_
 
 void TrimItems::add(const ItemKey& key, ResponseType type, const ResponseItem& label)
 {
+    if (type == ResponseType::Divergence)
+    {
+        // The item: the root in `entity`, the place of the Mach number on the card (from 1) in `component`.
+        const auto machIndex = static_cast<std::size_t>(label.component - 1);
+        const auto root = static_cast<std::size_t>(label.entity);
+        try
+        {
+            m_divergenceItems.push_back(
+                {key, m_linearisation->divergenceDirections(label.subcase, machIndex, root, *m_in.budget)});
+        }
+        catch (const base::SolverError& error)
+        {
+            throw base::OptimisationError(base::concatenate({"the sensitivity of a Divergence item: ", error.what()}));
+        }
+        m_solves += 2; // the mode and its adjoint
+        return;
+    }
     Item item;
     item.key = key;
     item.type = type;
@@ -97,8 +115,9 @@ void TrimItems::add(const ItemKey& key, ResponseType type, const ResponseItem& l
                      [&](const solutions::TrimVariableValue& value) { return value.id == label.entity; });
     if (found == result.variables.end())
         throw base::OptimisationError(base::concatenate(
-            {"the sensitivity of a ", responseTypeName(type), " item: AeroRigidTrimVariable or AeroControlSurface ",
-             std::to_string(label.entity), " is not a variable of the AeroTrim of subcase ",
+            {"the sensitivity of a ", responseTypeName(type),
+             " item: AeroRigidTrimVariable, AeroControlSurface or AeroController ", std::to_string(label.entity),
+             " is not a variable of the AeroTrim of subcase ",
              std::to_string(label.subcase), "; name a variable of that AeroTrim"}));
     item.variable = static_cast<std::size_t>(found - result.variables.begin());
     if (type == ResponseType::StabilityDerivative)
@@ -144,7 +163,7 @@ void TrimItems::prepare()
     }
 }
 
-void TrimItems::addElement(std::size_t /*quantity*/, const elements::ElementFamily& family,
+void TrimItems::addElement(std::size_t quantity, const elements::ElementFamily& family,
                            base::EntityId elementId, const elements::FieldUse& use,
                            const ElementMatrixDerivative& stiffness, const MassOf& massOf)
 {
@@ -181,9 +200,24 @@ void TrimItems::addElement(std::size_t /*quantity*/, const elements::ElementFami
             }
             direction.isTouched = true;
         }
+        // scale·v_eᵀ·dK_e·u_e for every divergence pressure.
+        for (std::size_t k = 0; k < m_divergenceItems.size(); ++k)
+        {
+            const solutions::TrimLinearisation::DivergenceDirections& vectors = m_divergenceItems[k].directions;
+            double work = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                double product = 0.0;
+                for (std::size_t j = 0; j < n; ++j)
+                    product += stiffness.values[i * n + j] * vectors.mode[static_cast<std::size_t>(dofs[j])];
+                work += vectors.adjoint[static_cast<std::size_t>(dofs[i])] * product;
+            }
+            m_divergenceByQuantity[{k, quantity}] += vectors.scale * work;
+        }
     }
-    // −dM_e·w_e, with the mass of each subcase as the trim assembled it (PARAM CoupledMass, WeightToMass).
-    if (use.changesMass && family.facets().has(elements::Facet::Mass))
+    // −dM_e·w_e, with the mass of each subcase as the trim assembled it (PARAM CoupledMass, WeightToMass); a divergence
+    // pressure does not read the mass.
+    if (use.changesMass && family.facets().has(elements::Facet::Mass) && !m_directions.empty())
     {
         // The directions of one subcase share its mass: the derivative is taken once per formulation and WeightToMass.
         std::map<std::pair<int, double>, ElementMatrixDerivative> byOptions;
@@ -222,9 +256,34 @@ void TrimItems::addElement(std::size_t /*quantity*/, const elements::ElementFami
     }
 }
 
+void TrimItems::addAppliedLoad(std::int32_t subcase, std::span<const base::DofIndex> dofs,
+                               std::span<const double> values)
+{
+    const std::size_t index = subcaseIndex(subcase);
+    for (Direction& direction : m_directions)
+    {
+        if (!direction.isState || direction.subcase != index)
+            continue;
+        for (std::size_t i = 0; i < dofs.size(); ++i)
+            direction.inertialLoad[static_cast<std::size_t>(dofs[i])] += values[i];
+        direction.isTouched = true;
+    }
+}
+
 void TrimItems::addTransferRate(const solutions::TrimLinearisation::Velocity& velocity,
                                std::span<const assembly::LocalConstraintRows> spiders, bool movesElements)
 {
+    // A divergence pressure reads the splines in its slopes E and in the loads of its pressures: a shape that moves
+    // none of their grid points changes its stiffness only (the element terms, addElement); one that moves them is
+    // refused.
+    if (!m_divergenceItems.empty() && m_linearisation->movesSplinePoints(velocity))
+        throw base::OptimisationError(
+            "the sensitivity of a Divergence item along a shape that moves grid points of the splines: the rate of the "
+            "splines in the slopes and loads of a divergence pressure is not taken in this version; keep the spline "
+            "grid points out of the shape, give property, material or connection variables, or evaluate the shape "
+            "design without gradients");
+    if (m_directions.empty()) // divergence items only
+        return;
     if (!m_linearisation->supportsTransferRates(movesElements))
         throw base::OptimisationError("moving spline supports require a restrained full-path trim with fixed formulation constraints");
     // The rate of the splines of each aerodynamic model (below and above Mach 1), made for the first subcase on it.
@@ -236,9 +295,7 @@ void TrimItems::addTransferRate(const solutions::TrimLinearisation::Velocity& ve
         const std::size_t model = m_linearisation->aerodynamicModelOf(direction.subcase);
         if (rates.find(model) == rates.end())
             rates.emplace(model, m_linearisation->splineRate(direction.subcase, velocity, *m_in.budget));
-        direction.transfer = m_linearisation->transferRate(direction.subcase, rates.at(model), spiders,
-                                                           m_in.trim->subcases.at(direction.subcase).pressures,
-                                                           *m_in.budget);
+        direction.transfer = m_linearisation->transferRate(direction.subcase, rates.at(model), spiders, *m_in.budget);
         direction.isTouched = true;
     }
 }
@@ -251,8 +308,7 @@ void TrimItems::addPressureRate(std::int32_t trimSet)
         if (base.trimSet != trimSet)
             continue;
         const std::optional<std::size_t> column = direction.isState ? std::nullopt : std::optional(direction.variable);
-        const auto loads =
-            m_linearisation->dynamicPressureLoad(direction.subcase, base.pressures, column, direction.isUnrestrained);
+        const auto loads = m_linearisation->dynamicPressureLoad(direction.subcase, column, direction.isUnrestrained);
         // An applied load enters the support equilibrium as well as the elastic equations.
         for (std::size_t i = 0; i < loads.size(); ++i)
             direction.inertialLoad[i] += loads[i];
@@ -343,6 +399,13 @@ void TrimItems::addExplicitParts(const std::vector<FieldValue>& quantities, Line
         const auto [item, quantity] = entry;
         const ItemKey& key = item < m_items.size() ? m_items[item].key : m_staticItems[item - m_items.size()].key;
         VariableRow& row = linearised.at(key).explicitPart;
+        for (const auto& [column, gradient] : quantities[quantity].gradient)
+            row.emplace_back(column, derivative * gradient);
+    }
+    for (const auto& [entry, derivative] : m_divergenceByQuantity)
+    {
+        const auto [item, quantity] = entry;
+        VariableRow& row = linearised.at(m_divergenceItems[item].key).explicitPart;
         for (const auto& [column, gradient] : quantities[quantity].gradient)
             row.emplace_back(column, derivative * gradient);
     }

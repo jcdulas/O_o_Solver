@@ -168,6 +168,16 @@ void readZones(const val& declarations, design::ResponseParts& parts)
         parts.zoneSubcases.push_back({idOf(value["subcase"]), optional<std::int32_t>(value, "spcSet"),
                                      optional<std::int32_t>(value, "loadSet")});
     });
+    // The subcases whose responses follow their modes (design::ModeTrackingRequest).
+    each(get(declarations, "modeTracking"), [&](const val& value)
+    {
+        design::ModeTrackingRequest request;
+        request.subcase = idOf(value["subcase"]);
+        request.lowMode = option<std::int32_t>(value, "lowMode", 0);
+        request.highMode = option<std::int32_t>(value, "highMode", 0);
+        request.minimumMac = option<double>(value, "minimumMac", request.minimumMac);
+        parts.modeTracking.push_back(request);
+    });
 }
 
 void readSections(const val& value, design::DesignResp1Definition& response)

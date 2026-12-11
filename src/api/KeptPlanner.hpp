@@ -13,9 +13,10 @@ namespace oos::api
 {
 
 // The condensation planner of a model with what it lives on (its pool, its budget, the diagnostics of its analysis
-// model), kept after the automatic units of the model were made with it: the first static analysis of the model
-// plans its condensation with it in place of building the analysis model of the snapshot a second time
-// (ModelUnits::takePlanner, condensationPlanOf).
+// model), kept after the automatic units of the model were made with it: the first analysis of the model of the kind
+// it was made for (`analysis`: a static analysis, or a trim for a model with an aerodynamic model, whose cards a static
+// analysis refuses) plans its condensation with it in place of building the analysis model of the snapshot a second
+// time (ModelUnits::takePlanner, condensationPlanOf).
 //
 // The budget is shared: the model of an element formulation (elements::FormulationModel) reserves in it what it keeps
 // of its elements, and lives on in the analysis that takes the planner. That analysis therefore runs in this budget
@@ -30,11 +31,12 @@ namespace oos::api
 struct KeptPlanner
 {
     KeptPlanner(const input::ModelSnapshot& snapshot, std::uint64_t memoryBytes,
-                std::shared_ptr<base::ThreadPool> threads)
+                std::shared_ptr<base::ThreadPool> threads, solutions::AnalysisKind kind)
         : pool(std::move(threads)),
           budget(std::make_shared<base::MemoryBudget>(memoryBytes)),
           snapshotIdentity(snapshot.identity()),
-          planner(snapshot, *budget, pool.get(), sink)
+          analysis(kind),
+          planner(snapshot, *budget, pool.get(), sink, kind)
     {
         // the limit counts the kept blocks of the solver as free (availableRunBytes): they give way to this budget
         budget->yieldKeptBlocks();
@@ -56,6 +58,7 @@ struct KeptPlanner
     std::shared_ptr<base::ThreadPool> pool;
     std::shared_ptr<base::MemoryBudget> budget;
     std::uint64_t snapshotIdentity;
+    solutions::AnalysisKind analysis;
     base::DiagnosticSink sink;
     solutions::CondensationPlanner planner; // after the three it borrows
 };

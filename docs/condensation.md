@@ -114,7 +114,9 @@ All load cases of a constraint set share the condensation; the units are condens
 ## Normal modes, buckling and trim
 
 - **Static aeroelastic trim** condenses its units statically, as statics does, with the results of the full path to
-  round-off.
+  round-off. The grid points of its splines stay on the boundaries of their units; its applied loads, thermal loads,
+  enforced displacements and the force vectors of its variables are solved as the loads of a static subcase, on the
+  interior points of the units too ([the condensed path of a trim](static-aeroelasticity.md#the-condensed-path)).
 - **Normal modes and buckling** reduce each unit by the method of Craig and Bampton (*Coupling of substructures for
   dynamic analyses*, AIAA Journal 6, 1968): a unit keeps its boundary unknowns and its lowest fixed-interface modes,
   u_o = Ψ u_a + Φ q. The reduced eigenvalue problem is solved on the interface. Its roots approach those of the full

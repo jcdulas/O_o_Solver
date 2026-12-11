@@ -24,11 +24,21 @@ double ModeTracking::modalAssuranceCriterion(std::span<const double> a, std::spa
 ModeTracking::Match ModeTracking::match(std::span<const double> reference, const linalg::DenseMatrix& shapes,
                                         std::size_t count)
 {
-    const std::size_t columns = count == 0 || count > shapes.columns() ? shapes.columns() : count;
+    Search search;
+    search.endColumn = count;
+    return match(reference, shapes, search);
+}
+
+ModeTracking::Match ModeTracking::match(std::span<const double> reference, const linalg::DenseMatrix& shapes,
+                                        const Search& search)
+{
+    const std::size_t end =
+        search.endColumn == 0 || search.endColumn > shapes.columns() ? shapes.columns() : search.endColumn;
     Match best;
+    best.mode = search.firstColumn;
     best.mac = -1.0;
     best.secondMac = -1.0;
-    for (std::size_t j = 0; j < columns; ++j)
+    for (std::size_t j = search.firstColumn; j < end; ++j)
     {
         const std::span<const double> shape(shapes.data() + j * shapes.leadingDimension(), shapes.rows());
         const double mac = modalAssuranceCriterion(reference, shape);
@@ -51,7 +61,7 @@ ModeTracking::Match ModeTracking::match(std::span<const double> reference, const
         best.secondMode = best.mode;
         best.secondMac = 0.0;
     }
-    best.isUncertain = best.mac < MODE_TRACKING_MIN_MAC || best.mac - best.secondMac < MODE_TRACKING_AMBIGUITY;
+    best.isUncertain = best.mac < search.minimumMac || best.mac - best.secondMac < MODE_TRACKING_AMBIGUITY;
     return best;
 }
 

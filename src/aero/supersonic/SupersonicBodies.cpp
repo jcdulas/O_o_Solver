@@ -2,6 +2,7 @@
 
 #include "oos/aero/dlm/EllipseImage.hpp"
 #include "oos/aero/dlm/SlenderBodyTheory.hpp"
+#include "oos/aero/supersonic/InterferenceSheet.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <complex>
 #include <numbers>
 #include <optional>
+#include <span>
 
 namespace oos::aero
 {
@@ -55,6 +57,144 @@ template <typename VelocityAt> double meanThrough(const std::vector<TubePoint>& 
     for (const TubePoint& point : points)
         mean += point.weight * base::dot(point.normal, velocityAt(point.point));
     return mean;
+}
+
+// The lift of a body up to the station x over q is 2·∮ (φ / U)·(e·n) ds over its section: the linearised pressure
+// −2·q·φ_x / U summed along it, from where nothing has reached it yet.
+constexpr double LIFT_FACTOR = 2.0;
+// A body whose last station is behind the end of its tube by less than this share of its length ends with it.
+constexpr double SAME_STATION_RATIO = 1.0e-9;
+
+// The flow of a column of the bodies per unit of its unknown: a slender element (doublets on the lines of its
+// section, of minus the strength of a unit angle: its unknown is its normalwash) or an interference element (the sheet
+// of sources on its wall: InterferenceSheet).
+struct ColumnFlow
+{
+    std::size_t body = 0;
+    std::size_t element = 0;
+    bool isAlongY = false;
+    bool isSheet = false;
+    const AeroBody* of = nullptr;
+    SupersonicLineDoublets::ElementSpline spline{};
+    double halfWidth = 0.0;                     // of a slender element
+    double strength = 0.0;                      // of a slender element, per unit of its unknown
+    std::vector<InterferenceSheet::Line> lines; // of a sheet, bounded by the angles of its element
+
+    // The velocity over U at `point`. `isOfItsBody`: the point is on the wall of the body of the column, where the
+    // doublets of a slender element are left out (their mirrors kept) and the lines of a sheet through the point too;
+    // without `withSheetItself`, the copies of a sheet in the mirrors alone.
+    [[nodiscard]] base::Vec3 velocity(base::Vec3 point, bool isOfItsBody, double beta, SymmetryKeys keys,
+                                      bool withSheetItself = true) const
+    {
+        if (isSheet)
+            return InterferenceSheet::velocity(*of, lines, spline, point, beta, keys, isOfItsBody, withSheetItself);
+        return strength * SupersonicLineDoublets::sectionVelocity(*of, halfWidth, spline, isAlongY, point, beta, keys,
+                                                                  !isOfItsBody);
+    }
+    // The potential over U at `point`, with the same doublets left out.
+    [[nodiscard]] double potential(base::Vec3 point, bool isOfItsBody, double beta, SymmetryKeys keys) const
+    {
+        if (isSheet)
+            return InterferenceSheet::potential(*of, lines, spline, point, beta, keys);
+        return strength * SupersonicLineDoublets::sectionPotential(*of, halfWidth, spline, isAlongY, point, beta, keys,
+                                                                   !isOfItsBody);
+    }
+};
+
+ColumnFlow columnFlowOf(const AeroBoxes& boxes, std::size_t j, base::MemoryBudget& budget)
+{
+    ColumnFlow column;
+    column.isSheet = j >= boxes.firstInterferenceBox();
+    if (column.isSheet)
+    {
+        const InterferenceDof& dof = boxes.interferenceDofOf(j);
+        column.body = dof.body;
+        column.element = dof.element;
+        column.isAlongY = dof.isAlongY;
+    }
+    else
+    {
+        const SlenderDof& dof = boxes.slenderDofOf(j);
+        column.body = dof.body;
+        column.element = dof.element;
+        column.isAlongY = dof.isAlongY;
+    }
+    column.of = &boxes.bodies().bodies()[column.body];
+    const AeroBody& body = *column.of;
+    column.spline =
+        SupersonicLineDoublets::elementSpline(column.isSheet ? body.tubeStations : body.stations, column.element);
+    if (column.isSheet)
+        column.lines = InterferenceSheet::linesOf(body, boxes.interferenceDofOf(j), budget);
+    else
+    {
+        column.halfWidth = body.halfWidthOf(column.element);
+        column.strength = -SlenderBodyTheory::sectionStrength(column.halfWidth, body.aspectRatio, column.isAlongY);
+    }
+    return column;
+}
+
+// The force and the moment on the slender elements of the body `b`, along z or y, of the lift of the column `j` read
+// along its tube (`values`: up to the middle of each element of the tube, per unit force of the unknown). The lift is
+// nothing at the start of the tube and linear between the middles; from the last middle it stays. A body that goes on
+// behind its tube takes there what the plane flow far behind still gives (`plane` less the last value), so that the
+// whole is the lift the images carry over (BodyInterference); a body that ends with its tube does not: what has not
+// reached it by its end goes by. Each slender element takes the lift that comes along its length and its moment
+// about its middle, on the slope (a force behind the middle turns it nose down).
+void addLiftTerms(const AeroBoxes& boxes, std::size_t b, bool isAlongY, std::span<const double> values, double plane,
+                  std::size_t j, std::vector<WeightTerm>& terms)
+{
+    const AeroBody& body = boxes.bodies().bodies()[b];
+    const std::size_t elements = body.elementCount();
+    std::vector<std::array<double, 2>> loads(elements, {0.0, 0.0}); // force and moment, bounded by the elements
+    const auto middleOf = [&](std::size_t e) { return 0.5 * (body.stations[e] + body.stations[e + 1]); };
+    // The element whose length holds x, the first and the last reaching ahead of the body and behind it; at a
+    // station, the element behind it.
+    const auto elementFrom = [&](double x)
+    {
+        std::size_t e = 0;
+        while (e + 1 < elements && x >= body.stations[e + 1])
+            ++e;
+        return e;
+    };
+    // A piece of lift growing evenly from v1 at x1 to v2 at x2, over the elements it crosses.
+    const auto addPiece = [&](double x1, double v1, double x2, double v2)
+    {
+        if (!(x2 > x1) || v1 == v2)
+            return;
+        const double slope = (v2 - v1) / (x2 - x1);
+        for (double from = x1; from < x2;)
+        {
+            const std::size_t e = elementFrom(from);
+            const double to = e + 1 < elements ? std::min(x2, body.stations[e + 1]) : x2;
+            const double middle = middleOf(e);
+            loads[e][0] += slope * (to - from);
+            loads[e][1] += 0.5 * slope * ((to - middle) * (to - middle) - (from - middle) * (from - middle));
+            from = to;
+        }
+    };
+    const std::size_t count = values.size();
+    const auto tubeMiddleOf = [&](std::size_t k) { return 0.5 * (body.tubeStations[k] + body.tubeStations[k + 1]); };
+    addPiece(body.tubeStations.front(), 0.0, tubeMiddleOf(0), values[0]);
+    for (std::size_t k = 0; k + 1 < count; ++k)
+        addPiece(tubeMiddleOf(k), values[k], tubeMiddleOf(k + 1), values[k + 1]);
+    const double end = body.tubeStations.back();
+    const double length = body.stations.back() - body.stations.front();
+    if (body.stations.back() > end + SAME_STATION_RATIO * length)
+    {
+        const std::size_t atEnd = body.elementAt(end);
+        loads[atEnd][0] += plane - values[count - 1];
+        loads[atEnd][1] += (plane - values[count - 1]) * (end - middleOf(atEnd));
+    }
+    const std::size_t lifting = boxes.liftingCount();
+    const AeroBodies& bodies = boxes.bodies();
+    for (std::size_t e = 0; e < elements; ++e)
+    {
+        if (loads[e][0] == 0.0 && loads[e][1] == 0.0)
+            continue;
+        const std::size_t target = lifting + bodies.indexOf(SlenderDof{b, 0, isAlongY}, e);
+        terms.push_back({2 * target, 2 * j, loads[e][0]});
+        terms.push_back({2 * target + 1, 2 * j, loads[e][1]});
+    }
 }
 
 // The strips of a tapered box for its image (SupersonicBodies): each no wider than this share of the distance of the
@@ -300,11 +440,15 @@ void SupersonicBodies::addImage(const AeroBox& box, const AeroBody& body, Supers
         closeMeanFarBehind(box, sides, body, *element, firstPanel, firstLine, images);
 }
 
-SupersonicImages SupersonicBodies::imagesOf(const AeroBoxes& boxes, std::size_t box)
+SupersonicImages SupersonicBodies::imagesOf(const AeroBoxes& boxes, std::size_t box, SymmetryKeys keys)
 {
     SupersonicImages images;
     for (const AeroBody& body : boxes.bodies().bodies())
+    {
         addImage(boxes[box], body, images);
+        for (const PlaneMirror& mirror : SlenderBodyTheory::mirrorsOf(body, keys))
+            addImage(boxes[box], SlenderBodyTheory::mirroredBody(body, mirror), images);
+    }
     return images;
 }
 
@@ -319,52 +463,138 @@ std::vector<std::vector<TubePoint>> SupersonicBodies::tubePoints(const AeroBoxes
 }
 
 void SupersonicBodies::fillBodyTerms(const AeroBoxes& boxes, const std::vector<std::vector<TubePoint>>& tubePoints,
-                                     double beta, int symmetryXz, linalg::DenseMatrix& d)
+                                     double beta, SymmetryKeys keys, linalg::DenseMatrix& d,
+                                     base::MemoryBudget& budget)
 {
-    const AeroBodies& bodies = boxes.bodies();
     const std::size_t lifting = boxes.liftingCount();
     const std::size_t firstTube = boxes.firstInterferenceBox();
-    // The velocity at a point of the doublets of a column of the bodies, per unit of its unknown: a slender element
-    // (its normalwash: minus the strength of a unit angle) or an interference element (its strength).
     for (std::size_t j = lifting; j < boxes.size(); ++j)
     {
-        const bool isSlender = j < firstTube;
-        const std::size_t bodyIndex = isSlender ? boxes.slenderDofOf(j).body : boxes.interferenceDofOf(j).body;
-        const std::size_t element = isSlender ? boxes.slenderDofOf(j).element : boxes.interferenceDofOf(j).element;
-        const bool isAlongY = isSlender ? boxes.slenderDofOf(j).isAlongY : boxes.interferenceDofOf(j).isAlongY;
-        const AeroBody& body = bodies.bodies()[bodyIndex];
-        const SupersonicLineDoublets::ElementSpline spline =
-            SupersonicLineDoublets::elementSpline(isSlender ? body.stations : body.tubeStations, element);
-        const double halfWidth = isSlender ? body.halfWidthOf(element) : body.tubeRadii[element];
-        const double strength =
-            isSlender ? -SlenderBodyTheory::sectionStrength(halfWidth, body.aspectRatio, isAlongY) : 1.0;
-        const auto velocityAt = [&](base::Vec3 point, bool withBodyItself)
-        {
-            return strength * SupersonicLineDoublets::sectionVelocity(body, halfWidth, spline, isAlongY, point, beta,
-                                                                      symmetryXz, withBodyItself);
-        };
-        if (isSlender)
+        const ColumnFlow column = columnFlowOf(boxes, j, budget);
+        if (j < firstTube)
             d(j, j) = 1.0;
         // The velocity is more onset flow at a box: its row gains n·v / U (DoubletLatticeSteady).
         for (std::size_t i = 0; i < lifting; ++i)
             if (boxes[i].groupId == boxes[j].groupId)
-                d(i, j) = base::dot(boxes[i].normal, velocityAt(boxes[i].controlPoint, true));
-        // The equation of an interference element: the crossflow the strength of its doublets answers, less the
-        // mean crossflow through its tube at its middle. That strength is the one of the element itself, not the
-        // value of the spline at its middle (which mixes it with its two neighbours: the class comment). The
-        // doublets of its own body are left out of the mean; their mirror is not.
+                d(i, j) = base::dot(boxes[i].normal, column.velocity(boxes[i].controlPoint, false, beta, keys));
+        // The equation of an interference element: the mean flow through its tube at its middle, of everything but the
+        // doublets of the slender elements of its own body, is nothing (minus that mean, as the boxes write it in
+        // ConstantPressurePanels). The sheet of its own body acts on the points of its wall by its jump there, for the
+        // strength of the element itself (not the value of the spline at its middle, which mixes it with its two
+        // neighbours: the class comment), and by its lines elsewhere; the elements of its own sheet behind it do not
+        // act on it, so that nothing acts ahead of a Mach cone (their copies in the mirrors do, as another body would).
         for (std::size_t t = 0; t < tubePoints.size(); ++t)
         {
             const std::size_t row = firstTube + t;
             if (boxes[row].groupId != boxes[j].groupId)
                 continue;
             const InterferenceDof& tube = boxes.interferenceDofOf(row);
-            const bool isOfItsBody = tube.body == bodyIndex;
-            d(row, j) = -meanThrough(tubePoints[t], [&](base::Vec3 point) { return velocityAt(point, !isOfItsBody); });
-            if (!isSlender && isOfItsBody && tube.isAlongY == isAlongY && tube.element == element)
-                d(row, j) += BodyInterference::crossflowOfUnitStrength(body, tube);
+            const bool isOfItsBody = tube.body == column.body;
+            const bool isBehind = column.isSheet && isOfItsBody && column.element > tube.element;
+            double mean = meanThrough(tubePoints[t], [&](base::Vec3 point)
+                                      { return column.velocity(point, isOfItsBody, beta, keys, !isBehind); });
+            if (column.isSheet && isOfItsBody && column.element == tube.element)
+                for (std::size_t k = 0; k < tubePoints[t].size(); ++k)
+                    mean += tubePoints[t][k].weight * column.lines[k].local;
+            d(row, j) = -mean;
         }
     }
+}
+
+std::vector<WeightTerm> SupersonicBodies::forceTerms(const AeroBoxes& boxes, double mach, SymmetryKeys keys,
+                                                     base::MemoryBudget& budget)
+{
+    const AeroBodies& bodies = boxes.bodies();
+    const double beta = std::sqrt(mach * mach - 1.0);
+    const std::size_t lifting = boxes.liftingCount();
+    // The sums of the lift: one for each element of each tube in each direction its body moves, read at the points
+    // of the middle of the element, with the weight 2·ds·(e·n) times the share of the loads the model carries.
+    struct LiftSum
+    {
+        std::size_t body = 0;
+        bool isAlongY = false;
+        std::size_t element = 0;
+    };
+    std::vector<LiftSum> sums;                                       // bounded by the interference elements
+    std::vector<ConstantPressurePanels::PotentialSample> samples; // bounded by their points
+    for (std::size_t b = 0; b < bodies.bodies().size(); ++b)
+    {
+        const AeroBody& body = bodies.bodies()[b];
+        if (!body.hasInterference())
+            continue;
+        const double share = SlenderBodyTheory::loadShareOf(body, keys);
+        for (const bool isAlongY : {false, true})
+        {
+            if (isAlongY ? !body.movesAlongY : !body.movesAlongZ)
+                continue;
+            for (std::size_t element = 0; element < body.tubeElementCount(); ++element)
+            {
+                for (const TubePoint& point : BodyInterference::tubePointsOf(body, {b, element, isAlongY}))
+                {
+                    const double along = isAlongY ? point.normal.y() : point.normal.z();
+                    samples.push_back({point.point, sums.size(), LIFT_FACTOR * share * point.arc * along,
+                                       body.groupId});
+                }
+                sums.push_back({b, isAlongY, element});
+            }
+        }
+    }
+    if (sums.empty())
+        return {};
+    // L (sums × unknowns): the lift up to the middle of each element per unit force of each unknown (the force of a
+    // lifting box, q·Δcp·A; that of a slender or an interference element, q times its unknown).
+    linalg::DenseMatrix lift(budget, sums.size(), boxes.size(), "lift of the bodies along their tubes");
+    {
+        const linalg::DenseMatrix ofBoxes = ConstantPressurePanels::potentialSums(
+            boxes, samples, sums.size(), mach, keys.xz, keys.xy, budget);
+        for (std::size_t s = 0; s < sums.size(); ++s)
+            for (std::size_t j = 0; j < lifting; ++j)
+                lift(s, j) = ofBoxes(s, j) / boxes[j].area;
+    }
+    for (std::size_t j = lifting; j < boxes.size(); ++j)
+    {
+        const ColumnFlow column = columnFlowOf(boxes, j, budget);
+        for (const ConstantPressurePanels::PotentialSample& sample : samples)
+        {
+            if (sample.groupId != boxes[j].groupId)
+                continue;
+            // The doublets of the slender elements of a body are left out of its own lift, as out of its tube
+            // equation: the slender body theory gives their forces.
+            const bool isOfItsBody = sums[sample.sum].body == column.body;
+            lift(sample.sum, j) += sample.weight * column.potential(sample.point, isOfItsBody, beta, keys);
+        }
+    }
+    // The plane flow far behind: what the images of each box carry over to each body, which the lift that has not
+    // come along the tube by its end comes to.
+    std::vector<std::vector<std::array<double, 2>>> carried(
+        bodies.bodies().size(), std::vector<std::array<double, 2>>(lifting, {0.0, 0.0})); // [body][box]{z, y}
+    for (const BodyInterference::CarriedForce& force : BodyInterference::carriedForces(boxes, keys))
+    {
+        carried[force.body][force.box][0] += force.alongZ;
+        carried[force.body][force.box][1] += force.alongY;
+    }
+    std::vector<WeightTerm> terms;
+    std::size_t first = 0;
+    while (first < sums.size())
+    {
+        // The elements of one tube in one direction.
+        std::size_t last = first;
+        while (last + 1 < sums.size() && sums[last + 1].body == sums[first].body &&
+               sums[last + 1].isAlongY == sums[first].isAlongY)
+            ++last;
+        const std::size_t b = sums[first].body;
+        const bool isAlongY = sums[first].isAlongY;
+        for (std::size_t j = 0; j < boxes.size(); ++j)
+        {
+            std::vector<double> values; // the lift up to the middle of each element, bounded by them
+            for (std::size_t s = first; s <= last; ++s)
+                values.push_back(lift(s, j));
+            const double plane = j < lifting ? carried[b][j][isAlongY ? 1 : 0] : 0.0;
+            addLiftTerms(boxes, b, isAlongY, values, plane, j, terms);
+        }
+        first = last + 1;
+    }
+    return terms;
 }
 
 } // namespace oos::aero

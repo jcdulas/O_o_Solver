@@ -2,6 +2,7 @@
 
 #include "oos/aero/splines/BeamSpline.hpp"
 #include "oos/aero/splines/FinitePlateSpline.hpp"
+#include "oos/aero/splines/RadialBeamSpline.hpp"
 #include "oos/aero/splines/SurfaceSpline.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
@@ -49,8 +50,8 @@ constexpr std::size_t RIGID_BODY_DOFS = 6;
 // rounding of a double is a singular set.
 constexpr double RIGID_SUPPORT_PIVOT_RATIO = 1.0e-10;
 
-// The method of an AeroSurfaceSpline4 that is the radial interpolation spline, and the codes of its function
-// (AeroSurfaceSpline4.functionKind: O_o_Model gives the enumerator, WendlandFunction0 then WendlandFunction2).
+// The method of an AeroSurfaceSpline4 or an AeroBeamSpline5 that is the radial interpolation spline, and the codes of
+// its function (functionKind: O_o_Model gives the enumerator, WendlandFunction0 then WendlandFunction2).
 constexpr std::string_view RADIAL_METHOD = "RigidSurfaceSpline";
 // The method of a surface spline that is the finite plate spline.
 constexpr std::string_view FINITE_METHOD = "FiniteSurfaceSpline";
@@ -70,6 +71,10 @@ SplineKind kindOf(std::string_view card, std::string_view method, std::int32_t e
         return SplineKind::Surface;
     if (isBeamCard && (method.empty() || method == "Beam"))
         return SplineKind::Beam;
+    // The radial interpolation of an AeroBeamSpline5: the motion of the beam spline with a Wendland function
+    // (RadialBeamSpline).
+    if (card == "AeroBeamSpline5" && method == RADIAL_METHOD)
+        return SplineKind::Beam;
     if (card == "AeroSplineEquation3")
         return SplineKind::Equation;
     if (card == "AeroRigidSpline")
@@ -81,7 +86,8 @@ SplineKind kindOf(std::string_view card, std::string_view method, std::int32_t e
          ": expected the infinite plate spline of AeroSurfaceSpline1 or AeroSurfaceSpline4 "
          "(AeroSurfaceSpline1.method InfinitePlateSpline or ThinPlateSpline) or the "
          "beam spline of AeroBeamSpline2 "
-         "or AeroBeamSpline5, the radial interpolation of AeroSurfaceSpline4 (RigidSurfaceSpline), an "
+         "or AeroBeamSpline5, the radial interpolation of AeroSurfaceSpline4 or AeroBeamSpline5 "
+         "(RigidSurfaceSpline), an "
          "AeroSplineEquation3 or an AeroRigidSpline, found this one ("
          "the AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7 and AeroUserSpline are not "
          "supported); use AeroSurfaceSpline1.method = InfinitePlateSpline or a beam spline"}));
@@ -194,16 +200,17 @@ SplineCardRow cardRowOf(const input::ModelSnapshot& snapshot, const std::string&
     return {&table->reader(), *row};
 }
 
-// The function of the distance of the radial interpolation of an AeroSurfaceSpline4: the Wendland function and the
-// core radius of its card.
-SurfaceSpline::Kernel radialKernelOf(const SplineCardRow& card, const std::string& name)
+// The function of the distance of the radial interpolation of an AeroSurfaceSpline4 or an AeroBeamSpline5 (`cardName`):
+// the Wendland function and the core radius of its card.
+SurfaceSpline::Kernel radialKernelOf(const SplineCardRow& card, std::string_view cardName, const std::string& name)
 {
     const auto row = static_cast<std::size_t>(card.row);
     const double radius = card.fields->values<double>("coreRadius", base::NullPolicy::Allow)[row];
     if (!card.fields->validity("coreRadius").isValid(card.row) || !(radius > 0.0))
         throw base::SolverError(base::concatenate(
-            {name, ": expected a positive core radius (AeroSurfaceSpline4.coreRadius) for the radial interpolation, "
-                   "the distance beyond which a structural point no longer moves a box, found none; give it"}));
+            {name, ": expected a positive core radius (", cardName,
+             ".coreRadius) for the radial interpolation, the distance beyond which a structural point no longer moves "
+             "a box, found none; give it"}));
     SurfaceSpline::Kernel kernel;
     kernel.radius = radius;
     kernel.kind = card.fields->values<std::uint8_t>("functionKind")[row] == WENDLAND_0_CODE
@@ -572,7 +579,8 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
                         {name, ": the design derivatives of the radial interpolation of an AeroSurfaceSpline4 are not "
                                "supported by this version; use the infinite plate spline in a design"}));
                 kernel = radialKernelOf(
-                    cardRowOf(snapshot, spline.card, spline.elementId, 0, {"functionKind", "coreRadius"}, name), name);
+                    cardRowOf(snapshot, spline.card, spline.elementId, 0, {"functionKind", "coreRadius"}, name),
+                    spline.card, name);
             }
             else if (keepGeometry)
                 spline.geometry = std::make_unique<SurfaceSpline::Geometry>();
@@ -596,14 +604,29 @@ SplineMatrix::SplineMatrix(const input::ModelSnapshot& snapshot, const AeroRefer
             std::vector<double> stations;
             for (const base::Vec3& p : pointPositions)
                 stations.push_back(base::dot(p - origin, y));
-            if (keepGeometry)
-                spline.beamGeometry = std::make_unique<BeamSpline::Geometry>();
             spline.xAxis = x;
             spline.yAxis = y;
             spline.alongX = alongX;
             spline.alongY = alongY;
-            BeamSpline::Interpolation interpolation =
-                BeamSpline::interpolate(stations, flexibility, targets, budget, spline.beamGeometry.get());
+            BeamSpline::Interpolation interpolation;
+            if (method == RADIAL_METHOD)
+            {
+                if (keepGeometry)
+                    throw base::UnsupportedCardError(base::concatenate(
+                        {name, ": the design derivatives of the radial interpolation of an AeroBeamSpline5 are not "
+                               "supported by this version; use the beam method in a design"}));
+                const SurfaceSpline::Kernel kernel = radialKernelOf(
+                    cardRowOf(snapshot, spline.card, spline.elementId, 0, {"functionKind", "coreRadius"}, name),
+                    spline.card, name);
+                interpolation = RadialBeamSpline::interpolate(stations, flexibility, kernel, targets, budget);
+            }
+            else
+            {
+                if (keepGeometry)
+                    spline.beamGeometry = std::make_unique<BeamSpline::Geometry>();
+                interpolation =
+                    BeamSpline::interpolate(stations, flexibility, targets, budget, spline.beamGeometry.get());
+            }
             const std::size_t unknowns = 3 * points.size();
             spline.matrix = linalg::DenseMatrix(budget, 2 * spline.boxes.size(), unknowns, "spline matrix");
             for (std::size_t b = 0; b < spline.boxes.size(); ++b)
@@ -750,6 +773,24 @@ std::vector<SplineMatrix::PointLoad> SplineMatrix::structuralLoads(std::span<con
             for (std::size_t b = 0; b < spline.boxes.size(); ++b)
                 load += spline.matrix(2 * b, u) * centerForces[spline.boxes[b]] +
                         spline.matrix(2 * b + 1, u) * centerMoments[spline.boxes[b]];
+            loads.push_back(pointLoadOf(spline, u, load));
+        }
+    }
+    return loads;
+}
+
+std::vector<SplineMatrix::PointLoad> SplineMatrix::slopeLoads(std::span<const double> weights) const
+{
+    std::vector<PointLoad> loads;
+    for (const Spline& spline : m_splines)
+    {
+        if (!spline.movesBoxes)
+            continue;
+        for (std::size_t u = 0; u < spline.nodes.size(); ++u)
+        {
+            double load = 0.0;
+            for (std::size_t b = 0; b < spline.boxes.size(); ++b)
+                load += spline.matrix(2 * b + 1, u) * weights[spline.boxes[b]];
             loads.push_back(pointLoadOf(spline, u, load));
         }
     }

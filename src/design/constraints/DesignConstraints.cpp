@@ -3,6 +3,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/design/model/DesignCodes.hpp"
+#include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,12 @@ DesignConstraints::DesignConstraints(ConstraintParts parts, const DesignResponse
                           "DesignObjectiveSelection",
                           base::concatenate({"expected a DesignResp1, DesignResp2 or DesignResp3 of ID ",
                                              std::to_string(*m_parts.selection.objective), ", found none"})));
+    // A deck without SUBCASE selects its objective in the global section, its one subcase: a response of a subcase is
+    // then read in the subcase the analyses solve.
+    if (m_parts.selection.objective && responses.hasResponse(*m_parts.selection.objective) &&
+        !responses.isGlobal(*m_parts.selection.objective) && !m_parts.selection.objectiveSubcase &&
+        !m_parts.selection.hasSubcases)
+        m_parts.selection.objectiveSubcase = solutions::SUBCASE_OF_A_DECK_WITHOUT_SUBCASES;
     if (m_parts.selection.objective && responses.hasResponse(*m_parts.selection.objective) &&
         !responses.isGlobal(*m_parts.selection.objective) && !m_parts.selection.objectiveSubcase)
         problems.push_back(

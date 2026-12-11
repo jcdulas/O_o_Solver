@@ -285,11 +285,13 @@ std::shared_ptr<const KeptPlanner> takeKeptPlanner(const CondensationSettings& s
                                                    const input::ModelSnapshot& snapshot)
 {
     const bool asksCondensation = settings.units != CondensedUnits::None;
-    if (!asksCondensation || !settings.unitSet || analysis != solutions::AnalysisKind::Statics)
+    if (!asksCondensation || !settings.unitSet ||
+        (analysis != solutions::AnalysisKind::Statics && analysis != solutions::AnalysisKind::StaticAeroelastic))
         return nullptr;
     std::shared_ptr<const KeptPlanner> kept = settings.unitSet->takePlanner();
-    // The planner reads the snapshot it was made from, which may be gone when the units serve another one.
-    if (kept && !kept->isOf(snapshot))
+    // The planner reads the snapshot it was made from, which may be gone when the units serve another one; its model
+    // is that of the analysis it was made for.
+    if (kept && (!kept->isOf(snapshot) || kept->analysis != analysis))
         kept.reset();
     return kept;
 }

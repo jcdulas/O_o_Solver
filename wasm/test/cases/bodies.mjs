@@ -122,12 +122,12 @@ for (const aspectRatio of [0.5, 2]) {
 // the half model in its place). The body moves along z, or along z and y (`orientation`); `halfWidths` gives it a
 // section that changes along it. With `fin`, the surface stands above the body, from z = `inner` to `inner` + 0.5 in
 // the xz plane, and the flow comes from the side. `aspectRatio` makes the section of the body and of its tube an
-// ellipse of half-width 1 and of that half-height.
+// ellipse of half-width 1 and of that half-height. `trim` adds labels and values to the trim card.
 const TUBE_STATIONS = [-200, -5, -1, 0, 0.5, 1.5, 5, 50, 200];
 const FIRST_TUBE_ELEMENT = FIRST_ELEMENT + ELEMENTS;
 
 function interferenceRunOf({ inner, bothWings = false, symmetric = false, orientation = "ZDirection",
-  halfWidths = null, fin = false, extra = [], aspectRatio = 1 }) {
+  halfWidths = null, fin = false, extra = [], aspectRatio = 1, trim = [] }) {
   const name = `/work/bodies-tube-${interferenceRunOf.count = (interferenceRunOf.count ?? 0) + 1}.oos`;
   const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
   // A point of the surface at the distance `along` from the axis of the body: beside it, or above it for a fin.
@@ -146,7 +146,7 @@ function interferenceRunOf({ inner, bothWings = false, symmetric = false, orient
     "SinglePointConstrList;1;123456;10", `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`,
     "AeroLiftingPanelProp1;10", ...wing(100, 1, 1), ...left,
     `AeroRigidTrimVariable;70;${fin ? "SideSlip" : "AngleOfAttack"}`,
-    `AeroTrim;5;0.;${PRESSURE}.;${fin ? "SideSlip" : "AngleOfAttack"};${INCIDENCE}`,
+    [`AeroTrim;5;0.;${PRESSURE}.;${fin ? "SideSlip" : "AngleOfAttack"};${INCIDENCE}`, ...trim].join(";"),
     `AeroBodyProp2;300;${orientation};1.;${real(aspectRatio)};${halfWidths ? 302 : ""};;303;;1;` +
       `${TUBE_STATIONS.length - 1}`,
     ...(halfWidths ? [`AeroFactorList;302;${halfWidths.map(real).join(";")}`] : []),
@@ -197,6 +197,9 @@ for (const inner of [1, 1.5]) {
   });
 }
 
+const WING_BOXES = [100, 101, 102, 103];
+const BODY_ELEMENTS = Array.from({ length: ELEMENTS }, (_, element) => FIRST_ELEMENT + element);
+
 test("pressures given on the boxes of a wing add their forces as they are and give its body nothing", () => {
   // The pressures of an AeroPressureMatrix are not those of the lattice: the body takes no image of them.
   const inner = 1.5;
@@ -206,17 +209,114 @@ test("pressures given on the boxes of a wing add their forces as they are and gi
     `DirectMatrix;AeroPressureMatrix;1;${firstRow};${Array(4).fill(GIVEN).join(";")}`];
   const given = interferenceRunOf({ inner, extra: matrix(1) });
   const boxArea = 0.25 * 0.25;
-  for (const id of [100, 101, 102, 103]) {
+  for (const id of WING_BOXES) {
     const added = given.forcesOf(id)[0] - plain.forcesOf(id)[0];
     assert.ok(Math.abs(added - PRESSURE * GIVEN * boxArea) < 1e-12, `box ${id}: ${added}`);
   }
-  for (let element = 0; element < ELEMENTS; ++element) {
-    const id = FIRST_ELEMENT + element;
-    assert.ok(Math.abs(given.forcesOf(id)[0] - plain.forcesOf(id)[0]) < 1e-12, `element ${element}`);
+  for (const id of BODY_ELEMENTS)
+    assert.ok(Math.abs(given.forcesOf(id)[0] - plain.forcesOf(id)[0]) < 1e-12, `element ${id}`);
+  // On the first four elements of the body (rows 5 to 8 of the j set), each 50 long and 2 wide: a pressure
+  // coefficient pushes an element along z by q Cp times its length and the width of its section. The element still
+  // gives its normalwash as its "pressure", and the wing does not feel it.
+  const onBody = interferenceRunOf({ inner, extra: matrix(5) });
+  const elementForce = PRESSURE * GIVEN * 50 * 2;
+  for (const [element, id] of BODY_ELEMENTS.entries()) {
+    const added = onBody.forcesOf(id)[0] - plain.forcesOf(id)[0];
+    assert.ok(Math.abs(added - (element < 4 ? elementForce : 0)) < 1e-12 * elementForce, `element ${id}: ${added}`);
+    assert.equal(onBody.strengthsOf(id)[0], plain.strengthsOf(id)[0]);
   }
-  // A pressure on an element of the body has no meaning: refused, naming the matrix.
-  assert.throws(() => interferenceRunOf({ inner, extra: matrix(5) }),
-    /AeroPressureMatrix[^\n]*slender body/);
+  for (const id of WING_BOXES) assert.equal(onBody.forcesOf(id)[0], plain.forcesOf(id)[0]);
+  // An interference element carries no load: a pressure on it is refused, naming the matrix.
+  assert.throws(() => interferenceRunOf({ inner, extra: matrix(4 + ELEMENTS + 1) }),
+    /AeroPressureMatrix[^\n]*interference element/);
+});
+
+test("a pressure given by ID on an element of a body that moves along y is its component 2", () => {
+  // A body of aspect ratio 2 that moves along z and y: an element is 50 long, 2 wide and 4 high.
+  const setup = { inner: 1.5, orientation: "PlaneZy", aspectRatio: 2 };
+  const plain = interferenceRunOf(setup);
+  const GIVEN = 0.05;
+  const PUSHED = FIRST_ELEMENT + 1; // sideways
+  const LIFTED = FIRST_ELEMENT + 2;
+  // A matrix of the js set by ID (DirectMatrixAeroJ): its terms [id, component, value].
+  const byId = (name, terms) => [`DirectMatrixAeroJ;${name};0;9;1;0;;1`,
+    `DirectMatrixAeroJ;${name};1;1;${terms.map(([id, component, value]) => `${id};${component};${value}`).join(";;")}`];
+  const given = interferenceRunOf({ ...setup, extra: byId("AeroPressureMatrix", [[PUSHED, 2, GIVEN],
+    [LIFTED, 3, GIVEN]]) });
+  const addedOf = (run, id) => run.forcesOf(id).map((force, k) => force - plain.forcesOf(id)[k]);
+  const scale = PRESSURE * GIVEN * 50 * 4;
+  const expect = (run, id, along) => {
+    const added = addedOf(run, id);
+    assert.ok(Math.abs(added[0] - along[0]) < 1e-12 * scale && Math.abs(added[1] - along[1]) < 1e-12 * scale,
+      `element ${id}: ${added}`);
+  };
+  expect(given, PUSHED, [0, PRESSURE * GIVEN * 50 * 4]);
+  expect(given, LIFTED, [PRESSURE * GIVEN * 50 * 2, 0]);
+  // The same pressures as the vector of a controller at its setting: 0.2 on each at the magnitude 2, 0.05 at 0.5.
+  const controlled = interferenceRunOf({ ...setup, trim: ["Camber", "0.5"], extra: ["AeroController;90;Camber",
+    "AeroControlVector;95;Camber;2.", ...byId("PCAMB", [[PUSHED, 2, 0.2], [LIFTED, 3, 0.2]]),
+    "AeroPressureVector;0.;Asymmetric;Asymmetric;95;PCAMB"] });
+  expect(controlled, PUSHED, [0, PRESSURE * GIVEN * 50 * 4]);
+  expect(controlled, LIFTED, [PRESSURE * GIVEN * 50 * 2, 0]);
+  // An element has no component 5 in the js set.
+  assert.throws(() => interferenceRunOf({ ...setup, extra: byId("AeroPressureMatrix", [[LIFTED, 5, GIVEN]]) }),
+    /AeroPressureMatrix[^\n]*component 5/);
+});
+
+// A diagonal weighting of the forces by ID (DirectMatrixAeroK): the weight of each point and component of `weights`
+// ([id, component, weight]).
+function weightingById(weights) {
+  const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
+  return ["DirectMatrixAeroK;AeroWeightingMatrix;0;1;1;0",
+    ...weights.map(([id, component, weight]) =>
+      `DirectMatrixAeroK;AeroWeightingMatrix;${id};${component};${id};${component};${real(weight)}`)];
+}
+// The weights 1 on the force and the moment of the boxes of the wing and of the elements of the body (along z, and
+// along y with `alongY`), but for those of `changed`.
+function unitWeightsBut(changed, alongY = false) {
+  const points = [...[100, 101, 102, 103].map((id) => [id, [3, 5]]),
+    ...Array.from({ length: ELEMENTS }, (_, element) => [FIRST_ELEMENT + element, alongY ? [3, 5, 2, 6] : [3, 5]])];
+  return points.flatMap(([id, components]) => components.map((component) => {
+    const found = changed.find(([changedId, changedComponent]) => changedId === id && changedComponent === component);
+    return [id, component, found ? found[2] : 1];
+  }));
+}
+
+test("a weighting of the forces on a model with a body weights the forces of its elements too", () => {
+  const inner = 1.5;
+  const plain = interferenceRunOf({ inner });
+  // By position: two rows a box and a slender element (12), none for the interference elements.
+  const FACTOR = 1.5;
+  const K_SET = 2 * (4 + ELEMENTS);
+  const uniform = interferenceRunOf({ inner, extra: [`DirectMatrix;AeroWeightingMatrix;0;1;1;0;${K_SET};${K_SET}`,
+    ...Array.from({ length: K_SET }, (_, k) => `DirectMatrix;AeroWeightingMatrix;${k + 1};${k + 1};${FACTOR}`)] });
+  const ids = [100, 101, 102, 103, ...Array.from({ length: ELEMENTS }, (_, element) => FIRST_ELEMENT + element)];
+  const scale = plain.forcesOf(100)[0];
+  for (const id of ids)
+    assert.ok(Math.abs(uniform.forcesOf(id)[0] - FACTOR * plain.forcesOf(id)[0]) < 1e-12 * scale, `${id}`);
+  // By ID: twice the force of the element beside the wing, which carries its lift; the rest as it is.
+  const CARRYING = FIRST_ELEMENT + ELEMENTS / 2;
+  assert.ok(Math.abs(plain.forcesOf(CARRYING)[0]) > 1e-3 * scale);
+  const weighted = interferenceRunOf({ inner, extra: weightingById(unitWeightsBut([[CARRYING, 3, 2]])) });
+  for (const id of ids) {
+    const expected = (id === CARRYING ? 2 : 1) * plain.forcesOf(id)[0];
+    assert.ok(Math.abs(weighted.forcesOf(id)[0] - expected) < 1e-12 * scale, `${id}: ${weighted.forcesOf(id)[0]}`);
+  }
+});
+
+test("a weighting of the side force of an element of a body is its component 2", () => {
+  // The fin above the body pushes it sideways: three times the side force of the element beside it.
+  const setup = { inner: 1.5, fin: true, orientation: "PlaneZy" };
+  const plain = interferenceRunOf(setup);
+  const CARRYING = FIRST_ELEMENT + ELEMENTS / 2;
+  const [, side] = plain.forcesOf(CARRYING);
+  assert.ok(Math.abs(side) > 1e-3 * Math.abs(plain.forcesOf(100)[0]));
+  const weighted = interferenceRunOf({ ...setup, extra: weightingById(unitWeightsBut([[CARRYING, 2, 3]], true)) });
+  assert.ok(Math.abs(weighted.forcesOf(CARRYING)[1] - 3 * side) < 1e-12 * Math.abs(side));
+  assert.ok(Math.abs(weighted.forcesOf(CARRYING)[0] - plain.forcesOf(CARRYING)[0]) < 1e-12 * Math.abs(side));
+  // An interference element carries no load: it has no place in the weighting.
+  assert.throws(() => interferenceRunOf({ ...setup,
+    extra: weightingById([...unitWeightsBut([], true), [FIRST_TUBE_ELEMENT, 3, 1]]) }), /interference element/);
 });
 
 // The point of the force on the image of a leg at the distance `along` from the axis of an ellipse, along its
@@ -337,6 +437,138 @@ for (const aspectRatio of [1, 2])
     const [halfStrength] = half.strengthsOf(FIRST_TUBE_ELEMENT + element);
     assert.ok(Math.abs(halfStrength - wholeStrength) < 1e-9, `tube element ${element}`);
   }
+});
+
+// A body (the cylinder of `interferenceRunOf`) with its axis at (`bodyY`, `bodyZ`) and a wing of two by two boxes
+// beside it at the height `wingZ`, from y = `wingY` to `wingY` + 0.5, both copied in each mirror of `copies` ([sy, sz]:
+// the signs of y and z, [1, 1] the model itself): every copy is a wing of its own, and a body of its own unless it
+// falls on a body already there, all in the same interference group, with the spans along y and the normals along z,
+// so that a uniform incidence moves the copies as a symmetric mirror in the xz plane and an antisymmetric one in the
+// xy plane do. `keys` gives the symmetry of AeroStaticParams. The forces and strengths are those of the copy [1, 1].
+function mirroredRunOf({ bodyY = 0, bodyZ = 0, wingY, wingZ, copies = [[1, 1]], keys = [0, 0], aspectRatio = 1,
+  orientation = "PlaneZy", mach = 0 }) {
+  const name = `/work/bodies-mirrors-${mirroredRunOf.count = (mirroredRunOf.count ?? 0) + 1}.oos`;
+  const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
+  const bodyPlaces = new Set();
+  const nodes = [];
+  const cards = copies.flatMap(([sy, sz], k) => {
+    const panel = 100 * (k + 1);
+    const firstNode = 20 * k + 1;
+    const [y1, y2] = [sy * wingY, sy * (wingY + 0.5)].sort((a, b) => a - b);
+    const z = sz * wingZ;
+    const wing = [`Node;${firstNode};;0.;${real(y1)};${real(z)}`, `Node;${firstNode + 1};;0.5;${real(y1)};${real(z)}`,
+      `Node;${firstNode + 2};;0.5;${real(y2)};${real(z)}`, `Node;${firstNode + 3};;0.;${real(y2)};${real(z)}`,
+      `AeroLiftingPanel1;${panel};10;;2;2;;;1;0.;${real(y1)};${real(z)};0.5;0.;${real(y2)};${real(z)};0.5`,
+      `IdListSet1;${panel};${firstNode};${firstNode + 1};${firstNode + 2};${firstNode + 3}`,
+      `AeroSurfaceSpline1;${panel + 1};${panel};${panel};${panel + 3};${panel}`];
+    nodes.push(firstNode, firstNode + 1, firstNode + 2, firstNode + 3);
+    const [y, zb] = [sy * bodyY + 0, sz * bodyZ + 0];
+    if (bodyPlaces.has(`${y};${zb}`)) return wing;
+    bodyPlaces.add(`${y};${zb}`);
+    const body = FIRST_ELEMENT + 1000 * k;
+    nodes.push(firstNode + 10, firstNode + 11, firstNode + 12);
+    return [...wing,
+      `Node;${firstNode + 10};;-200.;${real(y)};${real(zb)}`, `Node;${firstNode + 11};;0.;${real(y)};${real(zb + 0.5)}`,
+      `Node;${firstNode + 12};;200.;${real(y)};${real(zb)}`,
+      `AeroBody2;${body};300;;${ELEMENTS};;;304;1;-200.;${real(y)};${real(zb)};400.`,
+      `IdListSet1;${51 + 1000 * k};${firstNode + 10};${firstNode + 11};${firstNode + 12}`,
+      `AeroBeamSpline2;${61 + 1000 * k};${body};${body};${body + ELEMENTS - 1};${51 + 1000 * k};0.;1.;;-1.;-1.`];
+  });
+  oor.writeFile(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
+    "SubcaseStart;1", "TrimSelection;5", "[model]", "Node;1000;;0.;0.;0.",
+    `RigidBodyStar;90;1000;123456;${nodes.join(";")}`,
+    "SinglePointConstrList;1;123456;1000", `AeroStaticParams;;;1.;1.;1.;${keys[0]};${keys[1]}`,
+    "AeroLiftingPanelProp1;10", ...cards, "AeroRigidTrimVariable;70;AngleOfAttack",
+    `AeroTrim;5;${real(mach)};${PRESSURE}.;AngleOfAttack;${INCIDENCE}`,
+    `AeroBodyProp2;300;${orientation};1.;${real(aspectRatio)};;;303;;1;${TUBE_STATIONS.length - 1}`,
+    "AeroFactorList;303;45.;135.;225.;315.",
+    `AeroFactorList;304;${TUBE_STATIONS.map((x) => real((x + 200) / 400)).join(";")}`, ""].join("\n"));
+  const deck = oor.readModel(name);
+  let model;
+  try {
+    model = solver.modelFromReader(oor, deck);
+    const run = solver.run(model, "aeroelastic");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    const ids = Array.from(run.aeroelastic.boxIds);
+    const subcase = run.aeroelastic.subcases[0];
+    const valuesOf = (values, id) => ids.flatMap((boxId, place) => boxId === id ? [values[place]] : []);
+    return { forcesOf: (id) => valuesOf(Array.from(subcase.boxForces), id),
+      strengthsOf: (id) => valuesOf(Array.from(subcase.pressures), id) };
+  } finally { model?.delete(); deck.delete(); }
+}
+
+// The model with its mirrors as keys gives the forces of the wing and the strengths of the tube of the whole
+// configuration, and `share` of the forces of the body.
+function assertMirrorsAgree(whole, part, share) {
+  const scale = Math.abs(whole.forcesOf(100)[0]);
+  assert.ok(scale > 0);
+  for (const id of [100, 101, 102, 103])
+    assert.ok(Math.abs(part.forcesOf(id)[0] - whole.forcesOf(id)[0]) < 1e-9 * scale,
+      `box ${id}: ${part.forcesOf(id)[0]} for ${whole.forcesOf(id)[0]}`);
+  for (let element = 0; element < ELEMENTS; ++element) {
+    const wholeForces = whole.forcesOf(FIRST_ELEMENT + element);
+    const partForces = part.forcesOf(FIRST_ELEMENT + element);
+    for (let k = 0; k < wholeForces.length; ++k)
+      assert.ok(Math.abs(partForces[k] - share * wholeForces[k]) < 1e-9 * scale,
+        `element ${element}, direction ${k}: ${partForces[k]} for ${share} x ${wholeForces[k]}`);
+  }
+  // The strengths of the tube, to the round-off of the largest of them.
+  const tubeElements = Array.from({ length: TUBE_STATIONS.length - 1 }, (_, element) => FIRST_TUBE_ELEMENT + element);
+  const largest = Math.max(...tubeElements.flatMap((id) => whole.strengthsOf(id).map(Math.abs)));
+  assert.ok(largest > 0);
+  for (const id of tubeElements) {
+    const wholeStrengths = whole.strengthsOf(id);
+    const partStrengths = part.strengthsOf(id);
+    for (let k = 0; k < wholeStrengths.length; ++k)
+      assert.ok(Math.abs(partStrengths[k] - wholeStrengths[k]) < 1e-9 * largest,
+        `tube element ${id}, direction ${k}: ${partStrengths[k]} for ${wholeStrengths[k]}`);
+  }
+}
+
+test("a half model with a body beside its plane of symmetry gives the forces of the whole configuration", () => {
+  // A pod three half-widths from the plane, with a wing outboard of it: the wing has an image in the mirror of the
+  // pod too, and the mirror of the wing one in the pod.
+  const setup = { bodyY: 3, wingY: 4.5, wingZ: 0 };
+  const whole = mirroredRunOf({ ...setup, copies: [[1, 1], [-1, 1]] });
+  const half = mirroredRunOf({ ...setup, keys: [1, 0] });
+  assertMirrorsAgree(whole, half, 1);
+});
+
+for (const aspectRatio of [1, 2])
+  test(`a model symmetric about the xy plane with its body of aspect ratio ${aspectRatio} on it carries half of it`,
+    () => {
+    // The body on the x axis, the wing above it: its mirror below moves the same way (key -1).
+    const setup = { wingY: 1.5, wingZ: 0.5, aspectRatio };
+    const whole = mirroredRunOf({ ...setup, copies: [[1, 1], [1, -1]] });
+    const half = mirroredRunOf({ ...setup, keys: [0, -1] });
+    assertMirrorsAgree(whole, half, 0.5);
+    // The two wings push the body sideways as much one way as the other.
+    for (let element = 0; element < ELEMENTS; ++element)
+      assert.ok(Math.abs(half.forcesOf(FIRST_ELEMENT + element)[1]) < 1e-12, `element ${element}`);
+  });
+
+test("a model symmetric about the xy plane with a body above it gives the forces of the whole configuration", () => {
+  const setup = { bodyZ: 2, wingY: 1.5, wingZ: 2, aspectRatio: 2 };
+  const whole = mirroredRunOf({ ...setup, copies: [[1, 1], [1, -1]] });
+  const half = mirroredRunOf({ ...setup, keys: [0, -1] });
+  assertMirrorsAgree(whole, half, 1);
+});
+
+test("a quarter model with its body on both planes of symmetry carries a quarter of it", () => {
+  const setup = { wingY: 1.5, wingZ: 0.5 };
+  const whole = mirroredRunOf({ ...setup, copies: [[1, 1], [-1, 1], [1, -1], [-1, -1]] });
+  const quarter = mirroredRunOf({ ...setup, keys: [1, -1] });
+  assertMirrorsAgree(whole, quarter, 0.25);
+});
+
+test("above Mach 1, half and quarter models with bodies give the forces of the whole configuration", () => {
+  const mach = 1.5;
+  const above = { bodyZ: 2, wingY: 1.5, wingZ: 2, aspectRatio: 2, mach };
+  assertMirrorsAgree(mirroredRunOf({ ...above, copies: [[1, 1], [1, -1]] }),
+    mirroredRunOf({ ...above, keys: [0, -1] }), 1);
+  const onAxis = { wingY: 1.5, wingZ: 0.5, mach };
+  assertMirrorsAgree(mirroredRunOf({ ...onAxis, copies: [[1, 1], [-1, 1], [1, -1], [-1, -1]] }),
+    mirroredRunOf({ ...onAxis, keys: [1, -1] }), 0.25);
 });
 
 // Two wings of two by two boxes side by side, from y = 0 to 0.5 and from 0.5 to 1, each in the interference group of

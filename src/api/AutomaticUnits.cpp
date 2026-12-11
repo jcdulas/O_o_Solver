@@ -41,6 +41,14 @@ std::uint64_t memoryOf(const AutomaticUnitSettings& settings)
     return available > 0 ? available : base::MemoryBudget::UNLIMITED;
 }
 
+// The analysis the planner of the units reads the model for: a trim when the model has an aerodynamic model (a static
+// analysis refuses its cards), a static analysis otherwise.
+solutions::AnalysisKind unitAnalysisOf(const input::ModelSnapshot& snapshot)
+{
+    return snapshot.hasTable(input::TableRole::AeroPanels) ? solutions::AnalysisKind::StaticAeroelastic
+                                                           : solutions::AnalysisKind::Statics;
+}
+
 } // namespace
 
 std::uint64_t automaticUnitBytes(std::uint64_t memoryBytes, std::size_t threads) noexcept
@@ -70,9 +78,9 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
     }
     m_summary.maxUnitBytes = request.maxUnitBytes;
 
-    // The planner is kept for the first static analysis of the model (KeptPlanner): its analysis model is the costly
-    // part of the making of the units.
-    const auto kept = std::make_shared<KeptPlanner>(snapshot, memoryBytes, std::move(pool));
+    // The planner is kept for the first analysis of the model of its kind (KeptPlanner): its analysis model is the
+    // costly part of the making of the units.
+    const auto kept = std::make_shared<KeptPlanner>(snapshot, memoryBytes, std::move(pool), unitAnalysisOf(snapshot));
     m_planner = kept;
     const solutions::CondensationPlanner& planner = kept->planner;
     const reduction::UnitSet components = reduction::UnitSet::fromComponents(snapshot.units());

@@ -467,6 +467,9 @@ public:
         // Elements whose units are recovered in any case (sorted IDs): those of the section and cut loads of the run,
         // whose forces need the displacements of the elements (StaticOptions::sectionLoads).
         std::vector<std::int32_t> elementsToRecover;
+        // Grid points whose units are recovered in any case (sorted IDs): those whose displacements a result reads
+        // beside the outputs (the grid points of a structural MonitorDisplacement of a trim).
+        std::vector<std::int32_t> pointsToRecover;
         assembly::LoadBasisTolerance tolerance = assembly::LoadBasisTolerance::Roundoff;
         // Whether some constraint set has inertia relief: the units then condense their six inertial patterns.
         bool hasInertiaRelief = false;
@@ -782,7 +785,8 @@ public:
     [[nodiscard]] ModeVectors recoverModes(const EigenGroup& group, base::MemoryBudget& budget);
 
     // ---- Loads a solution makes itself: the static aeroelastic trim on the condensed path (SOL 144: static
-    // condensation with the spline nodes kept on the boundaries; inertial loads and inertia relief) ----
+    // condensation with the spline nodes kept on the boundaries; inertial loads and inertia relief; the subcases' own
+    // loads) ----
 
     // The constraints of a set kept for its outputs (the full path's Gm, its sets), owned by a LoadGroup.
     struct GroupConstraints;
@@ -815,16 +819,40 @@ public:
     void solveLoads(const LoadGroup& group, linalg::ConstDenseMatrixView loadsG,
                     linalg::ConstDenseMatrixView accelerations, bool recoversUnits,
                     linalg::DenseMatrixView displacementsG, base::MemoryBudget& budget);
+    // The own loads of solved subcases (indices into Inputs::subcases, among Inputs::solved) on a load group: their
+    // applied loads P, the equivalent loads P_T of their thermal loads and the enforced displacements Y of their SPC
+    // and load sets, as the static solution has them (the units' load patterns condensed with them, the interface's
+    // vectors), so that loads on the interiors of the units act too. A solution makes a subcase of a load set of its
+    // own to have it solved so (the force vectors of a trim).
+    struct CaseLoads
+    {
+        // u (g × subcases) = K_ll⁻¹·(P + P_T − K·Y) + Y with the FreeBodySupport DOFs held: the interface points'
+        // displacements (u_m = Gm·u_n, the held DOFs at their enforced values) and, with `recoversUnits`, the
+        // interiors of the recovered units; the interiors of the others zero.
+        linalg::DenseMatrix displacements;
+        linalg::DenseMatrix applied; // P (g × subcases), on every point
+        linalg::DenseMatrix thermal; // P_T (g × subcases), on every point
+    };
+    // Throws std::invalid_argument for a subcase that is not solved.
+    [[nodiscard]] CaseLoads solveCases(const LoadGroup& group, std::span<const std::size_t> subcases,
+                                       bool recoversUnits, base::MemoryBudget& budget);
     // loadsG += −M·Φ_r·a on every point (the units' local inertial loads, the interface elements'): the inertial loads
     // of one rigid-body acceleration `acceleration` (6 values, as solveLoads).
     void addInertialLoads(const LoadGroup& group, std::span<const double> acceleration, std::span<double> loadsG) const;
+    // A solved subcase (an index as solveCases takes) and its factor in the state whose forces are asked for.
+    struct CaseWeight
+    {
+        std::size_t subcase = 0;
+        double factor = 0.0;
+    };
     // forcesG += K·u at the DOFs the outputs read: the elements of the interface and of the recovered units, and the
-    // force of each unit not recovered on its boundary points, K*·u_a − f*_inertial·a (exact: the forces of its
-    // elements at its boundary, no recovery needed), whose grid point force rows "UNIT" are added to `unitRows` (sorted
-    // by point).
+    // force of each unit not recovered on its boundary points, K*·u_a − f*·α (α: the accelerations on its inertial
+    // patterns and the factors of `cases` on its load patterns; exact: the forces of its elements at its boundary, no
+    // recovery needed), whose grid point force rows "UNIT" are added to `unitRows` (sorted by point). Throws
+    // std::invalid_argument for a subcase that is not solved.
     void addStructureForces(const LoadGroup& group, std::span<const double> displacementsG,
-                            std::span<const double> acceleration, std::span<double> forcesG,
-                            std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
+                            std::span<const double> acceleration, std::span<const CaseWeight> cases,
+                            std::span<double> forcesG, std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
                             base::MemoryBudget& budget) const;
 
     // Whether some condensed unit is not recovered.
@@ -906,6 +934,16 @@ private:
                  base::MemoryBudget& budget, std::shared_ptr<const CondensedRelief> relief = nullptr,
                  std::shared_ptr<const assembly::FormulationConstraints> formulation = nullptr);
 
+    // The interface solve and the recovery of solveLoads and solveCases. `local`: the loads on the interface's local
+    // DOFs (reduced in place); `enforcedLocal`: the enforced values of its held DOFs (no column: none); `unitLoadsOf`
+    // fills the loads of the recovered unit at a position (among the condensed units) on its local DOFs, and with
+    // `hasUnitEnforced` the enforced values of the DOFs it holds (no column otherwise).
+    using UnitLoadsFill =
+        std::function<void(std::size_t unit, linalg::DenseMatrixView loads, linalg::DenseMatrixView enforced)>;
+    void solveOnInterface(const LoadGroup& group, linalg::DenseMatrix& local,
+                          linalg::ConstDenseMatrixView enforcedLocal, bool hasUnitEnforced,
+                          const UnitLoadsFill& unitLoadsOf, bool recoversUnits, linalg::DenseMatrixView displacementsG,
+                          base::MemoryBudget& budget);
     // Releases every interior factor the units still hold, for `cause` (the part of a sentence the units' records
     // give after "released: "); false when none was held.
     bool releaseKeptInteriorFactors(const std::string& cause);

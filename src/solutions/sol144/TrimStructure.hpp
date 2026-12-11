@@ -38,6 +38,8 @@
 #include "oos/output/arrays/NodalResultBuilder.hpp"
 #include "oos/output/arrays/OutputPlan.hpp"
 #include "oos/output/arrays/StiffnessRecovery.hpp"
+#include "oos/output/monitors/ChordStripCoefficients.hpp"
+#include "oos/output/monitors/MonitorDisplacementPoint.hpp"
 #include "oos/output/monitors/MonitorPoint1.hpp"
 #include "oos/output/volume/OutputVolumeEstimate.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
@@ -56,6 +58,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -83,6 +87,50 @@ inline void boxResultants(const aero::AeroBoxes& boxes, std::span<const double> 
     {
         forces[j] = q * pressures[j] * boxes[j].area;
         moments[j] = forces[j] * base::dot(boxes[j].center - boxes[j].forcePoint, FLOW_AXIS);
+    }
+}
+// Adds `factor` times the pressures given beside the lattice's (`given`, empty: none) to the pressures of a result,
+// on the lifting boxes: a box of a body reports the normalwash of its element (aero::AeroBoxes), to which the
+// force given on the element (Δcp_e·S, aero::TrimCorrections::scaleOnBodies) does not add.
+inline void addGivenOnLiftingBoxes(const aero::AeroBoxes& boxes, std::span<double> pressures,
+                                   std::span<const double> given, double factor = 1.0)
+{
+    const std::size_t count = std::min(given.size(), boxes.liftingCount());
+    for (std::size_t j = 0; j < count; ++j)
+        pressures[j] += factor * given[j];
+}
+// Σ_x values_x·columns(:, x): what is given per variable (pressures kept apart, loads at the centers of the boxes) at
+// the values `values` of the variables; empty when `columns` is.
+inline std::vector<double> combinedColumns(const linalg::DenseMatrix& columns, std::span<const double> values)
+{
+    std::vector<double> combined(columns.rows(), 0.0); // bounded by the boxes
+    for (std::size_t x = 0; x < columns.columns() && x < values.size(); ++x)
+        for (std::size_t i = 0; i < combined.size(); ++i)
+            combined[i] += columns(i, x) * values[x];
+    return combined;
+}
+// The loads at the centers of the boxes of `kSet`, two a box (the force, then the moment that works in the slope, as
+// aero::UserVariableVectors::centerLoads), times `scale`; empty for an empty `kSet`.
+inline aero::CenterLoads centerLoadsOf(std::span<const double> kSet, double scale)
+{
+    const std::size_t n = kSet.size() / 2;
+    aero::CenterLoads loads{std::vector<double>(n, 0.0), std::vector<double>(n, 0.0)};
+    for (std::size_t j = 0; j < n; ++j)
+    {
+        loads.forces[j] = scale * kSet[2 * j];
+        loads.moments[j] = scale * kSet[2 * j + 1];
+    }
+    return loads;
+}
+// Adds the loads at the centers `loads` (empty: none) to the forces and moments of the boxes of a result, which give
+// minus the moment that works in the slope (TrimSubcaseResult::boxMoments).
+inline void addCenterLoadsToResults(const aero::CenterLoads& loads, std::vector<double>& forces,
+                                    std::vector<double>& moments)
+{
+    for (std::size_t j = 0; j < loads.forces.size(); ++j)
+    {
+        forces[j] += loads.forces[j];
+        moments[j] -= loads.moments[j];
     }
 }
 // The share of its own length below which a rigid-body direction, seen at the supports, is taken as dependent on
@@ -271,11 +319,11 @@ private:
     base::BudgetedBuffer<double> m_scratch;
 };
 
-// The slopes of the boxes for the displacements u_g.
-inline void slopesOf(const aero::SplineMatrix& splines, const assembly::DofMap& dofMap,
-                     std::span<const double> displacementsG, linalg::DenseMatrixView target, std::size_t column)
+// The plunge and slope of the boxes for the displacements u_g.
+inline aero::BoxMotion boxMotionOf(const aero::SplineMatrix& splines, const assembly::DofMap& dofMap,
+                                   std::span<const double> displacementsG)
 {
-    const aero::BoxMotion motion = splines.boxMotion(
+    return splines.boxMotion(
         [&](std::int32_t nodeId)
         {
             aero::PointMotion point;
@@ -296,6 +344,13 @@ inline void slopesOf(const aero::SplineMatrix& splines, const assembly::DofMap& 
             }
             return point;
         });
+}
+
+// The slopes of the boxes for the displacements u_g.
+inline void slopesOf(const aero::SplineMatrix& splines, const assembly::DofMap& dofMap,
+                     std::span<const double> displacementsG, linalg::DenseMatrixView target, std::size_t column)
+{
+    const aero::BoxMotion motion = boxMotionOf(splines, dofMap, displacementsG);
     for (std::size_t j = 0; j < target.rows; ++j)
         target(j, column) = motion.slope[j];
 }
@@ -547,10 +602,12 @@ public:
                        linalg::DenseMatrixView displacements, bool isForOutputs, base::MemoryBudget& budget) = 0;
     // K_ll⁻¹·M·D_r (g × r), at the interface points on the condensed path.
     virtual void solveMassModes(linalg::DenseMatrixView displacements, base::MemoryBudget& budget) = 0;
-    // forces = K·u at every DOF the outputs read, for the support accelerations ü_r (r) of the case; the condensed
-    // path adds the grid point force rows of its units not recovered to `unitRows`.
+    // forces = K·u at every DOF the outputs read, for the support accelerations ü_r (r) of the case and the loads of
+    // the solved subcases `cases` (their factors) it holds; the condensed path adds the grid point force rows of its
+    // units not recovered to `unitRows` (the full path reads no case: K·u is that of the elements).
     virtual void elementForces(std::span<const double> displacements, std::span<const double> accelerations,
-                               std::span<double> forces, std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
+                               std::span<const CondensedStatics::CaseWeight> cases, std::span<double> forces,
+                               std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
                                base::MemoryBudget& budget) const = 0;
     [[nodiscard]] virtual const assembly::RigidElimination& gm() const = 0;
     [[nodiscard]] virtual std::span<const std::uint8_t> isConstrained() const = 0; // the s and r sets, per g-set DOF
@@ -648,7 +705,8 @@ public:
     }
 
     void elementForces(std::span<const double> displacements, std::span<const double> /*accelerations*/,
-                       std::span<double> forces, std::vector<output::StiffnessRecovery::UnitRow>& /*unitRows*/,
+                       std::span<const CondensedStatics::CaseWeight> /*cases*/, std::span<double> forces,
+                       std::vector<output::StiffnessRecovery::UnitRow>& /*unitRows*/,
                        base::MemoryBudget& /*budget*/) const override
     {
         m_system->kgg().multiply(displacements, forces);
@@ -754,7 +812,8 @@ public:
     }
 
     void elementForces(std::span<const double> displacements, std::span<const double> accelerations,
-                       std::span<double> forces, std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
+                       std::span<const CondensedStatics::CaseWeight> cases, std::span<double> forces,
+                       std::vector<output::StiffnessRecovery::UnitRow>& unitRows,
                        base::MemoryBudget& budget) const override
     {
         std::fill(forces.begin(), forces.end(), 0.0);
@@ -762,7 +821,13 @@ public:
         for (std::size_t k = 0; k < accelerations.size(); ++k)
             for (std::size_t i = 0; i < 6; ++i)
                 motion[i] += m_supports.basicMotions(i, k) * accelerations[k];
-        m_statics->addStructureForces(m_group, displacements, motion, forces, unitRows, budget);
+        m_statics->addStructureForces(m_group, displacements, motion, cases, forces, unitRows, budget);
+    }
+    // The own loads of solved subcases on the set (CondensedStatics::solveCases).
+    [[nodiscard]] CondensedStatics::CaseLoads solveCases(std::span<const std::size_t> subcases, bool recoversUnits,
+                                                         base::MemoryBudget& budget)
+    {
+        return m_statics->solveCases(m_group, subcases, recoversUnits, budget);
     }
 
     [[nodiscard]] const assembly::RigidElimination& gm() const override { return *m_group.gm; }
@@ -908,18 +973,62 @@ inline linalg::DenseMatrix minusScaled(const linalg::DenseMatrix& source, double
     return result;
 }
 
-// A run has an aerodynamic model for each flow regime of its Mach numbers (aero::FlowRegime): their number, and the
-// place of the model of a Mach number among them.
-constexpr std::size_t SIDE_COUNT = 2;
-inline std::size_t sideIndexOf(double mach) noexcept
+// The aerodynamic models of a run (AeroSide): one for each flow regime of its Mach numbers (aero::FlowRegime), and
+// above Mach 1 one for each Mach number when the slender bodies take the loads of the lifting surfaces by the pressure
+// on their tubes, which depends on it (aero::SupersonicBodies::forceTerms). The place of the model of a Mach number.
+class SideTable
 {
-    return static_cast<std::size_t>(aero::flowRegimeOf(mach));
-}
+public:
+    SideTable() = default;
+    // `machs`: those of the trim and divergence cases of the run (the subsonic model alone without any);
+    // `isPerSupersonicMach`: a model for each Mach number above 1.
+    SideTable(std::span<const double> machs, bool isPerSupersonicMach)
+    {
+        const auto add = [&](aero::FlowRegime regime, std::optional<double> mach)
+        {
+            for (const Key& key : m_keys)
+                if (key.regime == regime && key.mach == mach)
+                    return;
+            m_keys.push_back({regime, mach});
+        };
+        for (const double mach : machs)
+        {
+            const aero::FlowRegime regime = aero::flowRegimeOf(mach);
+            add(regime, regime == aero::FlowRegime::Supersonic && isPerSupersonicMach ? std::optional<double>(mach)
+                                                                                         : std::nullopt);
+        }
+        if (m_keys.empty())
+            add(aero::FlowRegime::Subsonic, std::nullopt);
+    }
 
-// The aerodynamic model of a run for one flow regime: the boxes laid out for the steady method of the regime (the
-// control and force points of the doublet lattice below Mach 1, of the panels of constant pressure above), and what is
-// read on them. A run whose subcases have Mach numbers below and above 1 has two, on one structure. In destruction
-// order (reverse of the declarations) the users go before what they borrow.
+    [[nodiscard]] std::size_t size() const noexcept { return m_keys.size(); }
+    [[nodiscard]] aero::FlowRegime regimeOf(std::size_t index) const noexcept { return m_keys[index].regime; }
+    // The Mach number the model of `index` is built for: its own above Mach 1, or nothing for a whole regime.
+    [[nodiscard]] std::optional<double> machOf(std::size_t index) const noexcept { return m_keys[index].mach; }
+    // The model of a Mach number of the run. Throws std::logic_error for another.
+    [[nodiscard]] std::size_t indexOf(double mach) const
+    {
+        const aero::FlowRegime regime = aero::flowRegimeOf(mach);
+        for (std::size_t index = 0; index < m_keys.size(); ++index)
+            if (m_keys[index].regime == regime && (!m_keys[index].mach || *m_keys[index].mach == mach))
+                return index;
+        throw std::logic_error("trim: no aerodynamic model for the Mach number " + std::to_string(mach));
+    }
+
+private:
+    struct Key
+    {
+        aero::FlowRegime regime = aero::FlowRegime::Subsonic;
+        std::optional<double> mach;
+    };
+    std::vector<Key> m_keys; // bounded by the Mach numbers of the run
+};
+
+// The aerodynamic model of a run for one flow regime, or for one Mach number above 1 (SideTable): the boxes laid out
+// for the steady method of the regime (the control and force points of the doublet lattice below Mach 1, of the
+// panels of constant pressure above), and what is read on them. A run whose subcases have Mach numbers below and above
+// 1 has two at least, on one structure. In destruction order (reverse of the declarations) the users go before what
+// they borrow.
 struct AeroSide
 {
     std::unique_ptr<const aero::AeroBoxes> boxes;
@@ -937,6 +1046,9 @@ struct AeroSide
     // The user-defined aerodynamics of the trim variables (AeroDownwash, AeroPressureVector, AeroForceVector).
     std::unique_ptr<const aero::UserVectors> userAerodynamics;
     std::vector<output::MonitorPoint1> monitors; // bounded by the monitor points
+    // The MonitorDisplacement and the strips of the MonitorChordNormalCoeffs on the boxes of the regime.
+    std::vector<output::MonitorDisplacementPoint> displacementMonitors; // bounded by the monitor points
+    std::vector<output::ChordStripCoefficients> chordStrips;            // bounded by the monitor points
     // 6 × n: the resultants of the boxes on the rigid configuration (unsplined): the force A_j n_j at the force
     // point, or with a weighting the weighted loads at the centers of the boxes that this force becomes.
     linalg::DenseMatrix boxResultant;
@@ -955,8 +1067,8 @@ struct GroupSide
 };
 
 // One constraint set of a trim run: its structure (the full path's system, mass and l-set factor, or the condensed
-// path's interface problem) and its flexibility in the space of the boxes of each flow regime its subcases are in
-// (by sideIndexOf; null for a regime none is in); a TrimLinearisation keeps it.
+// path's interface problem) and its flexibility in the space of the boxes of each aerodynamic model its subcases are
+// on (by SideTable; null for a model none is on); a TrimLinearisation keeps it.
 struct TrimGroup
 {
     std::optional<assembly::SpcSet> spc;
@@ -964,18 +1076,45 @@ struct TrimGroup
     std::optional<linalg::BlockSparseMatrix> mass;
     std::optional<FsetSolver> solver;
     std::unique_ptr<TrimStructure> structure;
-    std::array<std::unique_ptr<GroupSide>, SIDE_COUNT> sides;
+    std::vector<std::unique_ptr<GroupSide>> sides; // one a model of the run
 };
+
+// A variable without user loads has no column of them.
+constexpr std::size_t NO_COLUMN = static_cast<std::size_t>(-1);
 
 // One subcase of a trim run as its derivatives read it (TrimLinearisation).
 struct TrimSubcaseState
 {
     base::EntityId label = 0;
     std::size_t group = 0;
-    std::size_t side = 0; // the aerodynamic model of its Mach number (sideIndexOf)
+    std::size_t side = 0; // the aerodynamic model of its Mach number (SideTable)
     double dynamicPressure = 0.0;
     double feedback = 0.0; // AEQR
     aero::TrimCase trimCase;
+    std::vector<double> values; // the trimmed value of every variable of the trim case
+    // The schedules of its scheduled control surfaces at its Mach number (aero::TrimSystem): their slope in the angle
+    // of attack at the trimmed angle is what a design moves them by.
+    std::vector<aero::TrimSchedule> schedules;
+    // The loads on the structure beside those of the lattice (aero::UserVectors, and the pressures a weighting keeps
+    // apart): the column of each variable (NO_COLUMN: none) and of the intercept, the loads of a unit value of each
+    // column (g × c), their rate along the dynamic pressure (the part proportional to it, over it) and their resultant
+    // on the supported motions (r × c); the pressures of each variable kept apart (n × m, empty: none apart); the loads
+    // at the centers of the boxes of each variable, given on the aerodynamic mesh per unit q (2n × m, two a box as
+    // aero::UserVariableVectors::centerLoads; empty: none).
+    std::vector<std::size_t> loadColumnOf;
+    std::size_t interceptLoadColumn = NO_COLUMN;
+    linalg::DenseMatrix userLoads;
+    linalg::DenseMatrix userLoadRates;
+    linalg::DenseMatrix userSupportLoads;
+    linalg::DenseMatrix given;
+    linalg::DenseMatrix givenCenter;
+    // The trimmed pressures of the lattice and those kept apart from the weighting (empty: none apart), and the trimmed
+    // loads at the centers given on the aerodynamic mesh, per unit q (2n, empty: none).
+    std::vector<double> latticePressures;
+    std::vector<double> givenPressures;
+    std::vector<double> givenCenterLoads;
+    // Whether a variable has the loads of an AeroForceVector, which the rate of the splines does not move.
+    bool hasForceVectors = false;
     linalg::DenseMatrix equations;                     // r × m: q·D_rᵀ·T·Δcp_x − m_rr·ü_r(x)
     linalg::DenseMatrix restrained;                    // n × m: Δcp_x, supports held
     linalg::DenseMatrix unrestrained;                  // n × m: Δcp_x, free body (empty without supports)
@@ -990,23 +1129,33 @@ struct TrimSubcaseState
     std::map<std::pair<std::size_t, bool>, std::pair<std::vector<double>, std::vector<double>>> coefficientStates;
 };
 
+// The divergence analysis of a subcase as its derivatives read it (TrimLinearisation::divergenceDirections): its
+// constraint set and the roots found at each Mach number of its card.
+struct DivergenceSubcaseState
+{
+    base::EntityId label = 0;
+    std::size_t group = 0;
+    std::vector<DivergenceMachResult> machs;
+};
+
 } // namespace oos::solutions::trim
 
 namespace oos::solutions
 {
 
-// The parts of a trim run a TrimLinearisation keeps: the model, the aerodynamic model of each flow regime of the run
-// (by trim::sideIndexOf; null for a regime no subcase is in), the condensed path's parts, the constraint sets and the
-// subcases, with the serial kernels of the later solves. In destruction order (reverse of the declarations) the users
-// go before what they borrow.
+// The parts of a trim run a TrimLinearisation keeps: the model, the aerodynamic models of the run (by trim::SideTable),
+// the condensed path's parts, the constraint sets and the subcases, with the serial kernels of the later solves. In
+// destruction order (reverse of the declarations) the users go before what they borrow.
 struct TrimLinearisation::State
 {
     std::unique_ptr<const AnalysisModel> model;
-    std::array<std::unique_ptr<trim::AeroSide>, trim::SIDE_COUNT> sides;
+    trim::SideTable sideTable;
+    std::vector<std::unique_ptr<trim::AeroSide>> sides; // one a model of sideTable
     aero::AeroReference reference;
     std::unique_ptr<const assembly::RigidBodyModes> rigidModes;
     std::unique_ptr<const linalg::DenseKernels> kernels;
-    // The condensed path: what CondensedStatics borrows.
+    // The condensed path: what CondensedStatics borrows. The subcases of the run and their output plans, then on the
+    // condensed path the load cases of the force vectors (a subcase each, with no output: TrimSolution::run).
     std::shared_ptr<const reduction::CondensationPlan> plan;
     std::vector<StaticSubcase> staticSubcases;
     std::vector<output::OutputPlan> outputPlans;
@@ -1016,6 +1165,7 @@ struct TrimLinearisation::State
     std::unique_ptr<CondensedStatics> condensed;
     std::vector<std::unique_ptr<trim::TrimGroup>> groups;
     std::vector<trim::TrimSubcaseState> subcases;
+    std::vector<trim::DivergenceSubcaseState> divergences;
 };
 
 } // namespace oos::solutions

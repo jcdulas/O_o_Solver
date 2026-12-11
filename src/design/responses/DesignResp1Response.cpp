@@ -72,6 +72,10 @@ base::Diagnostic problem(const char* code, const DesignResp1Definition& definiti
            value <= static_cast<double>(largest);
 }
 
+// The Mach number of a Divergence response (ATTB) and one of the AeroDivergence card are the same within this: both
+// are read from decimal text, which gives the same double for the same digits.
+constexpr double SAME_MACH = 1e-9;
+
 bool isComposite(ResponseType type)
 {
     return type == ResponseType::CompositeStress || type == ResponseType::CompositeStrain ||
@@ -160,7 +164,7 @@ DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const
                                        "force field"));
     }
     const bool takesAttributeB = type == ResponseType::Weight || isComposite(type) || isEigenType(type) ||
-                                 type == ResponseType::StabilityDerivative;
+                                 type == ResponseType::StabilityDerivative || type == ResponseType::Divergence;
     // A positive integer ATTB of a displacement, stress, strain or force field was taken as its vibration mode
     // (DesignResponses) before this point: a value still here is not one (2.5, 0, a NaN) or the type takes none.
     if (m_definition.attributeB && !takesAttributeB)
@@ -246,10 +250,77 @@ DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const
     case ResponseType::StabilityDerivative:
         resolveAeroelastic(problems);
         break;
+    case ResponseType::Divergence:
+        resolveDivergence(problems);
+        break;
     default:
         resolveElementTargets(catalog, problems);
         break;
     }
+}
+
+void DesignResp1Response::resolveDivergence(std::vector<base::Diagnostic>& problems)
+{
+    // ATTA the root (1 the lowest, blank 1), ATTB the Mach number of the AeroDivergence card (blank: each of them).
+    if (m_definition.attributeA && *m_definition.attributeA < 1)
+        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
+                                   base::concatenate({"expected the root of Divergence in DesignResp1.attributeA, an "
+                                                      "integer of at least 1 (blank: 1), found ",
+                                                      std::to_string(*m_definition.attributeA)})));
+    if (m_definition.attributeB && !(std::isfinite(*m_definition.attributeB) && *m_definition.attributeB >= 0.0))
+        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeB",
+                                   base::concatenate({"expected the Mach number of Divergence in "
+                                                      "DesignResp1.attributeB (blank: each Mach number of the "
+                                                      "AeroDivergence card), found ",
+                                                      std::to_string(*m_definition.attributeB)})));
+    if (!m_definition.propertyType.empty() || !m_definition.targets.empty() || !m_definition.componentName.empty())
+        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
+                                   "expected no DesignResp1.ownerKind nor DesignResp1.attributes for Divergence (one "
+                                   "item per subcase and Mach number: the root of DesignResp1.attributeA), found "
+                                   "some"));
+}
+
+void DesignResp1Response::divergenceValues(std::int32_t subcase, ResponseContext& context,
+                                           ResponseValues& values) const
+{
+    const auto name = [&]
+    {
+        return base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
+                                  ", Divergence)"});
+    };
+    const solutions::DivergenceSubcaseResult* divergence = nullptr;
+    if (context.trim != nullptr)
+        for (const solutions::DivergenceSubcaseResult& candidate : context.trim->divergence)
+            if (candidate.subcase == subcase)
+                divergence = &candidate;
+    if (divergence == nullptr)
+        throw base::OptimisationError(base::concatenate(
+            {name(), ": expected the divergence analysis of subcase ", std::to_string(subcase),
+             ", which has none; give the subcase a DivergenceSelection, or select the subcases that have one "
+             "(SubcaseDesignConstrSelection, subcases=)"}));
+    const std::int32_t root = m_definition.attributeA.value_or(1);
+    bool isFound = false;
+    for (std::size_t m = 0; m < divergence->machs.size(); ++m)
+    {
+        const solutions::DivergenceMachResult& result = divergence->machs[m];
+        if (m_definition.attributeB && std::abs(*m_definition.attributeB - result.mach) > SAME_MACH)
+            continue;
+        isFound = true;
+        if (static_cast<std::size_t>(root) > result.dynamicPressures.size())
+            throw base::OptimisationError(base::concatenate(
+                {name(), ": root ", std::to_string(root), " of subcase ", std::to_string(subcase), " at Mach ",
+                 std::to_string(result.mach), " is not among the ", std::to_string(result.dynamicPressures.size()),
+                 " divergence pressures the analysis found; ask the AeroDivergence card for more roots "
+                 "(AeroDivergence.rootCount), or constrain a lower one"}));
+        // The item: the root, and the Mach number by its place on the card (from 1).
+        values.items.push_back({subcase, root, static_cast<std::int32_t>(m + 1), 0});
+        values.values.push_back(result.dynamicPressures[static_cast<std::size_t>(root - 1)]);
+    }
+    if (!isFound && m_definition.attributeB)
+        throw base::OptimisationError(base::concatenate(
+            {name(), ": Mach ", std::to_string(*m_definition.attributeB), " is not on the AeroDivergence card of "
+             "subcase ", std::to_string(subcase), "; give in DesignResp1.attributeB one of its Mach numbers, or "
+             "leave it blank for each of them"}));
 }
 
 void DesignResp1Response::resolveAeroelastic(std::vector<base::Diagnostic>& problems)
@@ -266,8 +337,8 @@ void DesignResp1Response::resolveAeroelastic(std::vector<base::Diagnostic>& prob
     if (!m_definition.attributeA || *m_definition.attributeA < 1)
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
-                    base::concatenate({"expected the ID of the AeroRigidTrimVariable or AeroControlSurface of a trim "
-                                       "variable in DesignResp1.attributeA of ",
+                    base::concatenate({"expected the ID of the AeroRigidTrimVariable, AeroControlSurface or "
+                                       "AeroController of a trim variable in DesignResp1.attributeA of ",
                                        responseTypeName(type), ", found ",
                                        m_definition.attributeA ? std::to_string(*m_definition.attributeA) : "blank"})));
     if (!m_definition.propertyType.empty())
@@ -338,8 +409,9 @@ void DesignResp1Response::aeroelasticValues(std::int32_t subcase, ResponseContex
                                     [&](const solutions::TrimVariableValue& value) { return value.id == variable; });
     if (found == trimmed->variables.end())
         throw base::OptimisationError(
-            base::concatenate({name(), ": AeroRigidTrimVariable or AeroControlSurface ", std::to_string(variable),
-                               " is not a variable of the AeroTrim of subcase ", std::to_string(subcase),
+            base::concatenate({name(), ": AeroRigidTrimVariable, AeroControlSurface or AeroController ",
+                               std::to_string(variable), " is not a variable of the AeroTrim of subcase ",
+                               std::to_string(subcase),
                                "; name in DesignResp1.attributeA the ID of one of its variables"}));
     if (type == ResponseType::TrimVariable)
     {
@@ -1159,6 +1231,9 @@ void DesignResp1Response::evaluate(std::int32_t subcase, ResponseContext& contex
     case ResponseType::TrimVariable:
     case ResponseType::StabilityDerivative:
         aeroelasticValues(subcase, context, values);
+        return;
+    case ResponseType::Divergence:
+        divergenceValues(subcase, context, values);
         return;
     default:
         break;

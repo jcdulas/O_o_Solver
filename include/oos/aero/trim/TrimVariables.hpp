@@ -74,6 +74,12 @@ public:
         base::Vec3 secondHinge;
         base::Vec3 secondHingeOrigin;
         std::size_t secondBegin = 0;
+        // The structural grid points of each component (AeroControlSurfaceNodes LIST1, LIST2), whose inertial loads
+        // its hinge moment monitor points add; empty without the card. False when a list such a card names does not
+        // exist.
+        std::vector<std::int32_t> structureNodes1;
+        std::vector<std::int32_t> structureNodes2;
+        bool hasAllStructureNodes = true;
 
         [[nodiscard]] bool hasSecondComponent() const noexcept { return secondBegin < boxes.size(); }
         // The hinge line the box at `position` of `boxes` turns about, and a point of it.
@@ -103,8 +109,9 @@ public:
     // The normalwash w_j / V of a unit value of variable `label` (exact spelling) on the boxes (`normalwash`: one per
     // box). Throws std::invalid_argument for a label the model does not have.
 
-    // The AeroRigidTrimVariable or AeroControlSurface ID of a variable (upper-case label), 0 when the model does not
-    // give it (the AeroRigidTrimVariable IDs come from the AeroRigidTrimVariable card table, when the snapshot has it).
+    // The AeroRigidTrimVariable, AeroControlSurface or AeroController ID of a variable (upper-case label), 0 when the
+    // model does not give it (the AeroRigidTrimVariable and AeroController IDs come from their card tables, when the
+    // snapshot has them).
     [[nodiscard]] std::int32_t idOf(std::string_view label) const;
     void normalwashOf(std::string_view label, std::span<double> normalwash) const;
 
@@ -114,7 +121,7 @@ private:
     std::vector<Variable> m_variables;      // bounded by the trim variables of the model
     std::vector<ControlSurface> m_surfaces; // bounded by the AeroControlSurface cards
     std::vector<std::pair<std::string, std::int32_t>>
-        m_statisticIds; // the AeroRigidTrimVariable (label, ID), bounded by the cards
+        m_statisticIds; // the AeroRigidTrimVariable and AeroController (label, ID), bounded by the cards
 };
 
 } // namespace oos::aero

@@ -2,7 +2,6 @@
 
 #include "oos/aero/dlm/EllipseImage.hpp"
 #include "oos/aero/dlm/SlenderBodyTheory.hpp"
-#include "oos/aero/supersonic/SupersonicLineDoublets.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 
@@ -69,16 +68,6 @@ std::vector<double> angleSteps(const std::vector<double>& angles)
         steps[order[place]] = 0.5 * (next - previous);
     }
     return steps;
-}
-
-// The share of the image forces of a box a body carries along z, or along y. A body on the plane of symmetry of a
-// half model takes the images of the box and of its mirror, and the model carries half of it: the two add along z and
-// cancel along y for a symmetric motion (key +1), the reverse for an antisymmetric one.
-double imageForceShare(const AeroBody& body, int symmetryXz, bool isAlongY)
-{
-    if (!SlenderBodyTheory::isOnSymmetryPlane(body, symmetryXz))
-        return 1.0;
-    return 0.5 * (1.0 + (isAlongY ? -1.0 : 1.0) * static_cast<double>(symmetryXz));
 }
 
 } // namespace
@@ -151,8 +140,10 @@ std::vector<TubePoint> BodyInterference::tubePointsOf(const AeroBody& body, cons
         const double arc = std::hypot(halfWidth * sine, halfHeight * cosine);
         const base::Vec3 normal{0.0, halfHeight * cosine / arc, halfWidth * sine / arc};
         const double along = dof.isAlongY ? cosine : sine;
+        // The curvature of the ellipse at the angle θ: a·b / (a²·sin² θ + b²·cos² θ)^(3/2).
+        const double curvature = halfWidth * halfHeight / (arc * arc * arc);
         points.push_back({base::Vec3{x, body.nose.y() + halfWidth * cosine, body.nose.z() + halfHeight * sine},
-                          normal, along * arc * steps[k]});
+                          normal, along * arc * steps[k], arc * steps[k], curvature});
         seen += along * along * steps[k];
     }
     if (seen < SMALLEST_SEEN_SHARE * PI)
@@ -174,7 +165,41 @@ double BodyInterference::crossflowOfUnitStrength(const AeroBody& body, const Int
     return 1.0 / SlenderBodyTheory::sectionStrength(body.tubeRadii[dof.element], body.aspectRatio, dof.isAlongY);
 }
 
-std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int symmetryXz)
+std::vector<BodyInterference::CarriedForce> BodyInterference::carriedForces(const AeroBoxes& boxes, SymmetryKeys keys)
+{
+    std::vector<CarriedForce> forces; // bounded by the images: the lifting boxes times the bodies and their copies
+    const AeroBodies& bodies = boxes.bodies();
+    // The bound vortex of the force of each image: F_z = −(c/A)·l'_y·F and F_y = +(c/A)·l'_z·F at its station. In a
+    // half or quarter model the body also takes the images of the mirrors of the box: the image of the mirror of a box
+    // in the body is the mirror, times its factor, of the image of the box in the copy of the body in that mirror. A
+    // body on a plane is its own copy there, and the model carries its share of the sum.
+    std::vector<PlaneMirror> operations{PlaneMirror{}}; // the model itself, then its mirrors
+    const std::vector<PlaneMirror> mirrors = planeMirrorsOf(keys);
+    operations.insert(operations.end(), mirrors.begin(), mirrors.end());
+    for (std::size_t b = 0; b < bodies.bodies().size(); ++b)
+    {
+        const AeroBody& body = bodies.bodies()[b];
+        const double share = SlenderBodyTheory::loadShareOf(body, keys);
+        for (const PlaneMirror& operation : operations)
+        {
+            const AeroBody copy = SlenderBodyTheory::mirroredBody(body, operation);
+            for (std::size_t j = 0; j < boxes.liftingCount(); ++j)
+            {
+                const std::optional<BoxImage> image = imageOf(boxes[j], copy);
+                if (!image)
+                    continue;
+                const base::Vec3 line = image->forceEnd - image->forceStart;
+                const double perForce = boxes[j].chord / boxes[j].area;
+                const base::Vec3 onCopy{0.0, perForce * line.z(), -perForce * line.y()};
+                const base::Vec3 onBody = (operation.factor * share) * operation.of(onCopy);
+                forces.push_back({b, j, 0.5 * (image->forceStart.x() + image->forceEnd.x()), onBody.y(), onBody.z()});
+            }
+        }
+    }
+    return forces;
+}
+
+std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, SymmetryKeys keys)
 {
     std::vector<WeightTerm> terms;
     const AeroBodies& bodies = boxes.bodies();
@@ -190,25 +215,13 @@ std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int
         terms.push_back({2 * target, 2 * source, value});
         terms.push_back({2 * target + 1, 2 * source, value * (x - boxes[target].center.x())});
     };
-    // The bound vortex of the force of each image: F_z = −(c/A)·l'_y·F and F_y = +(c/A)·l'_z·F at its station.
-    for (std::size_t b = 0; b < bodies.bodies().size(); ++b)
+    for (const CarriedForce& force : carriedForces(boxes, keys))
     {
-        const AeroBody& body = bodies.bodies()[b];
-        for (std::size_t j = 0; j < lifting; ++j)
-        {
-            const std::optional<BoxImage> image = imageOf(boxes[j], body);
-            if (!image)
-                continue;
-            const base::Vec3 line = image->forceEnd - image->forceStart;
-            const double perForce = boxes[j].chord / boxes[j].area;
-            const double x = 0.5 * (image->forceStart.x() + image->forceEnd.x());
-            addForce(b, false, x, j, -perForce * line.y() * imageForceShare(body, symmetryXz, false));
-            addForce(b, true, x, j, perForce * line.z() * imageForceShare(body, symmetryXz, true));
-        }
+        addForce(force.body, false, force.x, force.box, force.alongZ);
+        addForce(force.body, true, force.x, force.box, force.alongY);
     }
     // The couples of the interference elements: the moment −2·μ·Δx on the slope of the slender element at their
-    // middle, Δx the length of the element or, above Mach 1, the integral of the spline of its strength.
-    const bool isSupersonic = boxes.regime() == FlowRegime::Supersonic;
+    // middle, Δx the length of the element.
     const std::vector<InterferenceDof>& tubes = bodies.interferenceDofs();
     for (std::size_t t = 0; t < tubes.size(); ++t)
     {
@@ -218,13 +231,9 @@ std::vector<WeightTerm> BodyInterference::forceTerms(const AeroBoxes& boxes, int
         const std::optional<std::size_t> dof = bodies.slenderDofAt(tubes[t].body, 0.5 * (x1 + x2), tubes[t].isAlongY);
         if (!dof)
             continue;
-        const double share = SlenderBodyTheory::loadShareOf(body, symmetryXz);
-        const double length =
-            isSupersonic ? SupersonicLineDoublets::integralOf(
-                               SupersonicLineDoublets::elementSpline(body.tubeStations, tubes[t].element))
-                         : x2 - x1;
+        const double share = SlenderBodyTheory::loadShareOf(body, keys);
         terms.push_back({2 * (lifting + *dof) + 1, 2 * (boxes.firstInterferenceBox() + t),
-                         -COUPLE_FACTOR * length * share});
+                         -COUPLE_FACTOR * (x2 - x1) * share});
     }
     return terms;
 }

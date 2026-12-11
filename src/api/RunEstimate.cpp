@@ -380,7 +380,7 @@ void conclude(RunEstimate& estimate)
 void estimateStatics(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
                      std::shared_ptr<base::ThreadPool> pool, RunEstimate& estimate)
 {
-    auto kept = std::make_shared<KeptPlanner>(snapshot, estimate.budgetBytes, pool);
+    auto kept = std::make_shared<KeptPlanner>(snapshot, estimate.budgetBytes, pool, solutions::AnalysisKind::Statics);
     const std::shared_ptr<base::MemoryBudget> budget = kept->budget;
     estimate.diagnostics = kept->sink.diagnostics();
     estimate.full = fullPathOf(snapshot, kept->planner, solutions::AnalysisKind::Statics, settings, *budget,

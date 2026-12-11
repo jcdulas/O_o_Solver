@@ -421,6 +421,15 @@ modal assurance values and uncertainty flags let JavaScript preserve and inspect
 `analysisResults()` includes tracking warnings. With `deckOutputs: true`, it also contains the outputs requested by
 the deck, beyond those required by responses.
 
+The responses of a deck are followed by subcase: `modeTracking: [{ subcase, lowMode, highMode, minimumMac }]` in the
+declarations makes every eigenvalue response of that subcase follow its mode, as `tracksMode` does for one response.
+The mode is looked for among the modes `lowMode` to `highMode` (numbered from 1; 0 or absent: no bound on that
+side), and a match whose modal assurance criterion is under `minimumMac` (0.9 when absent) is reported as
+uncertain. In C++ the requests are `OptimizationInput::responses.modeTracking`.
+
+A deck without `SubcaseStart` is one subcase, solved as subcase 1: the constraints and the objective its Case
+Control selects apply to it.
+
 Selected bulk non-structural mass sets are supported in static optimization and by the vibration responses on the
 full path: the eigenvalue, frequency and mode-selected field derivatives and the analytic vibration Hessian-vector
 products form their mass, and the rates of the element masses, with the set the MODES subcase selects. A buckling

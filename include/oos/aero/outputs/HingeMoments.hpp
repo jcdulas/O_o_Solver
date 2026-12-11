@@ -37,6 +37,11 @@ public:
     [[nodiscard]] std::vector<double> coefficientsOf(std::span<const double> pressures) const;
     // The hinge moment of each surface (force × length) at dynamic pressure q.
     [[nodiscard]] std::vector<double> momentsOf(std::span<const double> pressures, double dynamicPressure) const;
+    // The hinge moment of each surface of loads at the centers of the boxes, as they are (not weighted): the forces
+    // about the hinge line from the centers, and the moments that work in the slopes by their part along it. Its
+    // coefficient for loads per unit dynamic pressure.
+    [[nodiscard]] std::vector<double> momentsOf(const CenterLoads& loads) const;
+    [[nodiscard]] std::vector<double> coefficientsOf(const CenterLoads& loads) const;
 
 private:
     struct Surface
@@ -45,8 +50,8 @@ private:
         double referenceProduct = 1.0;  // CREFC·CREFS
         std::vector<std::size_t> boxes; // bounded by the boxes of the surface
         std::vector<double> factors;    // A_j ((p_j − o) × n_j)·e, one per box
-        // With a weighting: the moment about the hinge of a unit force at the center of each box, ((c_j − o) × n_j)·e,
-        // and of a unit moment of its center load.
+        // The moment about the hinge of a unit force at the center of each box, ((c_j − o) × n_j)·e, and of a unit
+        // moment of its center load (aero::ForceWeighting::momentVectorOf), for loads at the centers.
         std::vector<double> centerFactors;
         std::vector<double> momentFactors;
     };

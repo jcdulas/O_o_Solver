@@ -2,6 +2,7 @@
 
 #include "oos/aero/geometry/AeroBodies.hpp"
 #include "oos/aero/geometry/AeroBoxes.hpp"
+#include "oos/aero/geometry/PlaneMirrors.hpp"
 #include "oos/aero/trim/ForceWeighting.hpp"
 #include "oos/base/math/Vec3.hpp"
 
@@ -50,6 +51,8 @@ struct TubePoint
     base::Vec3 point;
     base::Vec3 normal;
     double weight = 0.0;
+    double arc = 0.0;       // the length of the section the point stands for (half the way to its two neighbours)
+    double curvature = 0.0; // of the section at the point
 };
 
 // The effect of the lifting surfaces on the bodies of their interference group, by the method of images, after
@@ -104,16 +107,19 @@ struct TubePoint
 // the tube): l' is the line between the force points of the two legs (EllipseImage), and a wing from y1 to y2 on the
 // axis of the width of the section carries over ρ·U·Γ·(e(y1) − e(y2)) with e(y) = a·(a + b) / (y + √(y² − a² + b²)).
 // A doublet in a stream takes no force but a moment: an interference element of length Δx takes the couple of the
-// forces +2·q·μ at its leading end and −2·q·μ at its trailing end, the moment −2·q·μ·Δx on the slope (above Mach 1,
-// where the strength of an element is a spline along the stream, −2·q·μ times the integral of that spline:
-// SupersonicLineDoublets). It is the force
+// forces +2·q·μ at its leading end and −2·q·μ at its trailing end, the moment −2·q·μ·Δx on the slope. It is the force
 // 2·q·dμ/dx per unit length of a cylinder at rest in a crossflow that changes along it, its added mass and the fluid
 // it displaces (Taylor, "The forces on a body placed in a curved or converging stream of fluid", Proc. R. Soc. A 120,
 // 1928); the doublets of a slender element, which answer the motion of the body itself, take half of it (Munk). The
 // factor is the same for an ellipse: its added mass and the fluid it displaces are ρ·μ / ε along both axes.
+// Above Mach 1 the loads of a body come instead by the pressure on its tube (SupersonicBodies::forceTerms), the
+// forces of the images in the plane flow far behind closing them (carriedForces).
 //
-// Half models: a body on the plane of symmetry is whole in the model, and takes the images of the boxes and of their
-// mirrors; as the model carries half of the configuration, its loads are halved (SlenderBodyTheory::forceTerms).
+// Half and quarter models: the configuration is the model with its mirrors in the planes of symmetry (PlaneMirrors),
+// and each box has an image in every body of it, the copies of the bodies in the mirrors included. The image of a box
+// in a copy acts on the model with its own mirrors, which are the images of the mirrors of the box in the body; the
+// body takes their forces. A body on a plane of symmetry is its own copy there: it is whole in the model, takes the
+// images of the boxes and of their mirrors, and the model carries half of its loads (SlenderBodyTheory::loadShareOf).
 //
 // Not computed: the bodies without interference elements or without their angles. Such a body keeps its own forces
 // and its effect on the lifting surfaces (AeroBody::hasInterference).
@@ -136,9 +142,22 @@ public:
     [[nodiscard]] static std::vector<TubePoint> tubePointsOf(const AeroBody& body, const InterferenceDof& dof);
     // The crossflow angle a unit doublet strength of the element answers: 1 / (2π·a²) for a circle.
     [[nodiscard]] static double crossflowOfUnitStrength(const AeroBody& body, const InterferenceDof& dof);
-    // The loads of the bodies from the forces of the boxes (through their images) and from the doublet strengths of
-    // the interference elements, as terms of the force map of SlenderBodyTheory::forceTerms, which they complete.
-    [[nodiscard]] static std::vector<WeightTerm> forceTerms(const AeroBoxes& boxes, int symmetryXz);
+    // The force the images of a lifting box give a body (the bound vortex of each image, class comment), per unit
+    // force of the box, at the station of the image: along y and along z, in the model, the images of the mirrors of
+    // the box included and times the share of the loads of the body the model carries (SlenderBodyTheory::loadShareOf).
+    struct CarriedForce
+    {
+        std::size_t body = 0;
+        std::size_t box = 0;
+        double x = 0.0;
+        double alongY = 0.0;
+        double alongZ = 0.0;
+    };
+    [[nodiscard]] static std::vector<CarriedForce> carriedForces(const AeroBoxes& boxes, SymmetryKeys keys);
+    // The loads of the bodies below Mach 1 from the forces of the boxes (through their images) and from the doublet
+    // strengths of the interference elements, as terms of the force map of SlenderBodyTheory::forceTerms, which they
+    // complete (above Mach 1: SupersonicBodies::forceTerms).
+    [[nodiscard]] static std::vector<WeightTerm> forceTerms(const AeroBoxes& boxes, SymmetryKeys keys);
 };
 
 } // namespace oos::aero

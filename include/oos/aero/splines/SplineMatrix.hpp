@@ -113,6 +113,9 @@ public:
     // (aero::ForceWeighting).
     [[nodiscard]] std::vector<PointLoad> structuralLoads(std::span<const double> centerForces,
                                                          std::span<const double> centerMoments) const;
+    // The loads whose work on any motion of the grid points is Σ_j weights_j·slope_j, slope_j the slope boxMotion gives
+    // box j: the transpose of the slope rows of the splines that move the boxes (one weight per box).
+    [[nodiscard]] std::vector<PointLoad> slopeLoads(std::span<const double> weights) const;
 
 private:
     SplineMatrix(const AeroBoxes& boxes, const AeroReference& reference) : m_boxes(&boxes), m_reference(reference) {}

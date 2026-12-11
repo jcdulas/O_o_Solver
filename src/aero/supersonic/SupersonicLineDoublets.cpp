@@ -34,6 +34,53 @@ base::Vec3 knotVelocity(double x0, double y0, double z0, double alongY, double a
     return {0.0, factor * (alongY * p + along * y0 * radial), factor * (alongZ * p + along * z0 * radial)};
 }
 
+// The potential of the same unit jump: (e·ρ) / (2π·r²)·P.
+double knotPotential(double x0, double y0, double z0, double alongY, double alongZ, double beta)
+{
+    const double r2 = y0 * y0 + z0 * z0;
+    const double reach = beta * std::sqrt(r2);
+    if (!(x0 > reach))
+        return 0.0;
+    const double p = 0.5 * (x0 * std::sqrt(x0 * x0 - reach * reach) - reach * reach * std::acosh(x0 / reach));
+    return (alongY * y0 + alongZ * z0) * p / (TWO_PI * r2);
+}
+
+// The lines of the doublets of a section of `body` (SlenderBodyTheory::sectionLines), with the copies in the mirrors
+// of the body and without the body itself when `withBodyItself` is false: what `perLine` (place, doublet) gives for
+// each, summed. A point on the axis of the body, or of a copy, takes nothing from it.
+template <typename Value, typename PerLine>
+Value sumOverSection(const AeroBody& body, double halfWidth, std::span<const SupersonicLineDoublets::Knot> knots,
+                     bool isAlongY, base::Vec3 point, SymmetryKeys keys, bool withBodyItself, const PerLine& perLine)
+{
+    const SlenderBodyTheory::SectionLines lines = SlenderBodyTheory::sectionLines(halfWidth, body.aspectRatio);
+    // The lines of the body, or of its copy in a mirror: the lines and the axis of their doublets mirrored, times the
+    // factor of the mirror (SlenderBodyTheory::lineVelocity).
+    const double onAxis = ON_LINE_RATIO * (knots.back().x - knots.front().x);
+    const auto from = [&](const PlaneMirror& mirror) -> Value
+    {
+        // On the axis of the body its doublets add nothing: the flow about its own section is their strength itself.
+        const base::Vec3 axis = mirror.of(body.nose);
+        const double fromAxisY = point.y() - axis.y();
+        const double fromAxisZ = point.z() - axis.z();
+        if (fromAxisY * fromAxisY + fromAxisZ * fromAxisZ <= onAxis * onAxis)
+            return Value{};
+        const base::Vec3 doublet = mirror.factor * mirror.of(isAlongY ? base::Vec3{0.0, 1.0, 0.0}
+                                                                     : base::Vec3{0.0, 0.0, 1.0});
+        Value sum{};
+        for (std::size_t k = 0; k < lines.count; ++k)
+        {
+            const base::Vec3 line = mirror.of(body.nose + (lines.isAlongZ ? base::Vec3{0.0, 0.0, lines.places[k]}
+                                                                          : base::Vec3{0.0, lines.places[k], 0.0}));
+            sum = sum + perLine(line, lines.shares[k] * doublet);
+        }
+        return sum;
+    };
+    Value sum = withBodyItself ? from(PlaneMirror{}) : Value{};
+    for (const PlaneMirror& mirror : SlenderBodyTheory::mirrorsOf(body, keys))
+        sum = sum + from(mirror);
+    return sum;
+}
+
 } // namespace
 
 SupersonicLineDoublets::ElementSpline SupersonicLineDoublets::elementSpline(std::span<const double> stations,
@@ -96,37 +143,41 @@ base::Vec3 SupersonicLineDoublets::lineVelocity(std::span<const Knot> knots, dou
 }
 
 base::Vec3 SupersonicLineDoublets::sectionVelocity(const AeroBody& body, double halfWidth, std::span<const Knot> knots,
-                                                   bool isAlongY, base::Vec3 point, double beta, int mirrorSign,
+                                                   bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
                                                    bool withBodyItself)
 {
-    const SlenderBodyTheory::SectionLines lines = SlenderBodyTheory::sectionLines(halfWidth, body.aspectRatio);
-    // The lines of the body (side +1) or of its mirror in the xz plane (side −1), of the strength `strength`.
-    const double onAxis = ON_LINE_RATIO * (knots.back().x - knots.front().x);
-    const auto from = [&](double side, double strength) -> base::Vec3
-    {
-        // On the axis of the body its doublets add nothing: the flow about its own section is their strength itself.
-        const double fromAxisY = point.y() - side * body.nose.y();
-        const double fromAxisZ = point.z() - body.nose.z();
-        if (fromAxisY * fromAxisY + fromAxisZ * fromAxisZ <= onAxis * onAxis)
-            return {};
-        base::Vec3 velocity;
-        for (std::size_t k = 0; k < lines.count; ++k)
-        {
-            const double y = side * (body.nose.y() + (lines.isAlongZ ? 0.0 : lines.places[k]));
-            const double z = body.nose.z() + (lines.isAlongZ ? lines.places[k] : 0.0);
-            const double share = strength * lines.shares[k];
-            velocity = velocity +
-                       lineVelocity(knots, y, z, isAlongY ? share : 0.0, isAlongY ? 0.0 : share, point, beta);
-        }
-        return velocity;
-    };
-    base::Vec3 velocity = withBodyItself ? from(1.0, 1.0) : base::Vec3{};
-    // The mirror of the body in the xz plane: its doublets along z keep their sense in a symmetric flow, those along
-    // y turn over (SlenderBodyTheory::lineVelocity).
-    if (mirrorSign != 0 && !SlenderBodyTheory::isOnSymmetryPlane(body, mirrorSign))
-        velocity = velocity + from(-1.0, isAlongY ? -static_cast<double>(mirrorSign)
-                                                  : static_cast<double>(mirrorSign));
-    return velocity;
+    return sumOverSection<base::Vec3>(body, halfWidth, knots, isAlongY, point, keys, withBodyItself,
+                                      [&](base::Vec3 line, base::Vec3 doublet)
+                                      {
+                                          return lineVelocity(knots, line.y(), line.z(), doublet.y(), doublet.z(),
+                                                              point, beta);
+                                      });
+}
+
+double SupersonicLineDoublets::linePotential(std::span<const Knot> knots, double y, double z, double alongY,
+                                             double alongZ, base::Vec3 point, double beta)
+{
+    const double y0 = point.y() - y;
+    const double z0 = point.z() - z;
+    const double onLine = ON_LINE_RATIO * (knots.back().x - knots.front().x);
+    if (y0 * y0 + z0 * z0 <= onLine * onLine)
+        return 0.0;
+    double potential = 0.0;
+    for (const Knot& knot : knots)
+        potential += knot.jump * knotPotential(point.x() - knot.x, y0, z0, alongY, alongZ, beta);
+    return potential;
+}
+
+double SupersonicLineDoublets::sectionPotential(const AeroBody& body, double halfWidth, std::span<const Knot> knots,
+                                                bool isAlongY, base::Vec3 point, double beta, SymmetryKeys keys,
+                                                bool withBodyItself)
+{
+    return sumOverSection<double>(body, halfWidth, knots, isAlongY, point, keys, withBodyItself,
+                                  [&](base::Vec3 line, base::Vec3 doublet)
+                                  {
+                                      return linePotential(knots, line.y(), line.z(), doublet.y(), doublet.z(), point,
+                                                           beta);
+                                  });
 }
 
 } // namespace oos::aero

@@ -107,6 +107,7 @@ design::DesignProblem makeProblem(std::shared_ptr<const input::ModelSnapshot> sn
     append(responses.externals, input.responses.externals);
     append(responses.zones, input.responses.zones);
     append(responses.zoneSubcases, input.responses.zoneSubcases);
+    append(responses.modeTracking, input.responses.modeTracking);
     auto constraints = design::readConstraintTables(
         table(tables, "designConstraintsTable"), table(tables, "designConstraintSetsTable"),
         table(tables, "designSubcasesTable"), table(tables, "designScreeningTable"));

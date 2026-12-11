@@ -32,8 +32,10 @@ constexpr std::string_view DIRECT_MATRIX_CARD = "DirectMatrix";
 constexpr std::string_view DIRECT_MATRIX_AERO_J_CARD = "DirectMatrixAeroJ";
 constexpr std::string_view DIRECT_MATRIX_AERO_J_INTERFERENCE_CARD = "DirectMatrixAeroJInterference";
 constexpr std::string_view DIRECT_MATRIX_AERO_K_CARD = "DirectMatrixAeroK";
-// On a DirectMatrixAeroJ, an AeroLiftingPanel1 box is a point of the js set with the component 3 (its normal motion).
+// On a DirectMatrixAeroJ, an AeroLiftingPanel1 box is a point of the js set with the component 3 (its normal motion),
+// as is a slender element of a body that moves along z; one that moves along y has the component 2.
 constexpr std::int32_t BOX_COMPONENT = 3;
+constexpr std::int32_t SIDE_BOX_COMPONENT = 2;
 // The k set of an AeroLiftingPanel1 box: its normal force and its pitching moment (T3 and R5 of the box's aerodynamic
 // grid point).
 constexpr std::size_t K_SET_ROWS_PER_BOX = 2;
@@ -43,9 +45,12 @@ constexpr double IDENTITY_WEIGHT = 1.0;
 // DirectMatrixAeroK).
 constexpr std::int32_t SYMMETRIC_FORM = 6;
 // On a DirectMatrixAeroK, the force of a box is the component 3 of its aerodynamic grid point and its moment the
-// component 5.
+// component 5; so are those of an element of a body that moves along z, and the components 2 and 6 those of an
+// element that moves along y.
 constexpr std::int32_t FORCE_COMPONENT = 3;
 constexpr std::int32_t MOMENT_COMPONENT = 5;
+constexpr std::int32_t SIDE_FORCE_COMPONENT = 2;
+constexpr std::int32_t SIDE_MOMENT_COMPONENT = 6;
 
 // One matrix of directMatrixShapes that the trim reads.
 struct MatrixShape
@@ -90,10 +95,10 @@ void checkVector(const MatrixShape& matrix)
     if (matrix.card == DIRECT_MATRIX_AERO_J_INTERFERENCE_CARD)
         throw base::UnsupportedCardError(base::concatenate(
             {labelOf(matrix),
-             ": the direct matrix input of the interference elements of aerodynamic bodies (AeroBody2) is "
-             "not supported, as bodies are not; give the matrix as a DirectMatrix of the j set or a DirectMatrixAeroJ "
-             "of "
-             "the AeroLiftingPanel1 boxes"}));
+             ": the direct matrix input of the interference elements of aerodynamic bodies (AeroBody2) by their IDs "
+             "is not supported by this version; give the matrix as a DirectMatrix of the j set (the boxes, the "
+             "slender elements, then the interference elements, in their order) or a DirectMatrixAeroJ of the "
+             "boxes and slender elements"}));
     if (matrix.card != DIRECT_MATRIX_CARD && matrix.card != DIRECT_MATRIX_AERO_J_CARD)
         throw base::UnsupportedCardError(base::concatenate(
             {labelOf(matrix),
@@ -112,6 +117,30 @@ void checkVector(const MatrixShape& matrix)
                                std::to_string(matrix.columnCount), " columns; give one column"}));
 }
 
+// The box of a term of a DirectMatrixAeroJ on the point `id` with the component `component`: a lifting box, or the
+// degree of freedom of a slender element of a body along z or y. Throws SolverError for a point the js set does not
+// have (an interference element is in the j set by position only) or a component the point does not take.
+std::size_t jsSetPlaceOf(const MatrixShape& matrix, const AeroBoxes& boxes, std::int32_t id, std::int32_t component)
+{
+    const std::vector<std::size_t> places = boxes.findAll(id);
+    if (places.empty() || boxes.isInterferenceDof(places.front()))
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": a term on the point ", std::to_string(id),
+             ", which is no AeroLiftingPanel1 box nor slender element of an AeroBody2 of the model; give the terms on "
+             "the IDs of the boxes and of the slender elements (an interference element by a DirectMatrix of the j "
+             "set)"}));
+    for (const std::size_t place : places)
+    {
+        const bool isAlongY = boxes.isSlenderDof(place) && boxes.slenderDofOf(place).isAlongY;
+        if (component == (isAlongY ? SIDE_BOX_COMPONENT : BOX_COMPONENT))
+            return place;
+    }
+    throw base::SolverError(base::concatenate(
+        {labelOf(matrix), ": the box ", std::to_string(id), " is given the component ", std::to_string(component),
+         ", which it does not have: a box and an element of a body that moves along z take 3 (their normal motion), "
+         "an element that moves along y 2; give one of these"}));
+}
+
 // The values of a DownwashMatrix or AeroPressureMatrix on the boxes, in their order, times `sign`.
 void readVector(const MatrixShape& matrix, const base::ContractReader* terms, const AeroBoxes& boxes, double sign,
                 std::span<double> values)
@@ -121,7 +150,8 @@ void readVector(const MatrixShape& matrix, const base::ContractReader* terms, co
     if (matrix.card == DIRECT_MATRIX_CARD && matrix.rowCount != static_cast<std::int64_t>(boxes.size()))
         throw base::SolverError(base::concatenate(
             {labelOf(matrix), ": expected one row per box of the j set (", std::to_string(boxes.size()),
-             " AeroLiftingPanel1 boxes, in the order of the panels and their boxes), found ",
+             ": the AeroLiftingPanel1 boxes in the order of the panels and their boxes, then the slender and the "
+             "interference elements of the AeroBody2 bodies), found ",
              std::to_string(matrix.rowCount), " rows; give a row for every box, or a DirectMatrixAeroJ by box ID"}));
     if (found.rows.empty())
         return;
@@ -135,20 +165,7 @@ void readVector(const MatrixShape& matrix, const base::ContractReader* terms, co
         const auto index = static_cast<std::size_t>(row);
         std::size_t box = static_cast<std::size_t>(rows[index]);
         if (matrix.card == DIRECT_MATRIX_AERO_J_CARD)
-        {
-            const std::optional<std::size_t> position = boxes.find(rowIds[index]);
-            if (!position)
-                throw base::SolverError(base::concatenate(
-                    {labelOf(matrix), ": a term on the point ", std::to_string(rowIds[index]),
-                     ", which is no AeroLiftingPanel1 box of the model; give the terms on the boxes' IDs"}));
-            if (components[index] != BOX_COMPONENT)
-                throw base::SolverError(base::concatenate(
-                    {labelOf(matrix), ": the box ", std::to_string(rowIds[index]), " is given the component ",
-                     std::to_string(components[index]),
-                     ", expected 3 (a AeroLiftingPanel1 box in the js set is its normal motion); give "
-                     "component 3"}));
-            box = *position;
-        }
+            box = jsSetPlaceOf(matrix, boxes, rowIds[index], components[index]);
         if (box >= boxes.size())
             throw base::SolverError(
                 base::concatenate({labelOf(matrix), ": a term on the row ", std::to_string(box + 1), " beyond the ",
@@ -161,12 +178,101 @@ void readVector(const MatrixShape& matrix, const base::ContractReader* terms, co
     }
 }
 
-// The stored terms of a AeroWeightingMatrix or AeroWeightingFactor in the k set of the boxes (two rows a box: its
-// force, then its moment); nothing for the identity, which weights nothing.
+// The place in the k set of a term of a DirectMatrixAeroK on the point `id` with the component `component`: the force
+// or the moment of a lifting box, or of the degree of freedom of an element of a body along z or y. Throws
+// SolverError for a point the k set does not have or a component the point does not take.
+std::size_t kSetPlaceOf(const MatrixShape& matrix, const AeroBoxes& boxes, std::int32_t id, std::int32_t component)
+{
+    const std::vector<std::size_t> places = boxes.findAll(id);
+    if (places.empty() || boxes.isInterferenceDof(places.front()))
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": a term on the point ", std::to_string(id),
+             ", which is no AeroLiftingPanel1 box nor slender element of an AeroBody2 of the model (an interference "
+             "element carries no load); give the terms on the IDs of the boxes and of the slender elements"}));
+    const bool isAlongY = component == SIDE_FORCE_COMPONENT || component == SIDE_MOMENT_COMPONENT;
+    const bool isMoment = component == MOMENT_COMPONENT || component == SIDE_MOMENT_COMPONENT;
+    if (isAlongY || component == FORCE_COMPONENT || component == MOMENT_COMPONENT)
+        for (const std::size_t place : places)
+            if ((boxes.isSlenderDof(place) && boxes.slenderDofOf(place).isAlongY) == isAlongY)
+                return K_SET_ROWS_PER_BOX * place + (isMoment ? 1 : 0);
+    throw base::SolverError(base::concatenate(
+        {labelOf(matrix), ": the box ", std::to_string(id), " is given the component ", std::to_string(component),
+         ", which it does not have: a box and an element of a body that moves along z take 3 (the force) or 5 (the "
+         "moment), an element that moves along y 2 or 6; give one of these"}));
+}
+
+// The sign that turns the moment of a component of the k set into the moment that works in the slope of the box (the
+// moments of aero::CenterLoads): the component 5 of a box, or of an element of a body that moves along z, is the
+// moment about the span s = n × f of the box, which works in the rotation about it, minus the slope (−1); the
+// component 6 of an element that moves along y is the moment about z, which is −s for it (+1).
+double slopeMomentSignOf(const AeroBoxes& boxes, std::size_t box)
+{
+    return boxes.isSlenderDof(box) && boxes.slenderDofOf(box).isAlongY ? 1.0 : -1.0;
+}
+
+// The values of a force vector on the aerodynamic mesh in the k set (a DirectMatrix of two rows a lifting box and a
+// slender degree of freedom of a body, in their order, or a DirectMatrixAeroK by box ID with the components 3 and 5, 2
+// and 6 for an element that moves along y), as aero::CenterLoads holds them: `values` has two a box, the force along
+// its normal, then the moment that works in its slope (the moment of the component times slopeMomentSignOf).
+void readKSetVector(const MatrixShape& matrix, const base::ContractReader* terms, const AeroBoxes& boxes,
+                    std::span<double> values)
+{
+    const std::size_t size = K_SET_ROWS_PER_BOX * boxes.firstInterferenceBox();
+    if (matrix.card != DIRECT_MATRIX_CARD && matrix.card != DIRECT_MATRIX_AERO_K_CARD)
+        throw base::UnsupportedCardError(base::concatenate(
+            {labelOf(matrix), ": expected a DirectMatrix of the k set or a DirectMatrixAeroK of the boxes for ",
+             matrix.role, ", found a ", matrix.card, "; give it as a DirectMatrix or a DirectMatrixAeroK"}));
+    if (matrix.isComplex)
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": expected a real matrix (a static aeroelastic trim is real), found a complex one; "
+                              "give it with a real input type"}));
+    if (matrix.columnCount != 1)
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix), ": expected one column, the loads of the boxes for one state of the trim variables, "
+                              "found ",
+             std::to_string(matrix.columnCount), " columns; give one column"}));
+    const bool isByPosition = matrix.card == DIRECT_MATRIX_CARD;
+    if (isByPosition && matrix.rowCount != static_cast<std::int64_t>(size))
+        throw base::SolverError(base::concatenate(
+            {labelOf(matrix),
+             ": expected a column of the k set, two rows a box and a degree of freedom of an element of a body, in the "
+             "order of the boxes (",
+             std::to_string(size), " rows: the force of each, then its moment), found ",
+             std::to_string(matrix.rowCount), " rows; give that size, or a DirectMatrixAeroK by box ID"}));
+    const MatrixTerms found = termsOf(terms, matrix);
+    if (found.rows.empty())
+        return;
+    const std::span<const std::int32_t> rows = terms->values<std::int32_t>("row");
+    const std::span<const std::int32_t> rowIds = terms->values<std::int32_t>("rowId");
+    const std::span<const std::int32_t> rowComponents = terms->values<std::int32_t>("rowComponent");
+    const std::span<const double> reals = terms->values<double>("real");
+    std::vector<bool> isGiven(size, false); // bounded by the k set
+    for (const std::int64_t row : found.rows)
+    {
+        const auto index = static_cast<std::size_t>(row);
+        const std::size_t place = isByPosition ? static_cast<std::size_t>(rows[index])
+                                               : kSetPlaceOf(matrix, boxes, rowIds[index], rowComponents[index]);
+        if (place >= size)
+            throw base::SolverError(base::concatenate({labelOf(matrix), ": a term on the row ",
+                                                       std::to_string(place + 1), " beyond the ", std::to_string(size),
+                                                       " of the k set; give two rows a box"}));
+        const std::size_t box = place / K_SET_ROWS_PER_BOX;
+        if (isGiven[place])
+            throw base::SolverError(base::concatenate({labelOf(matrix), ": the ", place % 2 == 0 ? "force" : "moment",
+                                                       " of the box ", std::to_string(boxes[box].id),
+                                                       " is given twice; give each once"}));
+        isGiven[place] = true;
+        values[place] = place % 2 == 0 ? reals[index] : slopeMomentSignOf(boxes, box) * reals[index];
+    }
+}
+
+// The stored terms of a AeroWeightingMatrix or AeroWeightingFactor in the k set (two rows a lifting box and a slender
+// degree of freedom of a body, in the order of the boxes: its force, then its moment; the interference elements, which
+// carry no load, have none); nothing for the identity, which weights nothing.
 std::vector<WeightTerm> readWeight(const MatrixShape& matrix, const base::ContractReader* terms,
                                    const AeroBoxes& boxes)
 {
-    const std::size_t size = K_SET_ROWS_PER_BOX * boxes.size();
+    const std::size_t size = K_SET_ROWS_PER_BOX * boxes.firstInterferenceBox();
     if (matrix.card != DIRECT_MATRIX_CARD && matrix.card != DIRECT_MATRIX_AERO_K_CARD)
         throw base::UnsupportedCardError(base::concatenate(
             {labelOf(matrix), ": expected a DirectMatrix of the k set or a DirectMatrixAeroK of the boxes for the "
@@ -180,8 +286,10 @@ std::vector<WeightTerm> readWeight(const MatrixShape& matrix, const base::Contra
     if (isByPosition &&
         (matrix.rowCount != static_cast<std::int64_t>(size) || matrix.columnCount != static_cast<std::int64_t>(size)))
         throw base::SolverError(base::concatenate(
-            {labelOf(matrix), ": expected a square matrix of the k set, two rows a box in the order of the boxes (",
-             std::to_string(size), " rows and columns: the force of each box, then its moment), found ",
+            {labelOf(matrix),
+             ": expected a square matrix of the k set, two rows a box and a degree of freedom of an element of a body, "
+             "in the order of the boxes (",
+             std::to_string(size), " rows and columns: the force of each, then its moment), found ",
              std::to_string(matrix.rowCount), " by ", std::to_string(matrix.columnCount),
              "; give that size, or a DirectMatrixAeroK by box ID"}));
     const MatrixTerms found = termsOf(terms, matrix);
@@ -203,16 +311,7 @@ std::vector<WeightTerm> readWeight(const MatrixShape& matrix, const base::Contra
                      std::to_string(size), " of the k set; give two rows a box"}));
             return static_cast<std::size_t>(index);
         }
-        const std::optional<std::size_t> box = boxes.find(id);
-        if (!box)
-            throw base::SolverError(base::concatenate(
-                {labelOf(matrix), ": a term on the point ", std::to_string(id),
-                 ", which is no AeroLiftingPanel1 box of the model; give the terms on the boxes' IDs"}));
-        if (component != FORCE_COMPONENT && component != MOMENT_COMPONENT)
-            throw base::SolverError(base::concatenate(
-                {labelOf(matrix), ": the box ", std::to_string(id), " is given the component ",
-                 std::to_string(component), ", expected 3 (its force) or 5 (its moment); give one of the two"}));
-        return K_SET_ROWS_PER_BOX * *box + (component == MOMENT_COMPONENT ? 1 : 0);
+        return kSetPlaceOf(matrix, boxes, id, component);
     };
     std::vector<WeightTerm> read;
     for (const std::int64_t row : found.rows)
@@ -241,8 +340,12 @@ std::vector<WeightTerm> readWeight(const MatrixShape& matrix, const base::Contra
 
 } // namespace
 
-std::vector<double> TrimCorrections::boxVector(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
-                                               std::string_view name, std::string_view purpose)
+namespace
+{
+
+// The shape of the direct matrix of name `name` in effect (without regard to the case), or nothing.
+std::optional<MatrixShape> shapeNamed(const input::ModelSnapshot& snapshot, std::string_view name,
+                                      std::string_view purpose)
 {
     const auto isSameName = [](std::string_view a, std::string_view b)
     {
@@ -250,31 +353,72 @@ std::vector<double> TrimCorrections::boxVector(const input::ModelSnapshot& snaps
                           { return std::tolower(static_cast<unsigned char>(x)) ==
                                    std::tolower(static_cast<unsigned char>(y)); });
     };
-    std::vector<double> values(boxes.size(), 0.0);
-    const base::ContractReader* shapes = snapshot.hasTable(input::TableRole::DirectMatrixShapes)
-                                             ? &snapshot.aeroTable(input::TableRole::DirectMatrixShapes)
-                                             : nullptr;
-    const base::ContractReader* terms = snapshot.hasTable(input::TableRole::DirectMatrices)
-                                            ? &snapshot.aeroTable(input::TableRole::DirectMatrices)
-                                            : nullptr;
-    for (std::int64_t row = 0; shapes != nullptr && row < shapes->rowCount(); ++row)
+    if (!snapshot.hasTable(input::TableRole::DirectMatrixShapes))
+        return std::nullopt;
+    const base::ContractReader& shapes = snapshot.aeroTable(input::TableRole::DirectMatrixShapes);
+    for (std::int64_t row = 0; row < shapes.rowCount(); ++row)
     {
-        const std::string_view found = shapes->dictionaryTexts("name")[row];
-        if (!shapes->booleans("inEffect")[row] || !isSameName(found, name))
+        const std::string_view found = shapes.dictionaryTexts("name")[row];
+        if (!shapes.booleans("inEffect")[row] || !isSameName(found, name))
             continue;
         const auto index = static_cast<std::size_t>(row);
-        const MatrixShape matrix{std::string(found),
-                                 std::string(shapes->dictionaryTexts("card")[row]),
-                                 std::string(purpose),
-                                 shapes->booleans("isComplex")[row],
-                                 shapes->values<std::int64_t>("rowCount")[index],
-                                 shapes->values<std::int64_t>("columnCount")[index]};
-        readVector(matrix, terms, boxes, 1.0, values);
-        return values;
+        return MatrixShape{std::string(found),
+                           std::string(shapes.dictionaryTexts("card")[row]),
+                           std::string(purpose),
+                           shapes.booleans("isComplex")[row],
+                           shapes.values<std::int64_t>("rowCount")[index],
+                           shapes.values<std::int64_t>("columnCount")[index]};
     }
-    throw base::SolverError(base::concatenate(
-        {purpose, ": expected a DirectMatrix of the j set or a DirectMatrixAeroJ of the boxes named ", name,
-         ", found none in the model; add the matrix, or correct the name"}));
+    return std::nullopt;
+}
+
+const base::ContractReader* termsOf(const input::ModelSnapshot& snapshot)
+{
+    return snapshot.hasTable(input::TableRole::DirectMatrices) ? &snapshot.aeroTable(input::TableRole::DirectMatrices)
+                                                               : nullptr;
+}
+
+} // namespace
+
+std::vector<double> TrimCorrections::kSetVector(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
+                                                std::string_view name, std::string_view purpose)
+{
+    const std::optional<MatrixShape> matrix = shapeNamed(snapshot, name, purpose);
+    if (!matrix)
+        throw base::SolverError(base::concatenate(
+            {purpose, ": expected a DirectMatrix of the k set or a DirectMatrixAeroK of the boxes named ", name,
+             ", found none in the model; add the matrix, or correct the name"}));
+    std::vector<double> values(K_SET_ROWS_PER_BOX * boxes.size(), 0.0);
+    readKSetVector(*matrix, termsOf(snapshot), boxes, values);
+    return values;
+}
+
+std::vector<double> TrimCorrections::boxVector(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
+                                               std::string_view name, std::string_view purpose)
+{
+    const std::optional<MatrixShape> matrix = shapeNamed(snapshot, name, purpose);
+    if (!matrix)
+        throw base::SolverError(base::concatenate(
+            {purpose, ": expected a DirectMatrix of the j set or a DirectMatrixAeroJ of the boxes named ", name,
+             ", found none in the model; add the matrix, or correct the name"}));
+    std::vector<double> values(boxes.size(), 0.0);
+    readVector(*matrix, termsOf(snapshot), boxes, 1.0, values);
+    return values;
+}
+
+void TrimCorrections::scaleOnBodies(const AeroBoxes& boxes, std::span<double> pressures, std::string_view source)
+{
+    for (std::size_t j = boxes.liftingCount(); j < pressures.size(); ++j)
+    {
+        if (pressures[j] == 0.0)
+            continue;
+        if (boxes.isInterferenceDof(j))
+            throw base::SolverError(base::concatenate(
+                {source, ": a pressure coefficient is given on the interference element ", std::to_string(boxes[j].id),
+                 " of an AeroBody2, which carries no load (its doublets carry the effect of the lifting surfaces on "
+                 "the body); give it on the slender elements of the body"}));
+        pressures[j] *= boxes.projectedAreaOf(j);
+    }
 }
 
 TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const AeroBoxes& boxes,
@@ -343,6 +487,7 @@ TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const Aer
                                        m_pressureSource, "; give one"}));
             readVector(matrix, terms, boxes, 1.0, m_pressures.span());
             m_pressureSource = labelOf(matrix);
+            scaleOnBodies(boxes, m_pressures.span(), m_pressureSource);
         }
         else if (matrix.role == WEIGHT_ROLE || matrix.role == WEIGHT_ALIAS_ROLE)
         {

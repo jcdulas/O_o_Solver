@@ -292,7 +292,7 @@ CHECK_CASE("body interference: the doublets of an interference element close its
             {
                 const Vec3 ofDoublets =
                     SlenderBodyTheory::lineVelocity(body, body.tubeRadii[0], body.tubeStations[0],
-                                                    body.tubeStations[1], isAlongY, point.point, BETA, 0);
+                                                    body.tubeStations[1], isAlongY, point.point, BETA, {});
                 through = std::max(through, std::abs(oos::base::dot(point.normal, uniform + strength * ofDoublets)));
             }
             runner.expect(through < tolerance * CROSSFLOW,

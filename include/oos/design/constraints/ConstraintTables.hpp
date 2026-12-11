@@ -11,7 +11,8 @@ namespace oos::design
 //
 // designConstraintsTable, one row per DesignConstr: constraint_set int32 (DCID) · response_id int32 (RID) · lower
 //   float64 (LALLOW, null when blank) · upper float64 (UALLOW, null when blank) · subcases list<int32> (optional: the
-//   subcases the row is restricted to; empty: as DESSUB selects) · proposed: low_frequency, high_frequency float64
+//   subcases the row is restricted to; empty: as DESSUB selects; 0, the global section of a deck without SUBCASE, is
+//   read as subcase 1, the number the analyses give that deck) · proposed: low_frequency, high_frequency float64
 //   (LOWFQ, HIGHFQ; null when blank, refused otherwise on a static response).
 // designConstraintSetsTable (proposed, DesignConstrUnion), one row per member: set_id int32 (DCID of the
 // DesignConstrUnion) ·

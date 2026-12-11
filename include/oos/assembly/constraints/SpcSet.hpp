@@ -100,6 +100,11 @@ public:
     // This set's constraints and values under another load set, whose EnforcedMotionConstr terms are this one's
     // (enforcedTermsOf): its arrays shared, not copied (6 000 cases one copy).
     [[nodiscard]] SpcSet withLoadSet(std::optional<base::EntityId> loadSetId) const;
+    // This set's constrained DOFs (its derived supports with them) without any enforced value, under the load set
+    // `loadSetId`: the constraints of a load set solved beside a subcase's own loads, whose response holds no enforced
+    // displacement of its own (the forces of a trim variable, solutions::TrimSolution).
+    [[nodiscard]] SpcSet withoutEnforcedValues(std::optional<base::EntityId> loadSetId,
+                                               base::MemoryBudget& budget) const;
 
     [[nodiscard]] std::optional<base::EntityId> spcSetId() const noexcept { return m_spcSetId; }
     [[nodiscard]] std::optional<base::EntityId> loadSetId() const noexcept { return m_loadSetId; }

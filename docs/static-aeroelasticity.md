@@ -61,7 +61,7 @@ refused, naming the variables. With more, see [redundant control surfaces](#redu
 
 ### Loads beside the air and the inertia
 
-On the full path of an analysis, a trim subcase takes:
+A trim subcase takes:
 
 - **applied loads**: the load set of `StaticLoadSelection`;
 - **thermal loads**: the temperatures of `TemperatureSelection`. They deform the structure, which changes the
@@ -69,8 +69,24 @@ On the full path of an analysis, a trim subcase takes:
 - **enforced displacements**: the enforced values of the `SinglePointConstr` cards of the subcase's constraint set
   and the `EnforcedMotionConstr` of its load set.
 
-The condensed path takes none of the three, and the design derivatives of a trim take the applied loads alone; a
-subcase that asks for more is refused, naming it.
+The design derivatives of a trim take the three, and so do both paths (see [the condensed path](#the-condensed-path)).
+
+### The condensed path
+
+With a [condensation](condensation.md), the units of the plan are condensed statically, and the grid points of the
+splines stay on the boundaries of their units: the air loads act there, and their motions give the slopes of the
+boxes. The loads beside the air are solved as a static analysis solves the loads of a subcase, those of a unit
+condensed on its boundary with it, so that they may act on its interior points:
+
+- the applied loads, the thermal loads and the enforced displacements of a subcase are its own load case;
+- each load set of an `AeroForceVector` on the structure is a load case of its own, solved once for each constraint
+  set; the trimmed state adds its displacements at the trimmed value of its variable.
+
+The results are those of the full path to round-off. Two uses of the force vectors stay on the full path, refused on
+the condensed path naming the subcase: in a subcase whose design derivatives are asked for (`trim-applied-loads`), and
+beside the enforced displacements of an `EnforcedMotionConstr` in the subcase's load set (`trim-enforced`; those of
+the `SinglePointConstr` cards are taken). The [automatic units](condensation.md) of a model with an aerodynamic model
+are cut on the model as a trim reads it.
 
 ### Control surfaces
 
@@ -123,13 +139,30 @@ A controller (`AeroController`), or any trim variable, can be given aerodynamic 
 | `AeroDownwash` | A downwash on the boxes, in radians (a positive one is a positive incidence) |
 | `AeroPressureVector` | Pressure coefficients on the boxes, added to those the lattice computes |
 | `AeroForceVector` on the structure | A load set, absolute or per unit dynamic pressure |
+| `AeroForceVector` on the aerodynamic mesh | A force and a moment at the center of each box, per unit dynamic pressure |
 
 Each card is a vector for one state of the variables, its `AeroControlVector`. This solver reads it linearly: the
 control vector must name **one** trim variable with a magnitude that is not zero, and the effect of a unit of the
 variable is the vector divided by that magnitude. A card applies to the trims at its Mach number, on a model of its
-two symmetries. A control vector with several variables, and a force vector on the aerodynamic mesh, are refused,
-naming the card. The matrices are those of the direct matrix input: a `DirectMatrix` with one row per box, in the
-order of the boxes, or a `DirectMatrixAeroJ` by box ID.
+two symmetries. A control vector with several variables is refused, naming the card. The matrices are those of the
+direct matrix input: a `DirectMatrix` with one row per box, in the order of the boxes, or a `DirectMatrixAeroJ` by box
+ID.
+
+A force vector on the aerodynamic mesh gives loads at the centers of the boxes, two a box, as the
+[weighting matrix](#a-weighting-of-the-theoretical-forces) orders them: a `DirectMatrix` of one column and two rows a
+box (then two a slender element of a body), or a `DirectMatrixAeroK` by box ID. This solver reads its components as
+follows (a convention of this solver, to confirm against a reference model):
+
+- the component 3 is the force along the normal of the box, the component 5 the moment about its span, positive when
+  it lifts the leading edge (the right-hand moment about the axis normal × flow). An element of a body that moves
+  along y takes the components 2 (its side force) and 6 (its moment about z);
+- the loads are **per unit dynamic pressure**: the trim multiplies them by its dynamic pressure, whatever the
+  `PerDynamicPressure` field of the card says (that field is read for a load set on the structure only);
+- they are not weighted: like the pressures of an `AeroPressureVector` kept beside a weighting matrix, they load the
+  structure through the splines as they are given;
+- they enter the rigid and elastic derivatives, the hinge moments, the box forces and moments, the monitor points and
+  the chord strips, but not the pressures of the result, which stay those of the lattice and of the pressure vectors;
+- a point or a component that the k set does not have is refused, naming it and the matrix.
 
 A free or linked variable that neither the lattice nor a user vector gives an effect to is refused
 (`trim-user-variable`).
@@ -142,6 +175,13 @@ two a box: the normal force, then the moment that works in the slope of the box.
 two columns a box, in the order of the boxes; a `DirectMatrixAeroK` names them by box ID with the component 3 (the
 force) or 5 (the moment).
 
+With slender bodies, the weighting covers their elements too: the boxes of the lifting surfaces, then the slender
+elements of the bodies, two rows each, in the order of the results (by body, its elements along z, then along y). The
+interference elements, which carry no load, have no rows. By ID, an element that moves along z takes the components 3
+and 5, one that moves along y 2 (its side force) and 6 (its moment). The weighting acts on the forces of the
+body as they come out of the slender body theory and of the images of the boxes: the force a box carries over to a
+body is weighted as a force of the body, not as one of the box.
+
 The weighted loads are what loads the structure, so the weighting enters the trim, the elastic derivatives and the
 divergence; they are also what the rigid derivatives, the hinge moments, the monitor points and the box forces and
 moments of the results sum. The pressure coefficients are not changed. A uniform weighting of 1.2, for instance,
@@ -151,7 +191,15 @@ Pressures given beside the lattice's (`AeroPressureMatrix`, an `AeroPressureVect
 weighting leaves them as they are: their forces q·Δcp·A act at the quarter chords of their boxes (at their centers
 above Mach 1), unweighted, on the structure and in every sum of the results. The pressure coefficients of the results
 are the sum of the two. The slender bodies leave them alone in the same way: a pressure given on a box of a wing gives
-the body no carried-over lift, and a pressure given on an element of a body is refused.
+the body no carried-over lift.
+
+A pressure coefficient may be given on a slender element of a body: it pushes the element along its motion over the
+area the element shows that way, its length times the width 2a of its section when it moves along z, times its height
+2·AR·a along y (a the mean of the half-widths at its ends): a force q·Δcp·S at the middle of the element, on its
+axis. By ID (`DirectMatrixAeroJ`), an element that moves along z takes the component 3, one that moves along y the
+component 2. The "pressure" of the element in the results stays its normalwash; the force given joins its box force.
+A pressure on an interference element is refused: it carries no load. This area is the convention of this solver,
+to be confirmed.
 
 ## Interference groups
 
@@ -197,7 +245,8 @@ moves along z, along y or both, as its property says.
     (the point of the angle θ is at a·cos θ along y and b·sin θ along z from the axis), by the doublets of its
     section, whose strength is solved with the pressures of the boxes. They act on the boxes, and give the body a
     moment and no force: an element of length Δx and strength μ takes the moment −2·q·μ·Δx on its slope (nose up for
-    a positive strength; above Mach 1 the strength varies along the body and the length is that of its integral).
+    a positive strength). Above Mach 1 the body takes its loads by the pressure on its tube instead
+    ([Slender bodies above Mach 1](#slender-bodies-above-mach-1)).
   - Cut the tube finely beside the lifting surfaces. The couples of the interference elements place the carried
     lift along the body: for a wing of chord 0.5 beside a cylinder of radius 1, elements as long as half the chord
     to the chord left a moment of a tenth of that of the carried lift about the quarter-chord line; elements of an
@@ -210,10 +259,18 @@ the element, and its "pressure" is its normalwash. A body that moves along z and
 The interference elements follow, with the IDs after those of the slender elements of their body: their "pressure"
 is the strength of their doublets, and they carry no force.
 
-In a half model (`AeroStaticParams` symmetric or antisymmetric about the xz plane), a body on the plane is whole in
-the model: it acts on the boxes with its whole strength, takes the images of the boxes and of their mirrors, and half
-of its loads are those of the model, as half of the structure is. A body beside the plane has its mirror like any
-box.
+In a half model (`AeroStaticParams` symmetric or antisymmetric about the xz plane, or about the xy plane), a body on
+the plane is whole in the model: it acts on the boxes with its whole strength, takes the images of the boxes and of
+their mirrors, and half of its loads are those of the model, as half of the structure is. A body beside the plane has
+its mirror like any box: the boxes take their images in it as in the body, and the body carries the loads of the
+images it holds, so that the half model gives the loads of the whole one. A quarter model (both planes) does the same
+with the three mirrors, and a body on both planes takes a quarter of its loads. Below and above Mach 1, a half or a
+quarter model gives the loads of the whole model to the rounding (1e-9 of the largest in the checks).
+
+About the xy plane, the symmetric model (1) is the image flow of a ground plane: the mirror goes down when the model
+goes up. The antisymmetric one (−1) moves its mirror with it, the flow about a body and its copy above or below it
+flying together. A body on the xy plane is cut by the plane; it lifts in the antisymmetric model and carries no side
+force there.
 
 **Limits.** The interference needs interference elements with their angles (at least three an element); a body
 without them keeps its own forces and its effect on the lifting surfaces, and the warning
@@ -242,7 +299,9 @@ points, divergence analysis, design derivatives and results. The Mach number of 
   side of Mach 1, and gives what a run of that side alone gives. The two methods place the points of the boxes
   differently, so the run builds the aerodynamic model once for each side it meets (boxes, splines, hinge lines,
   monitor points); the structure, its factorisation and the supports are shared. A design may mix them as well. Mach
-  1 itself has no linearised flow and is refused.
+  1 itself has no linearised flow and is refused. Above Mach 1 the loads of a slender body with an interference tube
+  depend on the Mach number: such a model is built once for each Mach number above 1, its flexibility in the space of
+  the boxes with it.
 
 The lift-curve slope of three half wings with their mirror, at Mach √2 (B = 1), against the linearised theory, with
 n boxes along the span and n along the chord:
@@ -268,21 +327,35 @@ The [slender bodies](#slender-bodies) of a model are taken above Mach 1 with the
 the same results as below.
 
 - **What does not change.** The forces of the slender body theory do not depend on the Mach number: an element of a
-  body takes the same force 2π·q·α·(a2² − a1²), a wing gives its body the same share of its lift through its images
-  (a²/(y1·y2) of the lift of a box beside a circular tube), and an interference element takes a moment and no force.
+  body takes the same force 2π·q·α·(a2² − a1²), and far behind a wing its body carries the same share of its lift
+  as below Mach 1, that of its images (a²/(y1·y2) of the lift of a box beside a circular tube).
 - **What changes.** A body acts on a box only behind its Mach cones: a box ahead of the cone of the nose of a body
   does not feel it, and an interference element ahead of the cones of the lifting surfaces carries nothing. The
   image of a box in a tube is a panel of constant pressure between the images of its two sides, at the stations of
-  the box; the doublets of the slender and of the interference elements act by their supersonic flow, with a
-  strength that varies smoothly along the body. Each interference element still answers the mean flow through its
-  tube at its mid section, as below Mach 1. Far behind a change the flow is the plane flow of the subsonic method:
-  a small wing far behind the nose of a long cylinder sees the incidence raised by α·a²/y² at any Mach number.
+  the box; the doublets of the slender elements act by their supersonic flow, with a strength that varies smoothly
+  along the body. Far behind a change the flow is the plane flow of the subsonic method: a small wing far behind the
+  nose of a long cylinder sees the incidence raised by α·a²/y² at any Mach number.
+- **The interference elements.** Each one answers the flow that the boxes, their images and the other bodies send
+  through its tube by a sheet of sources on the wall of the tube, of the shape of the plane flow about the section;
+  its strength is still the doublet strength of that plane flow, and its equation still the mean flow through the
+  tube at its mid section. The sheet acts on the wall where it stands at once, and elsewhere as the waves cross the
+  section: it follows a flow that changes along the tube, where doublets on the axis, which reach the wall a length
+  B·a behind their station, answered it as if it were plane.
+- **Where the lift comes on a body.** The lift the lifting surfaces give a body is the linearised pressure on its
+  tube, summed along it from the potential of the boxes, of their images, of the sheets and of the other bodies at
+  the points of the mid section of each interference element. It comes with the waves, behind the Mach cones of the
+  boxes, overshoots and settles far behind to the lift of the images; each slender element takes what comes along
+  it, with its moment about its middle. A body that goes on behind its tube takes, at the end of the tube, what the
+  plane flow far behind still gives; a body that ends with its tube does not take what has not reached it. (Below
+  Mach 1 the lift a box gives its body is put at the station of the box.)
 - **Swept and tapered boxes.** The image of a box follows its sweep, and a tapered box is imaged strip by strip
   along its span, with the vorticity it sheds between its two sides: nothing to do in the model.
 - **How to model.** Start the interference tube ahead of the lifting surfaces by B times its half-width or more,
-  and carry it behind them as far as their Mach cones stay on the body. Cut it into elements of a quarter to a half
-  of its half-width beside the surfaces. Beside an elliptic tube, read the tube at more angles (72 around it in
-  place of 24) and expect a longer run: the image of a box in an ellipse is some sixty lines of doublets a side.
+  and carry it along the body behind them: the lift keeps coming for several chords behind the wings. Cut it into
+  elements of a quarter to a half of its half-width beside the surfaces, no longer than B·a/2 as far as the lift of
+  the body is wanted, growing gently behind (see the limits), and cut the slender elements as finely there. 24 angles
+  around the tube are enough. Beside an elliptic tube expect a longer
+  run: the image of a box in an ellipse is some sixty lines of doublets a side.
 
 The method was checked against the linearised supersonic flow itself, computed apart from the solver by marching
 the equation of the flow along the stream about a cylinder with two wings. Two rectangular wings of chord 2a and
@@ -294,82 +367,80 @@ Circular section:
 | Mach | | Wings alone | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1.118 (B = 0.5) | linearised flow | 12.69 | 34.40 | 13.24 | 15.64 | 2.90 |
-| | solver | 13.81 | 33.03 | 13.04 | 16.10 | 3.04 |
+| | solver | 13.81 | 34.15 | 13.25 | 16.44 | 3.08 |
 | 1.414 (B = 1) | linearised flow | 16 | 30.48 | 11.70 | 18.97 | 3.50 |
-| | solver | 16.31 | 31.23 | 11.79 | 19.49 | 3.63 |
+| | solver | 16.31 | 30.94 | 11.77 | 19.42 | 3.61 |
 | 2.236 (B = 2) | linearised flow | 12 | 18.55 | 7.04 | 14.15 | 2.62 |
-| | solver | 12.23 | 19.12 | 7.32 | 14.47 | 2.70 |
+| | solver | 12.23 | 19.08 | 7.33 | 14.47 | 2.70 |
 
 The wings alone show what the panels miss by themselves (2 % at B = 1 and 2, 9 % at B = 0.5, where the tips act on
-the whole wing). With the body, at Mach 1.414 and 2.236, the lift of the wings is within 3.1 % and that of the
-body within 4 %. Near Mach 1 it is less: at Mach 1.118 the wings that start on the tube keep 4 % too little lift
-however fine the boxes (32.95 with 40 by 40), and the body of the wings from 1.5a takes 4.5 % too much.
+the whole wing). With the body, the lift of the wings is within 2.9 % and that of the body within 4.1 %, but for the
+wings from 1.5a near Mach 1 (5.1 % and 6.2 % too much, where the panels alone give the wings 9 % too much).
 
 Elliptic section of half-width a and half-height b, the wings from the side of the section or from 1.5a:
 
 | b / a | Mach | | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.5 | 1.414 | linearised flow | 29.11 | 12.69 | 18.47 | 2.93 |
-| | | solver | 27.79 | 11.80 | 18.84 | 3.00 |
+| | | solver | 28.89 | 12.36 | 18.91 | 3.03 |
 | 0.8 | 1.414 | linearised flow | 30.13 | 12.17 | | |
-| | | solver | 30.01 | 11.73 | | |
+| | | solver | 30.37 | 12.13 | | |
 | 1.25 | 1.414 | linearised flow | 30.69 | 11.02 | | |
-| | | solver | 31.74 | 11.37 | | |
+| | | solver | 31.47 | 11.29 | | |
 | 2 | 1.414 | linearised flow | 30.20 | 8.94 | 19.06 | 3.63 |
-| | | solver | 30.94 | 9.12 | 19.63 | 3.76 |
+| | | solver | 30.98 | 9.20 | 19.61 | 3.76 |
 | 0.5 | 1.118 | linearised flow | 34.23 | 15.66 | | |
-| | | solver | 36.32 | 16.37 | | |
+| | | solver | 34.96 | 15.90 | | |
 | 0.5 | 2.236 | linearised flow | 18.49 | 8.09 | | |
-| | | solver | 18.78 | 8.12 | | |
+| | | solver | 18.93 | 8.35 | | |
 | 2 | 1.118 | linearised flow | 37.12 | 10.89 | | |
-| | | solver | 37.02 | 10.77 | | |
+| | | solver | 36.54 | 10.74 | | |
 | 2 | 2.236 | linearised flow | 17.84 | 5.16 | | |
-| | | solver | 18.14 | 5.24 | | |
+| | | solver | 18.14 | 5.28 | | |
 
 Tapered wings (chord 2a at the root and a at the tip, whose leading edge is a behind that of the root), Mach 1.414:
 
 | b / a | | Wings from the tube: wings | body | Wings from 1.5a: wings | body |
 | --- | --- | --- | --- | --- | --- |
 | 1 | linearised flow | 27.05 | 10.07 | 17.67 | 3.18 |
-| | solver | 27.95 | 10.43 | 18.05 | 3.29 |
+| | solver | 27.64 | 10.32 | 18.03 | 3.28 |
 | 0.5 | linearised flow | 26.30 | 11.05 | 17.19 | 2.65 |
-| | solver | 25.50 | 10.47 | 17.57 | 2.74 |
+| | solver | 26.31 | 11.00 | 17.59 | 2.75 |
 | 2 | linearised flow | 26.45 | 7.65 | | |
-| | solver | 26.86 | 7.76 | | |
+| | solver | 26.92 | 7.84 | | |
 
-Tall sections, and wings away from the section, are as accurate as the circle (within 3.6 %). A flat section with
-wings from its side is the least accurate: for a section half as high as wide, 4.5 % too little lift on the wings
-and 7 % on the body at Mach 1.414, 6 % too much on the wings at Mach 1.118.
+Every section is as accurate as the circle: the lift of the wings within 2.9 % and that of the body within 3.8 %.
+(With doublets on the axis in place of the sheets, a section half as high as wide with wings from its side kept 4.5 %
+too little lift on the wings and 7 % on the body at Mach 1.414.)
+
+Where the lift comes on the body: for the rectangular wings from the circular tube at Mach 1.414, the lift of the
+body up to the station x behind the leading edge of the wings (16 by 16 boxes, interference elements a/2 long,
+slender elements a/4 long; the solver's line is the forces of the slender elements up to x):
+
+| x / a | 0.25 | 0.75 | 1.25 | 1.75 | 2.25 | 2.75 | 3.25 | 3.75 | 4.25 | 5.25 | 6.25 | 7.75 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| linearised flow | 0.03 | 0.66 | 2.28 | 4.80 | 7.93 | 10.75 | 12.73 | 13.88 | 14.34 | 14.10 | 13.36 | 12.45 |
+| solver | 0.04 | 0.67 | 2.56 | 5.22 | 8.18 | 10.88 | 12.86 | 13.89 | 14.33 | 14.14 | 13.43 | 12.53 |
+
+within 3 % of the most the body carries all along; the centre of the lift up to 40a behind is 0.98a behind the
+leading edge, for 0.96a. With the lift of a box put at its station (the method below Mach 1), the solver's line was
+1.37, 2.20, 0.54 and 2.98 up to x = 1.75a: off by up to a fifth.
 
 **Limits of the bodies above Mach 1.**
 
-- **Where the lift comes on the body.** The lift a wing gives its body is put at the stations of the boxes that give
-  it, and the moments of the interference elements move it along the body; in the flow it comes with the waves. For
-  the rectangular wings from the circular tube at Mach 1.414, the lift of the body up to the station x behind the
-  leading edge of the wings is
-
-  | x / a | 0.25 | 0.75 | 1.25 | 1.75 | 2.25 | 2.75 | 3.25 | 3.75 | 4.25 | 5.25 | 6.25 | 7.75 |
-  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | linearised flow | 0.03 | 0.66 | 2.28 | 4.80 | 7.93 | 10.75 | 12.73 | 13.88 | 14.34 | 14.10 | 13.36 | 12.45 |
-  | solver | 1.37 | 2.20 | 0.54 | 2.98 | 7.38 | 11.44 | 14.90 | 15.52 | 14.91 | 13.55 | 12.75 | 12.31 |
-
-  (16 by 16 boxes, elements a/2 long; the solver's line is its forces up to x and twice the strength of its doublets
-  there). From two chords behind the leading edge on, the two agree within 5 %; before, the solver is off by up to a
-  fifth of the lift the body carries. The centre of the whole lift of the body agrees (0.94 a behind the leading
-  edge for 0.96): the pitching moment of the configuration is right, the shear and the bending of the body beside
-  the wing and just behind it are approximate.
-- **A flat section with wings from its side** keeps too little lift, as above; the lift of the wings also moves by
-  1.4 % with the boxes (8 to 24 a wing) and the length of the interference elements (a/8 to a/2).
-- **Near Mach 1** the wings that start on the tube keep 4 % too little lift.
-- **The moments of the interference elements beside an elliptic tube** depend on the angles where the tube is read:
-  for the wings from 1.5a beside a section twice as high as wide, the centre of the lift of the body moved between
-  0.78 a and 1.13 a with the boxes and the elements for 24 angles, between 0.86 a and 0.97 a for 72 (between 0.88 a
-  and 0.91 a beside the circular tube, for 24).
+- **Long interference elements.** The densities of the sheets ring behind a change of the flow, with a period of
+  about B·2a (the waves cross the inside of the section); their flow outside does not. An element longer than about
+  B·a/2 holds one value of that ringing, and the lift read on it is off: for a tube whose crossflow comes on at once at
+  Mach 2.24, by 15 % on an element ten times longer than the one before it, and by up to 6 % on elements that grow by
+  half from one to the next. Keep the elements shorter than B·a/2 where the lift of the body is wanted, and let them
+  grow gently behind.
+- **Near Mach 1** the wings away from the tube take 5 % too much lift, as the panels alone do.
 - **The slender elements** keep the strength of the slender body theory, which the flow follows over a length of B
   times the radius: beside a body whose incidence changes over four radii at Mach 1.41, the flow at a quarter of a
   radius from its side differs by up to a tenth of the change while it changes, and by 0.3 % far behind.
-- **Run time beside an elliptic tube**: the cases above took 13 to 47 s where those of the circular tube took 1 to
-  2 s.
+- **Run time.** The cases above took 2.4 to 3.7 s beside the circular tube and 24 to 86 s beside an elliptic one
+  (the image of a box in an ellipse is some sixty lines of doublets a side, twice for a box that is swept or
+  tapered).
 
 ## Splines
 
@@ -381,6 +452,7 @@ The splines carry the motion of the structure to the boxes and the loads of the 
 | `AeroSurfaceSpline1`, `AeroSurfaceSpline4`, method `FiniteSurfaceSpline` | The finite plate spline: a plate of `elemCountX` by `elemCountY` elements laid over the points |
 | `AeroSurfaceSpline4`, method `RigidSurfaceSpline` | The radial interpolation: a function of Wendland that vanishes beyond the core radius of the card (`WendlandFunction0`, `WendlandFunction2`) |
 | `AeroBeamSpline2`, `AeroBeamSpline5` | The beam spline |
+| `AeroBeamSpline5`, method `RigidSurfaceSpline` | The radial interpolation along the beam, with the function and the core radius of the card |
 | `AeroSplineEquation3` | One component of one box as a combination of components of grid points |
 | `AeroRigidSpline` | The boxes of a list as the rigid body that six components of grid points hold |
 
@@ -391,6 +463,15 @@ The six components of an `AeroRigidSpline` must fix the three translations and t
 The radial interpolation keeps, as the plate spline does, a polynomial part that carries the rigid motions to every
 box, whatever the core radius: a structural point then adds its own motion to the boxes within the radius only.
 This is a choice of this solver.
+
+The radial interpolation of a beam spline moves the boxes as the beam spline does, by a deflection and a twist along
+the axis of the spline, but interpolates them with the function of the card of the distance along the axis in place
+of the bending and the torsion of a beam: the deflection with a straight line beside the functions of the points,
+the twist with a constant. The slopes of the points (`rotationFlexibilityX` not negative) are interpolated beside the
+deflections with `WendlandFunction2` only; `WendlandFunction0` has a kink at each point, and with it the slopes come
+from the deflections. The flexibilities of the card attach the points as for the beam spline; the ratio of bending to
+torsion (`bendingTorsionRatio`) has no part in it. Like the others, it carries the rigid motions exactly. These are
+choices of this solver.
 
 The finite plate spline is a rectangular plate cut into elements, which passes through the structural points (or is
 tied to them by springs of the flexibility of the card) and is free elsewhere: of the deflections its mesh can take,
@@ -421,6 +502,18 @@ As an example, a rigid wing of chord 1 and span 2 (16 boxes) that pivots at mid-
 diverges at a dynamic pressure of 605.7 at Mach 0, 590.9 at Mach 0.3 and 541.1 at Mach 0.6: the spring divided by
 the pitching moment of a unit angle of attack about the pivot, which grows with the Mach number.
 
+In a design, the `Divergence` response of a `DesignResp1` reads these pressures: `attributeA` the root (1 the lowest,
+blank 1), `attributeB` the Mach number of the card (blank: each of them, an item each), in the subcases that have a
+divergence analysis, with a trim or alone. A root is an eigenvalue μ = 1/q_D of E·p = μ·D·p, so that along a
+property or material variable
+
+  dq_D = q_D²·vᵀ·∂K·u / (zᵀ·D·p),  u = K⁻¹·T·p,  v = K⁻¹·Sᵀ·z,
+
+p and z its right and left vectors (found by inverse iteration), u and v the deformations they give the structure:
+two solves for each root, none per variable. A repeated root has no derivative of its own and is refused, as is a
+shape variable that moves grid points of the splines (the rates of the splines are not taken for it); a shape that
+moves only other grid points changes the stiffness alone and is taken.
+
 ## Monitor points
 
 A model can ask for the loads of a part of the vehicle at a point:
@@ -436,8 +529,33 @@ inertia, the applied loads), beside the points the trim adds itself: the whole v
 structure, and the hinge moment of each control surface. A point whose component, list or set does not exist is
 left out with a warning (`monitor-unresolved`).
 
-Three related cards are read and reported as not computed (`output-not-computed`), and the analysis runs without
-them: `MonitorDisplacement`, `MonitorChordNormalCoeffs` and `AeroControlSurfaceNodes`.
+A `MonitorDisplacement` gives, in each trim subcase, the displacement of a point that follows a component: the rigid
+motion that fits best, in the least-squares sense, the displacements its components (`COMP`, 123 when blank) sample
+at the grid points of its `IdListSet1` cards, or at the boxes of its aerodynamic component. The rotations are weighted
+by the square of the mean distance of the points to the monitor point, so that the fit does not depend on the unit of
+length. A box gives two samples of the elastic trimmed state, read through the splines: digit 3 its plunge along its
+normal at its centre, digit 5 its rotation about its spanwise axis (minus its slope); its other digits are ignored.
+The result is given in the frame `CD` (the basic frame when blank), for the digits of `AXES`; a component the samples
+do not fix (three grid points in a line say nothing of the rotation about that line) is NaN, with a warning
+(`monitor-displacement-undetermined`) that names it. On the condensed path, the units that hold the grid points of a
+`MonitorDisplacement` are recovered.
+
+A `MonitorChordNormalCoeffs` gives, on the boxes of the panels it names (all of them with `All`), the normal force and
+pitching moment coefficients of each chordwise strip, rigid and elastic restrained:
+
+  Cn = ΣF / (q·S),  Cm = Σ(F·(x_m − x_c) + M) / (q·S·c),
+
+F and M the normal force and moment of a box at its centre x_c (with the weighting of the forces and the given
+pressures, as the box forces give them), q the dynamic pressure, S and c the area and chord of the strip, x_m the
+point at the fraction `MREF` (0.25 when blank) of the chord behind the middle of its leading edge along the flow; Cm is
+positive nose up. A strip is a run of boxes, in the order of the panel, whose each leading edge is the trailing edge of
+the one before; the runs of two panels join when the trailing edge of one is the leading edge of the other (a flap
+behind a wing). The definition of these coefficients has no public reference: the one above is to be confirmed.
+
+An `AeroControlSurfaceNodes` names the grid points of the structure of a control surface (`LIST1`, `LIST2` for a
+second hinge line): the inertial loads of these points, about the hinge, become the `Inertial` contribution of the
+hinge moment monitor point of the surface. The hinge moments of the trim (`hingeMoments`) and their limits stay those
+of the air alone. A surface whose list is missing is left out with a warning (`monitor-unresolved`).
 
 ## Results of a trim subcase
 
@@ -449,7 +567,12 @@ them: `MonitorDisplacement`, `MonitorChordNormalCoeffs` and `AeroControlSurfaceN
 | `pressures`, `boxForces`, `boxMoments` | `pressures`, `box_forces`, `box_moments` | The trimmed pressure coefficient, normal force and moment of each box |
 | `supportAccelerations` | | The accelerations of the supported degrees of freedom |
 | `isRedundant`, `limitsReached` | `is_redundant`, `limits_reached` | A redundant trim and the limits it sits on |
-| `monitorLoads`, `monitor3Loads` | | The loads of the monitor points |
+| `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points |
+| `monitorDisplacements` | `monitor_displacements` | The six displacements of each `MonitorDisplacement` |
+| `chordCoefficients` | `chord_coefficients` | Cn and Cm of each strip of each `MonitorChordNormalCoeffs`, rigid and elastic restrained |
+
+The strips of a `MonitorChordNormalCoeffs` (their boxes, leading edge, chord and area) are given once for the run, in
+`chordStrips` (`chord_strips` in Python), beside `monitorDisplacements`, which gives the definition of each point.
 
 The structural tables (displacements, constraint forces, element results) are those of the trimmed state, in the
 tables of the run as for a static analysis.
@@ -459,15 +582,15 @@ tables of the run as for a static analysis.
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | `trim-missing` | error | A subcase with neither a trim nor a divergence analysis |
-| `trim-applied-loads`, `trim-enforced` | error | Loads the condensed path or the design derivatives do not take |
+| `trim-applied-loads`, `trim-enforced` | error | Element deformations in a trim, or force vectors the condensed path leaves to the full path |
 | `trim-user-variable` | error | A free variable without an aerodynamic effect |
-| `user-vector-control`, `user-vector-mesh` | error | A user vector this solver does not read |
+| `user-vector-control` | error | A control vector that is missing, or that does not give one variable a magnitude |
 | `schedule-set-missing`, `schedule-list` | error | A schedule that is missing or whose lists do not agree |
 | `divergence-set-missing`, `divergence-mach`, `trim-mach` | error | A divergence card that is missing, or a Mach number of 1 or below 0 |
 | `trim-schedule-extrapolated`, `trim-schedule-unused` | warning | A schedule read beyond its table, or not applied |
 | `monitor-unresolved` | warning | A monitor point left out: its component, list or set does not exist |
 | `body-interference-not-computed` | warning | The effect of the lifting surfaces on the bodies named is missing |
-| `output-not-computed` | warning | An output card this version does not compute |
+| `monitor-displacement-undetermined` | warning | Components of a `MonitorDisplacement` its samples do not fix (NaN) |
 | `divergence-search-stopped` | warning | Roots may be missing: ask for fewer |
 | `trim-redundant` | information | The least-deflection trim was taken; what sits on a limit |
 | `divergence-none`, `divergence-fewer-roots` | information | No divergence, or fewer roots than asked for |
@@ -476,16 +599,12 @@ tables of the run as for a static analysis.
 
 - Panels other than `AeroLiftingPanel1` and `AeroBody2` (Mach boxes, strips, piston theory).
 - Mach 1.
-- The effect of the lifting surfaces on a body that has no interference elements or no angles for them
-  with their angles; bodies together with a weighting of the forces, with a symmetry about the xy plane, or in a
-  design; a pressure given on an element of a body.
-- The displacement of a monitor point, the strip coefficients of a panel, and the inertia of the structure of a
-  control surface in its hinge moment.
-- `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`; the radial
-  method of a beam spline.
-- Force vectors on the aerodynamic mesh.
-- On the condensed path: applied loads, thermal loads, enforced displacements and force vectors of a trim.
-- The design derivatives of a subcase with thermal loads, enforced displacements, scheduled or redundant control
-  surfaces, user-defined vectors or a weighting of the forces, and of a divergence analysis.
+- The effect of the lifting surfaces on a body that has no interference elements or no angles for them; a direct
+  matrix by the IDs of the interference elements (`DirectMatrixAeroJInterference`).
+- `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`.
+- On the condensed path: the force vectors of a trim whose design derivatives are asked for, or beside the
+  `EnforcedMotionConstr` of its load set.
+- In a design: the derivatives of a redundant trim; along a shape, those of a free trim, of a trim with applied or
+  thermal loads or force vectors, and of a divergence pressure; a repeated divergence root.
 
 Each is refused with a message that names the card or the subcase.

@@ -13,7 +13,7 @@ namespace
 // The name of each type, as the responseKind of a DesignResp1 gives it; the extension types of the optimisation aids
 // and of the sizing tools get names of O_o_Solver's own, which the screening (DesignConstrScreen types) and the
 // messages use.
-constexpr std::array<std::pair<std::string_view, ResponseType>, 32> RESPONSE_TYPES{{
+constexpr std::array<std::pair<std::string_view, ResponseType>, 33> RESPONSE_TYPES{{
     {"Weight", ResponseType::Weight},
     {"Volume", ResponseType::Volume},
     {"FractionalMass", ResponseType::FractionalMass},
@@ -46,6 +46,7 @@ constexpr std::array<std::pair<std::string_view, ResponseType>, 32> RESPONSE_TYP
     {"AeroPressure", ResponseType::AeroPressure},
     {"HingeMoment", ResponseType::HingeMoment},
     {"StabilityDerivative", ResponseType::StabilityDerivative},
+    {"Divergence", ResponseType::Divergence},
 }};
 
 // The argument kinds of DesignResp2 and DesignResp3 (the card types of their arguments), in the order the entries
@@ -119,7 +120,8 @@ bool isTrimLoadType(ResponseType type) noexcept
 
 bool isAeroelasticType(ResponseType type) noexcept
 {
-    return isTrimLoadType(type) || type == ResponseType::TrimVariable || type == ResponseType::StabilityDerivative;
+    return isTrimLoadType(type) || type == ResponseType::TrimVariable || type == ResponseType::StabilityDerivative ||
+           type == ResponseType::Divergence;
 }
 
 SubcaseAnalysis analysisOfType(ResponseType type) noexcept
@@ -128,6 +130,8 @@ SubcaseAnalysis analysisOfType(ResponseType type) noexcept
         return SubcaseAnalysis::Modes;
     if (type == ResponseType::BucklingFactor || type == ResponseType::BucklingDisplacement)
         return SubcaseAnalysis::Buckling;
+    if (type == ResponseType::Divergence)
+        return SubcaseAnalysis::Divergence;
     if (isAeroelasticType(type))
         return SubcaseAnalysis::Aeroelastic;
     return SubcaseAnalysis::Statics;

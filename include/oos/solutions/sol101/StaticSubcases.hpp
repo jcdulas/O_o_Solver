@@ -18,6 +18,12 @@
 namespace oos::solutions
 {
 
+// The results of a deck without SUBCASE are numbered as subcase 1; O_o_Model gives its selections as the global
+// section, subcase 0 of kind GLOBAL, and lists that section as the one subcase of the deck in the tables that name
+// the subcases of a selection (the subcases of a design constraint).
+inline constexpr base::EntityId GLOBAL_SUBCASE = 0;
+inline constexpr base::EntityId SUBCASE_OF_A_DECK_WITHOUT_SUBCASES = 1;
+
 // Additional concentrated loads for one static case, in structural g-set coordinates.
 struct AppliedCaseLoads
 {

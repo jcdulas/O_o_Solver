@@ -270,6 +270,22 @@ SpcSet SpcSet::withLoadSet(std::optional<base::EntityId> loadSetId) const
     return result;
 }
 
+SpcSet SpcSet::withoutEnforcedValues(std::optional<base::EntityId> loadSetId, base::MemoryBudget& budget) const
+{
+    auto arrays = std::make_shared<Arrays>();
+    arrays->sb = base::BudgetedBuffer<base::DofIndex>(budget, sbDofs().size(), "sb DOFs");
+    std::copy(sbDofs().begin(), sbDofs().end(), arrays->sb.data());
+    arrays->sg = base::BudgetedBuffer<base::DofIndex>(budget, sgDofs().size(), "sg DOFs");
+    std::copy(sgDofs().begin(), sgDofs().end(), arrays->sg.data());
+    arrays->enforced = base::BudgetedBuffer<EnforcedDisplacement>(budget, 0, "enforced values");
+    arrays->derived = m_arrays->derived;
+    SpcSet result;
+    result.m_spcSetId = m_spcSetId;
+    result.m_loadSetId = loadSetId;
+    result.m_arrays = std::move(arrays);
+    return result;
+}
+
 SpcSet SpcSet::withDerivedSupports(std::vector<DerivedSupportDof> derived, base::MemoryBudget& budget) const
 {
     // The derived DOFs that no card holds already, merged into sb in increasing order.

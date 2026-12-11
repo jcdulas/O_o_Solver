@@ -36,7 +36,8 @@ struct ConstraintSetUnion
 // The design commands of the Case Control (DESSUB, DESGLB, DESOBJ), effective per subcase. Subcase 0 is the
 // global section: DESGLB (the constraints of the responses that do not depend on a subcase) and a DESOBJ given above
 // the subcases. A subcase without its own DESSUB inherits the global one (in the Case Control, a command above the
-// subcases applies to every subcase that does not repeat it).
+// subcases applies to every subcase that does not repeat it). In a deck without SUBCASE the global section is the one
+// subcase: its DESSUB applies to the subcase the analyses solve (subcase 1), by the same inheritance.
 struct DesignSelection
 {
     struct Subcase
@@ -49,6 +50,9 @@ struct DesignSelection
     std::optional<std::int32_t> objective;
     bool isMaximised = false;                     // DESOBJ(MAX)
     std::optional<std::int32_t> objectiveSubcase; // the subcase of a DESOBJ given inside a subcase; nothing: global
+    // False for a deck without SUBCASE: its global section is then its one subcase, which the analyses solve as
+    // subcase 1, and a DESOBJ given there may select a response of that subcase.
+    bool hasSubcases = true;
 };
 
 // One DesignConstrScreen entry: constraints of the response type `responseType` ("Stress", "Displacement", "Equation"

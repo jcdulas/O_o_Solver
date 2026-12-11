@@ -491,18 +491,54 @@ py::dict results(api::AnalysisOutput&& run)
         out["selected_quartic_shells"] = view(*r.selectedQuarticShells, owner);
     if (r.aeroelastic)
     {
+        const solutions::TrimResults& trim = *r.aeroelastic;
         py::list subcases;
-        for (const auto& s : r.aeroelastic->subcases)
+        for (const auto& s : trim.subcases)
         {
             py::dict variables;
             for (const auto& v : s.variables)
                 variables[py::str(v.label)] = v.value;
+            // The monitor points by name: the loads of a MonitorIntegratedLoad1 (and of the points the trim adds) per
+            // contribution (rigid air, elastic restrained, inertial, rigid applied, restrained applied), the
+            // resultant of a MonitorNodeForceSum3, the displacement of a MonitorDisplacement (six values each, along
+            // and about the axes of CD), the Cn and Cm of each strip of a MonitorChordNormalCoeffs.
+            py::list monitorLoads;
+            for (std::size_t i = 0; i < s.monitorLoads.size(); ++i)
+                monitorLoads.append(py::dict("name"_a = trim.monitorPoints.at(i).name, "loads"_a = s.monitorLoads[i]));
+            py::list monitor3Loads;
+            for (std::size_t i = 0; i < s.monitor3Loads.size(); ++i)
+                monitor3Loads.append(
+                    py::dict("name"_a = trim.monitorPoints3.at(i).name, "loads"_a = s.monitor3Loads[i]));
+            py::list displacements;
+            for (std::size_t i = 0; i < s.monitorDisplacements.size(); ++i)
+                displacements.append(py::dict("name"_a = trim.monitorDisplacements.at(i).name,
+                                              "displacements"_a = s.monitorDisplacements[i]));
+            py::list coefficients;
+            for (std::size_t i = 0; i < s.chordCoefficients.size(); ++i)
+                coefficients.append(py::dict("name"_a = trim.chordStrips.at(i).definition.name,
+                                             "rigid"_a = s.chordCoefficients[i].rigid,
+                                             "elastic_restrained"_a = s.chordCoefficients[i].elasticRestrained));
             subcases.append(
                 py::dict("subcase"_a = s.subcase, "mach"_a = s.mach, "dynamic_pressure"_a = s.dynamicPressure,
                          "variables"_a = variables, "pressures"_a = view(s.pressures, owner),
                          "box_forces"_a = view(s.boxForces, owner), "box_moments"_a = view(s.boxMoments, owner),
                          // A trim with redundant control surfaces, and what sits on one of its limits.
-                         "is_redundant"_a = s.isRedundant, "limits_reached"_a = s.limitsReached));
+                         "is_redundant"_a = s.isRedundant, "limits_reached"_a = s.limitsReached,
+                         "monitor_loads"_a = monitorLoads, "monitor3_loads"_a = monitor3Loads,
+                         "monitor_displacements"_a = displacements, "chord_coefficients"_a = coefficients));
+        }
+        // The strips of each MonitorChordNormalCoeffs: their boxes from the leading edge, the middle of the leading
+        // edge in the aerodynamic frame, the chord and the area.
+        py::list chordStrips;
+        for (const auto& point : trim.chordStrips)
+        {
+            py::list strips;
+            for (const auto& strip : point.strips)
+                strips.append(py::dict("box_ids"_a = strip.boxIds, "leading_edge"_a = strip.leadingEdge.components,
+                                       "chord"_a = strip.chord, "area"_a = strip.area));
+            chordStrips.append(py::dict("name"_a = point.definition.name, "label"_a = point.definition.label,
+                                        "moment_chord_fraction"_a = point.definition.momentChordFraction,
+                                        "strips"_a = strips));
         }
         // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures.
         py::list divergence;
@@ -515,8 +551,8 @@ py::dict results(api::AnalysisOutput&& run)
             divergence.append(py::dict("subcase"_a = s.subcase, "divergence_set"_a = s.divergenceSet,
                                        "root_count"_a = s.rootCount, "machs"_a = machs));
         }
-        out["aeroelastic"] = py::dict("box_ids"_a = view(r.aeroelastic->boxIds, owner), "subcases"_a = subcases,
-                                      "divergence"_a = divergence);
+        out["aeroelastic"] = py::dict("box_ids"_a = view(trim.boxIds, owner), "subcases"_a = subcases,
+                                      "divergence"_a = divergence, "chord_strips"_a = chordStrips);
     }
     return out;
 }

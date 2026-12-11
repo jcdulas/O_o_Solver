@@ -432,19 +432,24 @@ AnalysisOutput runBuckling(const input::ModelSnapshot& snapshot, const AnalysisS
     return output;
 }
 
+// `keptPlanner`: the planner of the automatic units of the settings (takeKeptPlanner), or null.
 AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
-                       base::MemoryBudget& budget, base::ThreadPool* pool)
+                       base::MemoryBudget& budget, base::ThreadPool* pool,
+                       std::shared_ptr<const KeptPlanner> keptPlanner)
 {
     solutions::TrimOptions options;
     options.subcases = settings.subcases;
     options.cornerResults = settings.cornerResults;
     options.links = aero::trimLinks(snapshot);
     options.links.insert(options.links.end(), settings.links.begin(), settings.links.end());
-    // The monitor points the model declares (MonitorIntegratedLoad1, MonitorNodeForceSum3), resolved by O_o_Model.
+    // The monitor points the model declares (MonitorIntegratedLoad1, MonitorNodeForceSum3, MonitorDisplacement,
+    // MonitorChordNormalCoeffs), resolved by O_o_Model.
     base::DiagnosticSink monitorSink;
     output::MonitorDefinitions monitors = output::monitorDefinitionsOf(snapshot, monitorSink);
     options.monitorPoints = std::move(monitors.integratedLoads);
     options.monitorPoints3 = std::move(monitors.nodeForceSums);
+    options.monitorDisplacements = std::move(monitors.displacements);
+    options.chordCoefficients = std::move(monitors.chordCoefficients);
     options.pool = pool;
     options.kernel = linalg::KernelSelection::selectForThisProcess().kind();
     std::vector<base::Diagnostic> planDiagnostics;
@@ -455,7 +460,7 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
         // them and their motions give the slopes of the boxes.
         const std::vector<base::EntityId> retained = solutions::trimRetainedPoints(snapshot, budget);
         planned = condensationPlanOf(snapshot, solutions::AnalysisKind::StaticAeroelastic, settings, retained, budget,
-                                     pool, planDiagnostics, options.snapshotIndex);
+                                     pool, planDiagnostics, options.snapshotIndex, std::move(keptPlanner));
         options.condensation = planned.forAnalysis();
     }
     options.cache = settings.condensation.cache.get();
@@ -906,13 +911,15 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
 {
     base::Stopwatch watch;
     const auto pool = acquireThreadPool(settings.threads);
-    // PERFORMANCE: the first static analysis of a model in an element formulation takes the planner its automatic
-    // units were made with and runs in its budget, where the model of the formulation reserved what it keeps of its
-    // elements: that model is then built once for the cut, the plan and the analysis.
-    // The analysis keeps the limit of that budget, which is its own (KeptPlanner::runsInBudgetOf).
+    // PERFORMANCE: the first static analysis (a trim, for a model with an aerodynamic model) of a model in an element
+    // formulation takes the planner its automatic units were made with and runs in its budget, where the model of the
+    // formulation reserved what it keeps of its elements: that model is then built once for the cut, the plan and the
+    // analysis. The analysis keeps the limit of that budget, which is its own (KeptPlanner::runsInBudgetOf).
     std::shared_ptr<const KeptPlanner> keptPlanner;
     if (analysis == Analysis::Statics)
         keptPlanner = takeKeptPlanner(settings.condensation, solutions::AnalysisKind::Statics, snapshot);
+    else if (analysis == Analysis::Aeroelastic)
+        keptPlanner = takeKeptPlanner(settings.condensation, solutions::AnalysisKind::StaticAeroelastic, snapshot);
     const bool runsInPlannerBudget = keptPlanner != nullptr &&
                                      keptPlanner->planner.analysisModel().formulation() != nullptr &&
                                      keptPlanner->runsInBudgetOf(settings.memoryBytes);
@@ -933,7 +940,7 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
         output = runBuckling(snapshot, settings, *budget, pool.get());
         break;
     case Analysis::Aeroelastic:
-        output = runTrim(snapshot, settings, *budget, pool.get());
+        output = runTrim(snapshot, settings, *budget, pool.get(), std::move(keptPlanner));
         break;
     }
     output.report.threads = pool ? pool->threadCount() : 1;

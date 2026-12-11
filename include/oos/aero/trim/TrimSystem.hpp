@@ -21,6 +21,11 @@ struct TrimSchedule
     std::size_t variable = 0;        // the scheduled variable, an index of TrimCase::settings
     std::vector<double> angles;      // increasing, two at least; empty: the deflection does not depend on the angle
     std::vector<double> deflections; // at each angle; one value without angles
+
+    // What a small change of the angle of attack about `angle` changes the deflection by: the line through zero with
+    // the slope of the interval that holds `angle` (of the interval below a listed angle), for the derivatives of a
+    // trimmed state; zero without angles.
+    [[nodiscard]] TrimSchedule tangentAt(double angle) const;
 };
 
 // What bounds a trim with redundant control surfaces, and what it minimises.

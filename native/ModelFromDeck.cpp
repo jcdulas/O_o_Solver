@@ -169,13 +169,14 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
         for (const char* name : {"aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
                                   "aeroTrimCasesTable", "splinesTable", "splineNodes"}) query(name);
         for (const char* name : {"AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable",
-                                 "AeroTrimLink", "AeroDivergence", "AeroControlSchedule", "AeroFactorList",
-                                 "AeroDownwash", "AeroPressureVector", "AeroForceVector", "AeroControlVector",
-                                 "AeroSplineEquation3", "AeroRigidSpline", "AeroSurfaceSpline1",
+                                 "AeroController", "AeroTrimLink", "AeroDivergence", "AeroControlSchedule",
+                                 "AeroFactorList", "AeroDownwash", "AeroPressureVector", "AeroForceVector",
+                                 "AeroControlVector", "AeroSplineEquation3", "AeroRigidSpline", "AeroSurfaceSpline1",
                                  "AeroSurfaceSpline4", "AeroBodyProp2"})
             if (has(name)) builder.addAeroCardTable(name, ModelInput::aeroCardIdColumn(name), card(name));
-        // The monitor points the model declares, with what each one sums resolved.
-        if (has("MonitorIntegratedLoad1") || has("MonitorNodeForceSum3"))
+        // The monitor points the model declares, with what each one sums or follows resolved.
+        if (has("MonitorIntegratedLoad1") || has("MonitorNodeForceSum3") || has("MonitorDisplacement") ||
+            has("MonitorChordNormalCoeffs"))
             query("aeroMonitorPointsTable");
         // The direct matrix input of a trim: the matrices, then their terms.
         if (has("DirectMatrix") || has("DirectMatrixAeroJ") || has("DirectMatrixAeroJInterference") ||

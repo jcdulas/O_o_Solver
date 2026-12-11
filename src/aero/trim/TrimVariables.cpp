@@ -129,6 +129,14 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
             table.values<std::int32_t>("aeroListId2", base::NullPolicy::Allow);
         const base::ListView<std::int32_t> boxIds = table.lists<std::int32_t>("boxes", base::NullPolicy::Allow);
         const base::ValidityView hasBoxes = table.validity("boxes");
+        // The structural grid points of the components (AeroControlSurfaceNodes), in the tables that give them.
+        const bool hasNodes = table.hasColumn("structureNodes1") && table.hasColumn("structureNodes2") &&
+                              table.hasColumn("structureNodeCount");
+        const auto nodeLists = [&](const char* name)
+        { return hasNodes ? table.lists<std::int32_t>(name) : base::ListView<std::int32_t>{}; };
+        const base::ListView<std::int32_t> firstNodes = nodeLists("structureNodes1");
+        const base::ListView<std::int32_t> secondNodes = nodeLists("structureNodes2");
+        const base::ValidityView hasNodeCount = hasNodes ? table.validity("structureNodeCount") : base::ValidityView{};
         for (std::int64_t row = 0; row < table.rowCount(); ++row)
         {
             const auto index = static_cast<std::size_t>(row);
@@ -178,6 +186,14 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
                 surface.referenceChord = chords[index];
             if (hasReferences && hasArea.isValid(row))
                 surface.referenceArea = areas[index];
+            if (hasNodes)
+            {
+                const std::span<const std::int32_t> first = firstNodes[row];
+                const std::span<const std::int32_t> second = secondNodes[row];
+                surface.structureNodes1.assign(first.begin(), first.end());
+                surface.structureNodes2.assign(second.begin(), second.end());
+                surface.hasAllStructureNodes = hasNodeCount.isValid(row);
+            }
             // The boxes of the first component, then those of the second.
             for (const bool ofSecond : {false, true})
             {
@@ -211,18 +227,19 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
     for (const std::string_view label : AERODYNAMIC_RIGID_BODY_LABELS)
         if (declared.empty() || std::find(declared.begin(), declared.end(), label) != declared.end())
             m_variables.push_back({std::string(label), false});
-    // The AeroRigidTrimVariable IDs, for the results (they give the trim variables by ID).
-    if (const input::CardTable* statistics = snapshot.findAeroCardTable("AeroRigidTrimVariable"))
-    {
-        const base::ContractReader& reader = statistics->reader();
-        if (reader.hasColumn("id") && reader.hasColumn("label"))
+    // The AeroRigidTrimVariable and AeroController IDs, for the results (they give the trim variables by ID, and the
+    // design responses name them so).
+    for (const char* card : {"AeroRigidTrimVariable", "AeroController"})
+        if (const input::CardTable* declarations = snapshot.findAeroCardTable(card))
         {
+            const base::ContractReader& reader = declarations->reader();
+            if (!reader.hasColumn("id") || !reader.hasColumn("label"))
+                continue;
             const std::span<const std::int32_t> ids = reader.values<std::int32_t>("id");
             const base::Utf8View labels = reader.texts("label");
             for (std::int64_t row = 0; row < reader.rowCount(); ++row)
                 m_statisticIds.emplace_back(std::string(labels[row]), ids[static_cast<std::size_t>(row)]);
         }
-    }
 }
 
 std::int32_t TrimVariables::idOf(std::string_view label) const

@@ -14,7 +14,24 @@ namespace oos::output
 namespace
 {
 
-constexpr std::string_view INTEGRATED_LOAD_KIND = "integratedLoad1";
+// The kinds of the rows of aeroMonitorPointsTable, their cards and why a point of each is left out.
+struct PointKind
+{
+    std::string_view kind;
+    const char* card;
+    const char* unresolved;
+};
+constexpr const char* UNRESOLVED_COMPONENT =
+    " names a component that the model does not define entirely (an AeroComponent, an AeroComponentUnion or one of "
+    "their lists is missing, a union joins boxes with grid points, or the component is one of an aerodynamic mesh)";
+constexpr PointKind INTEGRATED_LOAD{"integratedLoad1", "MonitorIntegratedLoad1", UNRESOLVED_COMPONENT};
+constexpr PointKind NODE_FORCE_SUM{"nodeForceSum3", "MonitorNodeForceSum3",
+                                   " names a set of grid points or of elements that the model does not have"};
+constexpr PointKind DISPLACEMENT{"displacement", "MonitorDisplacement", UNRESOLVED_COMPONENT};
+constexpr PointKind CHORD_COEFFICIENTS{"chordNormalCoeffs", "MonitorChordNormalCoeffs",
+                                       " names an aerodynamic panel that the model does not have or that is not an "
+                                       "AeroLiftingPanel1 (or ALL, and the model has none)"};
+constexpr PointKind KINDS[]{INTEGRATED_LOAD, NODE_FORCE_SUM, DISPLACEMENT, CHORD_COEFFICIENTS};
 
 // The boxes of the aerodynamic panels `panels` (aeroBoxesTable: the panel of each box), added to `ids`.
 void addBoxesOfPanels(const input::ModelSnapshot& snapshot, std::span<const std::int32_t> panels,
@@ -57,31 +74,73 @@ MonitorDefinitions monitorDefinitionsOf(const input::ModelSnapshot& snapshot, ba
     const std::span<const double> z = table.values<double>("z");
     const std::span<const std::int32_t> displacementFrames = table.values<std::int32_t>("displacementFrameId");
     const base::Utf8View excluded = table.texts("excludedForces");
+    // The columns of one kind of point each, null on the other rows (a table of an older O_o_Model has neither).
+    const bool hasSampled = table.hasColumn("sampledComponents");
+    const std::span<const std::int32_t> sampled =
+        hasSampled ? table.values<std::int32_t>("sampledComponents", base::NullPolicy::Allow)
+                   : std::span<const std::int32_t>{};
+    const base::ValidityView hasSampledValue = hasSampled ? table.validity("sampledComponents") : base::ValidityView{};
+    const bool hasFraction = table.hasColumn("momentChordFraction");
+    const std::span<const double> fractions =
+        hasFraction ? table.values<double>("momentChordFraction", base::NullPolicy::Allow) : std::span<const double>{};
+    const base::ValidityView hasFractionValue =
+        hasFraction ? table.validity("momentChordFraction") : base::ValidityView{};
 
     for (std::int64_t row = 0; row < table.rowCount(); ++row)
     {
         const auto index = static_cast<std::size_t>(row);
-        const bool isIntegratedLoad = kinds[row] == INTEGRATED_LOAD_KIND;
+        const std::string_view kindName = kinds[row];
+        const auto kind = std::find_if(std::begin(KINDS), std::end(KINDS),
+                                       [kindName](const PointKind& known) { return known.kind == kindName; });
         const std::string name(names[row]);
-        if (!isResolved[row])
+        if (kind == std::end(KINDS) || !isResolved[row])
         {
             base::Diagnostic diagnostic;
             diagnostic.severity = base::Severity::Warning;
             diagnostic.code = "monitor-unresolved";
-            diagnostic.card = isIntegratedLoad ? "MonitorIntegratedLoad1" : "MonitorNodeForceSum3";
-            diagnostic.message = base::concatenate(
-                {"the monitor point ", name,
-                 isIntegratedLoad ? " names a component that the model does not define entirely (an AeroComponent, an "
-                                    "AeroComponentUnion or one of their lists is missing, a union joins boxes with "
-                                    "grid points, or the component is one of an aerodynamic mesh)"
-                                  : " names a set of grid points or of elements that the model does not have",
-                 "; the point is left out: correct its component or its sets"});
+            diagnostic.card = kind == std::end(KINDS) ? std::string(kindName) : std::string(kind->card);
+            diagnostic.message =
+                kind == std::end(KINDS)
+                    ? base::concatenate({"the monitor point ", name, " is of the kind ", std::string(kindName),
+                                         ", which this version does not read; the point is left out"})
+                    : base::concatenate({"the monitor point ", name, kind->unresolved,
+                                         "; the point is left out: correct the card or what it names"});
             sink.report(std::move(diagnostic));
             continue;
         }
         const base::Vec3 point{x[index], y[index], z[index]};
         const std::span<const std::int32_t> rowIds = ids[row];
-        if (isIntegratedLoad)
+        if (kind->kind == DISPLACEMENT.kind)
+        {
+            MonitorDisplacementDefinition definition;
+            definition.name = name;
+            definition.label = std::string(labels[row]);
+            definition.component = hasComponent.isValid(row) ? std::string(components[row]) : std::string();
+            definition.axes = axes[index];
+            definition.isAerodynamic = isAerodynamic[row];
+            definition.ids.assign(rowIds.begin(), rowIds.end());
+            if (definition.isAerodynamic)
+                addBoxesOfPanels(snapshot, panels[row], definition.ids);
+            definition.positionFrameId = positionFrames[index];
+            definition.pointInPositionFrame = point;
+            definition.displacementFrameId = displacementFrames[index];
+            if (hasSampled && hasSampledValue.isValid(row))
+                definition.sampledComponents = sampled[index];
+            definitions.displacements.push_back(std::move(definition));
+            continue;
+        }
+        if (kind->kind == CHORD_COEFFICIENTS.kind)
+        {
+            ChordCoefficientsDefinition definition;
+            definition.name = name;
+            definition.label = std::string(labels[row]);
+            if (hasFraction && hasFractionValue.isValid(row))
+                definition.momentChordFraction = fractions[index];
+            addBoxesOfPanels(snapshot, panels[row], definition.boxIds);
+            definitions.chordCoefficients.push_back(std::move(definition));
+            continue;
+        }
+        if (kind->kind == INTEGRATED_LOAD.kind)
         {
             MonitorPoint1Definition definition;
             definition.name = name;

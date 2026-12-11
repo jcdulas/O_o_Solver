@@ -64,7 +64,8 @@ enum class ResponseType : std::uint8_t
     AeroBoxMoment,
     HingeMoment,
     AeroPressure,
-    BucklingDisplacement
+    BucklingDisplacement,
+    Divergence // a divergence dynamic pressure (ATTA the root, ATTB the Mach number) of a static aeroelastic subcase
 };
 
 // The response type of an RTYPE ("Weight", "Displacement"...), or nothing for a type that is not a static DesignResp1
@@ -116,13 +117,17 @@ template <class TrimState>
 // The analysis of a subcase (Case Control ANALYSIS = STATICS, MODES, BUCK, SAERO): a response is evaluated in the
 // subcases of the analysis its type reads (DesignResponses::analysisOf), a global one once; the types of a
 // static analysis are evaluated in the STATICS and SAERO subcases (the trimmed state of a SAERO subcase is a static
-// state: a DesignResp1 DISP, STRESS ... of a SOL 200 SAERO subcase reads it).
+// state: a DesignResp1 DISP, STRESS ... of a SOL 200 SAERO subcase reads it). A SAERO subcase has a trim
+// (Aeroelastic), a divergence analysis alone (Divergence: no trimmed state, only divergence pressures) or both
+// (TrimAndDivergence).
 enum class SubcaseAnalysis : std::uint8_t
 {
     Statics,
     Modes,
     Buckling,
-    Aeroelastic
+    Aeroelastic,
+    Divergence,
+    TrimAndDivergence
 };
 [[nodiscard]] SubcaseAnalysis analysisOfType(ResponseType type) noexcept;
 
@@ -299,9 +304,24 @@ struct ExternalResponseDefinition
     std::vector<std::int32_t> subcases; // as DesignResp1Definition::subcases
 };
 
+// The mode tracking asked for a subcase of an eigenvalue analysis (what the mode tracking selection of a subcase and
+// its entry ask in a deck): every response of the subcase that reads a mode (EIGN, FREQ, LAMA, a field of one mode)
+// follows its mode from one design point to the next by its shape, as a response declared with `tracksMode` does
+// (ModeTracking). The mode is looked for among the modes `lowMode` to `highMode` of the new point (numbered from 1;
+// 0: no bound on that side), and a match whose modal assurance criterion is below `minimumMac` is reported as
+// uncertain.
+struct ModeTrackingRequest
+{
+    std::int32_t subcase = 0;
+    std::int32_t lowMode = 0;
+    std::int32_t highMode = 0;
+    double minimumMac = 0.9; // ModeTracking::MODE_TRACKING_MIN_MAC
+};
+
 // The responses of a design problem, as read (ResponseTables) or declared (the caller's DesignProblem): plain data,
 // checked when DesignResponses is made of them. `zones` are the zones of local models the contour and external
-// responses read, `zoneSubcases` the constraints of the subcases that decided their contours.
+// responses read, `zoneSubcases` the constraints of the subcases that decided their contours, `modeTracking` the
+// subcases whose responses follow their modes, one request per subcase.
 struct ResponseParts
 {
     std::vector<DesignResp1Definition> designResp1;
@@ -309,6 +329,7 @@ struct ResponseParts
     std::vector<ExternalResponseDefinition> externals;
     std::vector<output::ZoneDefinition> zones;
     std::vector<output::ZoneSubcaseConstraint> zoneSubcases;
+    std::vector<ModeTrackingRequest> modeTracking;
 };
 
 } // namespace oos::design

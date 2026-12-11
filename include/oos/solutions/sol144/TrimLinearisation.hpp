@@ -27,22 +27,28 @@ namespace oos::solutions
 
 // The trimmed state of the subcases of a static aeroelastic run as a function of the structure, kept after the run for
 // the design derivatives of SOL 200 SAERO (TrimOptions::keepsLinearisation: the derivative of the trim system). The
-// structure K, M of a design point enters the trim of TrimSolution; the aerodynamic matrices (the doublet lattice D,
-// the splines T and S, the normalwash of the variables) and the support modes D_r do not depend on a design of the
-// structure at fixed node positions. TransferRate adds the explicit normalwash, load transfer and imposed motion
-// for moving attachments in a restrained trim. With the trim equations of TrimSolution,
-//     K·u = q·T·Δcp − M·D_r·ü_r,    D·Δcp = W·x + AEQR·S·u,    D_rᵀ·(q·T·Δcp − M·D_r·ü_r) = 0,
+// structure K, M of a design point enters the trim of TrimSolution; the aerodynamic matrices (the doublet lattice or
+// the panels of constant pressure D with the slender bodies, the splines T and S, the weighting of the forces and the
+// force map of the bodies in T, the normalwash of the variables, the user-defined vectors and the schedules of the
+// control surfaces) and the support modes D_r do not depend on a design of the structure at fixed node positions.
+// TransferRate adds the explicit normalwash, load transfer and imposed motion for moving attachments in a restrained
+// trim. With the trim equations of TrimSolution,
+//     K·u = q·T·Δcp + Σ_x P_x·x_x − M·D_r·ü_r,    D·Δcp = W·x + AEQR·S·u,    D_rᵀ·(K·u) = 0,
+// (P_x the loads of variable x beside the lattice's: its force vectors, and its pressures a weighting keeps apart),
 // differentiating along a design direction p (∂K, ∂M the derivatives of the structure's matrices) gives the same
 // equations for (du, dΔcp, dx, dü_r) with the pseudo-load Q = −∂K·u − ∂M·D_r·ü_r on the structure and the term
-// −D_rᵀ·∂M·D_r·ü_r in the equilibrium of the supports, the fixed variables held (dx = 0):
+// −D_rᵀ·∂M·D_r·ü_r in the equilibrium of the supports, the fixed variables held (dx = 0), a linked variable
+// by its link and a scheduled one by the slope of its schedule at the trimmed angle of attack:
 //     dΔcp = Σ_x Δcp_x·dx_x + δΔcp(Q),    δΔcp(Q) = (D − AEQR·q·E)⁻¹·AEQR·S·K⁻¹·Q,    E = S·K⁻¹·T,
 //     Σ_x A_x·dx_x + q·D_rᵀ·T·δΔcp(Q) − D_rᵀ·∂M·D_r·ü_r = 0     (A_x the column of variable x of the trim equations),
-//     dü_r = Σ_x ü_r(x)·dx_x,    du = K⁻¹·(q·T·dΔcp − M·D_r·dü_r + Q).
+//     dü_r = Σ_x ü_r(x)·dx_x,    du = K⁻¹·(q·T·dΔcp + Σ_x P_x·dx_x − M·D_r·dü_r + Q).
 // The elastic coefficients of the stability derivatives of a variable x are linear in its pressures Δcp_x, which
 // solve the same equations with x = 1 and the supports held (restrained) or free (unrestrained), so that
-//     restrained:    dΔcp_x = δΔcp(−∂K·u_x − ∂M·D_r·ü_r(x)),    u_x = K⁻¹·(q·T·Δcp_x − M·D_r·ü_r(x)),
+//     restrained:    dΔcp_x = δΔcp(−∂K·u_x − ∂M·D_r·ü_r(x)),
+//                    u_x = K⁻¹·(q·T·Δcp_x + P_x − M·D_r·ü_r(x)),
 //     unrestrained:  dΔcp_x = (D − AEQR·q·E_R)⁻¹·AEQR·S·K⁻¹·(−∂K·u_x − R·∂M·D_r·a_x),
-//                    u_x = K⁻¹·R·q·T·Δcp_x,    a_x = m_rr⁻¹·D_rᵀ·q·T·Δcp_x,    R = I − M·D_r·m_rr⁻¹·D_rᵀ,
+//                    u_x = K⁻¹·R·(q·T·Δcp_x + P_x),    a_x = m_rr⁻¹·D_rᵀ·(q·T·Δcp_x + P_x),
+//                    R = I − M·D_r·m_rr⁻¹·D_rᵀ,
 // (E_R = S·K⁻¹·R·T, m_rr = D_rᵀ·M·D_r: R carries the derivative of the relief, dR·P = −R·∂M·D_r·m_rr⁻¹·D_rᵀ·P).
 // The caller forms −∂K·u and −∂M·w for the g-set vectors this class gives (Directions): the element derivatives are
 // the design layer's; each derivative then costs one structural solve on the factor of the run (two with du).
@@ -72,13 +78,17 @@ public:
         std::span<const double> motions;
     };
     // The derivative of the trimmed state along a design direction: every variable of the trim case in its order (the
-    // fixed ones zero), the support accelerations ü_r, the pressures Δcp of the boxes and, when asked, the g-set
-    // displacements (relative to the supports, as the trimmed ones).
+    // fixed ones zero), the support accelerations ü_r, the pressures Δcp of the boxes (those of the lattice and those
+    // given beside them, as TrimSubcaseResult::pressures), the part of them a weighting of the forces keeps apart
+    // (empty: none), the loads given at the centers of the boxes per unit q (two a box, empty: none) and, when asked,
+    // the g-set displacements (relative to the supports, as the trimmed ones).
     struct StateDerivative
     {
         std::vector<double> variables;
         std::vector<double> supportAccelerations;
         std::vector<double> pressures;
+        std::vector<double> givenPressures;
+        std::vector<double> givenCenterLoads;
         std::vector<double> displacements;
         std::vector<double> boxForces, boxMoments, hingeMoments;
     };
@@ -93,16 +103,22 @@ public:
     // The aerodynamic model of a subcase, that of the flow regime of its Mach number (0 below Mach 1, 1 above): the
     // rate of the splines is that of the model of the subcase it is used for.
     [[nodiscard]] std::size_t aerodynamicModelOf(std::size_t subcase) const;
+    // True when `velocity` moves a grid point of a spline of either flow regime (the splines depend on the places of
+    // their grid points and of the boxes only, and a shape does not move the boxes).
+    [[nodiscard]] bool movesSplinePoints(const Velocity& velocity) const;
     [[nodiscard]] aero::SplineMatrix splineRate(std::size_t subcase, const Velocity& velocity,
                                                 base::MemoryBudget& budget) const;
+    // The rate of the trimmed loads and slopes along a shape (`rate`: the rate of the splines), at the trimmed
+    // pressures of the subcase; `spiders` the rates of the moving RigidInterpolation rows.
     [[nodiscard]] TransferRate transferRate(std::size_t subcase, const aero::SplineMatrix& rate,
                                             std::span<const assembly::LocalConstraintRows> spiders,
-                                            std::span<const double> pressures, base::MemoryBudget& budget) const;
+                                            base::MemoryBudget& budget) const;
 
-    // Structural right-hand side T Cp for a unit change in dynamic pressure. A coefficient direction
-    // uses its own pressure distribution; the trimmed state uses the converged distribution.
-    [[nodiscard]] std::vector<double> dynamicPressureLoad(std::size_t subcase, std::span<const double> trimmed,
-                                                          std::optional<std::size_t> variable, bool unrestrained) const;
+    // The structural loads of a unit change of the dynamic pressure at fixed pressures: T·Δcp and the part of the
+    // loads beside the lattice's proportional to q, over q. A coefficient direction (`variable`) uses its own pressure
+    // distribution; the trimmed state (no `variable`) the trimmed one.
+    [[nodiscard]] std::vector<double> dynamicPressureLoad(std::size_t subcase, std::optional<std::size_t> variable,
+                                                          bool unrestrained) const;
     void recoverLoadDerivative(std::size_t subcase, StateDerivative& derivative, double dynamicPressure) const;
 
     struct CoefficientDerivative
@@ -154,6 +170,29 @@ public:
     [[nodiscard]] CoefficientDerivative coefficientStateDerivative(
         std::size_t subcase, std::size_t variable, bool isUnrestrained, std::span<const double> stiffnessLoad,
         std::span<const double> inertialLoad, bool withDisplacements, base::MemoryBudget& budget);
+
+    // The derivative of a divergence dynamic pressure along a design of the structure. A root q_D = 1/μ of a subcase's
+    // divergence analysis (aero::DivergenceSystem) is an eigenvalue of E·p = μ·D·p, D the normalwash factors at its
+    // Mach number and E = S·K⁻¹·T the slopes of its constraint set, the supports held. With z the left eigenvector
+    // (zᵀ·E = μ·zᵀ·D), differentiating E·p = μ·D·p at fixed D and multiplying on the left by zᵀ (the terms in ∂p
+    // cancel) gives, for a simple eigenvalue, dμ = zᵀ·∂E·p / (zᵀ·D·p); with ∂E = −S·K⁻¹·∂K·K⁻¹·T and K symmetric,
+    //     dq_D = −dμ/μ² = q_D²·vᵀ·∂K·u / (zᵀ·D·p),    u = K⁻¹·T·p,    v = K⁻¹·Sᵀ·z:
+    // u the deformation of the divergence mode, v that of the loads Sᵀ·z whose work is the slopes the left vector
+    // weighs. The mass, the loads and the trim variables do not enter. `mode` u and `adjoint` v on the g set, and
+    // `scale` q_D²/(zᵀ·D·p), so that dq_D = scale·vᵀ·∂K·u for the caller's ∂K.
+    struct DivergenceDirections
+    {
+        std::vector<double> mode;
+        std::vector<double> adjoint;
+        double scale = 0.0;
+    };
+    // The subcases with a divergence analysis, in the order of TrimResults::divergence.
+    [[nodiscard]] std::vector<base::EntityId> divergenceSubcases() const;
+    // Root `root` (1 the lowest) at Mach number `machIndex` (index into the card's Mach numbers) of divergence subcase
+    // `subcase`. Throws SolverError for a root the analysis did not find, a repeated root (whose derivative is not
+    // that of one eigenvalue) or a defective one (zᵀ·D·p = 0).
+    [[nodiscard]] DivergenceDirections divergenceDirections(base::EntityId subcase, std::size_t machIndex,
+                                                            std::size_t root, base::MemoryBudget& budget) const;
 
 private:
     std::unique_ptr<State> m_state;

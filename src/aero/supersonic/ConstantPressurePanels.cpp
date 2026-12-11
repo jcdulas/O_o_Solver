@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -208,6 +209,26 @@ ConstantPressurePanels::RegionVelocity sheetVelocity(const EdgeSight& edge, Edge
     return velocity;
 }
 
+// The potential, times 2π/γ0, of the layer of doublets behind the piece of the edge from `lo` to `hi`, for a point off
+// the plane of the panel: N·[(t² − B²)·I0 + 2t·X'·I2] + (X'² − t²·N²)·N·I1, with N·I1 = Im(K) (class comment).
+double sheetPotential(const EdgeSight& edge, EdgePlace lo, EdgePlace hi)
+{
+    const double t = edge.slope;
+    const double i0 = inverseRIntegral(edge, lo, hi);
+    // An unswept edge: N·I1 = ∫ N ds0 / ((s0² + N²)·R) = [atan(s0·X / (N·R)) / X], s0 = S − u, without the complex
+    // logarithm (X' = X there).
+    if (t == 0.0)
+    {
+        const auto angleAt = [&](EdgePlace place)
+        { return std::atan2((edge.s - place.u) * edge.x, std::abs(edge.n) * place.r); };
+        const double nI1 = std::copysign(1.0, edge.n) * (angleAt(lo) - angleAt(hi)) / edge.x;
+        return -edge.betaSquared * edge.n * i0 + edge.x * edge.x * nI1;
+    }
+    const std::complex<double> k = offPlaneIntegral(edge, lo, hi);
+    return edge.n * ((t * t - edge.betaSquared) * i0 + 2.0 * t * edge.xLine * k.real()) +
+           (edge.xLine * edge.xLine - t * t * edge.n * edge.n) * k.imag();
+}
+
 // The velocity, times 2π/γ0, of the vortex of unit growth along the side from an end of the edge, at the point
 // (x, s, n) from that end: R_C·(−n, s) / (s² + n²) inside the cone of the end, nothing outside, nor on the line.
 ConstantPressurePanels::RegionVelocity sideVortexVelocity(double x, double s, double n, const EdgeSight& edge)
@@ -274,7 +295,7 @@ ActingBox actingOf(const AeroBoxes& boxes, std::size_t box, std::int32_t symmetr
     acting.panels.push_back({panelOf(boxes[box]), senseOf(boxes[box])});
     if (boxes.hasBodies())
     {
-        SupersonicImages images = SupersonicBodies::imagesOf(boxes, box);
+        SupersonicImages images = SupersonicBodies::imagesOf(boxes, box, {symmetryXz, symmetryXy});
         for (const ImagePanel& image : images.panels)
             acting.panels.push_back({image.panel, image.factor});
         acting.lines = std::move(images.lines);
@@ -292,18 +313,20 @@ ActingBox actingOf(const AeroBoxes& boxes, std::size_t box, std::int32_t symmetr
         addMirrors(false, true, static_cast<double>(symmetryXy));
     if (symmetryXz != 0 && symmetryXy != 0)
         addMirrors(true, true, static_cast<double>(symmetryXz * symmetryXy));
-    // The mirror of a line of doublets in the xz plane: doublets along z are those of the line times s, doublets
-    // along y times −s (DoubletLatticeSteady). A model with bodies has no symmetry about the xy plane.
+    // The mirrors of a line of doublets: the line and the axis of its doublets mirrored, times the factor of the mirror
+    // (DoubletLatticeSteady).
     const std::size_t lineCount = acting.lines.size();
-    if (symmetryXz != 0)
+    for (const PlaneMirror& mirror : planeMirrorsOf({symmetryXz, symmetryXy}))
         for (std::size_t l = 0; l < lineCount; ++l)
         {
-            const double sign = static_cast<double>(symmetryXz);
-            ImageLine mirror = acting.lines[l];
-            mirror.y = -mirror.y;
-            mirror.alongY *= -sign;
-            mirror.alongZ *= sign;
-            acting.lines.push_back(mirror);
+            ImageLine copy = acting.lines[l];
+            const base::Vec3 place = mirror.of(base::Vec3{0.0, copy.y, copy.z});
+            const base::Vec3 doublet = mirror.factor * mirror.of(base::Vec3{0.0, copy.alongY, copy.alongZ});
+            copy.y = place.y();
+            copy.z = place.z();
+            copy.alongY = doublet.y();
+            copy.alongZ = doublet.z();
+            acting.lines.push_back(copy);
         }
     return acting;
 }
@@ -318,6 +341,54 @@ base::Vec3 velocityOf(const ActingBox& acting, base::Vec3 point, double beta)
         velocity = velocity + SupersonicLineDoublets::lineVelocity(line.rise, line.y, line.z, line.alongY,
                                                                    line.alongZ, point, beta);
     return velocity;
+}
+
+// An edge of a panel that acts, in the frame of its panel (s across the stream from its start to its end): the
+// regions behind the shared edges of neighbouring panels are read once (potentialSums).
+struct SharedEdge
+{
+    base::Vec3 start;
+    base::Vec3 end;
+    base::Vec3 s;
+    double length = 0.0;
+};
+
+// The order of the edges, coordinate by coordinate: two edges with the same corners and frame are the same edge.
+struct EdgeOrder
+{
+    bool operator()(const SharedEdge& a, const SharedEdge& b) const
+    {
+        const std::array<double, 10> left{a.start.x(), a.start.y(), a.start.z(), a.end.x(), a.end.y(),
+                                          a.end.z(),   a.s.x(),     a.s.y(),     a.s.z(),   a.length};
+        const std::array<double, 10> right{b.start.x(), b.start.y(), b.start.z(), b.end.x(), b.end.y(),
+                                           b.end.z(),   b.s.x(),     b.s.y(),     b.s.z(),   b.length};
+        return left < right;
+    }
+};
+
+// A panel that acts for a unit pressure of the box `box`: its two edges among the shared ones, and its factor.
+struct PanelOfBox
+{
+    std::size_t box = 0;
+    std::size_t leading = 0;
+    std::size_t trailing = 0;
+    double factor = 1.0;
+};
+
+// Throws std::invalid_argument for a Mach number not above 1, a key outside {−1, 0, 1} or boxes laid out for the
+// subsonic flow (normalwashFactors).
+void requireSupersonic(const AeroBoxes& boxes, double mach, std::int32_t symmetryXz, std::int32_t symmetryXy)
+{
+    if (!(mach > 1.0))
+        throw std::invalid_argument(base::concatenate(
+            {"ConstantPressurePanels: expected a supersonic Mach number (above 1), found ", std::to_string(mach)}));
+    for (const std::int32_t key : {symmetryXz, symmetryXy})
+        if (key < -1 || key > 1)
+            throw std::invalid_argument(base::concatenate(
+                {"ConstantPressurePanels: expected symmetry keys of -1, 0 or 1, found ", std::to_string(key)}));
+    if (boxes.regime() != FlowRegime::Supersonic)
+        throw std::invalid_argument("ConstantPressurePanels: expected boxes laid out for the supersonic flow "
+                                    "(FlowRegime::Supersonic)");
 }
 
 } // namespace
@@ -376,24 +447,116 @@ base::Vec3 ConstantPressurePanels::panelVelocity(const AeroBox& box, base::Vec3 
     return senseOf(box) * panelVelocity(panelOf(box), point, beta);
 }
 
+double ConstantPressurePanels::regionPotential(double x, double s, double n, double slope, double length, double beta)
+{
+    const EdgeSight edge = sightOf(x, s, n, slope, length, beta);
+    // In the plane of the panel: the mean of the two sides of the layer.
+    if (edge.n == 0.0)
+        return 0.0;
+    double potential = 0.0;
+    const EdgePieces pieces = piecesOf(edge);
+    for (std::size_t p = 0; p + 1 < pieces.count; ++p)
+    {
+        const EdgePlace lo = pieces.ends[p];
+        const EdgePlace hi = pieces.ends[p + 1];
+        const double middle = 0.5 * (lo.u + hi.u);
+        if (!(hi.u > lo.u) || edge.x - slope * middle <= 0.0 || edge.squaredR(middle) <= 0.0)
+            continue;
+        potential += sheetPotential(edge, lo, hi);
+    }
+    return potential;
+}
+
+double ConstantPressurePanels::panelPotential(const PressurePanel& panel, base::Vec3 point, double beta)
+{
+    const base::Vec3 span = acrossFlow(panel.leadingEnd - panel.leadingStart);
+    const double length = base::norm(span);
+    if (!(length > 0.0))
+        return 0.0;
+    const base::Vec3 s = span / length;
+    const base::Vec3 n = base::cross(FLOW, s);
+    const auto regionBehind = [&](base::Vec3 start, base::Vec3 end)
+    {
+        const base::Vec3 offset = point - start;
+        return regionPotential(offset.x(), base::dot(offset, s), base::dot(offset, n), (end.x() - start.x()) / length,
+                               length, beta);
+    };
+    // γ0 / 2π = Δcp / 4π over U.
+    return (regionBehind(panel.leadingStart, panel.leadingEnd) - regionBehind(panel.trailingStart, panel.trailingEnd)) /
+           FOUR_PI;
+}
+
+linalg::DenseMatrix ConstantPressurePanels::potentialSums(const AeroBoxes& boxes,
+                                                          std::span<const PotentialSample> samples,
+                                                          std::size_t sumCount, double mach, std::int32_t symmetryXz,
+                                                          std::int32_t symmetryXy, base::MemoryBudget& budget)
+{
+    requireSupersonic(boxes, mach, symmetryXz, symmetryXy);
+    const double beta = std::sqrt(mach * mach - 1.0);
+    const std::size_t lifting = boxes.liftingCount();
+    // The edges of the panels that act, each once: the trailing edge of a box is the leading edge of the box behind
+    // it, and so are those of their images and of their mirrors.
+    std::vector<SharedEdge> edges;                    // bounded by twice the panels that act
+    std::map<SharedEdge, std::size_t, EdgeOrder> placeOf; // the same
+    const auto edgeOf = [&](base::Vec3 start, base::Vec3 end, base::Vec3 s, double length)
+    {
+        const SharedEdge edge{start, end, s, length};
+        const auto [found, isNew] = placeOf.emplace(edge, edges.size());
+        if (isNew)
+            edges.push_back(edge);
+        return found->second;
+    };
+    std::vector<PanelOfBox> panels; // bounded by the panels that act
+    std::vector<std::pair<std::size_t, ImageLine>> lines; // bounded by the lines that act, with their box
+    for (std::size_t j = 0; j < lifting; ++j)
+    {
+        const ActingBox acting = actingOf(boxes, j, symmetryXz, symmetryXy);
+        for (const ActingPanel& panel : acting.panels)
+        {
+            const base::Vec3 span = acrossFlow(panel.panel.leadingEnd - panel.panel.leadingStart);
+            const double length = base::norm(span);
+            if (!(length > 0.0))
+                continue;
+            const base::Vec3 s = span / length;
+            panels.push_back({j, edgeOf(panel.panel.leadingStart, panel.panel.leadingEnd, s, length),
+                              edgeOf(panel.panel.trailingStart, panel.panel.trailingEnd, s, length), panel.factor});
+        }
+        for (const ImageLine& line : acting.lines)
+            lines.emplace_back(j, line);
+    }
+    linalg::DenseMatrix sums(budget, sumCount, lifting, "potential sums of the boxes");
+    std::vector<double> potentials(edges.size(), 0.0); // of each edge at a sample, bounded as the edges
+    for (const PotentialSample& sample : samples)
+    {
+        if (sample.weight == 0.0)
+            continue;
+        for (std::size_t e = 0; e < edges.size(); ++e)
+        {
+            const SharedEdge& edge = edges[e];
+            const base::Vec3 offset = sample.point - edge.start;
+            const base::Vec3 n = base::cross(FLOW, edge.s);
+            potentials[e] = regionPotential(offset.x(), base::dot(offset, edge.s), base::dot(offset, n),
+                                            (edge.end.x() - edge.start.x()) / edge.length, edge.length, beta);
+        }
+        // γ0 / 2π = Δcp / 4π over U.
+        for (const PanelOfBox& panel : panels)
+            if (boxes[panel.box].groupId == sample.groupId)
+                sums(sample.sum, panel.box) +=
+                    sample.weight * panel.factor * (potentials[panel.leading] - potentials[panel.trailing]) / FOUR_PI;
+        for (const auto& [box, line] : lines)
+            if (boxes[box].groupId == sample.groupId)
+                sums(sample.sum, box) += sample.weight * SupersonicLineDoublets::linePotential(
+                                                             line.rise, line.y, line.z, line.alongY, line.alongZ,
+                                                             sample.point, beta);
+    }
+    return sums;
+}
+
 linalg::DenseMatrix ConstantPressurePanels::normalwashFactors(const AeroBoxes& boxes, double mach,
                                                               std::int32_t symmetryXz, std::int32_t symmetryXy,
                                                               base::MemoryBudget& budget)
 {
-    if (!(mach > 1.0))
-        throw std::invalid_argument(base::concatenate(
-            {"ConstantPressurePanels: expected a supersonic Mach number (above 1), found ", std::to_string(mach)}));
-    for (const std::int32_t key : {symmetryXz, symmetryXy})
-        if (key < -1 || key > 1)
-            throw std::invalid_argument(base::concatenate(
-                {"ConstantPressurePanels: expected symmetry keys of -1, 0 or 1, found ", std::to_string(key)}));
-    if (boxes.regime() != FlowRegime::Supersonic)
-        throw std::invalid_argument("ConstantPressurePanels: expected boxes laid out for the supersonic flow "
-                                    "(FlowRegime::Supersonic)");
-    if (boxes.hasBodies() && symmetryXy != 0)
-        throw base::SolverError("the slender bodies of a model with a symmetry about the xy plane "
-                                "(AeroStaticParams.symmetricXy) are not supported by this version; model the whole "
-                                "height, or remove the bodies");
+    requireSupersonic(boxes, mach, symmetryXz, symmetryXy);
     const double beta = std::sqrt(mach * mach - 1.0);
     // The lifting boxes, then the slender degrees of freedom of the bodies, then their interference elements
     // (AeroBoxes). Boxes and bodies of different interference groups do not act on each other.
@@ -426,7 +589,7 @@ linalg::DenseMatrix ConstantPressurePanels::normalwashFactors(const AeroBoxes& b
         }
     }
     if (boxes.hasBodies())
-        SupersonicBodies::fillBodyTerms(boxes, tubePoints, beta, symmetryXz, d);
+        SupersonicBodies::fillBodyTerms(boxes, tubePoints, beta, {symmetryXz, symmetryXy}, d, budget);
     return d;
 }
 

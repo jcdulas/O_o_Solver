@@ -196,6 +196,10 @@ below build on it.
   constraint on them acts (DESSUB of the subcase, or the global DESSUB it inherits, DesignConstrUnion expanded), in the subcase of
   the objective, in their own subcases when the caller gives some, and in the subcases of the equations that read
   them; a response used by none of these (a monitored response) is evaluated in every analysed subcase.
+- A deck without SUBCASE is one subcase, which the analyses solve as subcase 1, with the selections of its global
+  section. O_o_Model gives those selections as subcase 0 (the one row of `designSubcasesTable`, and the subcase a
+  constraint of `designConstraintsTable` is restricted to): `ConstraintTables` reads that 0 as subcase 1, and a
+  DESOBJ given there may then select a response of a subcase, read in subcase 1.
 - A DesignResp1 argument of a DesignResp2 gives one argument per item, in its item order (a DesignResp1 that identifies several
   responses contributes them all); the arguments fill the DesignEquation header in the order of the card (DesignVar, DesignConstants,
   DesignResp1, DNODE, DVxRELi, DesignResp2). A deck DesignResp3 callable gets one keyword per argument kind (`desvar`, `dtable`,
@@ -896,6 +900,12 @@ condensed path (the same rules as for the statics).
   second within `MODE_TRACKING_AMBIGUITY` (0.1) is an uncertain match: a warning (`mode-tracking-uncertain`), the
   evaluation's `tracking` entry. The references travel in the checkpoint (the last cycle's). A tracked response cannot
   be written as a deck card.
+  A deck asks for it by subcase, not by response: a `ModeTrackingRequest` of the declarations
+  (`ResponseParts::modeTracking`, one per subcase) makes every response of that subcase that reads a mode follow it,
+  among the modes `lowMode` to `highMode` (from 1; 0: no bound) and with `minimumMac` in the place of
+  `MODE_TRACKING_MIN_MAC`. O_o_Model gives the card of the request (`ModeTracking`) and not the selection of a
+  subcase, so the caller that read the Case Control declares the requests; the analyses list the card as a design
+  declaration.
 - **`sensitivity/EigenItems`** (internal) — the derivatives (the formulas in its class comment): vibration
   dλ/dv = φᵀ(∂K/∂v − λ∂M/∂v)φ (Fox & Kapoor 1968; φ M-normalised: the stored shape over its scale); buckling
   dλ/dv = λφᵀ(∂K/∂v + λ dK_d/dv)φ (φ K-normalised), dK_d/dv = ∂K_d/∂v|_u + K_d(du/dv), the preload part a static item
@@ -974,7 +984,9 @@ the stability derivatives differentiated through the trim system.
   of the solution's default), with `links` (the AeroTrimLink of the model). `DesignProblem::evaluateAnalyses` runs
   `TrimSolution` on the point's overlay, with the point's plan on the condensed path (the units the design drives
   condensed again at the point, their stamps in the cache key) and, when gradients are asked, `keepsLinearisation`;
-  the trim's arrays join the point's results, its subcases are `SubcaseAnalysis::Aeroelastic`.
+  the trim's arrays join the point's results. Its subcases are `SubcaseAnalysis::Aeroelastic` (a trim),
+  `Divergence` (a divergence analysis alone: no trimmed state) or `TrimAndDivergence` (both): a static response or a
+  trim response is evaluated in the subcases with a trim, a Divergence response in those with a divergence analysis.
 - **`solutions/sol144/TrimLinearisation`** — the trimmed state kept as a function of the structure: the trim equations
   are linear in the structure, so the derivative of the trimmed state along a design direction is the same trim
   system with the pseudo-load Q = −∂K·u − ∂M·D_r·ü_r on the structure and the constant q·D_rᵀ·T·δΔcp(Q) + D_rᵀ·(−∂M·D_r·
@@ -983,11 +995,14 @@ the stability derivatives differentiated through the trim system.
   form, the unrestrained one on the free factor (D − AEQR·q·E_R) with the relief R·y = y − M·D_r·m_rr⁻¹·D_rᵀ·y, its
   inertia given to the structure as support accelerations (the condensed path forms it from the units' inertial
   patterns).
-- **`responses/`** — the DesignResp1 AeroTrim (`ATTA` the AeroRigidTrimVariable or AeroControlSurface ID of a trim variable, no `ATTB`, no targets: its
-  value, in radians for an angle) and STABDER (`ATTA` the variable, `ATTB` 0 unrestrained or 1 restrained, one target
+- **`responses/`** — the DesignResp1 AeroTrim (`ATTA` the AeroRigidTrimVariable, AeroControlSurface or
+  AeroController ID of a trim variable, no `ATTB`, no targets: its value, in radians for an angle) and STABDER (`ATTA`
+  the variable, `ATTB` 0 unrestrained or 1 restrained, one target
   `ATT1` the component 1 to 6, CX ... CMZ of the elastic coefficients); `PTYPE` blank. One item per SAERO subcase,
   `(subcase, ATTA, component, restrained)`. The static responses (DISP, STRESS, PointForceLoad, ...) of a SAERO subcase are
-  those of its trimmed state.
+  those of its trimmed state. Divergence (`ATTA` the root, 1 when blank; `ATTB` the Mach number of the subcase's
+  AeroDivergence, blank: each Mach number of the card; no targets): the divergence dynamic pressure, one item per
+  Mach number, `(subcase, ATTA, Mach index + 1, 0)`; a root the analysis did not find is refused, naming it.
 - **`sensitivity/TrimItems`** (internal) — per designed quantity, the pseudo-loads −∂K_e·u_d and −∂M_e·w_d of every
   direction d (the trimmed state of each SAERO subcase; the coefficient states of each variable a STABDER reads),
   element by element on the elements the quantity reaches (the semi-analytic differences of `ElementDerivatives`, the
@@ -997,7 +1012,14 @@ the stability derivatives differentiated through the trim system.
   explicit parts of the items, so the equations that read them see complete rows. On the condensed path the units the
   design drives must be full: the derivatives solve on the interface problem, which knows the interior of a condensed
   unit by its condensed load patterns only (an element of a condensed unit reached by the design is refused, naming
-  it and the remedy; "auto" condensation keeps the driven units full).
+  it and the remedy; "auto" condensation keeps the driven units full). The thermal loads and the pressures and line
+  loads of a trimmed subcase move with the design: their rates join the pseudo-load of its trimmed state
+  (`addAppliedLoad`); its enforced displacements stay fixed, the element terms carrying them. A divergence pressure
+  q_D = 1/μ, μ the root of E·p = μ·D·p (E the restrained slopes of unit box pressures, D the normalwash factors at the
+  Mach number), has the derivative dq_D/dv = q_D²·vᵀ·(∂K/∂v)·u / (zᵀ·D·p), u = K⁻¹·T·p and v = K⁻¹·Sᵀ·z the
+  structure under the pressures p and under the slope loads of the left vector z (`TrimLinearisation::
+  divergenceDirections`: two solves per root, p and z by inverse iteration); a shape that moves spline grid points
+  is refused for it.
 - **`sol200/`** — ANALYSIS = SAERO runs; the final analyses include the trim of the SAERO subcases; the run's results
   and listing are the statics', else the modes', else the trim's, else the buckling's.
 - "auto" condensation keeps the spline nodes on the boundaries of their units when a subcase is a SAERO one.

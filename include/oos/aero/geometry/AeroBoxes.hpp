@@ -131,6 +131,10 @@ public:
     {
         return m_bodies.dofs()[box - m_liftingCount];
     }
+    // The area of the element of a box that is a slender degree of freedom (isSlenderDof) seen along its motion: its
+    // length times the width 2a of its section when it moves along z, its height 2·AR·a along y (a the half-width of
+    // the element, the mean of those at its ends). A pressure coefficient given on the element acts on it.
+    [[nodiscard]] double projectedAreaOf(std::size_t box) const noexcept;
 
 private:
     base::BudgetedBuffer<AeroBox> m_boxes;

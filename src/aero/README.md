@@ -23,7 +23,10 @@ the folders in that order, which is the order in which the pieces depend on one 
   supersonic regime (`FlowRegime`, from a Mach number; a run with both regimes lays the boxes out twice), a box
   has its control point at 95 % of its chord at mid span and its force point at its center, and its sides must be
   along the flow.
-  Other panels (AeroMachBoxPanel3 to AeroPistonPanel5) are refused.
+  Other panels (AeroMachBoxPanel3 to AeroPistonPanel5) are refused. `projectedAreaOf` gives the area of a slender
+  element seen along its motion, on which a pressure given on it acts.
+- `PlaneMirrors`: the mirrors of the symmetry keys (about the xz plane, the xy plane, both) and what each does to a
+  point, a velocity or a force; the lattice, the panels and the bodies take their images from it.
 
 ## `dlm/`
 
@@ -49,15 +52,19 @@ the folders in that order, which is the order in which the pieces depend on one 
   behind its trailing edge, and the velocity of the region behind an edge has closed forms, in the plane of the panel
   and off it, derived in the header from the supersonic vortex; the images of the symmetry keys and the interference
   groups as in the lattice. `steadyNormalwashFactors` gives the factors of the boxes by the method of their regime,
-  the doublet lattice or these panels: it is what the trim, the divergence and the rigid derivatives call.
-- `SupersonicLineDoublets`: the flow of a line of doublets along the stream whose strength varies as a spline of
-  degree 2 (closed form behind the Mach cone of each knot), the splines of the elements of a body and the rise of a
-  strength over a chord.
+  the doublet lattice or these panels: it is what the trim, the divergence and the rigid derivatives call. The
+  potential of a panel (the same integrals as its velocity) and its sums over points of the tubes of the bodies.
+- `SupersonicLineDoublets`: the flow and the potential of a line of doublets along the stream whose strength varies
+  as a spline of degree 2 (closed form behind the Mach cone of each knot), the splines of the elements of a body and
+  the rise of a strength over a chord.
+- `InterferenceSheet`: the sheet of sources on the wall of an interference element above Mach 1, its plane densities
+  for the section, its flow and its potential.
 - `SupersonicBodies`: the slender bodies beside the panels, with the elements and the unknowns of the lattice: the
   image of a box in a tube as panels of constant pressure (and lines of doublets in an ellipse; a swept box by the
   mean circulation of its two sides, a tapered one by strips along its span), the columns of the slender and of the
-  interference elements, and the equation of an interference element; the header gives what was measured against
-  the linearised flow, about circular and elliptic sections, and the limits.
+  interference elements, the equation of an interference element, and the loads of the bodies by the pressure on
+  their tubes (`forceTerms`); the header gives what was measured against the linearised flow, about circular and
+  elliptic sections, and the limits.
 
 ## `splines/`
 
@@ -67,6 +74,9 @@ the folders in that order, which is the order in which the pieces depend on one 
 - `FinitePlateSpline`: the finite plate spline (method FiniteSurfaceSpline, after Appa 1989): a mesh of bicubic Hermite rectangles
   (Bogner-Fox-Schmit) over the points and the boxes, of least bending energy through the points.
 - `BeamSpline`: the beam spline of AeroBeamSpline2 and AeroBeamSpline5 (deflection, slopes when DTHX ≥ 0, twist when DTHY ≥ 0, DTOR).
+- `RadialBeamSpline`: the radial interpolation of AeroBeamSpline5 (method RigidSurfaceSpline): the deflection and the
+  twist of the beam spline interpolated with the Wendland function of the card along the axis, the slopes as Hermite
+  data with WendlandFunction2.
 - `SplineMatrix`: the splines of a model from `splinesTable`, `splineNodes` and the AeroBeamSpline2, AeroBeamSpline5 and AeroBoxList
   card tables: the plunge and slope of each box at its center from the motions of the grid points (GKA), and the box
   forces given back to the grid points by the transpose. An AeroSplineEquation3 (one component of a box from components
@@ -88,19 +98,23 @@ the folders in that order, which is the order in which the pieces depend on one 
   attack), then the square system is solved, or, with more free variables than equations, the quadratic program of
   the least weighted deflections within the position and hinge moment limits (`linalg::QuadraticProgram`).
 - `ForceWeighting`: the loads of the boxes at their centers (the k set: a force and the moment that works in the slope, two a
-  box) from the forces at their force points, weighted by W_kk; their resultant.
+  box) from the forces at their force points, weighted by W_kk; their resultant. `weightedMap` gives W·B, the map B
+  of the forces of the bodies weighted.
 - `ControlSchedules`: the AeroControlSchedule cards of a subcase's set and their AeroFactorList, a table of deflections
   over the angle of attack and the Mach number, brought to one Mach number for `TrimSystem`.
 - `UserVectors`: the AeroDownwash, AeroPressureVector and AeroForceVector cards with their AeroControlVector, read
   linearly: the effect of a unit of the one variable the control vector names.
 - `ReferenceCoefficients`: the six coefficients of a resultant about the RCSID origin, the images of a half model
   added (shared with the rigid derivatives).
-- `TrimCorrections`: the direct matrix input of a trim: the DownwashMatrix and AeroPressureMatrix in effect of O_o_Model's
-  `directMatricesTable` applied to the boxes, a DirectMatrix by the positions of the j set and a DirectMatrixAeroJ by box ID and component
-  3, one column for every subcase. DownwashMatrix is a normalwash added to the downwash of the trim variables; AeroPressureMatrix is a set of
-  pressure coefficients used as they are. A AeroWeightingMatrix or AeroWeightingFactor gives the terms of the weighting of the theoretical
-  forces (`ForceWeighting`), by position for a DirectMatrix and by box ID and component 3 or 5 for a DirectMatrixAeroK; the refusals are named.
-  `boxVector` reads any named matrix of the j set, for the user vectors.
+- `TrimCorrections`: the direct matrix input of a trim: the DownwashMatrix and AeroPressureMatrix in effect of
+  O_o_Model's `directMatricesTable` applied to the boxes, a DirectMatrix by the positions of the j set and a
+  DirectMatrixAeroJ by box ID and component (3, or 2 for an element of a body that moves along y), one column for
+  every subcase. DownwashMatrix is a normalwash added to the downwash of the trim variables; AeroPressureMatrix is a
+  set of pressure coefficients used as they are, on a slender element of a body over its projected area
+  (`scaleOnBodies`). A AeroWeightingMatrix or AeroWeightingFactor gives the terms of the weighting of the theoretical
+  forces (`ForceWeighting`) on the boxes and the slender elements, by position for a DirectMatrix and by box ID and
+  component (3 or 5; 2 or 6 along y) for a DirectMatrixAeroK; the refusals are named. `boxVector` reads any named
+  matrix of the j set, for the user vectors.
   `solutions::TrimSolution` solves these corrections as a fixed trim variable (an intercept term).
 
 ## `divergence/`
@@ -114,5 +128,8 @@ the folders in that order, which is the order in which the pieces depend on one 
 - `HingeMoments`: the hinge moments of the AeroControlSurface about their hinge lines (each component of a surface
   about its own), of the weighted loads at the centers of the boxes when the model weights the theoretical forces.
 
-The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad1, plus the whole-vehicle and hinge moment points) and
-`output/monitors/MonitorPoint3` (MonitorNodeForceSum3, on the cut loads of `output/sections/CutLoads`).
+The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad1, plus the whole-vehicle and hinge
+moment points, with the inertia of the grid points of AeroControlSurfaceNodes), `output/monitors/MonitorPoint3`
+(MonitorNodeForceSum3, on the cut loads of `output/sections/CutLoads`), `output/monitors/MonitorDisplacementPoint`
+(MonitorDisplacement, on the boxes through their plunge and slope) and `output/monitors/ChordStripCoefficients`
+(MonitorChordNormalCoeffs).

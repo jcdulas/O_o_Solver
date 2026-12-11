@@ -5,7 +5,9 @@
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace oos::aero
 {
@@ -63,6 +65,16 @@ struct PressurePanel
 //     (v_s, v_n)·2π/γ0 = ±(−R_C·N, R_C·S_C) / (S_C² + N²),    + at B, − at A.
 // An endless unswept panel gives w / U = −(B / 4)·Δcp at any point of it: Δcp = 4α / B, the result of Ackeret.
 //
+// The potential (the lift of a body by the pressure on its tube: SupersonicBodies). Behind an edge the potential jumps
+// across the sheet by γ0·(ξ − t·u) at the station ξ behind the point u of the edge: the region is a layer of doublets
+// of that strength, whose edges along the sides are its two vortices. The doublets of a layer along n give
+// φ = (N / 2π)·∫∫ μ·B² / R_h³ dξ du in the sense of the finite part, and along the stream ∫ (x0e − X)·B² / R_h³ dX
+// is R_e / r², R_e the R_h of the point u of the edge itself. What is left along the edge is written with the integrals
+// of the velocity, since R_e² / r² = (t² − B²) + (2t·X'·s0 + X'² − t²·N²) / r²:
+//     φ·2π/γ0 = N·∫ R_e / r² du = N·[(t² − B²)·I0 + 2t·X'·I2 + (X'² − t²·N²)·I1].
+// It is positive above a panel that lifts, where the pressure is low. In the plane of the panel the potential jumps by
+// γ0·(ξ − t·u) across it: the mean of its two sides, 0, is taken there.
+//
 // Control and force points. The pressure of a box is constant, so its force acts at the middle of its chord at mid
 // span, and its normalwash is met at 95 % of that chord (AeroBoxes, FlowRegime::Supersonic). The place was chosen on
 // the lift-curve slope of a rectangular wing of aspect ratio 2 at Mach √2, whose exact value is 3 (Jones and Cohen,
@@ -110,11 +122,35 @@ public:
     // The same for the box carrying a unit Δcp along its own normal, between its four corners.
     [[nodiscard]] static base::Vec3 panelVelocity(const AeroBox& box, base::Vec3 point, double beta);
 
+    // The potential, times 2π/γ0, of the region behind the edge of regionVelocity at the same point (class comment).
+    [[nodiscard]] static double regionPotential(double x, double s, double n, double slope, double length,
+                                                double beta);
+    // The potential over U (a length) at `point` of the panel carrying a unit Δcp along its normal x × s; 0 in its
+    // plane (the mean of its two sides) and for a panel without span.
+    [[nodiscard]] static double panelPotential(const PressurePanel& panel, base::Vec3 point, double beta);
+
+    // A point where the potential of the boxes is read: the sum it goes into, with its weight, and the interference
+    // group whose boxes act on it.
+    struct PotentialSample
+    {
+        base::Vec3 point;
+        std::size_t sum = 0;
+        double weight = 0.0;
+        std::int32_t groupId = 0;
+    };
+    // P (sumCount × lifting boxes) with P_sj = Σ weight·φ_j over the samples of the sum s, φ_j the potential over U of
+    // the lifting box j for a unit Δcp with what acts for it in normalwashFactors (its images in the tubes of the
+    // bodies of its group, the mirrors of all of them in the planes of symmetry). Throws what normalwashFactors throws.
+    [[nodiscard]] static linalg::DenseMatrix potentialSums(const AeroBoxes& boxes,
+                                                           std::span<const PotentialSample> samples,
+                                                           std::size_t sumCount, double mach, std::int32_t symmetryXz,
+                                                           std::int32_t symmetryXy, base::MemoryBudget& budget);
+
     // D (n × n) with w_i / U = Σ_j D_ij·Δcp_j for boxes laid out for the supersonic flow, at the Mach number `mach`
     // (> 1) with the symmetry keys (+1, −1 or 0). With slender bodies among the boxes, the matrix has their rows and
     // their columns as that of DoubletLatticeSteady has (SupersonicBodies). Throws std::invalid_argument for a Mach
-    // number not above 1, a key outside {−1, 0, 1} or boxes laid out for the subsonic flow, SolverError for bodies
-    // with a symmetry about the xy plane, and what BodyInterference throws.
+    // number not above 1, a key outside {−1, 0, 1} or boxes laid out for the subsonic flow, and what BodyInterference
+    // throws.
     [[nodiscard]] static linalg::DenseMatrix normalwashFactors(const AeroBoxes& boxes, double mach,
                                                                std::int32_t symmetryXz, std::int32_t symmetryXy,
                                                                base::MemoryBudget& budget);

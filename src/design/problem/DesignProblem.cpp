@@ -411,6 +411,11 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         auto& trim = *evaluation.trim;
         for (const solutions::TrimSubcaseResult& subcase : trim.subcases)
             evaluation.aeroelasticSubcases.push_back(subcase.subcase);
+        // A subcase with a divergence analysis alone is a SAERO subcase too (its divergence pressures).
+        for (const solutions::DivergenceSubcaseResult& subcase : trim.divergence)
+            if (std::find(evaluation.aeroelasticSubcases.begin(), evaluation.aeroelasticSubcases.end(),
+                          subcase.subcase) == evaluation.aeroelasticSubcases.end())
+                evaluation.aeroelasticSubcases.push_back(subcase.subcase);
         output::ResultArrays& arrays = evaluation.results.arrays;
         for (output::NodalResultTable& table : trim.arrays.nodalTables)
             arrays.nodalTables.push_back(std::move(table));
@@ -459,10 +464,18 @@ ResponseSubcases DesignProblem::subcasesOfEvaluation(const StaticDesignEvaluatio
         if (std::find(analysis.bucklingSubcases.begin(), analysis.bucklingSubcases.end(), subcase) !=
             analysis.bucklingSubcases.end())
             return SubcaseAnalysis::Buckling;
-        if (std::find(analysis.aeroelasticSubcases.begin(), analysis.aeroelasticSubcases.end(), subcase) !=
+        if (std::find(analysis.aeroelasticSubcases.begin(), analysis.aeroelasticSubcases.end(), subcase) ==
             analysis.aeroelasticSubcases.end())
-            return SubcaseAnalysis::Aeroelastic;
-        return SubcaseAnalysis::Statics;
+            return SubcaseAnalysis::Statics;
+        // A SAERO subcase: a trim, a divergence analysis, or both (the trim results list each).
+        const auto isTheSubcase = [subcase](const auto& result) { return result.subcase == subcase; };
+        const bool hasTrim =
+            analysis.trim && std::any_of(analysis.trim->subcases.begin(), analysis.trim->subcases.end(), isTheSubcase);
+        const bool hasDivergence = analysis.trim && std::any_of(analysis.trim->divergence.begin(),
+                                                                analysis.trim->divergence.end(), isTheSubcase);
+        if (hasDivergence)
+            return hasTrim ? SubcaseAnalysis::TrimAndDivergence : SubcaseAnalysis::Divergence;
+        return SubcaseAnalysis::Aeroelastic;
     };
     // Each response in the subcases of its analysis: a monitored stress is not evaluated in a MODES subcase.
     const auto keepItsAnalysis = [&](ResponseSubcases& subcases)
@@ -490,9 +503,10 @@ ResponseSubcases DesignProblem::subcasesOfEvaluation(const StaticDesignEvaluatio
             throw base::OptimisationError(base::concatenate(
                 {"the design response ", std::to_string(id), " (", m_responses.label(id),
                  ") is constrained or is the objective, but no analysed subcase is of its analysis (a static response "
-                 "in STATICS and SAERO subcases, EIGN and FREQ in MODES ones, LAMA in BUCK ones, TRIM and STABDER in "
-                 "SAERO ones, an equation where every response it reads is); select a subcase of its analysis "
-                 "(SubcaseDesignConstrSelection) or change the AnalysisKind"}));
+                 "in STATICS subcases and SAERO ones with a trim, EIGN and FREQ in MODES ones, LAMA in BUCK ones, TRIM "
+                 "and STABDER in SAERO ones with a trim, Divergence in SAERO ones with a divergence analysis "
+                 "(DivergenceSelection), an equation where every response it reads is); select a subcase of its "
+                 "analysis (SubcaseDesignConstrSelection) or change the AnalysisKind"}));
     return subcases;
 }
 
@@ -530,18 +544,38 @@ void DesignProblem::trackModes(const StaticDesignEvaluation& analysis, const Res
                                const ModeReferences* references, std::vector<TrackedMode>& tracked,
                                std::vector<base::Diagnostic>& warnings) const
 {
+    // The request of a subcase (ResponseParts::modeTracking), null without one.
+    const auto requestOf = [this](std::int32_t subcase) -> const ModeTrackingRequest*
+    {
+        for (const ModeTrackingRequest& request : m_responses.parts().modeTracking)
+            if (request.subcase == subcase)
+                return &request;
+        return nullptr;
+    };
     for (const DesignResp1Definition& definition : m_responses.parts().designResp1)
     {
-        if (!definition.tracksMode || (!isEigenType(definition.type) && !definition.mode))
+        if (!isEigenType(definition.type) && !definition.mode)
             continue;
         const auto found = subcases.find(definition.id);
         if (found == subcases.end())
             continue;
         for (const std::int32_t subcase : found->second)
         {
+            // A response follows its mode when it is declared to, or when its subcase is asked to.
+            const ModeTrackingRequest* request = requestOf(subcase);
+            if (!definition.tracksMode && request == nullptr)
+                continue;
             const linalg::DenseMatrix* shapes = shapesOf(analysis, definition.type, subcase);
             if (shapes == nullptr || shapes->columns() == 0)
                 continue;
+            // Where the mode is looked for: every mode, or the modes the request of the subcase names.
+            ModeTracking::Search search;
+            if (request != nullptr)
+            {
+                search.firstColumn = request->lowMode > 0 ? static_cast<std::size_t>(request->lowMode - 1) : 0;
+                search.endColumn = static_cast<std::size_t>(request->highMode);
+                search.minimumMac = request->minimumMac;
+            }
             TrackedMode mode;
             mode.responseId = definition.id;
             mode.subcase = subcase;
@@ -549,9 +583,11 @@ void DesignProblem::trackModes(const StaticDesignEvaluation& analysis, const Res
             mode.mode = mode.requestedMode;
             const auto reference =
                 references != nullptr ? references->find({definition.id, subcase}) : ModeReferences::const_iterator{};
-            if (references != nullptr && reference != references->end() && reference->second.size() == shapes->rows())
+            // A range that holds none of the computed modes leaves the mode of the response as it asks for it.
+            if (references != nullptr && reference != references->end() && reference->second.size() == shapes->rows() &&
+                search.firstColumn < shapes->columns())
             {
-                const ModeTracking::Match match = ModeTracking::match(reference->second, *shapes);
+                const ModeTracking::Match match = ModeTracking::match(reference->second, *shapes, search);
                 mode.mode = static_cast<std::int32_t>(match.mode) + 1;
                 mode.mac = match.mac;
                 mode.secondMode = static_cast<std::int32_t>(match.secondMode) + 1;

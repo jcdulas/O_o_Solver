@@ -616,6 +616,11 @@ protected:
                 item.subcase = values[p].items[i].subcase;
                 if (values[p].items[i].mode != 0)
                     item.subcase = 0; // the modal adjoint supplies the complete explicit row
+                // A divergence pressure reads no state of its subcase: the trim's linearisation gives its complete
+                // explicit row (TrimItems), in a subcase with a divergence analysis alone too.
+                if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
+                    response != nullptr && response->definition().type == ResponseType::Divergence)
+                    item.subcase = 0;
                 // A LAMA item reads the displacements of its preload subcase (EigenItems: the weights of K_d(u)). An
                 // equation item takes the subcase its arguments read once its weights are chained (labelEquationItem).
                 if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
@@ -697,9 +702,15 @@ protected:
             }
             if (m_trim && m_trim->isTrimSubcase(subcase.label))
             {
-                // The trimmed state: no loads, no constraint set of the static solution.
+                // The trimmed state: no constraint set of the static solution. Its temperatures recover its items,
+                // and they and its pressures and line loads give the rates of its applied loads, which the trim's
+                // derivatives take (TrimItems::addAppliedLoad); the rates of its inertial loads are the trim's own
+                // (TrimItems::addElement), so that hasInertialLoads stays false.
                 const std::span<const double> trimmed = m_trim->displacementsOf(subcase.label);
                 std::copy(trimmed.begin(), trimmed.end(), state.displacements.data());
+                state.temperatures = solutions::initialStrainsOf(snapshot, m_index.points(), subcase, m_budget, sink);
+                if (subcase.load)
+                    readDistributedLoads(state, *subcase.load);
                 state.isAeroelastic = true;
                 state.group = NO_GROUP;
                 m_subcaseIndex[subcase.label] = m_subcases.size();
@@ -715,25 +726,9 @@ protected:
             if (subcase.load)
             {
                 state.hasInertialLoads = m_loads->hasFamilyLoads(*subcase.load, assembly::LoadFamily::Inertial);
-                state.hasDistributedLoads = m_loads->hasFamilyLoads(*subcase.load, assembly::LoadFamily::Distributed);
                 state.hasConcentratedLoads = m_loads->hasFamilyLoads(*subcase.load, assembly::LoadFamily::Concentrated);
                 state.hasEdgeReadForces = m_loads->readsForcesAlongEdges(*subcase.load);
-                const base::BudgetedBuffer<assembly::LoadVectorBuilder::CardValue> distributed =
-                    m_loads->distributedValues(*subcase.load, m_budget);
-                for (std::size_t k = 0; k < distributed.size(); ++k)
-                    state.distributedElements.insert(distributed[k].elementId);
-                if (state.hasDistributedLoads)
-                {
-                    base::DiagnosticSink ignored; // the analysis reported the loads it could not apply
-                    const assembly::LoadVectorBuilder::ElementDistributedLoads loads =
-                        m_loads->elementDistributedLoads(*subcase.load, ignored);
-                    for (std::size_t b = 0; b < loads.pressures.size(); ++b)
-                        for (const elements::ElementPressure& pressure : loads.pressures[b])
-                            state.elementLoads[{b, pressure.elementRow}].first.push_back(pressure);
-                    for (std::size_t b = 0; b < loads.lineLoads.size(); ++b)
-                        for (const elements::ElementLineLoad& line : loads.lineLoads[b])
-                            state.elementLoads[{b, line.elementRow}].second.push_back(line);
-                }
+                readDistributedLoads(state, *subcase.load);
             }
             // The constraint set, as StaticSolution groups the subcases (the same MPC set, constrained DOFs,
             // FreeBodySupport).
@@ -1421,6 +1416,27 @@ protected:
         return made;
     }
 
+    // The pressures and line loads of load set `load` on each element, as the analysis applied them.
+    void readDistributedLoads(SubcaseState& state, base::EntityId load)
+    {
+        state.hasDistributedLoads = m_loads->hasFamilyLoads(load, assembly::LoadFamily::Distributed);
+        const base::BudgetedBuffer<assembly::LoadVectorBuilder::CardValue> distributed =
+            m_loads->distributedValues(load, m_budget);
+        for (std::size_t k = 0; k < distributed.size(); ++k)
+            state.distributedElements.insert(distributed[k].elementId);
+        if (!state.hasDistributedLoads)
+            return;
+        base::DiagnosticSink ignored; // the analysis reported the loads it could not apply
+        const assembly::LoadVectorBuilder::ElementDistributedLoads loads =
+            m_loads->elementDistributedLoads(load, ignored);
+        for (std::size_t b = 0; b < loads.pressures.size(); ++b)
+            for (const elements::ElementPressure& pressure : loads.pressures[b])
+                state.elementLoads[{b, pressure.elementRow}].first.push_back(pressure);
+        for (std::size_t b = 0; b < loads.lineLoads.size(); ++b)
+            for (const elements::ElementLineLoad& line : loads.lineLoads[b])
+                state.elementLoads[{b, line.elementRow}].second.push_back(line);
+    }
+
     [[nodiscard]] const SensitivitySystem& systemOf(const SubcaseState& state) const
     {
         if (state.isAeroelastic)
@@ -1531,6 +1547,7 @@ protected:
                 case ResponseType::HingeMoment:
                 case ResponseType::TrimVariable:
                 case ResponseType::StabilityDerivative:
+                case ResponseType::Divergence:
                     if (!m_trim)
                         throw base::OptimisationError(base::concatenate(
                             {"the sensitivity of ", responseTypeName(type), " response ", std::to_string(values.id),
@@ -3699,6 +3716,14 @@ protected:
         m_report.analyticDerivatives += terms.counts.analytic;
         m_report.elementDerivatives += terms.counts.differenced;
         for (const LoadTerm& term : terms.terms)
+        {
+            // The rates of the applied loads of a SAERO subcase are loads of its trimmed state (TrimItems).
+            if (term.kind != LoadTerm::Kind::Stiffness && m_subcases[term.subcase].isAeroelastic)
+            {
+                if (m_trim)
+                    m_trim->addAppliedLoad(m_subcases[term.subcase].subcase.label, term.dofs, term.values);
+                continue;
+            }
             switch (term.kind)
             {
             case LoadTerm::Kind::Stiffness:
@@ -3711,6 +3736,7 @@ protected:
                 m_pseudoLoads->addAppliedLoad(q, term.subcase, term.dofs, term.values);
                 break;
             }
+        }
     }
 
     // The differences of one element's facets on a quantity's perturbation (ElementDerivatives), the perturbation

@@ -400,6 +400,11 @@ export interface TrimSubcaseResult {
   isRedundant: boolean; limitsReached: string[];
   monitorLoads: { name: string; loads: Float64Array }[];
   monitor3Loads: { name: string; loads: Float64Array }[];
+  // Each MonitorDisplacement: T1, T2, T3, R1, R2, R3 along and about the axes of its CD, relative to the supports;
+  // NaN on a component its points do not fix.
+  monitorDisplacements: { name: string; displacements: Float64Array }[];
+  // Each MonitorChordNormalCoeffs: Cn, Cm of each strip (AeroelasticResult.chordStrips), rigid and elastic restrained.
+  chordCoefficients: { name: string; rigid: Float64Array; elasticRestrained: Float64Array }[];
 }
 // The divergence analysis of a subcase (DivergenceSelection): at each Mach number of its AeroDivergence card, the
 // lowest dynamic pressures at which the structure held at its supports diverges, increasing (empty: it does not
@@ -419,6 +424,12 @@ export interface AeroelasticResult {
   monitorPoints: { name: string; label: string; positionFrameId: number; displacementFrameId: number;
     point: Float64Array; component: string; pointClass: string }[];
   monitorPoints3: { name: string; label: string; positionFrameId: number; displacementFrameId: number; point: Float64Array }[];
+  monitorDisplacements: { name: string; label: string; positionFrameId: number; displacementFrameId: number;
+    point: Float64Array; component: string; isAerodynamic: boolean; axes: number; sampledComponents: number }[];
+  // The strips of each MonitorChordNormalCoeffs: their boxes from the leading edge, the middle of the leading edge in
+  // the aerodynamic frame, the chord and the area; the moment is taken at momentChordFraction of the chord.
+  chordStrips: { name: string; label: string; momentChordFraction: number;
+    strips: { boxIds: Int32Array; leadingEdge: Float64Array; chord: number; area: number }[] }[];
 }
 
 export interface BoxMotion { plunge: Float64Array; slope: Float64Array }
