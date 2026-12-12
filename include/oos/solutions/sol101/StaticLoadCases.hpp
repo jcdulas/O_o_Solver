@@ -61,8 +61,8 @@ public:
         AppliedCaseLoads appliedLoads;
     };
 
-    // Where a compact row of the distributed loads acts: its element, or the grid points of a PointsPressureLoad face
-    // (elementId 0).
+    // Where a compact row of the distributed loads acts: its element (with the corners of its face for a pressure on
+    // a solid), or the grid points of a PointsPressureLoad face (elementId 0).
     struct DistributedRowPlace
     {
         std::int32_t elementId = 0;

@@ -140,10 +140,11 @@ public:
                                                                      const FieldPrecision* precision = nullptr) const;
 
     // One value written on a distributed load card, as the load tables give it (LOAD factors applied): a corner
-    // pressure of a ShellPressureLoad or FacePressureLoad (slot 0-3), the pressure of a PointsPressureLoad (elementId
-    // 0, its grid points in faceGrids), or P1 and P2 of a BeamDistributedLoad (slots 0 and 1). The equivalent nodal
-    // loads are linear in these values for a given element (or face), slot and variant (card, direction, CID,
-    // BeamDistributedLoad type, scale and positions), so that the rank of the cases can be tested on them.
+    // pressure of a ShellPressureLoad or FacePressureLoad (slot 0-3; on a solid, the corners of its face in
+    // faceGrids), the pressure of a PointsPressureLoad (elementId 0, its grid points in faceGrids), or P1 and P2 of a
+    // BeamDistributedLoad (slots 0 and 1). The equivalent nodal loads are linear in these values for a given element,
+    // face, slot and variant (card, direction, CID, BeamDistributedLoad type, scale and positions), so that the rank
+    // of the cases can be tested on them.
     struct CardValue
     {
         std::int32_t elementId = 0;
@@ -156,7 +157,7 @@ public:
         double x1 = 0.0;
         double x2 = 0.0;
         std::array<std::int32_t, 4>
-            faceGrids{};        // PointsPressureLoad: G1-G4 (G4 0 for a triangle); zeros for an element load
+            faceGrids{};        // a face of grid points (G4 0 for a triangle): PointsPressureLoad, or a solid's face
         double value = 0.0;     // the value with the LOAD factors applied
         double scale = 1.0;     // the product of the LOAD factors (the value as written is value / scale)
         double precision = 0.0; // half a unit of its last written digit times |scale|, NaN when not asked or unknown

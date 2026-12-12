@@ -55,8 +55,21 @@ ElementCatalog::ElementCatalog(const input::ModelSnapshot& snapshot) : m_snapsho
             m_entries.push_back(std::move(entry));
         }
     }
+    // By ID; a mass element may have the ID of a structural element (the input format numbers the masses apart): the
+    // element with a stiffness comes first, and is the one find() gives for that ID.
+    std::vector<char> isWithoutStiffness(batches.size(), 0);
+    for (std::size_t b = 0; b < batches.size(); ++b)
+    {
+        const elements::ElementFamily* family = registry.find(batches[b].card());
+        isWithoutStiffness[b] = family != nullptr && !family->facets().has(elements::Facet::Stiffness) ? 1 : 0;
+    }
     std::stable_sort(m_entries.begin(), m_entries.end(),
-                     [](const ElementEntry& a, const ElementEntry& b) { return a.elementId < b.elementId; });
+                     [&](const ElementEntry& a, const ElementEntry& b)
+                     {
+                         if (a.elementId != b.elementId)
+                             return a.elementId < b.elementId;
+                         return isWithoutStiffness[a.batch] < isWithoutStiffness[b.batch];
+                     });
     for (std::size_t i = 0; i < m_entries.size(); ++i)
     {
         m_byId.emplace(m_entries[i].elementId, i);

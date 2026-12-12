@@ -120,3 +120,26 @@ for (const values of product({ force: [-50, 100], modulus: [70000, 210000], radi
       near(displacement(run, 2, 0), built.expected, "Castigliano's deflection of the end");
     });
   });
+
+// Two load cases with the same pressure on two faces of one solid are two loads: the face is part of the identity of
+// a pressure when the cases are reduced to a basis. Each case of the run of both is the case run alone.
+test("the same pressure on two faces of one solid in two load cases loads each face", () => {
+  const model = both => ["[executive]", "SolutionSequence;101", "[case]", "SinglePointConstrSelection;42",
+    "DisplacementOutput;All", ...(both ? ["SubcaseStart;5", "StaticLoadSelection;5"] : []),
+    "SubcaseStart;13", "StaticLoadSelection;13", "[model]",
+    "Node;21;;0.;0.;0.", "Node;22;;1.;0.;0.", "Node;23;;1.;1.;0.", "Node;24;;0.;1.;0.",
+    "Node;25;;0.;0.;2.", "Node;26;;1.;0.;2.", "Node;27;;1.;1.;2.", "Node;28;;0.;1.;2.",
+    "SolidHexa;9;1;21;22;23;24;25;26;27;28", "SolidProp;1;1", "IsoMat;1;3.E+7;;0.3",
+    "SinglePointConstrList;42;123456;21;22;23;24", "SinglePointConstrList;42;456;25;26;27;28",
+    "FacePressureLoad;5;9;1.;;;;28;26", "FacePressureLoad;13;9;1.;;;;26;23", ""].join("\n");
+  const together = withModel(model(true), m => solver.run(m, "statics"));
+  const alone = withModel(model(false), m => solver.run(m, "statics"));
+  for (const node of [25, 26, 27, 28])
+    for (const component of [0, 1, 2])
+      near(displacement(together, node, component, 13), displacement(alone, node, component, 13),
+        "the case of the face 22-23-27-26");
+  // the pressure on the top face pushes down, the one on the side face along -x
+  assert.ok(displacement(together, 27, 2, 5) < 0 && Math.abs(displacement(together, 27, 0, 13)) > 1e-9);
+  assert.ok(displacement(together, 27, 0, 13) < 0);
+});
+

@@ -179,8 +179,22 @@ LoadVectorBuilder::LoadVectorBuilder(const ElementSet& set, const DofMap& dofMap
         for (std::int64_t row = 0; row < view.rowCount(); ++row)
             m_elements[k++] = {view.elementId(row), static_cast<std::int32_t>(b), row};
     }
+    // By ID; a mass element may have the ID of a structural element (the input format numbers the masses apart): the
+    // element with a stiffness comes first, and is the one a load on that ID finds (findElement).
+    std::vector<char> isWithoutStiffness(set.batches().size(), 0);
+    for (std::size_t b = 0; b < set.batches().size(); ++b)
+        isWithoutStiffness[b] = set.batches()[b].family->facets().has(elements::Facet::Stiffness) ? 0 : 1;
     std::sort(m_elements.data(), m_elements.data() + count,
-              [](const ElementLocation& a, const ElementLocation& b) { return a.elementId < b.elementId; });
+              [&](const ElementLocation& a, const ElementLocation& b)
+              {
+                  if (a.elementId != b.elementId)
+                      return a.elementId < b.elementId;
+                  const char massA = isWithoutStiffness[static_cast<std::size_t>(a.batchIndex)];
+                  const char massB = isWithoutStiffness[static_cast<std::size_t>(b.batchIndex)];
+                  if (massA != massB)
+                      return massA < massB;
+                  return a.batchIndex != b.batchIndex ? a.batchIndex < b.batchIndex : a.row < b.row;
+              });
     const input::ModelSnapshot& snapshot = set.index().snapshot();
     if (snapshot.hasTable(input::TableRole::Loads))
     {
@@ -1164,6 +1178,12 @@ base::BudgetedBuffer<LoadVectorBuilder::CardValue> LoadVectorBuilder::distribute
                                      for (std::size_t c = 0; c < 3; ++c)
                                          value.direction[c] = std::isfinite(row.direction[c]) ? row.direction[c] : 0.0;
                                      value.scale = rowScale * term.factor;
+                                     // A pressure on a face of a solid: the face is part of its identity (the
+                                     // same pressure on two faces of one element is two loads).
+                                     if (row.hasFace)
+                                         std::copy_n(row.faceNodes.begin(),
+                                                     std::min(row.faceNodes.size(), value.faceGrids.size()),
+                                                     value.faceGrids.begin());
                                      for (std::size_t c = 0; c < 4; ++c)
                                      {
                                          if (!std::isfinite(row.corners[c]))
