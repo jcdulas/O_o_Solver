@@ -97,11 +97,11 @@ ScalarMatrix<T, ShellQuad4::DOFS> ShellQuad4::mass(const Geometry& geometry, con
 template ScalarMatrix<double, ShellQuad4::DOFS> ShellQuad4::mass(const Geometry&, const double&, const double&,
                                                                  const std::array<double, NODES>&, MassFormulation);
 template ScalarMatrix<Complex, ShellQuad4::DOFS> ShellQuad4::mass(const Geometry&, const Complex&, const Complex&,
-                                                                  const std::array<Complex, NODES>&,
-                                                                  MassFormulation);
-template ScalarMatrix<SecondOrderScalar, ShellQuad4::DOFS> ShellQuad4::mass(
-    const Geometry&, const SecondOrderScalar&, const SecondOrderScalar&,
-    const std::array<SecondOrderScalar, NODES>&, MassFormulation);
+                                                                  const std::array<Complex, NODES>&, MassFormulation);
+template ScalarMatrix<SecondOrderScalar, ShellQuad4::DOFS> ShellQuad4::mass(const Geometry&, const SecondOrderScalar&,
+                                                                            const SecondOrderScalar&,
+                                                                            const std::array<SecondOrderScalar, NODES>&,
+                                                                            MassFormulation);
 
 // Document section 12: F_a = Σ p N_a d with the 2 × 2 rule on the surface of the grid points, p = Σ N_a P_a,
 // d = ∂X/∂ξ × ∂X/∂η (the surface element, not normalised: its length is the area Jacobian), or ‖d‖ times the unit
@@ -150,27 +150,33 @@ std::array<double, ShellQuad4::DOFS> ShellQuad4::thermalLoads(const Geometry& ge
     ScalarMatrix<double, ENHANCED, 1> onParameters;
     for (const PlanePoint<double>& point : points)
     {
+        // A strain given in the element frame, in the local frame of the point: ε_element = U3(angle) ε_local.
+        const bool isTurned = std::abs(point.angle) > NO_ROTATION;
+        const auto inLocalFrame = [&](const std::array<double, 3>& inElementFrame)
+        { return isTurned ? productOf(engineeringStrainRotation(-point.angle), inElementFrame) : inElementFrame; };
+        const std::array<double, 3> membrane = inLocalFrame(thermal.membrane);
+        const std::array<double, 3> gradient = inLocalFrame(thermal.gradient);
         std::array<double, 6> strain{};
         for (std::size_t r = 0; r < 3; ++r)
         {
-            strain[r] = thermal.membrane[r];
-            strain[3 + r] = thermal.gradient[r];
-        }
-        if (std::abs(point.angle) > NO_ROTATION)
-        {
-            // ε_element = U3(angle) ε_local
-            const Matrix3<double> toLocal = engineeringStrainRotation(-point.angle);
-            const std::array<double, 3> membrane = productOf(toLocal, thermal.membrane);
-            const std::array<double, 3> gradient = productOf(toLocal, thermal.gradient);
-            for (std::size_t r = 0; r < 3; ++r)
-            {
-                strain[r] = membrane[r];
-                strain[3 + r] = gradient[r];
-            }
+            strain[r] = membrane[r];
+            strain[3 + r] = gradient[r];
         }
         // the dilatation is taken apart (below)
         strain[0] -= dilatationOf(thermal);
         strain[1] -= dilatationOf(thermal);
+        if (thermal.hasDeparture)
+        {
+            // The temperature of each grid point: the strain of its departure from the mean, interpolated here.
+            const double departure = interpolated(shapeAt(point.xi, point.eta), thermal.departure);
+            const std::array<double, 3> membranePerDegree = inLocalFrame(thermal.membranePerDegree);
+            const std::array<double, 3> gradientPerDegree = inLocalFrame(thermal.gradientPerDegree);
+            for (std::size_t r = 0; r < 3; ++r)
+            {
+                strain[r] += departure * membranePerDegree[r];
+                strain[3 + r] += departure * gradientPerDegree[r];
+            }
+        }
         const std::array<double, 6> resultants = productOf(planeMatrixOf(point.section), strain);
         for (std::size_t dof = 0; dof < DOFS; ++dof)
             for (std::size_t r = 0; r < 6; ++r)

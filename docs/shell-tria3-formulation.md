@@ -192,7 +192,10 @@ $$
   $\mathbf d_h$ the homothety of the element (the positions $\mathbf x_i$ on the translations, no rotation): a free
   thermal dilatation is the homothety $\mathbf u=\varepsilon\mathbf x$, and leaves the element without stress in
   every one of its strain measures, whatever its directors. The quadrilateral takes the same rule, so that a warped
-  mesh, or a mesh whose normals are shared, expands freely under a uniform temperature rise. As the other loads, the
+  mesh, or a mesh whose normals are shared, expands freely under a uniform temperature rise.
+  The departure of the temperature of each grid point from the mean of the element is added as for the
+  quadrilateral when the model asks for it (`Parameter;ShellTemperatureField;GridPoints`); the constant membrane
+  strains of a triangle of constant thickness take nothing from it. As the other loads, the
   thermal loads are carried to the grids through $\mathsf T_f$ of section 11 of the quadrilateral document: an
   element with an offset is free of stress under that rise only when the model puts the loads on the offset; by
   default its loads are taken at the grids and it bends (section 12 of that document).

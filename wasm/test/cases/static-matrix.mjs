@@ -117,7 +117,7 @@ for (const values of product({ force: [-50, 100], modulus: [70000, 210000], radi
     withModel(built.text, model => {
       const run = solver.run(model, "statics");
       assertFinite(run);
-      near(displacement(run, 2, 0), built.expected, "Castigliano's deflection of the end");
+      near(displacement(run, 2, 0), built.expected, "Castigliano's deflection of the end of a curved bar");
     });
   });
 

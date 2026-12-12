@@ -309,6 +309,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }
+    // The same for the temperature change these shells take for their thermal loads.
+    if (std::optional<std::string> problem = elements::temperatureFieldParameterProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(elements::SHELL_TEMPERATURE_FIELD_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
     // The same for where a fastener reads the rotation of the shell it pierces.
     if (std::optional<std::string> problem = elements::sheetRotationParameterProblem(snapshot))
     {

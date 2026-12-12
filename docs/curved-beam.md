@@ -27,9 +27,15 @@ beyond it gives the axial force N, the shears V1 (along y) and V2, the torque T 
 plane) and M2 (about y). The flexibility of B is
 
 $$F = \int_0^\theta s^T C\, s\, R\, d\varphi,\qquad C = \mathrm{diag}\left(\frac{1}{EA}, \frac{1}{K_1GA},
-\frac{1}{K_2GA}, \frac{1}{GJ}, \frac{1}{EI_1}, \frac{1}{EI_2}\right),$$
+\frac{1}{K_2GA}, \frac{1}{GJ}, \frac{1}{EAeR}, \frac{1}{EI_2}\right)\ \text{and}\ C_{N M_1} = C_{M_1 N} =
+-\frac{1}{EAR},$$
 
-$s(\varphi)$ the section forces of a unit load at B, integrated by five Gauss points on pieces of at most an eighth of
+the strain energy of a bar with a circular axis, $M_1^2/(2EAeR) + N^2/(2EA) - M_1N/(EAR)$ per unit length in its
+plane (Timoshenko): e is the offset of the neutral axis towards the centre (section 3), so that the first term is
+$M_1^2/(2EI_1)$ with $e = I_1/(AR)$, and the last term couples the axial force and the moment, $M_1$ counted positive
+when it opens the arc and N in tension. Under a radial force at the end of a quarter circle the end moves by
+$(\pi/4)\,F R\,(R^2/EI_1 + 1/EA - 2/EA)$ and turns by $F\,(R^2/EI_1 - 1/EA)$: the coupling takes $2I_1/(AR^2)$ off the
+first and $I_1/(AR^2)$ off the second. $s(\varphi)$ is the section forces of a unit load at B, integrated by five Gauss points on pieces of at most an eighth of
 a turn (the integrand is made of sines and cosines of φ: round-off). A shear factor K of 0 (blank) is no shear
 flexibility. The stiffness of B relative to A is $D = F^{-1}$; with $G$ the motion of B under a rigid motion of A
 ($u_B = u_A - [r_{AB}\times]\theta_A$, $\theta_B = \theta_A$), the stiffness of the element on (A, B) is
@@ -74,7 +80,7 @@ section 3.
 | Check | Result |
 |---|---|
 | The four geometry options of a quarter circle; an orientation along the chord, a radius below half the chord | the centre, radius and angle to 10⁻¹²; refused |
-| The flexibility of a quarter circle under a radial force, a normal force, with shear flexibility | Castigliano's closed forms to 10⁻¹² |
+| The flexibility of a quarter circle under a radial force (deflection and rotation, with the coupling of the axial force and the moment), a normal force, with shear flexibility | Castigliano's closed forms to 10⁻¹² |
 | The six rigid motions | no force |
 | The forces of the ends of a cantilever, the stresses of the four points | statics; Winkler and Bach |
 

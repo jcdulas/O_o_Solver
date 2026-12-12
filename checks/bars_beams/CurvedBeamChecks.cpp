@@ -82,9 +82,13 @@ CHECK_CASE("curved beam: the flexibility of a quarter circle is Castigliano's, i
     const CurvedBeamArc arc = quarterCircle();
     CurvedBeamSection s = section();
     const auto flexibility = oos::elements::arcFlexibility(arc, s);
-    // A force along x at B (radial there): (pi/4) R (R^2 / EI1 + 1 / EA), no shear flexibility.
-    const double inPlane = PI / 4.0 * RADIUS * (RADIUS * RADIUS / (YOUNG * s.inertia1) + 1.0 / (YOUNG * s.area));
+    // A force along x at B (radial there), no shear flexibility: with the strain energy of a curved bar,
+    // M^2 / (2 E I1) + N^2 / (2 E A) - M N / (E A R) per unit length, and M = R sin, N = sin over the quarter circle,
+    // (pi/4) R (R^2 / EI1 + 1 / EA - 2 / EA); the end turns by R^2 / EI1 - 1 / EA.
+    const double inPlane = PI / 4.0 * RADIUS * (RADIUS * RADIUS / (YOUNG * s.inertia1) - 1.0 / (YOUNG * s.area));
     runner.expectNear(flexibility(0, 0) / inPlane, 1.0, 1e-12, "the radial deflection under a radial force");
+    const double turn = RADIUS * RADIUS / (YOUNG * s.inertia1) - 1.0 / (YOUNG * s.area);
+    runner.expectNear(std::abs(flexibility(5, 0)) / turn, 1.0, 1e-12, "the rotation of the end under a radial force");
     // A force along z at B: R^3 (pi / (4 E I2) + (3 pi / 4 - 2) / (G J)).
     const double outOfPlane =
         RADIUS * RADIUS * RADIUS * (PI / (4.0 * YOUNG * s.inertia2) + (0.75 * PI - 2.0) / (SHEAR * s.torsion));

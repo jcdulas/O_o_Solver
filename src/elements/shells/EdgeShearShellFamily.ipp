@@ -63,6 +63,29 @@ template <typename Data>
                                 meanOf(data.thickness));
 }
 
+// The free thermal strain of an element for its thermal loads: that of its mean temperature change and, when the
+// model takes the change of each grid point (TemperatureField::GridPoints) and the changes are given at the grid
+// points, the strain per unit of change with the departure of each grid point from the mean.
+template <typename Data>
+[[nodiscard]] PlateThermalStrain loadedThermalStrainOf(const Data& data, const ShellTemperatureChange& temperature)
+{
+    PlateThermalStrain thermal = thermalStrainOf(data, temperature);
+    if (data.temperatureField != TemperatureField::GridPoints || !temperature.hasCornerValues)
+        return thermal;
+    ShellTemperatureChange unit;
+    unit.deltaT = 1.0;
+    const PlateThermalStrain perDegree = thermalStrainOf(data, unit);
+    thermal.membranePerDegree = perDegree.membrane;
+    thermal.gradientPerDegree = perDegree.gradient;
+    for (std::size_t k = 0; k < data.thickness.size(); ++k)
+    {
+        thermal.departure[k] = temperature.atCorners[k] - temperature.deltaT;
+        thermal.hasDeparture = thermal.hasDeparture || thermal.departure[k] != 0.0;
+    }
+    thermal.isZero = thermal.isZero && !thermal.hasDeparture;
+    return thermal;
+}
+
 // The centre recovery operator of the kernel turned from the element frame to the frame at `angle` from it (the
 // output frame): the forces, moments and stresses as stresses, the strains and curvatures as engineering strains,
 // the transverse shear forces as a vector.
@@ -196,6 +219,7 @@ Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shel
     data.values = plateSectionValuesOf(data.section);
     data.values.drillingFactor = directors.drillingFactor();
     data.values.drillingRule = directors.drillingRule();
+    data.temperatureField = directors.temperatureField();
     data.constitutive = plateConstitutiveOf(data.values, data.materialAngle);
     if (std::optional<std::string> problem = Shell::integrationProblem(data.geometry, data.thickness))
         return Result::failure(
@@ -372,7 +396,7 @@ void EdgeShearShellFamily<Shell>::computeThermalLoads(const ElementBatchView& vi
             resolveShellTemperature(view, row, temperatures, data.frames.gridRows, data.section).required();
         if (change.isZero())
             continue;
-        const PlateThermalStrain thermal = edge_shear_detail::thermalStrainOf(data, change);
+        const PlateThermalStrain thermal = edge_shear_detail::loadedThermalStrainOf(data, change);
         const std::array<double, DOFS> loads =
             Shell::thermalLoads(data.geometry, data.constitutive, data.thickness, thermal);
         block.append(row, data.frames.dofs(), data.frames.loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));

@@ -46,9 +46,9 @@
 //   elements' own normals;
 // - the rotation about the normal: a section with a membrane and a bending stiffness has the drilling term of the
 //   ShellQuad4 document (section 8) with c_d = 1e-6 times PARAM ShellDrillingStiffness (100 by default), integrated
-//   over the element or read at its corners (PARAM ShellDrillingRule: Integrated, the default, or GridPoints); a section
-//   without one of them, or a model with ShellDrillingStiffness 0, has none (the solver's automatic constraint of
-//   singular DOFs, PARAM AutoSingularityConstr, removes what has no stiffness). The term is a stabilisation: an
+//   over the element or read at its corners (PARAM ShellDrillingRule: Integrated, the default, or GridPoints); a
+//   section without one of them, or a model with ShellDrillingStiffness 0, has none (the solver's automatic constraint
+//   of singular DOFs, PARAM AutoSingularityConstr, removes what has no stiffness). The term is a stabilisation: an
 //   inertia or a moment about the normal put on one grid point of a shell is held by it alone, and belongs on a rigid
 //   or interpolation element that spreads it over the neighbouring grid points (a modal analysis points out the
 //   PointMassInertia in that case: solutions::AnalysisModel).
@@ -166,9 +166,10 @@ public:
     bool differentialStiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
                                               const DesignedField& field, const NodalDisplacements& preload,
                                               ElementMatrixBlock& block) const override;
-    bool differentialStiffnessFieldMixedDerivative(
-        const ElementBatchView& view, std::int64_t row, const DesignedField& first, const DesignedField& second,
-        const NodalDisplacements& preload, ElementMatrixBlock& block) const override;
+    bool differentialStiffnessFieldMixedDerivative(const ElementBatchView& view, std::int64_t row,
+                                                   const DesignedField& first, const DesignedField& second,
+                                                   const NodalDisplacements& preload,
+                                                   ElementMatrixBlock& block) const override;
     bool recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                             ElementOutput output, const NodalDisplacements& displacements,
                             ElementResultBlock& rates) const override;
@@ -197,6 +198,8 @@ public:
         ShellNodeFrames<NODES> frames;
         double materialAngle = 0.0;    // the material x axis from the element x axis, radians
         bool followsThickness = false; // every corner thickness proportional to the ShellProp T
+        // The temperature change the thermal loads take: the mean of the element, or that of each grid point.
+        TemperatureField temperatureField = TemperatureField::Mean;
     };
 
     // The rates of an element's inputs along one designed field (a direction of the complex step).

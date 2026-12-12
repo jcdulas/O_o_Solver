@@ -119,6 +119,27 @@ struct PlateThermalStrain
     std::array<double, 3> membrane{};
     std::array<double, 3> gradient{};
     bool isZero = true;
+    // What follows the temperature of each grid point (TemperatureField::GridPoints): the free strain per unit of
+    // temperature change, and how far the change of each grid point is from the mean of the element. The thermal
+    // loads of the ShellQuad4 and of the ShellTria3 then add, at each of their points, the strain of that departure
+    // interpolated there by the shape functions.
+    std::array<double, 3> membranePerDegree{};
+    std::array<double, 3> gradientPerDegree{};
+    std::array<double, 4> departure{};
+    bool hasDeparture = false;
+};
+
+// The temperature change a ShellQuad4 or a ShellTria3 takes for its thermal loads (the model parameter
+// ShellTemperatureField, ShellDirectors.hpp):
+//   - Mean: one change for the element, the mean of those of its grid points (the default);
+//   - GridPoints: the change of each grid point, interpolated over the element by its shape functions. The mean is
+//     still loaded as a free dilatation of the element; the departures from it add the loads of their strains.
+// An element whose temperature is given for the element itself has one change either way. The recovery of the
+// stresses takes the change at the centre, which is the mean.
+enum class TemperatureField : std::uint8_t
+{
+    Mean,
+    GridPoints
 };
 
 // The thermal strain of a section (in its material frame, as resolved) whose material axis is at `materialAngle` from

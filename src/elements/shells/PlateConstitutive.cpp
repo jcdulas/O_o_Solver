@@ -216,8 +216,9 @@ PlateThermalStrain plateThermalStrainOf(const ShellSection& section, double mate
     PlateThermalStrain strain;
     if (temperature.isZero())
         return strain;
-    // The element sees one temperature change, the arithmetic mean of its grid point values:
-    // ShellTemperatureChange::deltaT is that mean.
+    // The strain of one temperature change, the arithmetic mean of the grid point values of the element:
+    // ShellTemperatureChange::deltaT is that mean. The departure of each grid point from it is added by the thermal
+    // loads when the model asks for it (TemperatureField::GridPoints, PlateThermalStrain).
     const double deltaT = temperature.deltaT;
     const double gradient = temperature.gradient;
     if (!section.isLaminate())

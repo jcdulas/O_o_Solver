@@ -612,6 +612,17 @@ std::array<double, ShellTria3::DOFS> ShellTria3::thermalLoads(const Geometry& ge
             strain[r] = thermal.membrane[r] - (r < 2 ? dilatation : 0.0);
             strain[3 + r] = thermal.gradient[r];
         }
+        if (thermal.hasDeparture)
+        {
+            // The temperature of each grid point: the strain of its departure from the mean, interpolated here.
+            const double departure = interpolated(
+                shape, std::array<double, NODES>{thermal.departure[0], thermal.departure[1], thermal.departure[2]});
+            for (std::size_t r = 0; r < 3; ++r)
+            {
+                strain[r] += departure * thermal.membranePerDegree[r];
+                strain[3 + r] += departure * thermal.gradientPerDegree[r];
+            }
+        }
         const PointSection<double> section = sectionAt(constitutive, interpolated(shape, thickness), 0.0, frame.area);
         const std::array<double, 6> resultants = productOf(planeMatrixOf(section), strain);
         const double weight = POINT_WEIGHT * frame.area;

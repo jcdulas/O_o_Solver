@@ -162,6 +162,92 @@ test("a ShellDrillingRule that is neither Integrated nor GridPoints is refused",
   });
 });
 
+// Which temperature change the shells of four and three nodes take for their thermal loads (Parameter
+// ShellTemperatureField). A free strip of 8 x 2 squares, 80 long and 20 wide, under a temperature rise linear along
+// it, from 0 to 60: the strains e_x = e_y = a x, a = alpha 60 / 80, are compatible, and the strip takes them
+// without stress, u = a (x^2 - y^2) / 2, v = a x y (held at the origin, and across at the end of its axis).
+//  - With the mean of each element, every element expands as a block, by a step from one to the next: the grid
+//    points across the strip do not follow v = a x y, and the elements are stressed.
+//  - With the rise of each grid point interpolated over the element, the grid points follow the free field.
+const HEATED = { nx: 8, ny: 2, size: 10, alpha: 1e-5, rise: 60 };
+function heatedStrip({ element = "ShellQuad4", parameters = [], uniform = false } = {}) {
+  const { nx, ny, size, alpha, rise } = HEATED;
+  const node = (i, j) => 1 + i + (nx + 1) * j;
+  const records = [];
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i)
+      records.push(`Node;${node(i, j)};;${real(size * i)};${real(size * j)};0.`,
+        `SinglePointConstrList;1;3456;${node(i, j)}`,
+        `NodeTemperatureLoad;7;${node(i, j)};${real(uniform ? rise : (rise * i) / nx)}`);
+  let id = 0;
+  for (let j = 0; j < ny; ++j)
+    for (let i = 0; i < nx; ++i) {
+      const corners = [node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)];
+      if (element === "ShellQuad4") records.push(`ShellQuad4;${++id};1;${corners.join(";")}`);
+      else records.push(`ShellTria3;${++id};1;${corners[0]};${corners[1]};${corners[2]}`,
+        `ShellTria3;${++id};1;${corners[0]};${corners[2]};${corners[3]}`);
+    }
+  records.push("ShellProp;1;1;2.;1;;1", `IsoMat;1;70000.;;0.3;;${real(alpha)};0.`,
+    `SinglePointConstrList;1;12;${node(0, 0)}`, `SinglePointConstrList;1;2;${node(nx, 0)}`);
+  return { node, text: ["[case]", "TemperatureSelection;7;TemperatureLoadPart", "SubcaseStart;1",
+    "SinglePointConstrSelection;1", "DisplacementOutput;All", "[model]", ...records, ...parameters, ""].join("\n") };
+}
+function heatedDisplacements(options) {
+  const strip = heatedStrip(options);
+  return withModel(strip.text, (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    return (i, j, component) => displacement(run, strip.node(i, j), component);
+  });
+}
+// The largest distance of the grid points across the strip from the free field v = a x y, over a times the area.
+function departureFromFreeField(at) {
+  const { nx, ny, size, alpha, rise } = HEATED;
+  const a = (alpha * rise) / (nx * size);
+  let worst = 0;
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i)
+      worst = Math.max(worst, Math.abs(at(i, j, 1) - a * (size * i) * (size * j)));
+  return worst / (a * nx * size * ny * size);
+}
+test("a shell takes the mean temperature of its grid points, or the temperature of each when the model asks", () => {
+  const mean = departureFromFreeField(heatedDisplacements());
+  const named = departureFromFreeField(heatedDisplacements({ parameters: ["Parameter;ShellTemperatureField;Mean"] }));
+  const followed = departureFromFreeField(
+    heatedDisplacements({ parameters: ["Parameter;ShellTemperatureField;GridPoints"] }));
+  assert.equal(named, mean, "Mean is the default");
+  assert.ok(mean > 0.02, `with the mean of each element the grid points leave the free field: ${mean}`);
+  assert.ok(followed < 0.1 * mean, `with the grid points they follow it: ${followed} against ${mean}`);
+  assert.ok(followed < 0.005, `and stay within half a percent of it: ${followed}`);
+});
+
+test("a uniform temperature, or a triangle of constant strain, is loaded the same under both temperature fields", () => {
+  const cases = [{ uniform: true }, { element: "ShellTria3" }];
+  for (const options of cases) {
+    const mean = heatedDisplacements(options);
+    const followed = heatedDisplacements({ ...options, parameters: ["Parameter;ShellTemperatureField;GridPoints"] });
+    const scale = Math.abs(mean(HEATED.nx, 0, 0));
+    assert.ok(scale > 0, "the strip expands");
+    for (let j = 0; j <= HEATED.ny; ++j)
+      for (let i = 0; i <= HEATED.nx; ++i)
+        for (const component of [0, 1])
+          assert.ok(Math.abs(mean(i, j, component) - followed(i, j, component)) <= 1e-9 * scale,
+            `${JSON.stringify(options)}, grid point (${i}, ${j}), component ${component}`);
+  }
+});
+
+test("a ShellTemperatureField that is neither Mean nor GridPoints is refused", () => {
+  withModel(heatedStrip({ parameters: ["Parameter;ShellTemperatureField;Sometimes"] }).text, (model) => {
+    const refusals = model.checkSupport("statics").refusals.filter((d) => d.code === "invalid-parameter");
+    assert.equal(refusals.length, 1, JSON.stringify(model.checkSupport("statics").refusals));
+    assert.equal(refusals[0].field, "ShellTemperatureField");
+    assert.match(refusals[0].text, /Mean/);
+    assert.match(refusals[0].text, /GridPoints/);
+    assert.match(refusals[0].text, /found Sometimes/);
+    assert.throws(() => solver.run(model, "statics"), /ShellTemperatureField/);
+  });
+});
+
 for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [0.5, 1] }))
   test(`concentrated mass ${label(values)}`, () => {
     const { element, mass, weight } = values;

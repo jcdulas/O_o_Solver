@@ -228,14 +228,23 @@ base::MatN<6> arcFlexibility(const CurvedBeamArc& arc, const CurvedBeamSection& 
 {
     const double e = section.youngModulus;
     const double g = section.shearModulus;
-    // The compliances of (N, V1, V2, T, M1, M2) per unit length; a shear factor of 0 is no shear flexibility.
+    // The compliances of (N, V1, V2, T, M1, M2) per unit length; a shear factor of 0 is no shear flexibility. The
+    // bending in the plane of the arc is that of a curved bar (Timoshenko, Strength of Materials, part I, chapter
+    // 12, the strain energy of a bar with a circular axis):
+    //     dU/ds = M1² / (2 E A e R) + N² / (2 E A) − M1 N / (E A R) + ...,
+    // e the offset of the neutral axis towards the centre: with e = I1 / (A R) the first term is M1² / (2 E I1), and
+    // the last one couples the axial force and the moment, M1 counted positive when it opens the arc and N in
+    // tension (the signs of arcSectionForces, those of the stresses of arcStresses).
     const std::array<double, 6> compliance{
         1.0 / (e * section.area),
         section.shearFactor1 > 0.0 ? 1.0 / (section.shearFactor1 * g * section.area) : 0.0,
         section.shearFactor2 > 0.0 ? 1.0 / (section.shearFactor2 * g * section.area) : 0.0,
         1.0 / (g * section.torsion),
-        1.0 / (e * section.inertia1),
+        1.0 / (e * section.area * section.neutralAxisOffset * arc.radius),
         1.0 / (e * section.inertia2)};
+    constexpr std::size_t AXIAL = 0;
+    constexpr std::size_t MOMENT_1 = 4;
+    const double coupling = -1.0 / (e * section.area * arc.radius);
     base::MatN<6> flexibility;
     const int pieces = std::max(1, static_cast<int>(std::ceil(arc.angle / PIECE_ANGLE)));
     const double pieceAngle = arc.angle / pieces;
@@ -248,7 +257,7 @@ base::MatN<6> arcFlexibility(const CurvedBeamArc& arc, const CurvedBeamSection& 
             for (std::size_t i = 0; i < 6; ++i)
                 for (std::size_t j = 0; j < 6; ++j)
                 {
-                    double sum = 0.0;
+                    double sum = coupling * (s(AXIAL, i) * s(MOMENT_1, j) + s(MOMENT_1, i) * s(AXIAL, j));
                     for (std::size_t m = 0; m < 6; ++m)
                         sum += s(m, i) * compliance[m] * s(m, j);
                     flexibility(i, j) += ds * sum;

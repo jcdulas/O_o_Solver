@@ -303,6 +303,14 @@ $$
   ($\mathsf T_f=\mathsf T$). With $\mathsf T_f=\mathsf T_0$ a free element with an offset d bends under the moments
   $d\,\mathbf e_z\times\mathbf F_i$ that its loads leave out: a free isotropic plate of thickness t under a uniform
   rise ΔT takes the curvature $12\,\alpha\Delta T\,d/t^2$ in every direction.
+  The temperature change of an element is the mean of those of its grid points. A model may ask that the element
+  follow the change of each grid point instead (`Parameter;ShellTemperatureField;GridPoints`; `Mean` is the
+  default): the mean is still loaded as above, and the departure $\delta T_i$ of each grid point from it adds, at
+  each integration point, the resultants of the free strain of $\sum_iN_i\,\delta T_i$ to $\mathbf S_0$, with no
+  dilatation taken apart. A free strip under a temperature linear along it then takes the compatible free field
+  $u=a(x^2-y^2)/2$, $v=a\,x\,y$ at its grid points, where the mean of each element leaves the elements stressed
+  (`wasm/test/cases/connections.mjs`). The stresses are recovered with the change at the centre, the mean, either
+  way.
 
 - **Resultants** at the integration points, in the local frames:
 

@@ -151,7 +151,10 @@ export function curvedBeamModel({ force, modulus, radius }) {
     `CurvedBeamProp;1;1;${real(area)};${real(inertia)};${real(inertia)};0.02;${real(radius)}`,
     `IsoMat;1;${real(modulus)};;0.;1.`, "SinglePointConstrList;1;123456;1",
     `PointForceLoad;2;2;;${real(force)};1.;0.;0.`];
-  const expected = Math.PI / 4 * force * radius * (radius * radius / (modulus * inertia) + 1 / (modulus * area));
+  // Castigliano on the strain energy of a curved bar, M² / (2 E I) + N² / (2 E A) − M N / (E A R) per unit length
+  // (Timoshenko, Strength of Materials, part I, chapter 12): with M = F R sin and N = F sin over the quarter circle,
+  // the end moves by (π / 4) F R (R² / (E I) + 1 / (E A) − 2 / (E A)).
+  const expected = Math.PI / 4 * force * radius * (radius * radius / (modulus * inertia) - 1 / (modulus * area));
   return { text: ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1",
     "SinglePointConstrSelection;1", "StaticLoadSelection;2", "DisplacementOutput;All", "ElemForceOutput;All",
     "StressOutput;All", "[model]", ...bulk, ""].join("\n"), expected };

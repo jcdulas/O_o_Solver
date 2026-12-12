@@ -68,6 +68,11 @@ inline constexpr double SHELL_DRILLING_STIFFNESS_SCALE = 1.0e-6;
 inline constexpr std::string_view SHELL_DRILLING_RULE_PARAMETER = "ShellDrillingRule";
 inline constexpr std::string_view SHELL_DRILLING_RULE_INTEGRATED = "Integrated";
 inline constexpr std::string_view SHELL_DRILLING_RULE_GRID_POINTS = "GridPoints";
+// The model parameter that says which temperature change the ShellQuad4 and the ShellTria3 take for their thermal
+// loads (TemperatureField, PlateConstitutive.hpp), and its two names.
+inline constexpr std::string_view SHELL_TEMPERATURE_FIELD_PARAMETER = "ShellTemperatureField";
+inline constexpr std::string_view SHELL_TEMPERATURE_FIELD_MEAN = "Mean";
+inline constexpr std::string_view SHELL_TEMPERATURE_FIELD_GRID_POINTS = "GridPoints";
 // Normals whose cross product is below this sine are the same normal.
 inline constexpr double SAME_SHELL_NORMAL_SINE = 1.0e-12;
 // A ShellNormal card that names an element is refused when its normal makes more than this angle (degrees) with the
@@ -125,6 +130,9 @@ public:
     [[nodiscard]] double drillingFactor() const noexcept { return m_drillingFactor; }
     // Where the ShellQuad4 and the ShellTria3 read their drilling term (the model parameter ShellDrillingRule).
     [[nodiscard]] DrillingRule drillingRule() const noexcept { return m_drillingRule; }
+    // The temperature change the ShellQuad4 and the ShellTria3 take for their thermal loads (the model parameter
+    // ShellTemperatureField).
+    [[nodiscard]] TemperatureField temperatureField() const noexcept { return m_temperatureField; }
     // The ShellNormal cards with an element that were not simply applied, by grid point row, then in card order.
     [[nodiscard]] const std::vector<ShellNormalCardProblem>& cardProblems() const noexcept { return m_cardProblems; }
     // Whether the elements of these cards at grid point row `gridRow` are on one smooth side (their normals there in
@@ -143,6 +151,7 @@ private:
     std::vector<ShellNormalCardProblem> m_cardProblems;
     double m_drillingFactor = DEFAULT_SHELL_DRILLING_STIFFNESS * SHELL_DRILLING_STIFFNESS_SCALE;
     DrillingRule m_drillingRule = DrillingRule::Integrated;
+    TemperatureField m_temperatureField = TemperatureField::Mean;
 };
 
 // A normal that a ShellNormal card gives at a grid point: the row of the grid point, the shell element whose side is
@@ -165,5 +174,7 @@ struct GivenShellNormal
 // The problem of a model parameter ShellDrillingRule that is not one of its two names, or nothing: the support check
 // says it once, before any element is formed.
 [[nodiscard]] std::optional<std::string> drillingRuleParameterProblem(const input::ModelSnapshot& snapshot);
+// The same for the model parameter ShellTemperatureField.
+[[nodiscard]] std::optional<std::string> temperatureFieldParameterProblem(const input::ModelSnapshot& snapshot);
 
 } // namespace oos::elements

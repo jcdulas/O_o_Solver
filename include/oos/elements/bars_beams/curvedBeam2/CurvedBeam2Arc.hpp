@@ -9,9 +9,11 @@
 //   the plane of the arc;
 // - the flexibility of the arc as a cantilever clamped at A: ∫ sᵀ C s R dφ over the arc, s the section forces
 //   (axial N, shears V1 radial and V2 normal, torque T, moments M1 about z and M2 about y) of a unit load at B, C the
-//   compliances 1/EA, 1/(K1 G A), 1/(K2 G A), 1/GJ, 1/EI1, 1/EI2 (a shear factor K of 0: no shear flexibility); its
-//   inverse is the stiffness of B relative to A, carried to both ends by the rigid motion of the arc (Przemieniecki,
-//   Theory of Matrix Structural Analysis, chapter 6, the flexibility method);
+//   compliances 1/EA, 1/(K1 G A), 1/(K2 G A), 1/GJ, 1/(E A e R), 1/EI2 (a shear factor K of 0: no shear flexibility)
+//   with the coupling −1/(E A R) of N and M1: the strain energy of a bar with a circular axis (Timoshenko, Strength
+//   of Materials, part I, chapter 12), e the offset of the neutral axis below, 1/(E A e R) = 1/EI1 with its default;
+//   its inverse is the stiffness of B relative to A, carried to both ends by the rigid motion of the arc
+//   (Przemieniecki, Theory of Matrix Structural Analysis, chapter 6, the flexibility method);
 // - the section forces at the two ends from the load at B, and the normal stresses of the points C, D, E, F of the
 //   section (y radial, z normal) by the curved-beam theory of Winkler and Bach: σ = N/A − M1 (y + e) / (A e (R + y))
 //   − M2 z / I2, e the offset of the neutral axis towards the centre (DELTAN, or I1 / (A R) when blank), y + e the

@@ -321,24 +321,68 @@ std::vector<GivenShellNormal> givenShellNormals(const SnapshotIndex& index)
     return given;
 }
 
-std::optional<std::string> drillingRuleParameterProblem(const input::ModelSnapshot& snapshot)
+namespace
+{
+
+// A model parameter that takes one of two names, as the snapshot gives it: nothing when the model does not give it.
+[[nodiscard]] std::optional<input::ParamValue> namedParameter(const input::ModelSnapshot& snapshot,
+                                                              std::string_view parameter)
 {
     if (!snapshot.hasTable(input::TableRole::Params))
         return std::nullopt;
-    const std::optional<input::ParamValue> value = snapshot.params().find(SHELL_DRILLING_RULE_PARAMETER);
+    return snapshot.params().find(parameter);
+}
+
+// The problem of such a parameter whose value is neither of its two names, or nothing. `first` and `second` are the
+// names, each with what it means.
+struct ParameterName
+{
+    std::string_view name;
+    std::string_view meaning;
+};
+[[nodiscard]] std::optional<std::string> namedParameterProblem(const input::ModelSnapshot& snapshot,
+                                                               std::string_view parameter, ParameterName first,
+                                                               ParameterName second)
+{
+    const std::optional<input::ParamValue> value = namedParameter(snapshot, parameter);
     if (!value)
         return std::nullopt;
     const bool isText = value->kind == input::ParamValue::Kind::Text;
-    if (isText && (value->text == SHELL_DRILLING_RULE_INTEGRATED || value->text == SHELL_DRILLING_RULE_GRID_POINTS))
+    if (isText && (value->text == first.name || value->text == second.name))
         return std::nullopt;
     const std::string found = isText                                            ? std::string(value->text)
                               : value->kind == input::ParamValue::Kind::Integer ? std::to_string(value->integer)
                                                                                 : std::to_string(value->real);
-    return base::concatenate(
-        {"expected the model parameter ", SHELL_DRILLING_RULE_PARAMETER, " to be ", SHELL_DRILLING_RULE_INTEGRATED,
-         " (the drilling term of the ShellQuad4 and of the ShellTria3 integrated over the element, the default) or ",
-         SHELL_DRILLING_RULE_GRID_POINTS, " (read at the corners of the element, each against its grid point), found ",
-         found, "; give one of these two names, or remove the parameter"});
+    return base::concatenate({"expected the model parameter ", parameter, " to be ", first.name, " (", first.meaning,
+                              ", the default) or ", second.name, " (", second.meaning, "), found ", found,
+                              "; give one of these two names, or remove the parameter"});
+}
+
+// True when the model gives the parameter the name `name`.
+[[nodiscard]] bool isNamed(const input::ModelSnapshot& snapshot, std::string_view parameter, std::string_view name)
+{
+    const std::optional<input::ParamValue> value = namedParameter(snapshot, parameter);
+    return value && value->kind == input::ParamValue::Kind::Text && value->text == name;
+}
+
+} // namespace
+
+std::optional<std::string> drillingRuleParameterProblem(const input::ModelSnapshot& snapshot)
+{
+    return namedParameterProblem(
+        snapshot, SHELL_DRILLING_RULE_PARAMETER,
+        {SHELL_DRILLING_RULE_INTEGRATED,
+         "the drilling term of the ShellQuad4 and of the ShellTria3 integrated over the element"},
+        {SHELL_DRILLING_RULE_GRID_POINTS, "read at the corners of the element, each against its grid point"});
+}
+
+std::optional<std::string> temperatureFieldParameterProblem(const input::ModelSnapshot& snapshot)
+{
+    return namedParameterProblem(
+        snapshot, SHELL_TEMPERATURE_FIELD_PARAMETER,
+        {SHELL_TEMPERATURE_FIELD_MEAN,
+         "a ShellQuad4 or a ShellTria3 takes the mean of the temperature changes of its grid points"},
+        {SHELL_TEMPERATURE_FIELD_GRID_POINTS, "it takes the change of each grid point, interpolated over the element"});
 }
 
 ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
@@ -347,13 +391,12 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
     const input::ModelSnapshot& snapshot = index.snapshot();
     const double stiffness = parameterOr(snapshot, "ShellDrillingStiffness", DEFAULT_SHELL_DRILLING_STIFFNESS);
     directors.m_drillingFactor = stiffness > 0.0 ? stiffness * SHELL_DRILLING_STIFFNESS_SCALE : 0.0;
-    // A value that is not one of the two names keeps the default here and is refused by the support check
-    // (drillingRuleParameterProblem).
-    const std::optional<input::ParamValue> rule = snapshot.hasTable(input::TableRole::Params)
-                                                      ? snapshot.params().find(SHELL_DRILLING_RULE_PARAMETER)
-                                                      : std::nullopt;
-    if (rule && rule->kind == input::ParamValue::Kind::Text && rule->text == SHELL_DRILLING_RULE_GRID_POINTS)
+    // A value that is not one of the two names of these parameters keeps the default here and is refused by the
+    // support check (drillingRuleParameterProblem, temperatureFieldParameterProblem).
+    if (isNamed(snapshot, SHELL_DRILLING_RULE_PARAMETER, SHELL_DRILLING_RULE_GRID_POINTS))
         directors.m_drillingRule = DrillingRule::GridPoints;
+    if (isNamed(snapshot, SHELL_TEMPERATURE_FIELD_PARAMETER, SHELL_TEMPERATURE_FIELD_GRID_POINTS))
+        directors.m_temperatureField = TemperatureField::GridPoints;
     for (std::size_t table = 0; table < DIRECTOR_SHELL_CARDS.size(); ++table)
         if (const input::ElementBatch* batch = snapshot.findElementBatch(DIRECTOR_SHELL_CARDS[table].card))
             directors.m_normals[table].assign(

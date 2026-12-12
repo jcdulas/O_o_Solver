@@ -223,6 +223,9 @@ register it in `ElementRegistry::standard()` after the card's default.
   PointMassInertia in that case (`inertia-on-shell-normal`), and a static or a modal analysis the solutions whose
   strain energy is held by the drilling term for more than 1 % (`stabilisation-carries-load`: a bar attached to a
   shell at one grid point, a moment about the normal on one grid point).
+  The `ShellQuad4` and the `ShellTria3` take one temperature change per element, the mean of those of their grid
+  points, or with PARAM `ShellTemperatureField` = `GridPoints` the change of each grid point interpolated over the
+  element (`TemperatureField`, `PlateConstitutive.hpp`; a triangle of constant thickness is loaded the same).
   The thermal loads take the dilatation of the free strain as K q, q the homothety of the element: a warped mesh,
   or one whose normals are shared, expands freely under a uniform temperature rise (Sanders 1959: a uniform
   dilatation bends nothing). An element with an offset (ZOFFS) does so only when ModelParams `OffsetDefinition` puts
