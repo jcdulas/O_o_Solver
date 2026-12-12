@@ -61,6 +61,9 @@ More in the [questions and answers](docs/questions-and-answers.md).
 - [Four-node shell](docs/shell-quad4-formulation.md), [three-node shell](docs/shell-tria3-formulation.md) and
   [eight-node and six-node shells](docs/shell-quad8-tria6-formulation.md): the formulations of ShellQuad4,
   ShellTria3, ShellQuad8 and ShellTria6.
+- [Plane elements](docs/plane-elements.md): the plane stress and plane strain elements of three, four, six and eight
+  grids; [axisymmetric elements](docs/axisymmetric-elements.md): the solids of revolution of three, four, six and
+  eight grids; [curved beam](docs/curved-beam.md): the circular arc of the flexibility method.
 - [Native element derivative API](docs/element-derivative-api.rst): live C++ contexts and derivative facets.
 - [Elements](src/elements/README.md), [assembly](src/assembly/README.md) and [reduction](src/reduction/README.md).
 - [Analysis solutions](src/solutions/README.md), [output](src/output/README.md) and [design](src/design/README.md).
@@ -133,6 +136,9 @@ docs/mixed-hybrid-formulation-spec
 docs/shell-quad4-formulation
 docs/shell-tria3-formulation
 docs/shell-quad8-tria6-formulation
+docs/plane-elements
+docs/axisymmetric-elements
+docs/curved-beam
 src/output/sections/README
 docs/documentation
 LEGAL

@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "../helpers/register.mjs";
 import { solver } from "../helpers/runtime.mjs";
 import { product, label, withModel, displacement, near, lineModel, LINE_ELEMENTS, MASS_SETS } from "../helpers/static-models.mjs";
-import { SURFACE_ELEMENTS, SOLID_ELEMENTS } from "../helpers/surface-models.mjs";
+import { SURFACE_ELEMENTS, SOLID_ELEMENTS, PLANE_ELEMENTS, AXISYM_ELEMENTS, CURVED_BEAM_ELEMENTS }
+  from "../helpers/surface-models.mjs";
 import { CONNECTION_ELEMENTS, MASS_ELEMENTS } from "./connections.mjs";
 
 test("every registered element family has an executable small-model fixture", () => {
-  const covered = [...LINE_ELEMENTS, ...SURFACE_ELEMENTS, ...SOLID_ELEMENTS, ...CONNECTION_ELEMENTS, ...MASS_ELEMENTS];
+  const covered = [...LINE_ELEMENTS, ...SURFACE_ELEMENTS, ...SOLID_ELEMENTS, ...PLANE_ELEMENTS, ...AXISYM_ELEMENTS,
+    ...CURVED_BEAM_ELEMENTS, ...CONNECTION_ELEMENTS, ...MASS_ELEMENTS];
   assert.equal(new Set(covered).size, covered.length);
   assert.deepEqual(covered.sort(), solver.elementFormulations().map(x => x.card).sort());
 });

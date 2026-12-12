@@ -6,7 +6,7 @@ Element formulations: one folder per element type, with the same files in each.
 
 It may use `base`, `linalg`, `input`.
 
-Folders: `core/`, `springs/`, `masses/`, `rods/`, `bars_beams/`, `fasteners/`, `shells/`, `solids/`.
+Folders: `core/`, `springs/`, `masses/`, `rods/`, `bars_beams/`, `fasteners/`, `shells/`, `solids/`, `planes/`.
 
 The strain energy of an element (ESE) and its grid point forces come from its stiffness matrix, for every family
 with the Stiffness facet (`output/arrays/StiffnessRecovery`): no family writes them itself.
@@ -154,6 +154,9 @@ register it in `ElementRegistry::standard()` after the card's default.
   `recoverStationRows`: its end A, its stations as fractions of its length, its end B, in the table of the bars under
   distributed loads), a station beyond its end is refused and a card that names no `Bar2` is a warning.
   `bars_beams/beam2/` reads a BeamProp with its stations and recovers at them.
+  `bars_beams/curvedBeam2/`: the curved beam, a circular arc (`CurvedBeam2Arc`: the arc of the four geometry
+  options, its flexibility integrated along it, the forces of its ends and the stresses of Winkler and Bach;
+  [docs/curved-beam.md](../../docs/curved-beam.md)).
 - `shells/ShellSection`, `ShellMaterial`, `Laminate`: the sections of every shell (ShellProp with IsoMat, AnisoMat2D, OrthoMat2D;
   CompProp and CompPropGlobal as their equivalent ShellProp), in the material frame, turned into the element frame by each element;
   `ShellRecovery` the output rows (the force table with its moment sign convention, the ply tables and failure
@@ -290,6 +293,20 @@ The default solid mass uses the HRZ diagonal (Hinton, Rock & Zienkiewicz 1976) a
 The consistent matrix is retained if the positive diagonal correction does not converge. CoupledMass > 0 selects the consistent matrix directly. The 20-node validation includes the seven-element distorted patch with both integration rules. A single reduced 20-node brick has twelve zero eigenvalues. The earlier nine-mode HEX8 gave the six-element MacNeal–Harder cantilever tip displacement ratios 0.98 / 0.97 for rectangles, 0.62 / 0.53 for parallelograms and 0.05 / 0.03 for trapezoids (in-plane / out-of-plane bending).
 
 The [thin-plate benchmark](../../docs/thin-plate-solid-bending.md) measures the accuracy of the default HEX8 on regular and distorted grids and compares it with quadratic solids. The [structural benchmark comparison](../../docs/structural-benchmark-comparison.md) reports the strong loss of accuracy of tapered HEX8s on a coarse bending mesh. The solid validation suite also checks the six free rigid modes of a warped brick, bilinear bending strain and the reactions and corner stresses under a thermal strain gradient.
+
+## Plane and axisymmetric elements
+
+`planes/` holds the elements of a coordinate plane of the basic system, in two families registered once per card:
+`PlaneElement` (the eight plane stress and plane strain cards, `PlaneStressTria3` ... `PlaneStrainQuad8`, with their
+shape and state) and `AxisymElement` (`AxisymTria6`, `AxisymQuad4`, `AxisymQuad8`, with their shape and whether a
+SolidProp gives their material). The cards of a family differ only by these parameters, so they share their files
+instead of one folder each. `PlaneShapes` holds the shapes, rules and Jacobian both kernels use, `PlaneGrids` what
+both families do with their grid points (the plane they lie in, the passage to the displacement systems),
+`PlaneKernel` the plane membrane (the stiffness with the incompatible modes of the four-node element, the mass, the
+states at the centre and the corners) and `AxisymKernel` the solid of revolution over the whole ring. The
+formulations, their sources and what was measured are in [docs/plane-elements.md](../../docs/plane-elements.md) and
+[docs/axisymmetric-elements.md](../../docs/axisymmetric-elements.md); the checks of the kernels are
+`checks/planes/PlaneKernelChecks.cpp` and `checks/planes/AxisymKernelChecks.cpp`.
 
 ## Differential stiffness
 
@@ -433,3 +450,6 @@ A designed FastenerProp or WeldProp D does not move the footprint either, which 
 | `SolidPenta` | as `SolidHexa` (the isoparametric wedge, 6 and 15 nodes; the 15-node not validated) | as `SolidHexa` |
 | `SolidTetra` | as `SolidHexa` (4 nodes constant strain, 10 nodes five points); with 4 nodes also IN = TWO, ISOP = FULL or REDUCED and STRESS = GAUSS (its one Gauss point the centroid) | as `SolidHexa`, but STRESS = GAUSS with 4 nodes |
 | `SolidPyramid` | as `SolidHexa` (collapsed hexahedron, corner stresses extrapolated; not validated) | as `SolidHexa` |
+| `PlaneStressTria3`, `PlaneStressQuad4`, `PlaneStressTria6`, `PlaneStressQuad8`, `PlaneStrainTria3`, `PlaneStrainQuad4`, `PlaneStrainTria6`, `PlaneStrainQuad8` | the elements of docs/plane-elements.md: stiffness (PlaneProp, IsoMat; the corner thicknesses of PlaneStressTria3 and PlaneStressQuad4; the X-Z or X-Y plane of the basic system), mass (consistent, HRZ), recovery (stresses and strains at the centre and the corners, the three-node triangles at the centre), derivatives (differenced) | thermal loads, pressures on the edges, differential stiffness, anisotropic materials, a material angle |
+| `CurvedBeam2` | the element of docs/curved-beam.md: stiffness (CurvedBeamProp of the section form: A, I1, I2, J, K1, K2, RB or THETAB, DELTAN; IsoMat; GEOM 1-4, X1-X3 or G0), mass (lumped, NSM), recovery (forces at both ends; stresses and strains of C-F, extremes, margins), derivatives (differenced) | the pipe form (elbows), RC and ZC, thermal and line loads, differential stiffness |
+| `AxisymTria6`, `AxisymQuad4`, `AxisymQuad8` | the elements of docs/axisymmetric-elements.md: stiffness and mass of the whole ring (IsoMat on the card or on the SolidProp; the X-Z or X-Y plane, the radius X ≥ 0; the triangle with its three mid-side grids or none), recovery (stresses and strains at the centre and the corners), derivatives (differenced) | thermal loads, pressures, differential stiffness, anisotropic materials, a material angle, harmonic loads |

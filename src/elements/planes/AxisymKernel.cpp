@@ -1,0 +1,295 @@
+#include "oos/elements/planes/AxisymKernel.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace oos::elements
+{
+
+namespace
+{
+
+constexpr double TWO_PI = 2.0 * std::numbers::pi;
+// Below this fraction of the extent of the element a radius is on the axis.
+constexpr double AXIS_TOLERANCE = 1.0e-9;
+
+// The stiffness rule: that of PlaneShapes, but three points for the three-node triangle, whose hoop strain u_r / r
+// varies over the element.
+std::vector<QuadraturePoint> stiffnessRule(PlaneShape shape)
+{
+    return shape == PlaneShape::Tria3 ? planeMassRule(shape) : planeStiffnessRule(shape);
+}
+
+double extentOf(const AxisymElementData& element)
+{
+    const auto [rMin, rMax] = std::minmax_element(element.r.begin(), element.r.end());
+    const auto [zMin, zMax] = std::minmax_element(element.z.begin(), element.z.end());
+    return std::max(*rMax - *rMin, *zMax - *zMin);
+}
+
+double radiusAt(const AxisymElementData& element, const PlaneShapeValues& values)
+{
+    double r = 0.0;
+    for (std::size_t i = 0; i < values.n.size(); ++i)
+        r += values.n[i] * element.r[i];
+    return r;
+}
+
+// D of (σ_r, σ_z, τ_rz, σ_θ) = D (ε_r, ε_z, γ_rz, ε_θ): the isotropic material in three dimensions,
+// E/((1 + ν)(1 − 2ν)) [[1 − ν, ν, 0, ν], [ν, 1 − ν, 0, ν], [0, 0, (1 − 2ν)/2, 0], [ν, ν, 0, 1 − ν]].
+std::array<std::array<double, 4>, 4> materialMatrix(const AxisymElementData& element)
+{
+    const double nu = element.poissonRatio;
+    const double c = element.youngModulus / ((1.0 + nu) * (1.0 - 2.0 * nu));
+    std::array<std::array<double, 4>, 4> d{};
+    d[0] = {c * (1.0 - nu), c * nu, 0.0, c * nu};
+    d[1] = {c * nu, c * (1.0 - nu), 0.0, c * nu};
+    d[2] = {0.0, 0.0, c * 0.5 * (1.0 - 2.0 * nu), 0.0};
+    d[3] = {c * nu, c * nu, 0.0, c * (1.0 - nu)};
+    return d;
+}
+
+// B (4 × 2N) at a point of radius r: ε_r = ∂u_r/∂r, ε_z = ∂u_z/∂z, γ_rz = ∂u_r/∂z + ∂u_z/∂r, ε_θ = u_r / r; on the
+// axis ε_θ takes its limit ∂u_r/∂r.
+std::vector<double> strainMatrix(const PlaneShapeValues& values, const PlaneJacobianAt& j, double r, bool onAxis)
+{
+    const std::size_t n = values.n.size();
+    const std::size_t columns = 2 * n;
+    std::vector<double> b(4 * columns, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        b[0 * columns + 2 * i] = j.dA[i];
+        b[1 * columns + 2 * i + 1] = j.dB[i];
+        b[2 * columns + 2 * i] = j.dB[i];
+        b[2 * columns + 2 * i + 1] = j.dA[i];
+        b[3 * columns + 2 * i] = onAxis ? j.dA[i] : values.n[i] / r;
+    }
+    return b;
+}
+
+// The strains (ε_r, ε_z, γ_rz, ε_θ) at a parent point under q.
+std::array<double, 4> strainsAt(const AxisymElementData& element, double xi, double eta, const std::vector<double>& q)
+{
+    const PlaneShapeValues values = planeShapeAt(element.shape, xi, eta);
+    const PlaneJacobianAt j = planeJacobianAt(element.r, element.z, values);
+    const double r = radiusAt(element, values);
+    const bool onAxis = std::abs(r) <= AXIS_TOLERANCE * extentOf(element);
+    const std::vector<double> b = strainMatrix(values, j, r, onAxis);
+    std::array<double, 4> strains{};
+    for (std::size_t row = 0; row < 4; ++row)
+        for (std::size_t c = 0; c < q.size(); ++c)
+            strains[row] += b[row * q.size() + c] * q[c];
+    return strains;
+}
+
+AxisymState stateOf(const AxisymElementData& element, const std::array<double, 4>& strains)
+{
+    const auto d = materialMatrix(element);
+    std::array<double, 4> stresses{};
+    for (std::size_t row = 0; row < 4; ++row)
+        for (std::size_t c = 0; c < 4; ++c)
+            stresses[row] += d[row][c] * strains[c];
+    AxisymState state;
+    state.strainR = strains[0];
+    state.strainZ = strains[1];
+    state.shearStrain = strains[2];
+    state.strainTheta = strains[3];
+    state.stressR = stresses[0];
+    state.stressZ = stresses[1];
+    state.shearStress = stresses[2];
+    state.stressTheta = stresses[3];
+    return state;
+}
+
+AxisymState weightedSum(const std::array<AxisymState, 4>& states, const std::array<double, 4>& weights)
+{
+    AxisymState sum;
+    for (std::size_t g = 0; g < 4; ++g)
+    {
+        const double w = weights[g];
+        sum.strainR += w * states[g].strainR;
+        sum.strainTheta += w * states[g].strainTheta;
+        sum.strainZ += w * states[g].strainZ;
+        sum.shearStrain += w * states[g].shearStrain;
+        sum.stressR += w * states[g].stressR;
+        sum.stressTheta += w * states[g].stressTheta;
+        sum.stressZ += w * states[g].stressZ;
+        sum.shearStress += w * states[g].shearStress;
+    }
+    return sum;
+}
+
+// The three principal values of a state of the r-z plane (σ_r, σ_z, τ_rz, with the tensor shear) and the hoop value.
+std::array<double, 3> principalValues(double r, double z, double tensorShear, double hoop)
+{
+    const double centre = 0.5 * (r + z);
+    const double radius = std::hypot(0.5 * (r - z), tensorShear);
+    return {centre + radius, centre - radius, hoop};
+}
+
+AxisymDerived derivedOf(const std::array<double, 3>& principal, bool isStrain)
+{
+    const auto [smallest, largest] = std::minmax_element(principal.begin(), principal.end());
+    AxisymDerived derived;
+    derived.largestPrincipal = std::abs(*largest) >= std::abs(*smallest) ? *largest : *smallest;
+    derived.largestShear = isStrain ? *largest - *smallest : 0.5 * (*largest - *smallest);
+    return derived;
+}
+
+} // namespace
+
+PlaneGeometryProblem checkAxisymGeometry(const AxisymElementData& element)
+{
+    const double extent = extentOf(element);
+    for (const double r : element.r)
+        if (r < -AXIS_TOLERANCE * extent)
+            return PlaneGeometryProblem::NegativeRadius;
+    const double tolerance = 1.0e-10 * extent * extent;
+    std::vector<PlanePoint> points;
+    for (const QuadraturePoint& point : stiffnessRule(element.shape))
+        points.push_back({point.xi, point.eta});
+    for (const PlanePoint& corner : planeParentCorners(element.shape))
+        points.push_back(corner);
+    points.push_back(planeParentCentre(element.shape));
+    int sign = 0;
+    for (const PlanePoint& point : points)
+    {
+        const double det = planeJacobianAt(element.r, element.z, planeShapeAt(element.shape, point.xi, point.eta)).det;
+        if (!(std::abs(det) > tolerance))
+            return PlaneGeometryProblem::ZeroArea;
+        const int here = det > 0.0 ? 1 : -1;
+        if (sign != 0 && here != sign)
+            return PlaneGeometryProblem::Distorted;
+        sign = here;
+    }
+    return PlaneGeometryProblem::None;
+}
+
+PlaneMatrix axisymStiffness(const AxisymElementData& element)
+{
+    const std::size_t columns = 2 * planeNodeCount(element.shape);
+    PlaneMatrix k(columns);
+    const auto d = materialMatrix(element);
+    for (const QuadraturePoint& point : stiffnessRule(element.shape))
+    {
+        const PlaneShapeValues values = planeShapeAt(element.shape, point.xi, point.eta);
+        const PlaneJacobianAt j = planeJacobianAt(element.r, element.z, values);
+        const double r = radiusAt(element, values);
+        const double factor = TWO_PI * r * std::abs(j.det) * point.weight;
+        const std::vector<double> b = strainMatrix(values, j, r, false);
+        std::vector<double> db(4 * columns, 0.0);
+        for (std::size_t row = 0; row < 4; ++row)
+            for (std::size_t m = 0; m < 4; ++m)
+                for (std::size_t c = 0; c < columns; ++c)
+                    db[row * columns + c] += d[row][m] * b[m * columns + c];
+        for (std::size_t row = 0; row < columns; ++row)
+            for (std::size_t c = 0; c < columns; ++c)
+            {
+                double sum = 0.0;
+                for (std::size_t m = 0; m < 4; ++m)
+                    sum += b[m * columns + row] * db[m * columns + c];
+                k(row, c) += factor * sum;
+            }
+    }
+    return k;
+}
+
+double axisymTotalMass(const AxisymElementData& element)
+{
+    double total = 0.0;
+    for (const QuadraturePoint& point : planeMassRule(element.shape))
+    {
+        const PlaneShapeValues values = planeShapeAt(element.shape, point.xi, point.eta);
+        const double det = planeJacobianAt(element.r, element.z, values).det;
+        total += TWO_PI * element.density * radiusAt(element, values) * std::abs(det) * point.weight;
+    }
+    return total;
+}
+
+PlaneMatrix axisymMass(const AxisymElementData& element, bool lumped)
+{
+    const std::size_t n = planeNodeCount(element.shape);
+    std::vector<double> nodal(n * n, 0.0);
+    for (const QuadraturePoint& point : planeMassRule(element.shape))
+    {
+        const PlaneShapeValues values = planeShapeAt(element.shape, point.xi, point.eta);
+        const double det = planeJacobianAt(element.r, element.z, values).det;
+        const double factor = TWO_PI * element.density * radiusAt(element, values) * std::abs(det) * point.weight;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                nodal[i * n + j] += factor * values.n[i] * values.n[j];
+    }
+    if (lumped)
+    {
+        // HRZ: the diagonal scaled to the total mass.
+        double diagonal = 0.0;
+        double total = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            diagonal += nodal[i * n + i];
+            for (std::size_t j = 0; j < n; ++j)
+                total += nodal[i * n + j];
+        }
+        const double scale = diagonal > 0.0 ? total / diagonal : 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                nodal[i * n + j] = i == j ? scale * nodal[i * n + j] : 0.0;
+    }
+    PlaneMatrix mass(2 * n);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            for (std::size_t k = 0; k < 2; ++k)
+                mass(2 * i + k, 2 * j + k) = nodal[i * n + j];
+    return mass;
+}
+
+std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q)
+{
+    std::vector<AxisymState> states;
+    const PlanePoint centre = planeParentCentre(element.shape);
+    states.push_back(stateOf(element, strainsAt(element, centre.xi, centre.eta, q)));
+    const std::vector<PlanePoint> corners = planeParentCorners(element.shape);
+    if (isTriangleShape(element.shape))
+    {
+        for (const PlanePoint& corner : corners)
+            states.push_back(stateOf(element, strainsAt(element, corner.xi, corner.eta, q)));
+        return states;
+    }
+    std::array<AxisymState, 4> atPoints{};
+    const std::array<PlanePoint, 4> points = gaussPointsByCorner();
+    for (std::size_t g = 0; g < 4; ++g)
+        atPoints[g] = stateOf(element, strainsAt(element, points[g].xi, points[g].eta, q));
+    for (const PlanePoint& corner : corners)
+        states.push_back(weightedSum(atPoints, gaussExtrapolationWeights(corner)));
+    return states;
+}
+
+AxisymDerived axisymStressValues(const AxisymState& state) noexcept
+{
+    AxisymDerived derived =
+        derivedOf(principalValues(state.stressR, state.stressZ, state.shearStress, state.stressTheta), false);
+    PlaneState3D asPlane;
+    asPlane.stressA = state.stressR;
+    asPlane.stressB = state.stressZ;
+    asPlane.stressN = state.stressTheta;
+    asPlane.shearStress = state.shearStress;
+    derived.vonMises = planeVonMisesStress(asPlane);
+    return derived;
+}
+
+AxisymDerived axisymStrainValues(const AxisymState& state) noexcept
+{
+    AxisymDerived derived =
+        derivedOf(principalValues(state.strainR, state.strainZ, 0.5 * state.shearStrain, state.strainTheta), true);
+    PlaneState3D asPlane;
+    asPlane.strainA = state.strainR;
+    asPlane.strainB = state.strainZ;
+    asPlane.strainN = state.strainTheta;
+    asPlane.shearStrain = state.shearStrain;
+    derived.vonMises = planeVonMisesStrain(asPlane);
+    return derived;
+}
+
+} // namespace oos::elements

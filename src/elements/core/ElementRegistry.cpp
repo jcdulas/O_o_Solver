@@ -4,6 +4,7 @@
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/elements/bars_beams/bar2/Bar2Element.hpp"
 #include "oos/elements/bars_beams/beam2/Beam2Element.hpp"
+#include "oos/elements/bars_beams/curvedBeam2/CurvedBeam2Element.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/fasteners/fastener/FastenerElement.hpp"
 #include "oos/elements/fasteners/weld/WeldElement.hpp"
@@ -16,6 +17,8 @@
 #include "oos/elements/mixedHybrid/families/MixedHybridLineFamily.hpp"
 #include "oos/elements/mixedHybrid/families/MixedHybridShellFamily.hpp"
 #include "oos/elements/mixedHybrid/families/MixedHybridSolidFamily.hpp"
+#include "oos/elements/planes/AxisymElement.hpp"
+#include "oos/elements/planes/PlaneElement.hpp"
 #include "oos/elements/rods/rod2/Rod2Element.hpp"
 #include "oos/elements/rods/rod2InlineSection/Rod2InlineSectionElement.hpp"
 #include "oos/elements/rods/tube2/Tube2Element.hpp"
@@ -100,6 +103,7 @@ ElementRegistry ElementRegistry::standard()
     // Bars and beams.
     registry.add(std::make_unique<Bar2Element>());
     registry.add(std::make_unique<Beam2Element>());
+    registry.add(std::make_unique<CurvedBeam2Element>());
     // Fasteners.
     registry.add(std::make_unique<FastenerElement>());
     registry.add(std::make_unique<WeldElement>());
@@ -116,6 +120,19 @@ ElementRegistry ElementRegistry::standard()
     registry.add(std::make_unique<SolidPentaElement>());
     registry.add(std::make_unique<SolidTetraElement>());
     registry.add(std::make_unique<SolidPyramidElement>());
+    // Plane stress and plane strain.
+    registry.add(std::make_unique<PlaneElement>("PlaneStressTria3", PlaneShape::Tria3, PlaneState::Stress));
+    registry.add(std::make_unique<PlaneElement>("PlaneStressQuad4", PlaneShape::Quad4, PlaneState::Stress));
+    registry.add(std::make_unique<PlaneElement>("PlaneStressTria6", PlaneShape::Tria6, PlaneState::Stress));
+    registry.add(std::make_unique<PlaneElement>("PlaneStressQuad8", PlaneShape::Quad8, PlaneState::Stress));
+    registry.add(std::make_unique<PlaneElement>("PlaneStrainTria3", PlaneShape::Tria3, PlaneState::Strain));
+    registry.add(std::make_unique<PlaneElement>("PlaneStrainQuad4", PlaneShape::Quad4, PlaneState::Strain));
+    registry.add(std::make_unique<PlaneElement>("PlaneStrainTria6", PlaneShape::Tria6, PlaneState::Strain));
+    registry.add(std::make_unique<PlaneElement>("PlaneStrainQuad8", PlaneShape::Quad8, PlaneState::Strain));
+    // Axisymmetric solids.
+    registry.add(std::make_unique<AxisymElement>("AxisymTria6", PlaneShape::Tria6, false));
+    registry.add(std::make_unique<AxisymElement>("AxisymQuad4", PlaneShape::Quad4, true));
+    registry.add(std::make_unique<AxisymElement>("AxisymQuad8", PlaneShape::Quad8, true));
     // The mixed hybrid formulation (chosen for the whole model: ElementFormulation.hpp), after each card's default.
     registry.add(std::make_unique<mixedHybrid::MixedHybridLineFamily>(std::make_unique<Rod2Element>()));
     registry.add(std::make_unique<mixedHybrid::MixedHybridLineFamily>(std::make_unique<Rod2InlineSectionElement>()));

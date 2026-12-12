@@ -3,7 +3,8 @@ import { test } from "../helpers/register.mjs";
 import { solver, info } from "../helpers/runtime.mjs";
 import { product, label, lineModel, withModel, displacement, near, assertFinite,
   LINE_ELEMENTS, MASS_SETS } from "../helpers/static-models.mjs";
-import { SURFACE_ELEMENTS, SOLID_ELEMENTS, surfaceModel, solidModel } from "../helpers/surface-models.mjs";
+import { SURFACE_ELEMENTS, SOLID_ELEMENTS, PLANE_ELEMENTS, AXISYM_ELEMENTS, surfaceModel, solidModel, planeModel,
+  axisymModel, curvedBeamModel } from "../helpers/surface-models.mjs";
 
 // Exhaustive Cartesian product of the declared finite domains. No random sampling or discarded combinations.
 export const LINE_AXES = {
@@ -83,5 +84,39 @@ for (const values of product({ element: SOLID_ELEMENTS, order: ["linear", "quadr
       assertFinite(run);
       built.points.forEach((p, i) => near(displacement(run, i + 1, built.axis),
         values.sign * 10 / values.modulus * p[built.axis], "constant solid stress"));
+    });
+  });
+
+for (const values of product({ element: PLANE_ELEMENTS, sign: [-1, 1], modulus: [500, 2000], coupled: [0, 1] }))
+  test(`plane patch ${label(values)}`, () => {
+    const built = planeModel(values);
+    withModel(built.text, model => {
+      const run = solver.run(model, "statics");
+      assertFinite(run);
+      built.points.forEach(([x], i) => near(displacement(run, i + 1), values.sign * 10 / values.modulus * x,
+        "constant plane stress"));
+    });
+  });
+
+// The order applies to the triangle, which has its mid-side nodes or not; the quadrilaterals take one.
+for (const values of [...product({ element: AXISYM_ELEMENTS, order: ["linear", "quadratic"], sign: [-1, 1],
+  modulus: [500, 2000], coupled: [0, 1] })].filter(v => v.element === "AxisymTria6" || v.order === "linear"))
+  test(`axisymmetric patch ${label(values)}`, () => {
+    const built = axisymModel(values);
+    withModel(built.text, model => {
+      const run = solver.run(model, "statics");
+      assertFinite(run);
+      built.points.forEach(([, z], i) => near(displacement(run, i + 1, 2), built.sigma / values.modulus * z,
+        "constant axial stress of the ring"));
+    });
+  });
+
+for (const values of product({ force: [-50, 100], modulus: [70000, 210000], radius: [2, 20] }))
+  test(`curved beam quarter circle ${label(values)}`, () => {
+    const built = curvedBeamModel(values);
+    withModel(built.text, model => {
+      const run = solver.run(model, "statics");
+      assertFinite(run);
+      near(displacement(run, 2, 0), built.expected, "Castigliano's deflection of the end");
     });
   });
