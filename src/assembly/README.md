@@ -191,6 +191,9 @@ These rules are stated in the code where they are applied and tested on hand-mad
   open question.
 - An SinglePointConstr on a Node PS component is accepted (the DOF stays in sg); an SinglePointConstr on a dependent DOF is an error.
 - AutoSingularityConstr tests the free components only (not m, not s), so the PS components are never listed as singular.
+- A free component with no stiffness at all (a diagonal term of exactly zero) is held whatever AutoSingularityConstr
+  says, with the warning `degree-of-freedom-without-stiffness`: it is absent from the structure, not a mechanism of
+  it. With the parameter off, only the weak components that are not empty are left to the factorisation.
 - The singular directions are removed by constraining the components maximising |det V_C|; "aligned" when that
   determinant is at least cos 1°.
 - A scalar point is singular when its diagonal is at most PivotZeroThreshold times the largest diagonal term.

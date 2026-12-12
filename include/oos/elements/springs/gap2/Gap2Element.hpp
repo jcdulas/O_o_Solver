@@ -17,9 +17,9 @@
 // points with CID avoid this).
 //
 // Facets: stiffness; recovery of the forces in the layout of the data contract (forces.gap2: fx the axial force,
-// positive in compression, −k_x·Δx; sfy, sfz the transverse forces k_t·Δy, k_t·Δz; u, v, w the relative displacements
-// Δx, Δy, Δz; sv, sw the slips, 0 in a linear analysis). The signs of the gap output are assumed (no reference
-// result of a gap in a linear solution was available): not validated.
+// positive in compression, −k_x·Δx; sfy, sfz the transverse forces k_t·Δy, k_t·Δz; u the closing of the gap, −Δx,
+// positive with the compression; v, w the relative displacements Δy, Δz; sv, sw the slips, 0 in a linear analysis).
+// The signs of the transverse outputs (sfy, sfz, v, w) are assumed: not validated.
 //
 // Not supported: a preload F0 other than 0 (support catalog field rule: in a linear analysis the preload would be a
 // load, whose linear treatment is not defined here); a cylindrical or spherical CID. Problems: an unknown grid
@@ -47,20 +47,18 @@ public:
         return {Facet::Stiffness, Facet::Recovery, Facet::Derivatives};
     }
     [[nodiscard]] FieldUse designFieldUse(const DesignedField& field) const override;
-    bool recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
-                                 const DesignedField& first, const DesignedField& second,
-                                 ElementOutput output, const NodalDisplacements& displacements,
-                                 ElementResultBlock& rates) const override;
-    bool stiffnessFieldMixedDerivative(const ElementBatchView& view, std::int64_t row,
-                                       const DesignedField& first, const DesignedField& second,
-                                       ElementMatrixBlock& block) const override;
+    bool recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row, const DesignedField& first,
+                                 const DesignedField& second, ElementOutput output,
+                                 const NodalDisplacements& displacements, ElementResultBlock& rates) const override;
+    bool stiffnessFieldMixedDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& first,
+                                       const DesignedField& second, ElementMatrixBlock& block) const override;
     bool stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                                   ElementMatrixBlock& block) const override;
     bool recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                             ElementOutput output, const NodalDisplacements& displacements,
                             ElementResultBlock& rates) const override;
-    bool stiffnessFieldSecondDerivative(const ElementBatchView& view, std::int64_t row,
-                                        const DesignedField& field, ElementMatrixBlock& block) const override;
+    bool stiffnessFieldSecondDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                        ElementMatrixBlock& block) const override;
     bool recoverySlopeRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                             ElementOutput output, RecoverySlopes& rates) const override;
     bool recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,

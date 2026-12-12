@@ -49,6 +49,89 @@ test("support includes source material and solution cards omitted from analysis 
   });
 });
 
+// The tables of one variable, one of each form the model file has.
+const TABLES = `TableDynamic1;10;;;0.;0.;1.;100.;EndTable
+TableDynamic2;11;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
+TableDynamic3;12;84.6;25.;1.5;1.5;2.5;3.8;EndTable
+TableDynamic4;13;0.;1.;0.;100.;1.73;-0.0418;EndTable
+TableMaterial1;20;;;0.;0.;1.;2.;EndTable
+TableMaterial2;21;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
+TableMaterial3;22;84.6;25.;1.5;1.5;2.5;3.8;EndTable
+TableMaterial4;23;0.;1.;0.;100.;1.73;-0.0418;EndTable
+`;
+const TABLE_CARDS = ["TableDynamic1", "TableDynamic2", "TableDynamic3", "TableDynamic4", "TableMaterial1",
+  "TableMaterial2", "TableMaterial3", "TableMaterial4"];
+
+test("a table of one variable that no card of the analysis names is ignored with a warning", () => {
+  const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
+  withModel(CASE, BULK + TABLES, model => {
+    const report = model.checkSupport("statics");
+    assert.equal(report.isComplete, true, JSON.stringify(report.refusals));
+    const run = solver.run(model, "statics");
+    for (const card of TABLE_CARDS) {
+      const warning = run.diagnostics.find(d => d.code === "ignored-card" && d.card === card);
+      assert.ok(warning, card);
+      assert.equal(warning.severity, "warning");
+      assert.match(warning.message, /a table acts through the cards that name it/);
+    }
+    assert.equal(tip(run), plain);
+  });
+});
+
+test("a material that takes its values from a table is still refused, with its table ignored", () => {
+  // The temperature-dependent material is the card that would make the table act: it is not read, and says so.
+  withModel(CASE, BULK + TABLES + "IsoMatTemperature;1;20\n", model => {
+    const report = model.checkSupport("statics");
+    assert.equal(report.isComplete, false);
+    assert.ok(report.refusals.some(d => d.code === "unsupported-card" && d.card === "IsoMatTemperature"));
+    assert.ok(!report.refusals.some(d => TABLE_CARDS.includes(d.card)), JSON.stringify(report.refusals));
+    assert.throws(() => solver.run(model, "statics"), /IsoMatTemperature/);
+  });
+});
+
+test("a degree of freedom nothing stiffens is held with the automatic constraints off; a mechanism is not", () => {
+  const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
+  // The end of the rod is no longer held across the rod: those five components have no stiffness at all.
+  const free = BULK.replace("SinglePointConstrList;1;23456;2\n", "") + "Parameter;AutoSingularityConstr;No\n";
+  assert.notEqual(free, BULK + "Parameter;AutoSingularityConstr;No\n");
+  withModel(CASE, free, model => {
+    const run = solver.run(model, "statics");
+    const warning = run.diagnostics.find(d => d.code === "degree-of-freedom-without-stiffness");
+    assert.ok(warning, JSON.stringify(run.diagnostics));
+    assert.equal(warning.severity, "warning");
+    assert.equal(warning.id, 2);
+    assert.equal(warning.field, "23456");
+    assert.ok(!run.diagnostics.some(d => d.code === "grid-point-singularity"));
+    near(tip(run), plain);
+  });
+  // The rod turned in its plane: the direction across it is a mechanism, which is still reported and met.
+  const turned = free.replace("Node;2;;3.;0.;0.", "Node;2;;3.;3.;0.") + "SinglePointConstrList;1;3456;2\n";
+  withModel(CASE, turned, model => {
+    assert.throws(() => solver.run(model, "statics"), /singular/);
+  });
+});
+
+test("the corner forces of a sheared panel arrive at two opposite corners and leave the two others", () => {
+  // A panel of 100 x 100 x 2 held along its side 1-4 and sheared by 100 along its side 2-3, which a rod keeps at
+  // its length (a panel has no stiffness along its sides): a flow of 1 on every edge, so 50 at each end of each
+  // edge. The two halves of the force of an edge, each counted from the other corner of the edge, have opposite
+  // signs.
+  const control = "SubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\nElemForceOutput;All\n";
+  const bulk = ["Node;1;;0.;0.;0.", "Node;2;;100.;0.;0.", "Node;3;;100.;100.;0.", "Node;4;;0.;100.;0.",
+    "ShearPanel4;1;1;1;2;3;4", "ShearPanelProp;1;1;2.", "IsoMat;1;70000.;;0.3", "Rod2;2;2;2;3", "RodProp;2;1;1.",
+    "SinglePointConstrList;1;123456;1;4", "SinglePointConstrList;1;13456;2;3",
+    "PointForceLoad;2;2;;50.;0.;1.;0.", "PointForceLoad;2;3;;50.;0.;1.;0.", ""].join("\n");
+  withModel(control, bulk, model => {
+    const run = solver.run(model, "statics");
+    const table = run.elementTables.find(t => t.elementType === "ShearPanel4" && t.kind === "forces");
+    assert.ok(table, "the forces of the panel are recovered");
+    const value = name => table.values[table.components.indexOf(name)];
+    for (const name of ["shear12", "shear23", "shear34", "shear41"]) near(value(name), 1);
+    for (const name of ["force41", "force21", "force23", "force43"]) near(value(name), 50);
+    for (const name of ["force12", "force32", "force34", "force14"]) near(value(name), -50);
+  });
+});
+
 test("an inherited unsupported selection is reported even without a matching bulk card", () => {
   withModel("NonlinearStaticParamsSelection;10\n" + CASE, BULK, model => {
     const report = model.checkSupport("statics");

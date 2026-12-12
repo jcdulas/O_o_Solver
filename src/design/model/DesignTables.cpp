@@ -205,10 +205,15 @@ std::vector<DesignRelation> readRelations(const ContractReader& table)
 std::vector<std::pair<std::string, double>> readConstants(const ContractReader& table)
 {
     const base::Utf8View labels = table.texts("label");
-    const std::span<const double> values = table.values<double>("value");
+    // A constant that names a table has no value (a null, or O_o_Model's blank real): it is kept as a NaN, and the
+    // equation that uses it says so (design_code::CONSTANT_WITHOUT_VALUE). One that no equation uses stops nothing.
+    const std::span<const double> values = table.values<double>("value", NullPolicy::Allow);
+    const base::ValidityView hasValue = table.validity("value");
     std::vector<std::pair<std::string, double>> constants;
     for (std::int64_t row = 0; row < table.rowCount(); ++row)
-        constants.emplace_back(std::string(labels[row]), values[static_cast<std::size_t>(row)]);
+        constants.emplace_back(std::string(labels[row]), hasValue.isValid(row)
+                                                             ? values[static_cast<std::size_t>(row)]
+                                                             : std::numeric_limits<double>::quiet_NaN());
     return constants;
 }
 
@@ -235,8 +240,7 @@ base::TableContract designRelationsContract()
              required("targetId", INT32), text("field"), required("designVariable", INT32),
              required("coefficient", FLOAT64), required("constant", FLOAT64), required("equationId", INT32),
              table_columns::optionalText("fieldName"), optional("fieldItem", INT32), optional("argumentIndex", INT32),
-             optional("constantLabel", UTF8),
-             optional("fieldMin", FLOAT64), optional("fieldMax", FLOAT64)}};
+             optional("constantLabel", UTF8), optional("fieldMin", FLOAT64), optional("fieldMax", FLOAT64)}};
 }
 
 base::TableContract designConstantsContract()

@@ -5,6 +5,7 @@
 #include "oos/design/model/DesignCodes.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -215,11 +216,16 @@ void DesignRelations::check(const DesignVariables& variables, const std::vector<
             {
                 if (!argument.isConstant())
                     requireVariable(relation, argument.variableId, "designVarIds");
-                else if (lookup.findConstant(argument.constantLabel) == nullptr)
+                else if (const double* constant = lookup.findConstant(argument.constantLabel); constant == nullptr)
                     diagnostics.push_back(designProblem(
                         design_code::MISSING_REFERENCE, relation.card, relation.id, "constantLabels",
                         base::concatenate({"expected the label of a DesignConstants constant, found '",
                                            argument.constantLabel, "', which the design model does not define"})));
+                else if (std::isnan(*constant))
+                    diagnostics.push_back(
+                        designProblem(design_code::INVALID_RELATION, relation.card, relation.id, "constantLabels",
+                                      base::concatenate({"expected a value for the constant '", argument.constantLabel,
+                                                         "', found none: ", design_code::CONSTANT_WITHOUT_VALUE})));
             }
             break;
         }

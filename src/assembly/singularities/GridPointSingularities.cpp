@@ -97,8 +97,15 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
     // block.
     base::BudgetedBuffer<double> ratios(budget, static_cast<std::size_t>(dofMap.gSetSize()), "singularity ratios");
     base::BudgetedBuffer<std::uint8_t> isAligned(budget, 2 * gridCount, "singularity alignment");
+    // The free DOFs whose diagonal term is exactly zero: the stiffness is positive semi-definite, so their whole row
+    // and column are empty.
+    base::BudgetedBuffer<std::uint8_t> hasNoStiffness(budget, static_cast<std::size_t>(dofMap.gSetSize()),
+                                                      "DOFs without stiffness");
     for (std::size_t dof = 0; dof < ratios.size(); ++dof)
+    {
         ratios[dof] = NOT_SINGULAR_RATIO;
+        hasNoStiffness[dof] = 0;
+    }
     double largestDiagonal = 0.0;
     for (std::size_t row = 0; row < gridCount; ++row)
         for (std::size_t half = 0; half < 2; ++half)
@@ -107,10 +114,13 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
             std::array<bool, 3> isFreeComponent{};
             for (std::size_t c = 0; c < 3; ++c)
             {
-                if (!isFree(dofMap.gridDof(static_cast<std::int32_t>(row), static_cast<int>(3 * half + c + 1))))
+                const base::DofIndex dof =
+                    dofMap.gridDof(static_cast<std::int32_t>(row), static_cast<int>(3 * half + c + 1));
+                if (!isFree(dof))
                     continue;
                 isFreeComponent[c] = true;
                 largestDiagonal = std::max(largestDiagonal, std::abs(block[4 * c]));
+                hasNoStiffness[static_cast<std::size_t>(dof)] = block[4 * c] == 0.0 ? 1 : 0;
             }
             const SingularBlock analysis =
                 SingularBlock::analyse(block.first<9>(), isFreeComponent, options.pivotZeroThreshold);
@@ -127,16 +137,30 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
         const base::DofIndex dof = dofMap.scalarDof(static_cast<std::int32_t>(s));
         const double diagonal = blocks.scalarDiagonals[s];
         if (isFree(dof) && diagonal <= options.pivotZeroThreshold * largestDiagonal)
+        {
             ratios[static_cast<std::size_t>(dof)] =
                 largestDiagonal > 0.0 ? std::max(diagonal / largestDiagonal, 0.0) : 0.0;
+            hasNoStiffness[static_cast<std::size_t>(dof)] = diagonal == 0.0 ? 1 : 0;
+        }
     }
 
+    // A degree of freedom with no stiffness at all (a diagonal term of exactly zero: no element reaches it) is not a
+    // mechanism of the structure, it is absent from it. It is held whatever AutoSingularityConstr says, as the
+    // input format does: with the parameter off a model still runs with the free end of a rod, whose translations
+    // across the rod nothing stiffens. A component that is weak but not empty stays a mechanism the factorisation
+    // reports.
+    const auto isEmpty = [&](std::size_t dof) { return hasNoStiffness[dof] != 0; };
     std::size_t count = 0;
+    std::size_t heldCount = 0;
     for (std::size_t dof = 0; dof < ratios.size(); ++dof)
-        count += ratios[dof] != NOT_SINGULAR_RATIO ? 1 : 0;
+    {
+        if (ratios[dof] == NOT_SINGULAR_RATIO)
+            continue;
+        ++count;
+        heldCount += options.isAutoSpcOn || isEmpty(dof) ? 1 : 0;
+    }
     m_rows = base::BudgetedBuffer<SingularityRow>(budget, count, "singularity table");
-    m_autoSpcDofs = base::BudgetedBuffer<base::DofIndex>(budget, options.isAutoSpcOn ? count : 0,
-                                                         "AutoSingularityConstr DOFs");
+    m_autoSpcDofs = base::BudgetedBuffer<base::DofIndex>(budget, heldCount, "AutoSingularityConstr DOFs");
     for (std::size_t dof = 0; dof < ratios.size(); ++dof)
     {
         if (ratios[dof] == NOT_SINGULAR_RATIO)
@@ -150,37 +174,55 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
         row.component = label.component;
         row.stiffnessRatio = ratios[dof];
         row.oldExclusive = sets.exclusiveSetOf(index);
-        row.isConstrained = options.isAutoSpcOn;
+        row.isConstrained = options.isAutoSpcOn || isEmpty(dof);
         row.isAligned = row.isScalarPoint ||
                         isAligned[2 * static_cast<std::size_t>(label.row) + (label.component <= 3 ? 0 : 1)] != 0;
         m_rows[m_rowCount++] = row;
-        if (options.isAutoSpcOn)
+        if (row.isConstrained)
             m_autoSpcDofs[m_autoSpcCount++] = index;
     }
     std::sort(m_rows.data(), m_rows.data() + m_rowCount, [](const SingularityRow& a, const SingularityRow& b)
               { return a.pointId != b.pointId ? a.pointId < b.pointId : a.component < b.component; });
     if (options.isAutoSpcOn)
         return;
-    // Without AutoSingularityConstr each singular point is reported: the factorisation will meet the mechanism.
+    // Without AutoSingularityConstr each point is reported: its components without any stiffness, which are held,
+    // and its weak ones, which are left and which the factorisation will meet as a mechanism.
     std::size_t first = 0;
     while (first < m_rowCount)
     {
         std::size_t end = first;
-        std::string components;
+        std::string held;
+        std::string left;
         while (end < m_rowCount && m_rows[end].pointId == m_rows[first].pointId)
-            components.append(std::to_string(m_rows[end++].component));
-        base::Diagnostic diagnostic;
-        diagnostic.severity = base::Severity::Warning;
-        diagnostic.code = "grid-point-singularity";
-        diagnostic.card = m_rows[first].isScalarPoint ? "ScalarPoint" : "Node";
-        diagnostic.id = m_rows[first].pointId;
-        diagnostic.field = components;
-        diagnostic.message = base::concatenate(
-            {"components ", components, " of point ", std::to_string(m_rows[first].pointId),
-             " have no stiffness (ratio below PivotZeroThreshold = ", formatRatio(options.pivotZeroThreshold),
-             ") and PARAM AutoSingularityConstr is NO: constrain them (SinglePointConstr) or connect the point, or "
-             "set PARAM AutoSingularityConstr YES"});
-        sink.report(std::move(diagnostic));
+        {
+            (m_rows[end].isConstrained ? held : left).append(std::to_string(m_rows[end].component));
+            ++end;
+        }
+        const auto report = [&](const char* code, const std::string& components, std::string message)
+        {
+            base::Diagnostic diagnostic;
+            diagnostic.severity = base::Severity::Warning;
+            diagnostic.code = code;
+            diagnostic.card = m_rows[first].isScalarPoint ? "ScalarPoint" : "Node";
+            diagnostic.id = m_rows[first].pointId;
+            diagnostic.field = components;
+            diagnostic.message = std::move(message);
+            sink.report(std::move(diagnostic));
+        };
+        const std::string point = std::to_string(m_rows[first].pointId);
+        if (!held.empty())
+            report("degree-of-freedom-without-stiffness", held,
+                   base::concatenate({"components ", held, " of point ", point,
+                                      " have no stiffness at all (no element reaches them): they are held at zero, "
+                                      "although PARAM AutoSingularityConstr is NO; nothing to do if that is meant"}));
+        if (!left.empty())
+            report(
+                "grid-point-singularity", left,
+                base::concatenate(
+                    {"components ", left, " of point ", point,
+                     " have no stiffness (ratio below PivotZeroThreshold = ", formatRatio(options.pivotZeroThreshold),
+                     ") and PARAM AutoSingularityConstr is NO: constrain them (SinglePointConstr) or connect the "
+                     "point, or set PARAM AutoSingularityConstr YES"}));
         first = end;
     }
 }

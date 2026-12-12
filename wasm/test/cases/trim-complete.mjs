@@ -213,6 +213,17 @@ test("a control surface scheduled on the angle of attack and the Mach number tak
   assert.ok(Math.abs(both.value - 0.3 * ANGLE / 0.1) < 1e-15, `${both.value}`);
 });
 
+test("a trim with control surfaces refuses a dynamic table, which may give their limits; another ignores it", () => {
+  const table = "TableDynamic1;10;;;0.;0.3;100.;0.3;EndTable";
+  // No control surface: the table acts on nothing the trim reads.
+  const ignored = withRun(plateWing({ extra: [table] }), (run) => run);
+  const warning = ignored.diagnostics.find((d) => d.code === "ignored-card" && d.card === "TableDynamic1");
+  assert.ok(warning, JSON.stringify(ignored.diagnostics));
+  // A flap: its deflection limits may be that table against the dynamic pressure, which the trim does not follow.
+  assert.throws(() => withRun(plateWing({ extra: [...FLAP, table] }), () => null),
+    /TableDynamic1 may give the deflection limits of an AeroControlSurface/);
+});
+
 test("a schedule whose table is not one deflection per angle and Mach number is refused, naming its list", () => {
   const text = plateWing({ caseLines: ["ControlScheduleSelection;40"], extra: [...FLAP, "AeroFactorList;31;0.;0.1",
     "AeroFactorList;32;0.;0.2;0.3", "AeroControlSchedule;40;80;31;;32"] });

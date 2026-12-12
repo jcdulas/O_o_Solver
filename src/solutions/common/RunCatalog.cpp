@@ -21,13 +21,46 @@ namespace
 // The cards a static run ignores (damping, dynamic or thermal-only data, plot elements, the lists of names and the
 // parameters of result files that other programs read), restricted to the cards the snapshot can hold, and the
 // eigenvalue methods; sorted for the binary search.
-constexpr std::array<std::string_view, 25> IGNORED_CARDS{
-    "AeroLabelList",      "BucklingEigenMethod", "BushPropFreq",       "ComplexEigenMethod",   "ComplexEigenPoles",
-    "DamperDofInline",    "DamperDofProperty",   "DamperProp",         "DamperPropFreq",       "DamperScalarInline",
-    "DamperScalarProperty", "HeatAnisoMat",      "HeatCapacity2",      "HeatCapacityProp5",    "HeatIsoMat",
-    "LanczosEigenMethod", "PlotLine2",           "PlotQuad4",          "PlotTria3",            "RealEigenMethod",
-    "ResultFileParams",   "SpringPropFreq",      "TableModalDamping1", "ViscousDamper2",       "ViscousDamperProp"};
+//
+// The tables of one variable (TableDynamic1 to 5, TableMaterial1 to 4) are definitions: they act through the cards
+// that name them, the dynamic loads, the frequency-dependent properties and the temperature-dependent materials,
+// which a linear analysis ignores or refuses card by card. The fields of the cards it reads that may name one are
+// refused where they are read (isTableOfControlSurfaceLimits, the bounds of a DesignConstr, a DesignConstants
+// constant).
+constexpr std::array<std::string_view, 34> IGNORED_CARDS{
+    "AeroLabelList",        "BucklingEigenMethod", "BushPropFreq",   "ComplexEigenMethod", "ComplexEigenPoles",
+    "DamperDofInline",      "DamperDofProperty",   "DamperProp",     "DamperPropFreq",     "DamperScalarInline",
+    "DamperScalarProperty", "HeatAnisoMat",        "HeatCapacity2",  "HeatCapacityProp5",  "HeatIsoMat",
+    "LanczosEigenMethod",   "PlotLine2",           "PlotQuad4",      "PlotTria3",          "RealEigenMethod",
+    "ResultFileParams",     "SpringPropFreq",      "TableDynamic1",  "TableDynamic2",      "TableDynamic3",
+    "TableDynamic4",        "TableDynamic5",       "TableMaterial1", "TableMaterial2",     "TableMaterial3",
+    "TableMaterial4",       "TableModalDamping1",  "ViscousDamper2", "ViscousDamperProp"};
 static_assert(std::is_sorted(IGNORED_CARDS.begin(), IGNORED_CARDS.end()));
+
+constexpr std::string_view DYNAMIC_TABLE_PREFIX = "TableDynamic";
+constexpr std::string_view MATERIAL_TABLE_PREFIX = "TableMaterial";
+constexpr std::string_view CONTROL_SURFACE_CARD = "AeroControlSurface";
+
+bool isTableOfOneVariable(std::string_view card) noexcept
+{
+    return card.starts_with(DYNAMIC_TABLE_PREFIX) || card.starts_with(MATERIAL_TABLE_PREFIX);
+}
+
+// True when the model holds cards of this type (the source cards of the snapshot).
+bool holdsCard(const input::ModelSnapshot& snapshot, std::string_view card)
+{
+    const auto& sources = snapshot.sourceCards();
+    return std::any_of(sources.begin(), sources.end(),
+                       [&](const input::SourceCard& source) { return source.card == card && source.count > 0; });
+}
+
+// A dynamic table may give the deflection limits of a control surface against the dynamic pressure. The table of
+// the control surfaces O_o_Model gives has no limit for such a surface, as for one with blank limits, so the trim
+// cannot tell them apart: with control surfaces in the model the dynamic tables are refused, not ignored.
+bool isTableOfControlSurfaceLimits(const input::ModelSnapshot& snapshot, std::string_view card, bool readsAeroCards)
+{
+    return readsAeroCards && card.starts_with(DYNAMIC_TABLE_PREFIX) && holdsCard(snapshot, CONTROL_SURFACE_CARD);
+}
 
 // A PARAM the input format defines but that changes nothing in this version (by its neutral name), with the reason
 // given to the user.
@@ -165,17 +198,18 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
                                  AnalysisKind analysis, bool usesAeroTransfer)
 {
     input::SupportCatalog catalog = staticSupportCatalog(registry);
-    if (usesAeroTransfer || analysis == AnalysisKind::StaticAeroelastic || analysis == AnalysisKind::TrimPreloadedBuckling)
+    const bool readsAeroCards = usesAeroTransfer || analysis == AnalysisKind::StaticAeroelastic ||
+                                analysis == AnalysisKind::TrimPreloadedBuckling;
+    if (readsAeroCards)
     {
         // These source cards are consumed by the aerodynamic tables. Their geometric and field restrictions are
         // checked by the aero module before factorisation, just as structural element fields are checked there.
         constexpr const char* AERO_CARDS[]{
             "AeroStaticParams", "AeroLiftingPanel1", "AeroLiftingPanelProp1", "AeroFactorList", "AeroBoxList",
             "AeroSurfaceSpline1", "AeroBeamSpline2", "AeroSurfaceSpline4", "AeroBeamSpline5", "AeroFiniteBeamSpline7",
-            "AeroSplineEquation3", "AeroRigidSpline", "AeroBody2", "AeroBodyProp2",
-            "AeroControlSurface", "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink",
-            "AeroDivergence", "AeroControlSchedule", "AeroDownwash", "AeroPressureVector", "AeroForceVector",
-            "AeroControlVector",
+            "AeroSplineEquation3", "AeroRigidSpline", "AeroBody2", "AeroBodyProp2", "AeroControlSurface",
+            "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink", "AeroDivergence",
+            "AeroControlSchedule", "AeroDownwash", "AeroPressureVector", "AeroForceVector", "AeroControlVector",
             // The direct matrix input: aero::TrimCorrections reads the matrices of its names and refuses, naming
             // them, the forms it does not take; a matrix of another name is read only when a user vector names it.
             "DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference", "DirectMatrixAeroK",
@@ -201,7 +235,7 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
     const char* analysisName = analysis == AnalysisKind::TrimPreloadedBuckling ? "a trim-preloaded buckling analysis"
                                : analysis == AnalysisKind::Statics             ? "a linear static analysis"
                                : analysis == AnalysisKind::Modes               ? "a real eigenvalue analysis (SOL 103)"
-                               : analysis == AnalysisKind::Buckling            ? "a linear buckling analysis (SOL 105)"
+                               : analysis == AnalysisKind::Buckling ? "a linear buckling analysis (SOL 105)"
                                                                     : "a static aeroelastic analysis (SOL 144)";
     base::SupportReport report = catalog.check(snapshot);
     std::vector<base::Diagnostic> refusals;
@@ -223,6 +257,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             refusals.push_back(std::move(diagnostic));
             continue;
         }
+        if (isTableOfControlSurfaceLimits(snapshot, diagnostic.card, readsAeroCards))
+        {
+            diagnostic.message =
+                base::concatenate({"the table ", diagnostic.card, " may give the deflection limits of an ",
+                                   CONTROL_SURFACE_CARD, " against the dynamic pressure, which ", analysisName,
+                                   " does not follow; give the limits as values and remove the tables"});
+            refusals.push_back(std::move(diagnostic));
+            continue;
+        }
         diagnostic.severity = base::Severity::Warning;
         diagnostic.code = "ignored-card";
         diagnostic.message =
@@ -230,6 +273,12 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
                 ? base::concatenate({"the declaration ", diagnostic.card,
                                      " does not enter this analysis directly; design declarations are processed by the "
                                      "optimization API"})
+            : isTableOfOneVariable(diagnostic.card)
+                ? base::concatenate(
+                      {"the table ", diagnostic.card, " has no effect on ", analysisName,
+                       " and is ignored: a table acts through the cards that name it (dynamic loads, "
+                       "frequency-dependent properties, temperature-dependent materials), which this analysis does not "
+                       "read; nothing to do"})
                 : base::concatenate(
                       {"the card ", diagnostic.card, " has no effect on ", analysisName,
                        " and is ignored, like all the Bulk Data this analysis does not read (damping, "

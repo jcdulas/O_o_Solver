@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <set>
@@ -145,6 +146,10 @@ EquationResponse::EquationResponse(EquationResponseDefinition definition, const 
             if (found == constants.end())
                 report(design_code::MISSING_REFERENCE, field,
                        base::concatenate({"expected a DesignConstants label '", argument.label, "', found none"}));
+            else if (std::isnan(found->second))
+                report(design_code::INVALID_RESPONSE, field,
+                       base::concatenate({"expected a value for the constant '", argument.label,
+                                          "', found none: ", design_code::CONSTANT_WITHOUT_VALUE}));
             else
                 m_constants.back() = found->second;
             break;

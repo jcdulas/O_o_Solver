@@ -38,9 +38,11 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   sequence that factorises Kff.
 - `common/RunCatalog`: the support catalog of a static run (the element registry, the constraint, load and rigid
   cards the assembly applies), and the cards a static run ignores with a warning (damping, frequency-dependent
-  properties, thermal-only materials, plot elements, eigenvalue methods; `checkStaticSupport`). An unsupported card
-  stops the run before any computation (`UnsupportedCardError`); the problems found by the element check, the
-  constraint and load builders stop it with every diagnostic listed (`SolverError`).
+  properties, thermal-only materials, plot elements, eigenvalue methods, and the tables of one variable, which act
+  only through the cards that name them; `checkStaticSupport`). With control surfaces in the model, a static
+  aeroelastic analysis refuses the dynamic tables: they may give deflection limits it does not follow. An
+  unsupported card stops the run before any computation (`UnsupportedCardError`); the problems found by the element
+  check, the constraint and load builders stop it with every diagnostic listed (`SolverError`).
 - `common/ProgressMonitor`: the stages ("connectivity", "assembly", "factorisation", "solve", "recovery") polled by
   the calling thread, which may report the progress and cancel the analysis.
 

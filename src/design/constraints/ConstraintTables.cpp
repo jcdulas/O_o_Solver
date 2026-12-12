@@ -35,7 +35,7 @@ base::TableContract designConstraintsContract()
     return {"designConstraintsTable",
             {required("constraintSet", INT32), required("responseId", INT32), required("lower", FLOAT64),
              required("upper", FLOAT64), optional("subcases", INT32_LIST), optional("lowFrequency", FLOAT64),
-             optional("highFrequency", FLOAT64)}};
+             optional("highFrequency", FLOAT64), optional("lowerTable", INT32), optional("upperTable", INT32)}};
 }
 
 base::TableContract designConstraintSetsContract()
@@ -70,9 +70,19 @@ ConstraintParts readConstraintTables(const base::ContractReader* constraints, co
         const IntListColumn restricted(*constraints, "subcases");
         const NullableColumn<double> lowFrequency(*constraints, "lowFrequency");
         const NullableColumn<double> highFrequency(*constraints, "highFrequency");
+        const NullableColumn<std::int32_t> lowerTable(*constraints, "lowerTable");
+        const NullableColumn<std::int32_t> upperTable(*constraints, "upperTable");
         for (std::int64_t row = 0; row < constraints->rowCount(); ++row)
         {
             const auto r = static_cast<std::size_t>(row);
+            // A bound given by a table arrives as no bound: said here, so that the constraint is not dropped in
+            // silence.
+            if (lowerTable[row] || upperTable[row])
+                throw base::UnsupportedCardError(base::concatenate(
+                    {"DesignConstr ", std::to_string(setIds[r]), " on response ", std::to_string(responses[r]),
+                     ": a bound given by a table of frequencies (table ",
+                     std::to_string(lowerTable[row] ? *lowerTable[row] : *upperTable[row]),
+                     ") is one of a dynamic response, outside the static analysis; give the bound as a value"}));
             if (lowFrequency[row] || highFrequency[row])
                 throw base::UnsupportedCardError(base::concatenate(
                     {"DesignConstr ", std::to_string(setIds[r]), " on response ", std::to_string(responses[r]),

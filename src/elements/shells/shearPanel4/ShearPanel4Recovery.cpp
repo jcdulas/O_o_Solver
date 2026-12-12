@@ -72,7 +72,7 @@ std::size_t ShearPanel4Element::vectorisedRecoveryMinCases(ElementOutput output)
 // as recover(): the flows c_e·q̄, the largest of their magnitudes times the scale, its margin; equal to recover()'s to
 // round-off. The forces are all Linear.
 void ShearPanel4Element::completeRecoveredRows(const ElementBatchView& view, ElementOutput output,
-                                                  std::span<ElementResultBlock> blocks) const
+                                               std::span<ElementResultBlock> blocks) const
 {
     requireOutput(output);
     if (output == ElementOutput::Forces || blocks.empty())
@@ -121,14 +121,16 @@ ShearPanel4Row shearPanel4RowOf(const ShearPanel4Element::Data& data, double mea
     ShearPanel4Row row;
     if (output == ElementOutput::Forces)
     {
-        // F_ij at corner i along edge ij: half the force q_e L_e of edge e = ij; the kick
-        // forces of a flat panel are zero.
+        // F_ij at corner i along edge ij: half the force q_e L_e of edge e = ij, counted positive from corner j
+        // towards corner i. The forces of a positive flow run along 2 -> 1, 2 -> 3, 4 -> 3 and 4 -> 1: they arrive
+        // at corners 1 and 3 and leave corners 2 and 4, so the two forces of a corner have one sign, which
+        // changes from a corner to the next. The kick forces of a flat panel are zero.
         const std::array<double, 4>& lengths = data.panel.edgeLengths();
         std::array<double, 4> half{};
         for (std::size_t e = 0; e < 4; ++e)
             half[e] = 0.5 * flows[e] * lengths[e];
-        row.values = {half[3], half[0],  half[0], half[1],  half[1], half[2],  half[2], half[3],
-                      0.0,     flows[0], 0.0,     flows[1], 0.0,     flows[2], 0.0,     flows[3]};
+        row.values = {half[3], half[0],  -half[0], -half[1], half[1], half[2],  -half[2], -half[3],
+                      0.0,     flows[0], 0.0,      flows[1], 0.0,     flows[2], 0.0,      flows[3]};
         row.count = 16;
         return row;
     }
@@ -155,7 +157,7 @@ ShearPanel4Row shearPanel4RowOf(const ShearPanel4Element::Data& data, double mea
 } // namespace
 
 void ShearPanel4Element::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
-                                    const NodalDisplacements& displacements, ElementResultBlock& block) const
+                                 const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
     requireOutput(output);
     block.reset(outputColumns(output));
@@ -176,8 +178,8 @@ void ShearPanel4Element::recover(const ElementBatchView& view, ElementRange rang
 // displacements per output (each resolving the panel again) from one resolution for all its outputs. Measured: the
 // recovery of a ShearPanel4 panel model.
 bool ShearPanel4Element::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
-                                                    std::span<const RecoveryOutput> outputs,
-                                                    std::span<RecoverySlopes> slopes) const
+                                                 std::span<const RecoveryOutput> outputs,
+                                                 std::span<RecoverySlopes> slopes) const
 {
     for (const RecoveryOutput& output : outputs)
     {
@@ -189,7 +191,7 @@ bool ShearPanel4Element::recoverySlopesOfOutputs(const ElementBatchView& view, s
     const Data data = resolve(view, columns, row).required();
     const std::array<ElementDof, 12> dofs = data.dofs();
     std::vector<std::vector<ColumnForm>> forms; // per output
-    std::vector<ShearPanel4Row> atRest;      // per output
+    std::vector<ShearPanel4Row> atRest;         // per output
     for (std::size_t k = 0; k < outputs.size(); ++k)
     {
         forms.push_back(outputColumnForms(outputs[k].output));
@@ -221,7 +223,7 @@ bool ShearPanel4Element::recoverySlopesOfOutputs(const ElementBatchView& view, s
 }
 
 bool ShearPanel4Element::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
-                                           RecoverySlopes& slopes) const
+                                        RecoverySlopes& slopes) const
 {
     const std::array<RecoveryOutput, 1> outputs{RecoveryOutput::of(output)};
     return recoverySlopesOfOutputs(view, row, outputs, std::span<RecoverySlopes>(&slopes, 1));
