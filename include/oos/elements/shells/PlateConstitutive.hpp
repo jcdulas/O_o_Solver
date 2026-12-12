@@ -27,6 +27,20 @@ namespace oos::elements
 // The default of the drilling factor c_d: PARAM ShellDrillingStiffness 100, times 1e-6.
 inline constexpr double DEFAULT_SHELL_DRILLING_FACTOR = 1.0e-4;
 
+// Where the drilling term of the ShellQuad4 and of the ShellTria3 reads the rotation r = ω − θ_n it holds (the model
+// parameter ShellDrillingRule, ShellDirectors.hpp):
+//   - Integrated: at the integration points of the element, with their weights, the energy ½ c_d A33 ∫ r² dA of
+//     docs/shell-quad4-formulation.md, section 8 (the default);
+//   - GridPoints: at the corners of the element, each with the area of the parallelogram of its two sides (the area
+//     of a parallelogram element, twice that of a triangle): ½ c_d A33 Σ_i |e_a × e_b|_i r_i², the rotation of the
+//     element read at the corner against the rotation of that grid point alone. Under a rigid rotation it is four
+//     times the integrated term for a parallelogram and six times for a triangle.
+enum class DrillingRule : std::uint8_t
+{
+    Integrated,
+    GridPoints
+};
+
 // A shell section in its material frame, as the kernels read it.
 template <typename T>
 struct PlateSectionValues
@@ -46,8 +60,9 @@ struct PlateSectionValues
     T shearRatio = T(SHELL_PROP_DEFAULT_SHEAR_RATIO);     // TS/T
     T density{};
     T nonStructuralMass{};
-    // c_d, the drilling factor of the model (ShellDirectors.hpp).
+    // c_d, the drilling factor of the model (ShellDirectors.hpp), and where its term is read.
     double drillingFactor = DEFAULT_SHELL_DRILLING_FACTOR;
+    DrillingRule drillingRule = DrillingRule::Integrated;
 };
 
 // The section values of a resolved section (in its material frame: not rotated).
@@ -72,8 +87,9 @@ struct PlateConstitutive
     // their own (ShellQuad4 on a warped element) turn the data from the element frame to it.
     double materialAngle = 0.0;
     // c_d: the stiffness of the rotation about the director is c_d A33 (ω − θ_n)² per unit area
-    // (docs/shell-quad4-formulation.md, section 8); 0: none.
+    // (docs/shell-quad4-formulation.md, section 8); 0: none. drillingRule: where the term is read.
     double drillingFactor = DEFAULT_SHELL_DRILLING_FACTOR;
+    DrillingRule drillingRule = DrillingRule::Integrated;
     Matrix3<T> membrane; // G1 in the element frame
     Matrix3<T> bending;  // G2
     Matrix3<T> coupling; // G4 (ShellProp MID4 sign)

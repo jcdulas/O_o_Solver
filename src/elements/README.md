@@ -216,7 +216,9 @@ register it in `ElementRegistry::standard()` after the card's default.
   its mesh (a twisted beam of `ShellTria3` gave 1.19, 1.38 and 1.89 times its tip displacement at 12 × 2, 24 × 4 and
   48 × 8 cells with each element's own normal; 0.978, 0.990 and 0.995 with shared normals). That rotation is held by
   the drilling term, c_d = 10⁻⁶ × PARAM `ShellDrillingStiffness` (100 by default; 0: no term, and the automatic
-  constraint of singular DOFs removes the rotation where nothing else holds it). It is a stabilisation: an inertia or
+  constraint of singular DOFs removes the rotation where nothing else holds it), integrated over the element or,
+  with PARAM `ShellDrillingRule` = `GridPoints`, read at its corners, each against its own grid point
+  (`DrillingRule`, `PlateConstitutive.hpp`; `drillingPointsOf` of each element). It is a stabilisation: an inertia or
   a moment about the normal on one grid point is held by it alone, and a modal analysis points out the
   PointMassInertia in that case (`inertia-on-shell-normal`), and a static or a modal analysis the solutions whose
   strain energy is held by the drilling term for more than 1 % (`stabilisation-carries-load`: a bar attached to a

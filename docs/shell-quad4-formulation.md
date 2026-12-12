@@ -209,6 +209,22 @@ $$
 
 $r=\mathbf b_d\mathbf d$. The term is zero for a rigid motion.
 
+The energy of the term is $\tfrac12c_dA_{33}\int r^2\,dA$, taken at the integration points of the stiffness
+(section 9). A model may ask for it at the corners of the element instead (`Parameter;ShellDrillingRule;GridPoints`;
+`Integrated` is the default):
+
+$$
+\Pi_d=\tfrac12c_dA_{33}\sum_{i=1}^{4}a_i\,r_i^2,\qquad a_i=|\mathbf e_a\times\mathbf e_b|_i=4j_i ,
+$$
+
+$r_i$ the value of r at corner i, where the shape functions leave the rotation of that grid point alone against the
+rotation ω of the element there, and $a_i$ the area of the parallelogram of the two sides of the corner (the area of
+the element when it is a parallelogram). The grid points are then held one by one: the term gives no stiffness
+between the rotations of two grid points, and under a rigid rotation of the element with its grid point rotations
+held it is four times the integrated one. A solver that holds the rotation about the normal in this way is followed
+with this rule: the moments about the normal at held grid points and the rotations about it are then its own. The
+check values of section 14 and the measures of the documents of this solver were made with the integrated term.
+
 ## 9. Stiffness
 
 2 × 2 Gauss points $(\pm1/\sqrt3,\pm1/\sqrt3)$, unit weights. With

@@ -100,7 +100,10 @@ normals of its surface ([specification](mixed-hybrid-formulation-spec.md), secti
 **Drilling.** Section 8 of the quadrilateral document with these directors:
 $r=\omega-\theta_n$, $\theta_n=\sum_iN_i(\boldsymbol\theta_i-\bar{\boldsymbol\theta})\cdot\mathbf n_i+\bar{\boldsymbol\theta}\cdot\mathbf e_3$,
 $\bar{\boldsymbol\theta}=\tfrac13\sum\boldsymbol\theta_i$. The drilling factor is a datum of the model, $c_d=10^{-6}k$
-with k = 100 by default; with $k\le0$ there is no drilling term.
+with k = 100 by default; with $k\le0$ there is no drilling term. With `Parameter;ShellDrillingRule;GridPoints` the
+term is read at the three corners instead of the three mid-sides, each with the area of the parallelogram of its two
+sides, $a_i=j=2A$ (section 8 of the quadrilateral document): six times the integrated term under a rigid rotation
+of the element with its grid point rotations held.
 
 ## 4. Transverse shear
 

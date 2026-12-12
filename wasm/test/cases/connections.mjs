@@ -113,6 +113,55 @@ test("a FastenerSheetRotation that is neither GridRotations nor Slopes is refuse
   });
 });
 
+// Where the shells of three and four nodes read their drilling term (Parameter ShellDrillingRule). A right triangle
+// of 10 x 10 and a square of 10 x 10, 2 thick, every translation and the rotations about the axes of the plane held:
+// only the drilling term stiffens the rotations about z, and a moment of 1 is applied at the first grid point of each.
+// With k = c G t A, c = 1e-4 and A the area of the element:
+//  - integrated over the element, the term ties the grid points to one another: the rotations are (9, -3, -3) / k
+//    for the triangle and (16, -8, 4, -8) / k for the square;
+//  - read at the corners, it holds each grid point alone, with the area of the parallelogram of its two sides: the
+//    first grid point turns by 1 / (2 k) for the triangle and 1 / k for the square, and the others do not turn.
+function drilledShells(parameters = []) {
+  return ["[case]", "SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2", "DisplacementOutput;All",
+    "[model]", "Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.", "Node;3;;0.;10.;0.", "Node;11;;100.;0.;0.",
+    "Node;12;;110.;0.;0.", "Node;13;;110.;10.;0.", "Node;14;;100.;10.;0.", "ShellTria3;1;1;1;2;3",
+    "ShellQuad4;2;1;11;12;13;14", "ShellProp;1;1;2.;1;;1", "IsoMat;1;70000.;;0.3",
+    "SinglePointConstrList;1;12345;1;2;3;11;12;13;14", "PointMomentLoad;2;1;;1.;0.;0.;1.",
+    "PointMomentLoad;2;11;;1.;0.;0.;1.", ...parameters, ""].join("\n");
+}
+test("the drilling term of a shell is integrated over the element, or read at its corners when the model asks", () => {
+  const shear = 70000 / 2.6 * 2 * 1e-4; // c G t
+  const [triangle, square] = [shear * 50, shear * 100];
+  const turns = (parameters) => withModel(drilledShells(parameters), (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    return (node) => displacement(run, node, 5);
+  });
+  const close = (actual, expected, what) =>
+    assert.ok(Math.abs(actual - expected) < 1e-9 * Math.abs(expected) + 1e-15, `${what}: ${actual}, not ${expected}`);
+  for (const parameters of [[], ["Parameter;ShellDrillingRule;Integrated"]]) {
+    const turn = turns(parameters);
+    [9, -3, -3].forEach((value, k) => close(turn(k + 1), value / triangle, `triangle, grid point ${k + 1}`));
+    [16, -8, 4, -8].forEach((value, k) => close(turn(k + 11), value / square, `square, grid point ${k + 11}`));
+  }
+  const turn = turns(["Parameter;ShellDrillingRule;GridPoints"]);
+  close(turn(1), 1 / (2 * triangle), "triangle, the loaded grid point");
+  close(turn(11), 1 / square, "square, the loaded grid point");
+  for (const node of [2, 3, 12, 13, 14]) assert.equal(turn(node), 0, `grid point ${node} does not turn`);
+});
+
+test("a ShellDrillingRule that is neither Integrated nor GridPoints is refused", () => {
+  withModel(drilledShells(["Parameter;ShellDrillingRule;Sometimes"]), (model) => {
+    const refusals = model.checkSupport("statics").refusals.filter((d) => d.code === "invalid-parameter");
+    assert.equal(refusals.length, 1, JSON.stringify(model.checkSupport("statics").refusals));
+    assert.equal(refusals[0].field, "ShellDrillingRule");
+    assert.match(refusals[0].text, /Integrated/);
+    assert.match(refusals[0].text, /GridPoints/);
+    assert.match(refusals[0].text, /found Sometimes/);
+    assert.throws(() => solver.run(model, "statics"), /ShellDrillingRule/);
+  });
+});
+
 for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [0.5, 1] }))
   test(`concentrated mass ${label(values)}`, () => {
     const { element, mass, weight } = values;

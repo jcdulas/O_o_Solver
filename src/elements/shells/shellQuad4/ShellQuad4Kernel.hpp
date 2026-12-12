@@ -94,7 +94,7 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::array<Row<T>, 2> covariantShearAt(const ShellQuad4Geometry& geometry,
-                                                    const std::array<T, NODES>& thickness, double xi, double eta)
+                                                     const std::array<T, NODES>& thickness, double xi, double eta)
 {
     return director_shell::covariantShearAt(geometry.position, geometry.normal, thickness, shapeAt(xi, eta));
 }
@@ -124,8 +124,8 @@ template <typename T>
 // γ_a = Σ_α γ̃_α [(g^α · e_a)(g^3 · e_3) + (g^3 · e_a)(g^α · e_3)].
 template <typename T>
 [[nodiscard]] std::array<Row<T>, 2> shearRowsAt(const ShellQuad4Geometry& geometry,
-                                               const std::array<T, NODES>& thickness, const TiedShears<T>& tied,
-                                               double xi, double eta)
+                                                const std::array<T, NODES>& thickness, const TiedShears<T>& tied,
+                                                double xi, double eta)
 {
     const Shape shape = shapeAt(xi, eta);
     const Frame frame = frameAt(geometry, shape);
@@ -245,8 +245,8 @@ struct PlanePoint
 
 template <typename T>
 [[nodiscard]] std::array<PlanePoint<T>, POINT_COUNT> planePointsOf(const ShellQuad4Geometry& geometry,
-                                                                  const PlateConstitutive<T>& constitutive,
-                                                                  const std::array<T, NODES>& thickness)
+                                                                   const PlateConstitutive<T>& constitutive,
+                                                                   const std::array<T, NODES>& thickness)
 {
     const EnhancedCentre centre = enhancedCentreOf(geometry);
     std::array<PlanePoint<T>, POINT_COUNT> points;
@@ -267,6 +267,49 @@ template <typename T>
             point.enhanced = enhancedAt(centre, xi, eta, point.frame.area);
         }
     return points;
+}
+
+// One point of the drilling term: the row b_d of r = ω − θ_n there and its weight c_d·w·A33, the energy of the
+// point being ½·scale·r².
+template <typename T>
+struct DrillingPoint
+{
+    Row<T> row;
+    T scale{};
+};
+
+// The points of the drilling term (DrillingRule, PlateConstitutive.hpp): the integration points of the element with
+// their weights j, or its four corners, each with the area of the parallelogram of its two sides, 4·j at the corner
+// (the area of the element when it is a parallelogram). At a corner the shape functions leave the rotation of that
+// grid point alone against the rotation ω of the element there.
+template <typename T>
+[[nodiscard]] std::array<DrillingPoint<T>, POINT_COUNT> drillingPointsOf(
+    const ShellQuad4Geometry& geometry, const PlateConstitutive<T>& constitutive, const std::array<T, NODES>& thickness,
+    const std::array<PlanePoint<T>, POINT_COUNT>& points)
+{
+    std::array<DrillingPoint<T>, POINT_COUNT> drilling;
+    if (constitutive.drillingRule == DrillingRule::GridPoints)
+    {
+        constexpr double CORNER_WEIGHT = 4.0; // the parallelogram of the two sides of a corner is 4·j there
+        for (std::size_t node = 0; node < NODES; ++node)
+        {
+            const Shape shape = shapeAt(NODE_XI[node], NODE_ETA[node]);
+            const Frame frame = frameAt(geometry, shape);
+            const PointSection<T> section =
+                sectionAt(constitutive, interpolated(shape, thickness), frameAngleOf(frame, constitutive.materialAngle),
+                          4.0 * frame.area);
+            drilling[node].row = drillingRowAt(geometry, thickness, shape, frame);
+            drilling[node].scale = (constitutive.drillingFactor * CORNER_WEIGHT * frame.area) * section.a(2, 2);
+        }
+        return drilling;
+    }
+    for (std::size_t p = 0; p < POINT_COUNT; ++p)
+    {
+        const PlanePoint<T>& point = points[p];
+        drilling[p].row = drillingRowAt(geometry, thickness, shapeAt(point.xi, point.eta), point.frame);
+        drilling[p].scale = (constitutive.drillingFactor * point.weight) * point.section.a(2, 2);
+    }
+    return drilling;
 }
 
 // The strains (e0, κ) at a point of the homothety u = x of the element (DirectorShellKinematics.hpp).
@@ -343,7 +386,7 @@ template <typename T>
 // real parts: K_αα is symmetric positive definite on the active parameters.
 template <typename T, std::size_t C>
 [[nodiscard]] ScalarMatrix<T, ENHANCED, C> solvedEnhanced(const EnhancedPart<T>& part,
-                                                         const ScalarMatrix<T, ENHANCED, C>& rightHandSides)
+                                                          const ScalarMatrix<T, ENHANCED, C>& rightHandSides)
 {
     std::array<std::size_t, ENHANCED> active{};
     std::size_t count = 0;

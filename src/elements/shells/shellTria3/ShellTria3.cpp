@@ -126,8 +126,8 @@ template <typename T>
 // The local transverse shears γx, γy of a point from the tied strains (document section 7 of the ShellQuad4).
 template <typename T>
 [[nodiscard]] std::array<Row<T>, 2> shearRowsAt(const ShellTria3Geometry& geometry,
-                                               const std::array<T, NODES>& thickness, const TiedShears<T>& tied,
-                                               double xi, double eta)
+                                                const std::array<T, NODES>& thickness, const TiedShears<T>& tied,
+                                                double xi, double eta)
 {
     std::array<Row<T>, 2> covariant{};
     for (std::size_t dof = 0; dof < DOFS; ++dof)
@@ -136,8 +136,8 @@ template <typename T>
         covariant[1][dof] = tied.b[dof] - xi * tied.c[dof];
     }
     const Shape shape = shapeAt(xi, eta);
-    return director_shell::localShearsOf(geometry.position, geometry.normal, thickness, shape,
-                                         frameAt(geometry, shape), covariant);
+    return director_shell::localShearsOf(geometry.position, geometry.normal, thickness, shape, frameAt(geometry, shape),
+                                         covariant);
 }
 
 // The factors of the transverse shear of a point, s(z) = z / (1 + z), on the widths a and b of the parallelogram:
@@ -159,6 +159,41 @@ template <typename T>
 }
 
 // The mean in-plane strain of a free thermal strain: its dilatation.
+// One point of the drilling term: the row b_d of r = ω − θ_n there and its weight c_d·w·A33, the energy of the
+// point being ½·scale·r².
+template <typename T>
+struct DrillingPoint
+{
+    Row<T> row;
+    T scale{};
+};
+
+// The points of the drilling term (DrillingRule, PlateConstitutive.hpp): the three mid-sides with their weights j/6,
+// or the three corners, each with the area of the parallelogram of its two sides, j (twice the area of the
+// element). At a corner the shape functions leave the rotation of that grid point alone against the rotation ω of
+// the element, which is one over a triangle.
+constexpr std::array<std::array<double, 2>, 3> CORNERS{{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}}};
+
+template <typename T>
+[[nodiscard]] std::array<DrillingPoint<T>, 3> drillingPointsOf(const ShellTria3Geometry& geometry,
+                                                               const PlateConstitutive<T>& constitutive,
+                                                               const std::array<T, NODES>& thickness)
+{
+    const bool isAtCorners = constitutive.drillingRule == DrillingRule::GridPoints;
+    const std::array<std::array<double, 2>, 3>& places = isAtCorners ? CORNERS : EDGE_MIDPOINTS;
+    std::array<DrillingPoint<T>, 3> drilling;
+    for (std::size_t p = 0; p < 3; ++p)
+    {
+        const Shape shape = shapeAt(places[p][0], places[p][1]);
+        const Frame frame = frameAt(geometry, shape);
+        const double weight = (isAtCorners ? 1.0 : POINT_WEIGHT) * frame.area;
+        const PointSection<T> section = sectionAt(constitutive, interpolated(shape, thickness), 0.0, frame.area);
+        drilling[p].row = director_shell::drillingRowAt(geometry.position, geometry.normal, thickness, shape, frame);
+        drilling[p].scale = (constitutive.drillingFactor * weight) * section.a(2, 2);
+    }
+    return drilling;
+}
+
 [[nodiscard]] double dilatationOf(const PlateThermalStrain& thermal)
 {
     return 0.5 * (thermal.membrane[0] + thermal.membrane[1]);
@@ -249,9 +284,10 @@ std::optional<std::string> ShellTria3::integrationProblem(const Geometry& geomet
             const Matrix3<double> j = director_shell::covariantAt(geometry.position, geometry.normal, thickness,
                                                                   shapeAt(point[0], point[1]), zeta);
             if (!(determinantOf(j) > 0.0))
-                return std::string("expected a positive Jacobian at every integration point, found one not positive "
-                                   "(a thickness large against the element where the normals of its grid points "
-                                   "turn); remesh the element or reduce PARAM ShellNormalAngle");
+                return std::string(
+                    "expected a positive Jacobian at every integration point, found one not positive "
+                    "(a thickness large against the element where the normals of its grid points "
+                    "turn); remesh the element or reduce PARAM ShellNormalAngle");
         }
     return std::nullopt;
 }
@@ -299,22 +335,21 @@ ScalarMatrix<T, ShellTria3::DOFS> ShellTria3::stiffness(const Geometry& geometry
             ScalarMatrix<T, 2, DOFS> shear;
             for (std::size_t a = 0; a < 2; ++a)
                 for (std::size_t dof = 0; dof < DOFS; ++dof)
-                    shear(a, dof) =
-                        onMean[a] * meanShear[a][dof] + onRest[a] * (shears[p][a][dof] - meanShear[a][dof]);
+                    shear(a, dof) = onMean[a] * meanShear[a][dof] + onRest[a] * (shears[p][a][dof] - meanShear[a][dof]);
             addCongruence(k, shear, section.h, T(weight));
         }
-        if (c.hasMembrane && c.hasBending && c.drillingFactor > 0.0)
+    }
+    if (c.hasMembrane && c.hasBending && c.drillingFactor > 0.0)
+    {
+        for (const DrillingPoint<T>& point : drillingPointsOf(geometry, c, thickness))
         {
-            const Row<T> drilling =
-                director_shell::drillingRowAt(geometry.position, geometry.normal, thickness, shape, frame);
-            const T scale = (c.drillingFactor * weight) * section.a(2, 2);
             for (std::size_t i = 0; i < DOFS; ++i)
             {
-                if (drilling[i] == T(0.0))
+                if (point.row[i] == T(0.0))
                     continue;
-                const T left = scale * drilling[i];
+                const T left = point.scale * point.row[i];
                 for (std::size_t j = 0; j < DOFS; ++j)
-                    k(i, j) += left * drilling[j];
+                    k(i, j) += left * point.row[j];
             }
         }
     }
@@ -327,18 +362,12 @@ double ShellTria3::drillingEnergy(const Geometry& geometry, const PlateConstitut
     if (!constitutive.hasMembrane || !constitutive.hasBending || !(constitutive.drillingFactor > 0.0))
         return 0.0;
     double energy = 0.0;
-    for (std::size_t p = 0; p < 3; ++p)
+    for (const DrillingPoint<double>& point : drillingPointsOf(geometry, constitutive, thickness))
     {
-        const Shape shape = shapeAt(EDGE_MIDPOINTS[p][0], EDGE_MIDPOINTS[p][1]);
-        const Frame frame = frameAt(geometry, shape);
-        const PointSection<double> section =
-            sectionAt(constitutive, interpolated(shape, thickness), 0.0, frame.area);
-        const Row<double> drilling =
-            director_shell::drillingRowAt(geometry.position, geometry.normal, thickness, shape, frame);
         double rotation = 0.0; // r = ω − θ_n at the point
         for (std::size_t i = 0; i < DOFS; ++i)
-            rotation += drilling[i] * q[i];
-        energy += 0.5 * constitutive.drillingFactor * POINT_WEIGHT * frame.area * section.a(2, 2) * rotation * rotation;
+            rotation += point.row[i] * q[i];
+        energy += 0.5 * point.scale * rotation * rotation;
     }
     return energy;
 }
@@ -409,9 +438,10 @@ template ScalarMatrix<double, ShellTria3::DOFS> ShellTria3::mass(const Geometry&
                                                                  const std::array<double, NODES>&, MassFormulation);
 template ScalarMatrix<Complex, ShellTria3::DOFS> ShellTria3::mass(const Geometry&, const Complex&, const Complex&,
                                                                   const std::array<Complex, NODES>&, MassFormulation);
-template ScalarMatrix<SecondOrderScalar, ShellTria3::DOFS> ShellTria3::mass(
-    const Geometry&, const SecondOrderScalar&, const SecondOrderScalar&,
-    const std::array<SecondOrderScalar, NODES>&, MassFormulation);
+template ScalarMatrix<SecondOrderScalar, ShellTria3::DOFS> ShellTria3::mass(const Geometry&, const SecondOrderScalar&,
+                                                                            const SecondOrderScalar&,
+                                                                            const std::array<SecondOrderScalar, NODES>&,
+                                                                            MassFormulation);
 
 // The values at the centroid (ShellCentreRecovery.hpp), with the conventions of the ShellQuad4 (ShellQuad4Recovery):
 // - strains: e0 = B_m q and the curvature of the tables, κ = −B_b q (the tables write ε(z) = ε_m − z κ);

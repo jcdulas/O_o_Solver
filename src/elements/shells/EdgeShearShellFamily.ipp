@@ -7,8 +7,8 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementReferences.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
-#include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/elements/shells/EdgeShearShellFamily.hpp"
+#include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/elements/shells/ShellPressure.hpp"
 #include "oos/elements/shells/ShellTemperature.hpp"
 
@@ -195,6 +195,7 @@ Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shel
     }
     data.values = plateSectionValuesOf(data.section);
     data.values.drillingFactor = directors.drillingFactor();
+    data.values.drillingRule = directors.drillingRule();
     data.constitutive = plateConstitutiveOf(data.values, data.materialAngle);
     if (std::optional<std::string> problem = Shell::integrationProblem(data.geometry, data.thickness))
         return Result::failure(
@@ -374,8 +375,7 @@ void EdgeShearShellFamily<Shell>::computeThermalLoads(const ElementBatchView& vi
         const PlateThermalStrain thermal = edge_shear_detail::thermalStrainOf(data, change);
         const std::array<double, DOFS> loads =
             Shell::thermalLoads(data.geometry, data.constitutive, data.thickness, thermal);
-        block.append(row, data.frames.dofs(),
-                     data.frames.loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));
+        block.append(row, data.frames.dofs(), data.frames.loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));
     }
 }
 

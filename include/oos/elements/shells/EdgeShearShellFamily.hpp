@@ -45,7 +45,8 @@
 //   default), in place of each element's own (ShellDirectors.hpp); a flat mesh, a fold and a junction keep the
 //   elements' own normals;
 // - the rotation about the normal: a section with a membrane and a bending stiffness has the drilling term of the
-//   ShellQuad4 document (section 8) with c_d = 1e-6 times PARAM ShellDrillingStiffness (100 by default); a section
+//   ShellQuad4 document (section 8) with c_d = 1e-6 times PARAM ShellDrillingStiffness (100 by default), integrated
+//   over the element or read at its corners (PARAM ShellDrillingRule: Integrated, the default, or GridPoints); a section
 //   without one of them, or a model with ShellDrillingStiffness 0, has none (the solver's automatic constraint of
 //   singular DOFs, PARAM AutoSingularityConstr, removes what has no stiffness). The term is a stabilisation: an
 //   inertia or a moment about the normal put on one grid point of a shell is held by it alone, and belongs on a rigid

@@ -31,6 +31,7 @@ inline PlateConstitutive<SecondOrderScalar> constantConstitutive(const PlateCons
     PlateConstitutive<SecondOrderScalar> result;
     result.materialAngle = source.materialAngle;
     result.drillingFactor = source.drillingFactor;
+    result.drillingRule = source.drillingRule;
     result.hasMembrane = source.hasMembrane;
     result.hasBending = source.hasBending;
     result.hasCoupling = source.hasCoupling;
@@ -46,7 +47,7 @@ inline PlateConstitutive<SecondOrderScalar> constantConstitutive(const PlateCons
 
 template <std::size_t N>
 std::array<SecondOrderScalar, N> secondOrderThickness(const std::array<double, N>& values,
-                                                     const std::array<double, N>& rates)
+                                                      const std::array<double, N>& rates)
 {
     std::array<SecondOrderScalar, N> result;
     for (std::size_t k = 0; k < N; ++k)
@@ -320,8 +321,9 @@ bool EdgeShearShellFamily<Shell>::stiffnessFieldSecondDerivative(const ElementBa
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
         return false;
-    const auto second = secondDerivativeOf(Shell::stiffness(data.geometry, constantConstitutive(data.constitutive),
-        secondOrderThickness(data.thickness, direction->thickness)));
+    const auto second =
+        secondDerivativeOf(Shell::stiffness(data.geometry, constantConstitutive(data.constitutive),
+                                            secondOrderThickness(data.thickness, direction->thickness)));
     appendMatrix(block, row, data.frames.dofs(), data.frames.toDisplacementSystems(second));
     return true;
 }
@@ -340,11 +342,10 @@ bool EdgeShearShellFamily<Shell>::massFieldSecondDerivative(const ElementBatchVi
         return false;
     const double added =
         options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-    const auto second = secondDerivativeOf(Shell::mass(data.geometry, SecondOrderScalar(data.values.density),
-        SecondOrderScalar(data.values.nonStructuralMass + added),
+    const auto second = secondDerivativeOf(Shell::mass(
+        data.geometry, SecondOrderScalar(data.values.density), SecondOrderScalar(data.values.nonStructuralMass + added),
         secondOrderThickness(data.thickness, direction->thickness), options.formulation));
-    appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.massToDisplacementSystems(second, view.isMassOnOffsets()));
+    appendMatrix(block, row, data.frames.dofs(), data.frames.massToDisplacementSystems(second, view.isMassOnOffsets()));
     return true;
 }
 
@@ -402,7 +403,8 @@ bool EdgeShearShellFamily<Shell>::recoveryFieldSecondRates(const ElementBatchVie
     const auto thickness = secondOrderThickness(data.thickness, direction->thickness);
     const auto fibres = fibresOf(data.section, thickness);
     const auto recovery = inOutputFrame(Shell::recovery(data.geometry, constantConstitutive(data.constitutive),
-        thickness, fibres, PlateThermalStrain{}), data.geometry.userAngle);
+                                                        thickness, fibres, PlateThermalStrain{}),
+                                        data.geometry.userAngle);
     const auto centre = centreValuesOf(recovery, q);
     rates.reset(outputColumns(output));
     for (const auto& linear : linearRowsOf(centre, fibres, data.section, output, composite))

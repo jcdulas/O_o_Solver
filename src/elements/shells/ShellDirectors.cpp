@@ -1,5 +1,6 @@
 #include "oos/elements/shells/ShellDirectors.hpp"
 
+#include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementBatchView.hpp"
 #include "oos/elements/shells/HigherOrderGeometry.hpp"
 #include "oos/elements/shells/HigherOrderShapes.hpp"
@@ -320,12 +321,39 @@ std::vector<GivenShellNormal> givenShellNormals(const SnapshotIndex& index)
     return given;
 }
 
+std::optional<std::string> drillingRuleParameterProblem(const input::ModelSnapshot& snapshot)
+{
+    if (!snapshot.hasTable(input::TableRole::Params))
+        return std::nullopt;
+    const std::optional<input::ParamValue> value = snapshot.params().find(SHELL_DRILLING_RULE_PARAMETER);
+    if (!value)
+        return std::nullopt;
+    const bool isText = value->kind == input::ParamValue::Kind::Text;
+    if (isText && (value->text == SHELL_DRILLING_RULE_INTEGRATED || value->text == SHELL_DRILLING_RULE_GRID_POINTS))
+        return std::nullopt;
+    const std::string found = isText                                            ? std::string(value->text)
+                              : value->kind == input::ParamValue::Kind::Integer ? std::to_string(value->integer)
+                                                                                : std::to_string(value->real);
+    return base::concatenate(
+        {"expected the model parameter ", SHELL_DRILLING_RULE_PARAMETER, " to be ", SHELL_DRILLING_RULE_INTEGRATED,
+         " (the drilling term of the ShellQuad4 and of the ShellTria3 integrated over the element, the default) or ",
+         SHELL_DRILLING_RULE_GRID_POINTS, " (read at the corners of the element, each against its grid point), found ",
+         found, "; give one of these two names, or remove the parameter"});
+}
+
 ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
 {
     ShellDirectors directors;
     const input::ModelSnapshot& snapshot = index.snapshot();
     const double stiffness = parameterOr(snapshot, "ShellDrillingStiffness", DEFAULT_SHELL_DRILLING_STIFFNESS);
     directors.m_drillingFactor = stiffness > 0.0 ? stiffness * SHELL_DRILLING_STIFFNESS_SCALE : 0.0;
+    // A value that is not one of the two names keeps the default here and is refused by the support check
+    // (drillingRuleParameterProblem).
+    const std::optional<input::ParamValue> rule = snapshot.hasTable(input::TableRole::Params)
+                                                      ? snapshot.params().find(SHELL_DRILLING_RULE_PARAMETER)
+                                                      : std::nullopt;
+    if (rule && rule->kind == input::ParamValue::Kind::Text && rule->text == SHELL_DRILLING_RULE_GRID_POINTS)
+        directors.m_drillingRule = DrillingRule::GridPoints;
     for (std::size_t table = 0; table < DIRECTOR_SHELL_CARDS.size(); ++table)
         if (const input::ElementBatch* batch = snapshot.findElementBatch(DIRECTOR_SHELL_CARDS[table].card))
             directors.m_normals[table].assign(
@@ -419,8 +447,7 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
     return directors;
 }
 
-std::optional<base::Vec3> ShellDirectors::sharedNormal(std::string_view card, std::int64_t row,
-                                                       std::size_t node) const
+std::optional<base::Vec3> ShellDirectors::sharedNormal(std::string_view card, std::int64_t row, std::size_t node) const
 {
     const std::size_t which = tableOf(card);
     if (which >= DIRECTOR_SHELL_CARDS.size())

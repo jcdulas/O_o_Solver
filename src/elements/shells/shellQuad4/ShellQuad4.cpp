@@ -60,17 +60,18 @@ ScalarMatrix<T, ShellQuad4::DOFS> ShellQuad4::stiffness(const Geometry& geometry
             }
             addCongruence(k, shear, point.section.h, T(point.weight));
         }
-        if (constitutive.hasMembrane && constitutive.hasBending && constitutive.drillingFactor > 0.0)
+    }
+    if (constitutive.hasMembrane && constitutive.hasBending && constitutive.drillingFactor > 0.0)
+    {
+        for (const DrillingPoint<T>& point : drillingPointsOf(geometry, constitutive, thickness, points))
         {
-            const Row<T> drilling = drillingRowAt(geometry, thickness, shapeAt(point.xi, point.eta), point.frame);
-            const T scale = (constitutive.drillingFactor * point.weight) * point.section.a(2, 2);
             for (std::size_t i = 0; i < DOFS; ++i)
             {
-                if (drilling[i] == T(0.0))
+                if (point.row[i] == T(0.0))
                     continue;
-                const T left = scale * drilling[i];
+                const T left = point.scale * point.row[i];
                 for (std::size_t j = 0; j < DOFS; ++j)
-                    k(i, j) += left * drilling[j];
+                    k(i, j) += left * point.row[j];
             }
         }
     }
@@ -104,13 +105,13 @@ double ShellQuad4::drillingEnergy(const Geometry& geometry, const PlateConstitut
     if (!constitutive.hasMembrane || !constitutive.hasBending || !(constitutive.drillingFactor > 0.0))
         return 0.0;
     double energy = 0.0;
-    for (const PlanePoint<double>& point : planePointsOf(geometry, constitutive, thickness))
+    const std::array<PlanePoint<double>, POINT_COUNT> points = planePointsOf(geometry, constitutive, thickness);
+    for (const DrillingPoint<double>& point : drillingPointsOf(geometry, constitutive, thickness, points))
     {
-        const Row<double> drilling = drillingRowAt(geometry, thickness, shapeAt(point.xi, point.eta), point.frame);
         double rotation = 0.0; // r = ω − θ_n at the point
         for (std::size_t i = 0; i < DOFS; ++i)
-            rotation += drilling[i] * q[i];
-        energy += 0.5 * constitutive.drillingFactor * point.weight * point.section.a(2, 2) * rotation * rotation;
+            rotation += point.row[i] * q[i];
+        energy += 0.5 * point.scale * rotation * rotation;
     }
     return energy;
 }

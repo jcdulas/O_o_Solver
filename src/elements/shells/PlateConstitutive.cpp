@@ -165,6 +165,7 @@ PlateSectionValues<Complex> complexStepped(const PlateSectionValues<double>& val
     result.density = complexStepped(values.density, rates.density);
     result.nonStructuralMass = complexStepped(values.nonStructuralMass, rates.nonStructuralMass);
     result.drillingFactor = values.drillingFactor;
+    result.drillingRule = values.drillingRule;
     return result;
 }
 
@@ -178,6 +179,7 @@ PlateConstitutive<T> plateConstitutiveOf(const PlateSectionValues<T>& section, d
     c.hasShearFlexibility = section.hasShearFlexibility;
     c.materialAngle = materialAngle;
     c.drillingFactor = section.drillingFactor;
+    c.drillingRule = section.drillingRule;
     c.bendingRatio = section.bendingRatio;
     c.shearRatio = section.shearRatio;
     // ε_material = U3 ε_element, so G_element = U3ᵀ G U3.
@@ -251,8 +253,7 @@ PlateThermalStrain plateThermalStrainOf(const ShellSection& section, double mate
             abd(i, 3 + j) = b;
             abd(3 + i, j) = b;
         }
-    const std::array<double, 6> free =
-        solved<6>(abd, {force[0], force[1], force[2], moment[0], moment[1], moment[2]});
+    const std::array<double, 6> free = solved<6>(abd, {force[0], force[1], force[2], moment[0], moment[1], moment[2]});
     for (std::size_t k = 0; k < 3; ++k)
     {
         strain.membrane[k] = constitutive.hasMembrane ? free[k] : 0.0;
