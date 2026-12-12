@@ -191,8 +191,9 @@ void normaliseLines(std::vector<LineContinuation>& continuations, std::vector<Li
         if (line[0] == line[1])
             throw std::invalid_argument(base::concatenate(
                 {"geometry declarations: expected two different grid points for each line end, found the grid point ",
-                 std::to_string(line[0]), " twice; give the far end of the edge, then the grid point the line ends "
-                                          "at"}));
+                 std::to_string(line[0]),
+                 " twice; give the far end of the edge, then the grid point the line ends "
+                 "at"}));
     std::sort(continuations.begin(), continuations.end());
     continuations.erase(std::unique(continuations.begin(), continuations.end()), continuations.end());
     std::sort(ends.begin(), ends.end());
@@ -448,6 +449,12 @@ ModelSnapshot SnapshotBuilder::takeAll()
     {
         parts.fastenerPiercings.emplace(std::move(*piercings));
         parts.fastenerPiercings->buildPatches(*parts.nodes, parts.elementBatches, parts.propertyTables);
+        // The rotation of the sheet under a fastener, as the model asks for it; a value that is not one of its names
+        // keeps the default here and is refused by the support check (sheetRotationParameterProblem).
+        const std::optional<ParamValue> rotation =
+            parts.params ? parts.params->find(SHEET_ROTATION_PARAMETER) : std::nullopt;
+        if (rotation && rotation->kind == ParamValue::Kind::Text && rotation->text == SHEET_ROTATION_SLOPES)
+            parts.fastenerPiercings->setSheetRotation(SheetRotation::Slopes);
     }
     if (auto supports = take(TableRole::Supports))
         parts.supports.emplace(readTable(TableRole::Supports, std::move(*supports)));

@@ -4,6 +4,7 @@
 #include "oos/base/math/MatN.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
+#include "oos/input/snapshot/ModelSnapshot.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -196,14 +197,20 @@ base::Mat3 blockOf(const base::MatN<UNKNOWNS, 3>& gain, std::size_t part)
 // The map of the piercing point from the terms: its rotation is that of the shell about the axes of its plane and
 // that of the fit about its normal n,
 //     θ_P = (I − n·nᵀ)·β + n·nᵀ·θ_fit,
-// and its translation that of the sheet carried rigidly by θ_P from X̄ to P: u_P = ū + θ_P × (P − X̄).
-PiercingMap composeTie(const TieTerms& terms, base::Vec3 normal, base::Vec3 fromSheetToPoint)
+// or, with input::SheetRotation::Slopes, that of the fit about every axis, θ_P = θ_fit: the slopes of the
+// translations of the sheet in place of the rotations of its grid points. Its translation is that of the sheet
+// carried rigidly by θ_P from X̄ to P: u_P = ū + θ_P × (P − X̄).
+PiercingMap composeTie(const TieTerms& terms, base::Vec3 normal, base::Vec3 fromSheetToPoint,
+                       input::SheetRotation rotation)
 {
+    const bool isFromSlopes = rotation == input::SheetRotation::Slopes;
     base::Mat3 aboutNormal;
     for (std::size_t r = 0; r < 3; ++r)
         for (std::size_t c = 0; c < 3; ++c)
             aboutNormal(r, c) = normal[r] * normal[c];
-    const base::Mat3 inPlane = base::Mat3::identity() + (-1.0) * aboutNormal;
+    // The part of the rotation read from the rotations of the grid points, and the part read from the fit.
+    const base::Mat3 inPlane = isFromSlopes ? base::Mat3{} : base::Mat3::identity() + (-1.0) * aboutNormal;
+    const base::Mat3 fromFit = isFromSlopes ? base::Mat3::identity() : aboutNormal;
     // u_P = ū − [P − X̄]×·θ_P
     const base::Mat3 arm = (-1.0) * crossProductMatrix(fromSheetToPoint);
     PiercingMap map;
@@ -211,7 +218,7 @@ PiercingMap composeTie(const TieTerms& terms, base::Vec3 normal, base::Vec3 from
     map.values.assign(36 * map.gridCount, 0.0);
     for (std::size_t g = 0; g < map.gridCount; ++g)
     {
-        const base::Mat3 rotationOfTranslations = aboutNormal * terms.fit[g];
+        const base::Mat3 rotationOfTranslations = fromFit * terms.fit[g];
         const base::Mat3 rotationOfRotations = inPlane * terms.bending[g];
         addBlock(map, 1, 6 * g, rotationOfTranslations, 1.0);
         addBlock(map, 1, 6 * g + 3, rotationOfRotations, 1.0);
@@ -223,7 +230,8 @@ PiercingMap composeTie(const TieTerms& terms, base::Vec3 normal, base::Vec3 from
 
 } // namespace
 
-std::variant<PiercingMap, std::string> interpolatePiercing(base::Vec3 piercingPoint, std::span<const PiercedGrid> grids)
+std::variant<PiercingMap, std::string> interpolatePiercing(base::Vec3 piercingPoint, std::span<const PiercedGrid> grids,
+                                                           input::SheetRotation rotation)
 {
     if (grids.empty())
         return std::string("expected the grid points of the pierced element, found none");
@@ -238,9 +246,8 @@ std::variant<PiercingMap, std::string> interpolatePiercing(base::Vec3 piercingPo
     if (const auto* problem = std::get_if<std::string>(&gains))
         return *problem;
     // The normal of the sheet: that of the first three grid points, the corners of the pierced element.
-    const base::Vec3 across = grids.size() >= 3
-                                  ? base::cross(positions[1] - positions[0], positions[2] - positions[0])
-                                  : base::Vec3{};
+    const base::Vec3 across =
+        grids.size() >= 3 ? base::cross(positions[1] - positions[0], positions[2] - positions[0]) : base::Vec3{};
     if (!(base::norm(across) > 0.0))
         return std::string(
             "expected grid points of the pierced element that fix the rotation of the piercing point, "
@@ -257,11 +264,12 @@ std::variant<PiercingMap, std::string> interpolatePiercing(base::Vec3 piercingPo
         terms.bending[i] = grids[i].shapeValue * grids[i].frame;
         terms.fit[i] = blockOf(std::get<0>(gains)[i], 1) * grids[i].frame;
     }
-    return composeTie(terms, base::normalized(across), piercingPoint - onSheet);
+    return composeTie(terms, base::normalized(across), piercingPoint - onSheet, rotation);
 }
 
 std::variant<PiercingMap, std::string> interpolateFootprint(base::Vec3 piercingPoint, std::span<const SideGrid> grids,
-                                                            std::span<const AuxiliaryPoint> points)
+                                                            std::span<const AuxiliaryPoint> points,
+                                                            input::SheetRotation rotation)
 {
     if (points.empty())
         return std::string("expected the auxiliary points of the fastener on the shells, found none");
@@ -306,11 +314,11 @@ std::variant<PiercingMap, std::string> interpolateFootprint(base::Vec3 piercingP
             const base::Mat3 share = (points[k].weight * points[k].shapeValues[j]) * grids[grid].frame;
             terms.mean[grid] = terms.mean[grid] + share;
             terms.bending[grid] = terms.bending[grid] + share;
-            terms.fit[grid] = terms.fit[grid] +
-                              points[k].shapeValues[j] * (blockOf(std::get<0>(gains)[k], 1) * grids[grid].frame);
+            terms.fit[grid] =
+                terms.fit[grid] + points[k].shapeValues[j] * (blockOf(std::get<0>(gains)[k], 1) * grids[grid].frame);
         }
     }
-    return composeTie(terms, base::normalized(across), piercingPoint - onSheet);
+    return composeTie(terms, base::normalized(across), piercingPoint - onSheet, rotation);
 }
 
 namespace
@@ -326,7 +334,8 @@ std::string missingGrid(std::int32_t id)
 // The side tied over the cross-section of its fastener: the auxiliary points of `corners` (row `row`).
 std::variant<SideInterpolation, std::string> interpolateCorners(const input::FootprintSamples& corners,
                                                                 std::int64_t row, SideInterpolation side,
-                                                                const SideGridLookup& findGrid)
+                                                                const SideGridLookup& findGrid,
+                                                                input::SheetRotation rotation)
 {
     std::vector<std::int32_t> ids; // the grid points under the corners (those of four elements at most)
     std::vector<SideGrid> grids;
@@ -354,7 +363,7 @@ std::variant<SideInterpolation, std::string> interpolateCorners(const input::Foo
         }
         points.push_back(std::move(point));
     }
-    std::variant<PiercingMap, std::string> map = interpolateFootprint(side.point, grids, points);
+    std::variant<PiercingMap, std::string> map = interpolateFootprint(side.point, grids, points, rotation);
     if (auto* problem = std::get_if<std::string>(&map))
         return std::move(*problem);
     side.map = std::move(std::get<PiercingMap>(map));
@@ -373,7 +382,7 @@ std::variant<SideInterpolation, std::string> interpolateSide(const input::Fasten
     const std::span<const double> xyz = table.piercingPoints()[row];
     side.point = {xyz[0], xyz[1], xyz[2]};
     if (table.cornerFootprint().count(row) > 0)
-        return interpolateCorners(table.cornerFootprint(), row, std::move(side), findGrid);
+        return interpolateCorners(table.cornerFootprint(), row, std::move(side), findGrid, table.sheetRotation());
     // The grid points of the pierced element, or of the shell elements around a point on a grid point or a side of
     // it (FastenerPiercingTable::patchGrids): the rotation of such a point is then that of the sheet on every side
     // of it, not the slope of one element.
@@ -388,11 +397,32 @@ std::variant<SideInterpolation, std::string> interpolateSide(const input::Fasten
         side.gridRows.push_back(grid->row);
         grids.push_back({grid->position, grid->frame, values[k]});
     }
-    std::variant<PiercingMap, std::string> map = interpolatePiercing(side.point, grids);
+    std::variant<PiercingMap, std::string> map = interpolatePiercing(side.point, grids, table.sheetRotation());
     if (auto* problem = std::get_if<std::string>(&map))
         return std::move(*problem);
     side.map = std::move(std::get<PiercingMap>(map));
     return side;
+}
+
+std::optional<std::string> sheetRotationParameterProblem(const input::ModelSnapshot& snapshot)
+{
+    if (!snapshot.hasTable(input::TableRole::Params))
+        return std::nullopt;
+    const std::optional<input::ParamValue> value = snapshot.params().find(input::SHEET_ROTATION_PARAMETER);
+    if (!value)
+        return std::nullopt;
+    const bool isText = value->kind == input::ParamValue::Kind::Text;
+    if (isText && (value->text == input::SHEET_ROTATION_GRID_ROTATIONS || value->text == input::SHEET_ROTATION_SLOPES))
+        return std::nullopt;
+    const std::string found = isText                                            ? std::string(value->text)
+                              : value->kind == input::ParamValue::Kind::Integer ? std::to_string(value->integer)
+                                                                                : std::to_string(value->real);
+    return base::concatenate(
+        {"expected the model parameter ", input::SHEET_ROTATION_PARAMETER, " to be ",
+         input::SHEET_ROTATION_GRID_ROTATIONS,
+         " (a fastener follows the rotations of the grid points of the shell it pierces, the default) or ",
+         input::SHEET_ROTATION_SLOPES, " (it follows the slopes of the translations of the shell under it), found ",
+         found, "; give one of these two names, or remove the parameter"});
 }
 
 SideMotion sideMotionOf(const SideInterpolation& side)
@@ -425,8 +455,8 @@ std::variant<SideMotion, std::string> resolveSideMotion(const input::FastenerPie
         for (std::int64_t k = 0; k < footprint.count(row); ++k)
             read.push_back(footprint.at(row, k));
         if (read.empty())
-            read.push_back({table.elementIds()[static_cast<std::size_t>(row)], 1.0, table.grids()[row],
-                            table.weights()[row]});
+            read.push_back(
+                {table.elementIds()[static_cast<std::size_t>(row)], 1.0, table.grids()[row], table.weights()[row]});
         std::vector<std::int32_t> gridRows; // the grid points of the samples, sample after sample
         for (const input::FootprintSample& sample : read)
             for (const std::int32_t id : sample.grids)

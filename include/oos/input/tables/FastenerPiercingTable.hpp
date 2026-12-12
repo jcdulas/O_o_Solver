@@ -49,6 +49,20 @@ struct SideFailure
     std::string message;
 };
 
+// Where the motion of a piercing point reads the rotation of the sheet about the axes of its plane (the model
+// parameter FastenerSheetRotation, elements/fasteners/PiercingInterpolation):
+//   - GridRotations: the rotations of the grid points of the shell, the rotation of its normal fibre (the default);
+//   - Slopes: the slopes of the translations of the sheet under the fastener, ∂w/∂y and −∂w/∂x, as an interpolation
+//     element over translations gives them.
+enum class SheetRotation : std::uint8_t
+{
+    GridRotations,
+    Slopes
+};
+inline constexpr std::string_view SHEET_ROTATION_PARAMETER = "FastenerSheetRotation";
+inline constexpr std::string_view SHEET_ROTATION_GRID_ROTATIONS = "GridRotations";
+inline constexpr std::string_view SHEET_ROTATION_SLOPES = "Slopes";
+
 // The piercing points of the Fastener and Weld elements (O_o_Model fastenerPiercings, data contract 60), in the layout
 // the elements, the fastener constraints and the spider absorption read: for each side A and B of each fastener, one
 // row: its piercing point (GA or GB, given on the card or found by the reader on the shells), with the grid points of
@@ -63,7 +77,8 @@ struct SideFailure
 // with the footprint of a fastener that has a diameter: its four corners and its Gauss points, each with the grid
 // points and the shape functions of its element (about a kilobyte per side).
 //
-// Thread-safety: immutable; concurrent reads are safe. Ownership: owns the imported table and the copy.
+// Thread-safety: immutable once the snapshot is built; concurrent reads are safe. Ownership: owns the imported table
+// and the copy.
 class FastenerPiercingTable
 {
 public:
@@ -118,6 +133,10 @@ public:
     // element, or the grid points, a side is tied to) and the shells hold the four. meanFootprint: the Gauss points
     // of the square, over which a formulation that has the rotation of the shell as a field takes the mean of its
     // motion (every row on a shell element with a diameter). No sample before buildPatches().
+    // Where the rotation of the sheet about the axes of its plane is read under a piercing point (SheetRotation): the
+    // model parameter FastenerSheetRotation, set by the builder of the snapshot; GridRotations without it.
+    [[nodiscard]] SheetRotation sheetRotation() const noexcept { return m_sheetRotation; }
+    void setSheetRotation(SheetRotation rotation) noexcept { m_sheetRotation = rotation; }
     [[nodiscard]] const FootprintSamples& cornerFootprint() const noexcept { return m_cornerFootprint; }
     [[nodiscard]] const FootprintSamples& meanFootprint() const noexcept { return m_meanFootprint; }
     // The grid points whose motion moves the piercing point of each row in the ClassicFormulation: those of the
@@ -159,6 +178,7 @@ private:
     std::vector<std::int32_t> m_patchGrids;
     std::vector<double> m_patchWeights;
     std::vector<std::uint8_t> m_hasCorners; // one per row: its card ties the fastener over its cross-section
+    SheetRotation m_sheetRotation = SheetRotation::GridRotations;
     FootprintSamples m_cornerFootprint;
     FootprintSamples m_meanFootprint;
     std::vector<std::int64_t> m_tieOffsets; // rowCount() + 1, into m_tieGrids

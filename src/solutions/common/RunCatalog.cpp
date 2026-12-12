@@ -1,6 +1,7 @@
 #include "oos/solutions/common/RunCatalog.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/fasteners/PiercingInterpolation.hpp"
 #include "oos/elements/shells/Laminate.hpp"
 #include "oos/input/tables/ConstraintTable.hpp"
 #include "oos/input/tables/ParamTable.hpp"
@@ -295,6 +296,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         base::Diagnostic diagnostic;
         diagnostic.code = "invalid-parameter";
         diagnostic.field = std::string(elements::LAMINATE_SHEAR_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
+    // The same for where a fastener reads the rotation of the shell it pierces.
+    if (std::optional<std::string> problem = elements::sheetRotationParameterProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(input::SHEET_ROTATION_PARAMETER);
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }

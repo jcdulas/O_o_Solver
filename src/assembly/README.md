@@ -23,7 +23,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   weighted least-squares fit (rotational weights scaled by Lc², REFC or UM dependent). Other rigid cards are refused.
 - `constraints/FastenerConstraints`: the six rows of each Fastener or Weld GA or GB that is a grid point of the model,
   dependent on the grid points its side is tied to (those under the footprint of the fastener, or those of the
-  element it pierces) by the interpolation of `elements/fasteners/PiercingInterpolation` (the fastener elements
+  element it pierces) by the interpolation of `elements/fasteners/PiercingInterpolation`, with the rotation of the
+  sheet the model asks for (`Parameter;FastenerSheetRotation`: the rotations of its grid points, the default, or the
+  slopes of its translations) (the fastener elements
   condense their auxiliary points themselves; these rows recover a given GA or GB and pass what is attached to it to
   the shells; a point named by two fasteners is constrained once). Handed to RigidElimination as its last argument, built
   from `snapshot.fastenerPiercings()` when the snapshot has the table. A side that pierces a shell of an element

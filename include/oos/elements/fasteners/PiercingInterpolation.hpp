@@ -14,6 +14,11 @@
 #include <variant>
 #include <vector>
 
+namespace oos::input
+{
+class ModelSnapshot;
+}
+
 namespace oos::elements
 {
 
@@ -97,10 +102,18 @@ inline constexpr double PIERCING_PIVOT_TOLERANCE = 1.0e-10;
 // patch beyond the pierced element take part in this fit only: on a grid point of the mesh the rotation of the
 // sheet in its plane is then that of the elements all around it, not of one of them.
 //
+// With input::SheetRotation::Slopes (the model parameter FastenerSheetRotation = Slopes) the rotations of the grid
+// points are not read: θ_P = θ_fit about every axis, the rotation of the least-squares rigid motion of the
+// translations, whose part about the axes of the plane is the slope of the sheet, (∂w/∂y, −∂w/∂x) (exactly so over the
+// three grid points of a triangle, and over the four corners of the square of a footprint). It is the tie of an
+// interpolation element over translations, the one the comparison above speaks of: a model that must follow a solver
+// that ties its fasteners so asks for it, and takes the behaviour described there with it.
+//
 // Returns the message of a problem instead: no grid point, shape functions that do not sum to 1, grid points all on
 // P, or collinear grid points (a rotation undetermined).
-[[nodiscard]] std::variant<PiercingMap, std::string> interpolatePiercing(base::Vec3 piercingPoint,
-                                                                         std::span<const PiercedGrid> grids);
+[[nodiscard]] std::variant<PiercingMap, std::string> interpolatePiercing(
+    base::Vec3 piercingPoint, std::span<const PiercedGrid> grids,
+    input::SheetRotation rotation = input::SheetRotation::GridRotations);
 
 // A grid point of the model as the interpolation of a side reads it: its row (in the node table and the DOF map),
 // its position and its displacement system in the basic system.
@@ -142,9 +155,9 @@ struct AuxiliaryPoint
 // the other sign (wasm/test/validation/fasteners.test.mjs, section 4).
 //
 // Returns the message of a problem instead, as interpolatePiercing.
-[[nodiscard]] std::variant<PiercingMap, std::string> interpolateFootprint(base::Vec3 piercingPoint,
-                                                                          std::span<const SideGrid> grids,
-                                                                          std::span<const AuxiliaryPoint> points);
+[[nodiscard]] std::variant<PiercingMap, std::string> interpolateFootprint(
+    base::Vec3 piercingPoint, std::span<const SideGrid> grids, std::span<const AuxiliaryPoint> points,
+    input::SheetRotation rotation = input::SheetRotation::GridRotations);
 
 // The map of a side connected directly to a grid point of the model (Weld ALIGN): (u_P, θ_P) = (R·u, R·θ).
 [[nodiscard]] PiercingMap directGridMap(const base::Mat3& gridFrame);
@@ -164,7 +177,12 @@ struct SideInterpolation
     PiercingMap map;
 };
 
-// The interpolation of the side on rows `rows` of the table (the one row of its piercing point). The element
+// The problem of a model parameter FastenerSheetRotation that is not one of its two names (GridRotations, Slopes), or
+// nothing: the support check says it once, before any fastener is tied.
+[[nodiscard]] std::optional<std::string> sheetRotationParameterProblem(const input::ModelSnapshot& snapshot);
+
+// The interpolation of the side on rows `rows` of the table (the one row of its piercing point), with the rotation of
+// the sheet the table holds (input::FastenerPiercingTable::sheetRotation). The element
 // families, assembly::FastenerConstraints and reduction::FastenerPiercing all call this, so that they tie a side to the
 // element it pierces by the same map. Returns the message of a problem instead: no row, a grid point the lookup does
 // not find, the problems of interpolatePiercing.

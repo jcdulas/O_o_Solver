@@ -54,6 +54,65 @@ for (const sign of [-1, 1]) test(`Fastener joins two surface patches sign=${sign
   });
 });
 
+// Where a fastener reads the rotation of the sheet it pierces (Parameter FastenerSheetRotation). Two triangles of
+// 10 x 10, one above the other, 1 apart: the lower one clamped, the upper one held out of its plane and sheared by
+// 100. The fastener carries the shear over its length: a moment of 50 at each of its ends, about y. The clamped sheet
+// takes it by the moments of its grid points, shared by the shape functions at the piercing point (0.4, 0.3, 0.3), when
+// the fastener follows their rotations; by forces along z at the grid points 1 and 2, 50 / 10, when it follows the
+// slope of the sheet.
+function shearedFastener(parameters = []) {
+  const third = real(100 / 3);
+  return ["[case]", "SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2", "DisplacementOutput;All",
+    "SinglePointConstrForceOutput;All", "[model]", "Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.", "Node;3;;0.;10.;0.",
+    "Node;4;;0.;0.;1.", "Node;5;;10.;0.;1.", "Node;6;;0.;10.;1.", "Node;7;;3.;3.;0.5", "ShellTria3;1;1;1;2;3",
+    "ShellTria3;2;1;4;5;6", "ShellProp;1;1;2.;1;;1", "IsoMat;1;70000.;;0.3", "Fastener;30;30;Elements;1;2;7",
+    "FastenerProp;30;2.;;;1000.;1000.;1000.;100.;100.;100.", "SinglePointConstrList;1;123456;1;2;3",
+    "SinglePointConstrList;1;3456;4;5;6", ...[4, 5, 6].map((node) => `PointForceLoad;2;${node};;${third};1.;0.;0.`),
+    ...parameters, ""].join("\n");
+}
+function reaction(run, node, component) {
+  const table = run.nodalTables.find((t) => t.kind === "singlePointConstrForces");
+  assert.ok(table, "the forces of single-point constraint");
+  return table.values[table.ids.indexOf(node) * 6 + component];
+}
+test("a fastener follows the rotations of the grid points of its sheet, or its slopes when the model asks", () => {
+  const settle = (parameters) => withModel(shearedFastener(parameters), (model) => {
+    const run = solver.run(model, "statics");
+    assertFinite(run);
+    return run;
+  });
+  const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-6, `${what}: ${actual}`);
+  for (const parameters of [[], ["Parameter;FastenerSheetRotation;GridRotations"]]) {
+    const run = settle(parameters);
+    [0.4, 0.3, 0.3].forEach((share, k) => {
+      close(Math.abs(reaction(run, k + 1, 4)), 50 * share, `moment about y at grid point ${k + 1}`);
+      close(reaction(run, k + 1, 2), 0, `force along z at grid point ${k + 1}`);
+    });
+  }
+  const sloped = settle(["Parameter;FastenerSheetRotation;Slopes"]);
+  [5, 5, 0].forEach((force, k) => {
+    close(Math.abs(reaction(sloped, k + 1, 2)), force, `force along z at grid point ${k + 1}`);
+    close(reaction(sloped, k + 1, 3), 0, `moment about x at grid point ${k + 1}`);
+    close(reaction(sloped, k + 1, 4), 0, `moment about y at grid point ${k + 1}`);
+  });
+  close(reaction(sloped, 1, 2) + reaction(sloped, 2, 2), 0, "the two forces along z are a couple");
+  // Either way the sheets carry the whole shear, and the fastener the same force.
+  for (const run of [settle([]), sloped])
+    close(reaction(run, 1, 0) + reaction(run, 2, 0) + reaction(run, 3, 0), -100, "the shear at the clamped sheet");
+});
+
+test("a FastenerSheetRotation that is neither GridRotations nor Slopes is refused", () => {
+  withModel(shearedFastener(["Parameter;FastenerSheetRotation;Sometimes"]), (model) => {
+    const refusals = model.checkSupport("statics").refusals.filter((d) => d.code === "invalid-parameter");
+    assert.equal(refusals.length, 1, JSON.stringify(model.checkSupport("statics").refusals));
+    assert.equal(refusals[0].field, "FastenerSheetRotation");
+    assert.match(refusals[0].text, /GridRotations/);
+    assert.match(refusals[0].text, /Slopes/);
+    assert.match(refusals[0].text, /found Sometimes/);
+    assert.throws(() => solver.run(model, "statics"), /FastenerSheetRotation/);
+  });
+});
+
 for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [0.5, 1] }))
   test(`concentrated mass ${label(values)}`, () => {
     const { element, mass, weight } = values;
