@@ -113,20 +113,27 @@ elements::LayerOutput layerOutputOf(const std::string& tableKind)
          "; correct the element (its geometry, property or laminate) or leave it out of the response"}));
 }
 
-// The in-plane components of a shell's stress and strain rows (ShellRecovery's columns): the centre rows (fibre
-// distance or curvature first) and the ply rows.
+// The in-plane components of a shell's stress and strain rows (ShellRecovery's columns), the centre rows (fibre
+// distance or curvature first) and the ply rows, with the column that is a norm of them and its coefficients
+// (ItemForm): the von Mises value of a centre row, the largest shear of a ply row.
 struct PlaneColumns
 {
     std::array<const char*, 3> names;
+    const char* norm;
     double shearFactor;
     double scale;
+    double crossFactor;
+    double shearWeight;
 };
 // The equivalent (von Mises) strain: ⅔·√(e1² − e1·e2 + e2²) of the principal strains of (εx, εy, γxy/2).
 constexpr double STRAIN_VON_MISES_SCALE = 2.0 / 3.0;
-constexpr std::array<PlaneColumns, 4> PLANE_COLUMNS{{{{"oxx", "oyy", "txy"}, 1.0, 1.0},
-                                                     {{"exx", "eyy", "exy"}, 0.5, STRAIN_VON_MISES_SCALE},
-                                                     {{"o11", "o22", "t12"}, 1.0, 1.0},
-                                                     {{"e11", "e22", "e12"}, 0.5, STRAIN_VON_MISES_SCALE}}};
+constexpr const char* VON_MISES_COLUMN = "vonMises";
+constexpr const char* LARGEST_SHEAR_COLUMN = "maxShear";
+constexpr std::array<PlaneColumns, 4> PLANE_COLUMNS{
+    {{{"oxx", "oyy", "txy"}, VON_MISES_COLUMN, 1.0, 1.0, 1.0, 3.0},
+     {{"exx", "eyy", "exy"}, VON_MISES_COLUMN, 0.5, STRAIN_VON_MISES_SCALE, 1.0, 3.0},
+     {{"o11", "o22", "t12"}, LARGEST_SHEAR_COLUMN, 1.0, 0.5, 2.0, 4.0},
+     {{"e11", "e22", "e12"}, LARGEST_SHEAR_COLUMN, 0.5, 1.0, 2.0, 4.0}}};
 // The columns linear in u (affine under a thermal strain) of the shells' and plies' stress and strain rows (with the
 // in-plane components above) and of the rods' (RodFormulation: their margins are not).
 constexpr std::array<const char*, 9> SHELL_AFFINE_COLUMNS{
@@ -139,7 +146,7 @@ constexpr std::array<const char*, 2> ROD_AFFINE_COLUMNS{"axial", "torsion"};
 }
 
 // The form of the item at `column` of row `index` (ItemForm), from the columns of its block: a shell's or ply's rows
-// hold the in-plane components of one of PLANE_COLUMNS and a "vonMises" column, a rod's are those of RodFormulation.
+// hold the in-plane components of one of PLANE_COLUMNS and its norm column, a rod's are those of RodFormulation.
 ItemForm formOf(const elements::ElementResultBlock& block, std::size_t index, std::size_t column)
 {
     const std::vector<std::string>& names = block.columns();
@@ -149,12 +156,10 @@ ItemForm formOf(const elements::ElementResultBlock& block, std::size_t index, st
     const bool isRod = (names.size() == 2 || names.size() == 4) && names[0] == "axial";
     if (isRod)
         return isNamed(name, ROD_AFFINE_COLUMNS) ? ItemForm{ItemForm::Kind::Affine} : ItemForm{};
-    if (std::find(names.begin(), names.end(), "vonMises") == names.end())
-        return {};
     for (const PlaneColumns& plane : PLANE_COLUMNS)
     {
         std::array<std::size_t, 3> at{};
-        bool hasAll = true;
+        bool hasAll = std::find(names.begin(), names.end(), plane.norm) != names.end();
         for (std::size_t k = 0; k < 3 && hasAll; ++k)
         {
             const auto found = std::find(names.begin(), names.end(), plane.names[k]);
@@ -163,11 +168,15 @@ ItemForm formOf(const elements::ElementResultBlock& block, std::size_t index, st
         }
         if (!hasAll)
             continue;
-        if (name == "vonMises")
+        if (name == plane.norm)
         {
             const std::span<const double> row = block.values(index);
-            return {
-                ItemForm::Kind::PlaneVonMises, {row[at[0]], row[at[1]], row[at[2]]}, plane.shearFactor, plane.scale};
+            return {ItemForm::Kind::PlaneVonMises,
+                    {row[at[0]], row[at[1]], row[at[2]]},
+                    plane.shearFactor,
+                    plane.scale,
+                    plane.crossFactor,
+                    plane.shearWeight};
         }
         const bool isComponent = std::any_of(plane.names.begin(), plane.names.end(),
                                              [&](const char* component) { return name == component; });

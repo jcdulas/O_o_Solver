@@ -35,10 +35,11 @@ struct ElementItemSpec
 // How an element item depends on the displacements, where its column says so:
 // - Affine: a component of a shell's stresses or strains (σx, σy, τxy; a ply's σ1, σ2, τ12, τ1z, τ2z; the strains
 //   likewise; the fibre distance) or of a rod's (axial, torsion): linear in u, affine under a thermal strain;
-// - PlaneVonMises: a shell's or a ply's von Mises stress or strain, the function of its row's in-plane components it is
-//   (ShellRecovery: the von Mises of the principal values of (a, b, k·c)): vm = scale·√(a² + b² − a·b + 3·(k·c)²), a, b
-//   the normal and c the shear component (σx, σy, τxy; or the strains εx, εy, γxy with k = ½ and scale = ⅔, the
-//   equivalent strain), each affine in u;
+// - PlaneVonMises: a shell's von Mises stress or strain or a ply's largest shear, the function of its row's in-plane
+//   components it is (ShellRecovery): scale·√(a² + b² − m·a·b + n·(k·c)²), a, b the normal and c the shear component,
+//   each affine in u. The von Mises value has m = 1 and n = 3 (σx, σy, τxy; or the strains εx, εy, γxy with k = ½ and
+//   scale = ⅔, the equivalent strain); the largest shear of a ply m = 2 and n = 4 (scale = ½ for its stresses; k = ½
+//   and scale = 1 for its strains): elements::ColumnForm;
 // - Other: any other item (a principal value, an angle, a margin, a strain energy, a failure index, another family).
 struct ItemForm
 {
@@ -52,6 +53,8 @@ struct ItemForm
     std::array<double, 3> components{}; // a, b, c of a PlaneVonMises item
     double shearFactor = 1.0;           // k
     double scale = 1.0;
+    double crossFactor = 1.0; // m
+    double shearWeight = 3.0; // n
 };
 
 // A writable copy of the model's displacements in the DofMap's order (six per grid point row, then the scalar points,

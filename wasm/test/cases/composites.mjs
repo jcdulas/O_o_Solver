@@ -138,6 +138,27 @@ test("the plies of a stack of one material carry the parabola of a homogeneous p
   assert.ok(Number.isNaN(indices[3].bondFailureIndex), "the top ply has no bond above it");
 });
 
+// The last column of a ply row is the largest shear of its in-plane components: the radius of Mohr's circle for the
+// stresses, its diameter for the strains, whose shear component is the engineering one.
+test("a ply row ends with its largest shear: (s1 - s2)/2 for the stresses, e1 - e2 for the strains", () => {
+  const section = [laminate({ angles: [0, 45, 90, -45], thickness: 0.25 }), plyMaterial(10)];
+  const run = solve(strip({ section, outputs: ["StressOutput;All", "StrainOutput;All"] }));
+  const stresses = plyRows(run, "stress");
+  const strains = plyRows(run, "strain");
+  assert.equal(stresses.length, 4);
+  assert.equal(strains.length, 4);
+  assert.ok(!("vonMises" in stresses[0]) && !("vonMises" in strains[0]));
+  for (const row of stresses) {
+    assert.ok(row.maxShear > 0, `ply ${row.ply} is loaded`);
+    assertRatio(row.maxShear, (row.major - row.minor) / 2, 1e-12, `ply ${row.ply}: half the principal difference`);
+    assertRatio(row.maxShear, Math.hypot((row.o11 - row.o22) / 2, row.t12), 1e-12, `ply ${row.ply}: Mohr's radius`);
+  }
+  for (const row of strains) {
+    assertRatio(row.maxShear, row.major - row.minor, 1e-12, `ply ${row.ply}: the principal difference`);
+    assertRatio(row.maxShear, Math.hypot(row.e11 - row.e22, row.e12), 1e-12, `ply ${row.ply}: Mohr's diameter`);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. The failure indices and the strength ratios.
 //

@@ -540,6 +540,35 @@ test("a ply response whose lamina is not an integer is refused", () => {
   }, /ownerKind = Elements .* or a property card of the model .*, found Element/);
 });
 
+// The last item of a ply row (item 11) is the largest shear of the ply: half the difference of its principal
+// stresses, and the difference of its principal strains (the engineering shear). Its derivative along the thickness
+// of a ply is the chain rule over the in-plane components of the row.
+test("the largest shear of a ply is half the difference of its principal stresses, with its derivative", () => {
+  // Two plies at 0 and 45 degrees under bending: the three in-plane components of each ply are not zero.
+  const text = plateDeck({ property: ["CompProp;1;;;;;;;;1;0.1;0.;Yes;1;0.1;45.;Yes",
+    "OrthoMat2D;1;1.3e11;9.e9;0.3;5.e9;5.e9;3.e9;1600."] });
+  const item = (id, type, code, lamina) =>
+    ({ id, type, propertyType: "Elements", attributeA: code, attributeB: lamina, targets: [1] });
+  const built = declared(text, "ply-shear", {
+    variables: [{ id: 1, initialValue: 0.1, lower: 0.05, upper: 0.2 }, { id: 2, initialValue: 0.1, lower: 0.05, upper: 0.2 }],
+    relations: [{ ...relation(1, "property", "CompProp", 1, "plyThickness"), fieldItem: 0 },
+      { ...relation(2, "property", "CompProp", 1, "plyThickness"), fieldItem: 1 }],
+    responses: [item(11, "CompositeStress", 9, 1), item(12, "CompositeStress", 10, 1), item(13, "CompositeStress", 11, 1),
+      item(14, "CompositeStress", 11, 2), item(21, "CompositeStrain", 9, 2), item(22, "CompositeStrain", 10, 2),
+      item(23, "CompositeStrain", 11, 2)],
+  }, {}, false);
+  try {
+    const point = built.problem.evaluate();
+    try {
+      const value = (id) => point.values().responses.find((response) => response.id === id).values[0];
+      assert.ok(value(13) > 0 && value(14) > 0 && value(23) > 0, "the plies are sheared");
+      near(value(13), (value(11) - value(12)) / 2, 1e-12, value(13));
+      near(value(23), value(21) - value(22), 1e-12, value(23));
+    } finally { point.delete(); }
+    assertGradients(built.problem, [0.1, 0.1], GRADIENT_TOLERANCE);
+  } finally { built.dispose(); }
+});
+
 // --- 9. A Hessian-vector product weighted on a share of the strain energy --------------------------------------------
 
 // The share of an element in the strain energy of the model (item 3 of a StrainEnergy response) has second

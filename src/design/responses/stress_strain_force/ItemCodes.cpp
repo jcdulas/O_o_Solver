@@ -139,9 +139,13 @@ constexpr std::array<ItemColumn, 6> BUSH_STRESS_ITEMS{
     {{2, "tx"}, {3, "ty"}, {4, "tz"}, {5, "rx"}, {6, "ry"}, {7, "rz"}}};
 constexpr std::array<ItemColumn, 6> BUSH_FORCE_ITEMS{
     {{2, "fx"}, {3, "fy"}, {4, "fz"}, {5, "mx"}, {6, "my"}, {7, "mz"}}};
-constexpr std::array<ItemColumn, 7> BUSH_1D_RESULT_ITEMS{
-    {{2, "elementForce"}, {3, "axialDisplacement"}, {4, "axialVelocity"}, {5, "axialStress"},
-     {6, "axialStrain"}, {7, "plasticStrain"}, {8, "isFailed"}}};
+constexpr std::array<ItemColumn, 7> BUSH_1D_RESULT_ITEMS{{{2, "elementForce"},
+                                                          {3, "axialDisplacement"},
+                                                          {4, "axialVelocity"},
+                                                          {5, "axialStress"},
+                                                          {6, "axialStrain"},
+                                                          {7, "plasticStrain"},
+                                                          {8, "isFailed"}}};
 constexpr std::array<ItemColumn, 6> FASTENER_STRESS_ITEMS{
     {{2, "forceX"}, {3, "forceY"}, {4, "forceZ"}, {5, "momentX"}, {6, "momentY"}, {7, "momentZ"}}};
 constexpr std::array<ItemColumn, 8> GAP_FORCE_ITEMS{
@@ -156,7 +160,7 @@ constexpr std::array<ItemColumn, 9> PLY_STRESS_ITEMS{{{3, "o11"},
                                                       {8, "angle"},
                                                       {9, "major"},
                                                       {10, "minor"},
-                                                      {11, "vonMises"}}};
+                                                      {11, "maxShear"}}};
 constexpr std::array<ItemColumn, 9> PLY_STRAIN_ITEMS{{{3, "e11"},
                                                       {4, "e22"},
                                                       {5, "e12"},
@@ -165,7 +169,7 @@ constexpr std::array<ItemColumn, 9> PLY_STRAIN_ITEMS{{{3, "e11"},
                                                       {8, "angle"},
                                                       {9, "major"},
                                                       {10, "minor"},
-                                                      {11, "vonMises"}}};
+                                                      {11, "maxShear"}}};
 constexpr std::array<ItemColumn, 2> PLY_FAILURE_ITEMS{{{5, FAILURE_INDEX_COLUMN}, {7, BOND_FAILURE_INDEX_COLUMN}}};
 
 // The strain energy of an element (StiffnessRecovery's strain energy table).
@@ -201,7 +205,8 @@ Family familyOf(std::string_view card)
         return Family::ShellCornerFormat;
     if (card == "ShearPanel4")
         return Family::ShearPanel4;
-    if (card == "SpringDofProperty" || card == "SpringDofInline" || card == "SpringScalarProperty" || card == "SpringScalarInline")
+    if (card == "SpringDofProperty" || card == "SpringDofInline" || card == "SpringScalarProperty" ||
+        card == "SpringScalarInline")
         return Family::Spring;
     if (card == "Bushing")
         return Family::Bushing;
@@ -345,22 +350,26 @@ std::optional<ItemLocation> barStationLocation(const ItemLocation& source)
     ItemLocation result = source;
     result.place = ItemPlace::EndA;
     const auto& name = source.column;
-    if (name.size() == 3 && (name.front() == 's' || name.front() == 'e') &&
-        name[1] >= '1' && name[1] <= '4' && (name.back() == 'a' || name.back() == 'b'))
+    if (name.size() == 3 && (name.front() == 's' || name.front() == 'e') && name[1] >= '1' && name[1] <= '4' &&
+        (name.back() == 'a' || name.back() == 'b'))
     {
         constexpr std::array<std::string_view, 4> POINTS{"sxc", "sxd", "sxe", "sxf"};
         result.column = POINTS[static_cast<std::size_t>(name[1] - '1')];
         result.place = name.back() == 'a' ? ItemPlace::EndA : ItemPlace::EndB;
         return result;
     }
-    if (name == "bendingMomentA1" || name == "bendingMomentB1") result.column = "bendingMoment1";
-    else if (name == "bendingMomentA2" || name == "bendingMomentB2") result.column = "bendingMoment2";
-    else if (name == "smaxa" || name == "smaxb" || name == "emaxa" || name == "emaxb") result.column = "smax";
-    else if (name == "smina" || name == "sminb" || name == "emina" || name == "eminb") result.column = "smin";
+    if (name == "bendingMomentA1" || name == "bendingMomentB1")
+        result.column = "bendingMoment1";
+    else if (name == "bendingMomentA2" || name == "bendingMomentB2")
+        result.column = "bendingMoment2";
+    else if (name == "smaxa" || name == "smaxb" || name == "emaxa" || name == "emaxb")
+        result.column = "smax";
+    else if (name == "smina" || name == "sminb" || name == "emina" || name == "eminb")
+        result.column = "smin";
     else if (name != "axial" && name != "shear1" && name != "shear2" && name != "torque")
         return std::nullopt;
-    if (name == "bendingMomentB1" || name == "bendingMomentB2" ||
-        name == "smaxb" || name == "sminb" || name == "emaxb" || name == "eminb")
+    if (name == "bendingMomentB1" || name == "bendingMomentB2" || name == "smaxb" || name == "sminb" ||
+        name == "emaxb" || name == "eminb")
         result.place = ItemPlace::EndB;
     return result;
 }

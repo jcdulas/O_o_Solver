@@ -512,7 +512,7 @@ function compareRuns(reference, other, map = {}) {
       for (let c = 0; c < width; ++c) {
         const cls = classes[c];
         if (!cls) continue;
-        if (invariantsOnly && !/vonMises|^o?max|^o?min|major|minor|principal|pressure|strainEnergy|percent/i.test(
+        if (invariantsOnly && !/vonMises|maxShear|^o?max|^o?min|major|minor|principal|pressure|strainEnergy|percent/i.test(
           table.components[c])) continue;
         const bent = curvature && cls.name === "strain";
         const exponent = bent ? -1 : cls.exponent;

@@ -5,12 +5,12 @@
 // subcases with their displacements and factorised systems, the pseudo-loads. Not part of the public headers: it is
 // included by the sources of the design module only.
 
-#include "oos/assembly/assemble/ElementVolumes.hpp"
 #include "EigenItems.hpp"
 #include "FormulationShape.hpp"
 #include "ModalItems.hpp"
 #include "TrimItems.hpp"
 #include "oos/assembly/assemble/ElementSet.hpp"
+#include "oos/assembly/assemble/ElementVolumes.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
 #include "oos/assembly/constraints/RigidElementEquations.hpp"
@@ -135,17 +135,19 @@ inline void checkValue(const ResponseValues& values, std::size_t item, double re
     return std::abs(scale) * sum;
 }
 
-// The rate of a plane von Mises item (ItemForm) from the rates of its components: with
-// Q = a² + b² − a·b + 3·(k·c)² and vm = s·√Q, dvm = s·dQ / (2·√Q), dQ = (2a − b)·da + (2b − a)·db + 6·k²·c·dc. At
-// vm = 0 the item has no derivative (a cone): 0, as the central differences of the item give it (vm(u ± h) equal).
+// The rate of a plane norm item (ItemForm: a von Mises value, the largest shear of a ply) from the rates of its
+// components: with Q = a² + b² − m·a·b + n·(k·c)² and vm = s·√Q, dvm = s·dQ / (2·√Q),
+// dQ = (2a − m·b)·da + (2b − m·a)·db + 2·n·k²·c·dc. At vm = 0 the item has no derivative (a cone): 0, as the central
+// differences of the item give it (vm(u ± h) equal).
 [[nodiscard]] inline double planeVonMisesRate(const ItemForm& terms, const std::array<double, 3>& rates)
 {
     const auto [a, b, c] = terms.components;
-    const double k = terms.shearFactor;
-    const double q = a * a + b * b - a * b + 3.0 * k * k * c * c;
+    const double m = terms.crossFactor;
+    const double shear = terms.shearWeight * terms.shearFactor * terms.shearFactor; // n·k²
+    const double q = a * a + b * b - m * a * b + shear * c * c;
     if (!(q > 0.0))
         return 0.0;
-    const double dq = (2.0 * a - b) * rates[0] + (2.0 * b - a) * rates[1] + 6.0 * k * k * c * rates[2];
+    const double dq = (2.0 * a - m * b) * rates[0] + (2.0 * b - m * a) * rates[1] + 2.0 * shear * c * rates[2];
     return terms.scale * dq / (2.0 * std::sqrt(q));
 }
 
@@ -168,7 +170,7 @@ struct SubcaseState
     bool hasInertialLoads = false;
     bool hasDistributedLoads =
         false; // a PointsPressureLoad, BeamDistributedLoad, ShellPressureLoad or FacePressureLoad in its load set
-    bool hasConcentratedLoads = false;                         // a FORCE, MOMENT or their variants, a ScalarPointLoad
+    bool hasConcentratedLoads = false; // a FORCE, MOMENT or their variants, a ScalarPointLoad
     // Forces read as tractions along the edges of the shells of the element formulation: loads that follow the
     // positions of the grid points of these edges (assembly::LoadVectorBuilder::readsForcesAlongEdges).
     bool hasEdgeReadForces = false;
@@ -1224,9 +1226,9 @@ protected:
     void addFormulationShapeTerms(std::size_t q, const FieldValue& quantity, const LazyFieldPerturbation& lazy,
                                   const std::vector<ElementRef>& reached)
     {
-        const bool reachesFormulation = std::any_of(
-            reached.begin(), reached.end(),
-            [&](const ElementRef& element) { return m_set.batches()[element.batch].view.formulation() != nullptr; });
+        const bool reachesFormulation =
+            std::any_of(reached.begin(), reached.end(), [&](const ElementRef& element)
+                        { return m_set.batches()[element.batch].view.formulation() != nullptr; });
         if (!reachesFormulation)
             return;
         const auto& perturbation = lazy.get();
@@ -2866,8 +2868,9 @@ protected:
                 // SolidProp resolves isotropic elasticity from E and nu. A defaulted G changes no solid facet.
                 // When the material also reaches a beam or shell its G contribution must still be propagated.
                 const bool onlyUnusedShear = m_in.targets->derivesOnlyShearModulus(r) && !elements.empty() &&
-                    !hasExternalUnits() && std::all_of(elements.begin(), elements.end(),
-                                                      [&](const ElementRef& ref) { return isSolidElement(ref); });
+                                             !hasExternalUnits() &&
+                                             std::all_of(elements.begin(), elements.end(),
+                                                         [&](const ElementRef& ref) { return isSolidElement(ref); });
                 const bool isPlainCell = isDirectFieldTarget(relation, (*m_in.targets)[r]) &&
                                          (!m_in.targets->hasDerivedMaterial(r) || onlyUnusedShear) &&
                                          (!derivedGroup || m_in.targets->derivedProperties().isLaminate(*derivedGroup));
@@ -3018,10 +3021,11 @@ protected:
             // transfer rate only, below: with a trim that differentiates nothing here (no direction) their term
             // D_aᵀ·R_b + D_bᵀ·R_a would be left out of dλ/dx, as without a trim, which is refused above.
             if (m_eigen && !m_eigen->isEmpty() && m_trim && m_trim->isEmpty())
-                unsupported("the load factor and buckling displacement responses take the derivative of its moving "
-                            "constraint equations with the responses of a SAERO subcase only, and none is "
-                            "differentiated here; keep the grid points of the element moving together, or leave the "
-                            "buckling responses out of these gradients");
+                unsupported(
+                    "the load factor and buckling displacement responses take the derivative of its moving "
+                    "constraint equations with the responses of a SAERO subcase only, and none is "
+                    "differentiated here; keep the grid points of the element moving together, or leave the "
+                    "buckling responses out of these gradients");
             base::DiagnosticSink sink;
             if (!assembly::RigidElementEquations(m_dofMap).interpolationDerivative(
                     table, element.beginRow, element.endRow, velocity, rates.emplace_back(), sink))
@@ -3221,22 +3225,23 @@ protected:
                 { return massDerivativeOf(modalMatrices, options, modalCounts); };
                 if (m_eigen)
                     m_eigen->addElement(q, family, use, terms.stiffness, modalStiffness, modalMass,
-                                        [&](const elements::NodalDisplacements& preload) {
+                                        [&](const elements::NodalDisplacements& preload)
+                                        {
                                             return differentialDerivativeOf(family, batch.view, element.row, designed,
                                                                             differences, preload);
                                         });
                 if (m_trim)
-                    m_trim->addElement(
-                        q, family, batch.view.elementId(element.row), use, terms.stiffness,
-                        [&](const elements::MassOptions& options)
-                        {
-                            const ElementMatrices matrices{family, batch.view, element.row, designed, differences};
-                            DerivativeCounts counts;
-                            auto mass = massDerivativeOf(matrices, options, counts);
-                            m_report.analyticDerivatives += counts.analytic;
-                            m_report.elementDerivatives += counts.differenced;
-                            return mass;
-                        });
+                    m_trim->addElement(q, family, batch.view.elementId(element.row), use, terms.stiffness,
+                                       [&](const elements::MassOptions& options)
+                                       {
+                                           const ElementMatrices matrices{family, batch.view, element.row, designed,
+                                                                          differences};
+                                           DerivativeCounts counts;
+                                           auto mass = massDerivativeOf(matrices, options, counts);
+                                           m_report.analyticDerivatives += counts.analytic;
+                                           m_report.elementDerivatives += counts.differenced;
+                                           return mass;
+                                       });
                 if (m_modal && !m_modal->isEmpty())
                     m_modal->addElement(q, element, use, modalStiffness, modalMass, designed, perturbation);
                 m_report.analyticDerivatives += modalCounts.analytic;
@@ -4025,7 +4030,8 @@ protected:
     // that moves the reference point of WEIGHT (PARAM WeightReferenceNode) changes the moments of every element about
     // it: then every element is taken, about the reference of each side.
     void differenceMassItems(const FieldValue& quantity, const LazyFieldPerturbation& perturbation,
-                             const std::set<ElementRef>& affectedSet, bool isShape, const elements::DesignedField* designed)
+                             const std::set<ElementRef>& affectedSet, bool isShape,
+                             const elements::DesignedField* designed)
     {
         if (m_massItems.empty())
             return;

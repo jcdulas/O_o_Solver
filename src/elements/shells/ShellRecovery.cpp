@@ -228,6 +228,19 @@ std::vector<ColumnForm> shellOutputColumnForms(ElementOutput output)
     return {};
 }
 
+namespace
+{
+
+// The form of the last column of a ply row, the largest shear of its in-plane components (columns 0, 1, 2): half the
+// diameter of Mohr's circle for the stresses, (σ1 − σ2)/2; the whole diameter for the strains, whose shear component
+// is the engineering one (γ12 = 2·ε12), ε1 − ε2.
+[[nodiscard]] ColumnForm plyLargestShearForm(bool isStress)
+{
+    return ColumnForm::planeLargestShear({0, 1, 2}, isStress ? 1.0 : 0.5, isStress ? 0.5 : 1.0);
+}
+
+} // namespace
+
 std::vector<ColumnForm> laminateOutputColumnForms(LayerOutput output)
 {
     const ColumnForm linear = ColumnForm::linear();
@@ -235,13 +248,9 @@ std::vector<ColumnForm> laminateOutputColumnForms(LayerOutput output)
     switch (output)
     {
     case LayerOutput::Stresses:
-        return {linear, linear, linear,
-                linear, linear, other,
-                other,  other,  ColumnForm::planeVonMises({0, 1, 2}, 1.0, 1.0)};
+        return {linear, linear, linear, linear, linear, other, other, other, plyLargestShearForm(true)};
     case LayerOutput::Strains:
-        return {linear, linear, linear,
-                linear, linear, other,
-                other,  other,  ColumnForm::planeVonMises({0, 1, 2}, 0.5, STRAIN_VON_MISES_SCALE)};
+        return {linear, linear, linear, linear, linear, other, other, other, plyLargestShearForm(false)};
     case LayerOutput::FailureIndices:
     case LayerOutput::StrengthRatios:
         return {other, other, other};
@@ -522,9 +531,9 @@ std::vector<std::string> laminateOutputColumns(LayerOutput output)
     switch (output)
     {
     case LayerOutput::Stresses:
-        return {"o11", "o22", "t12", "t1z", "t2z", "angle", "major", "minor", "vonMises"};
+        return {"o11", "o22", "t12", "t1z", "t2z", "angle", "major", "minor", "maxShear"};
     case LayerOutput::Strains:
-        return {"e11", "e22", "e12", "e1z", "e2z", "angle", "major", "minor", "vonMises"};
+        return {"e11", "e22", "e12", "e1z", "e2z", "angle", "major", "minor", "maxShear"};
     case LayerOutput::FailureIndices:
         return {"failureIndex", "bondFailureIndex", "elementFailureIndex"};
     case LayerOutput::StrengthRatios:
@@ -732,15 +741,16 @@ void appendFailureRows(ElementResultBlock& block, std::int64_t row, std::int32_t
 }
 
 // A ply row of stresses or strains (appendLaminateRows): the in-plane and transverse components, the angle and the
-// principal values of the in-plane ones and their von Mises value.
+// principal values of the in-plane ones and their largest shear: (σ1 − σ2)/2 for the stresses, the engineering shear
+// ε1 − ε2 for the strains (plyLargestShearForm).
 [[nodiscard]] std::array<double, 9> laminateRow(bool isStress, const std::array<double, 3>& plane,
                                                 const std::array<double, 2>& shear)
 {
     const Principal principal =
         isStress ? principalOf(plane[0], plane[1], plane[2]) : principalOf(plane[0], plane[1], 0.5 * plane[2]);
-    const double vonMises = isStress ? planeVonMises(principal) : STRAIN_VON_MISES_SCALE * planeVonMises(principal);
-    return {plane[0],        plane[1],        plane[2], shear[0], shear[1], principal.angleInDegrees,
-            principal.major, principal.minor, vonMises};
+    const double largestShear = (isStress ? 0.5 : 1.0) * (principal.major - principal.minor);
+    return {plane[0],        plane[1],        plane[2],    shear[0], shear[1], principal.angleInDegrees,
+            principal.major, principal.minor, largestShear};
 }
 
 } // namespace
@@ -900,8 +910,7 @@ void appendLaminateRowRates(ElementResultBlock& block, std::int64_t row, std::in
         return;
     }
     const bool isStress = output == LayerOutput::Stresses;
-    const ColumnForm form =
-        ColumnForm::planeVonMises({0, 1, 2}, isStress ? 1.0 : 0.5, isStress ? 1.0 : STRAIN_VON_MISES_SCALE);
+    const ColumnForm form = plyLargestShearForm(isStress);
     for (std::size_t k = 0; k < laminate.plies.size(); ++k)
     {
         const LaminatePly& ply = laminate.plies[k];

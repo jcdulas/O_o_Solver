@@ -90,7 +90,7 @@ struct TableShaping
 };
 
 // The plane-stress components a von Mises column can be turned into a maximum shear from: the shells' element-frame
-// stresses (oxx, oyy, txy) and the plies' (o11, o22, t12).
+// stresses (oxx, oyy, txy). The rows of the plies hold their largest shear already (ShellRecovery).
 struct PlaneStressColumns
 {
     std::size_t normal1 = 0;
@@ -111,15 +111,11 @@ std::optional<PlaneStressColumns> planeStressColumnsOf(const std::vector<std::st
     const std::optional<std::size_t> vonMises = find("vonMises");
     if (!vonMises)
         return std::nullopt;
-    for (const auto& names :
-         {std::array<std::string_view, 3>{"oxx", "oyy", "txy"}, std::array<std::string_view, 3>{"o11", "o22", "t12"}})
-    {
-        const std::optional<std::size_t> a = find(names[0]);
-        const std::optional<std::size_t> b = find(names[1]);
-        const std::optional<std::size_t> s = find(names[2]);
-        if (a && b && s)
-            return PlaneStressColumns{*a, *b, *s, *vonMises};
-    }
+    const std::optional<std::size_t> a = find("oxx");
+    const std::optional<std::size_t> b = find("oyy");
+    const std::optional<std::size_t> s = find("txy");
+    if (a && b && s)
+        return PlaneStressColumns{*a, *b, *s, *vonMises};
     return std::nullopt;
 }
 
@@ -321,9 +317,9 @@ bool ElementKindSelection::selectsSameAs(const ElementKindSelection& other) cons
 
 bool ElementOutputSelection::selectsSameAs(const ElementOutputSelection& other) const
 {
-    const bool isSameScope = gridPointScope == other.gridPointScope ||
-                             (gridPointScope != nullptr && other.gridPointScope != nullptr &&
-                              *gridPointScope == *other.gridPointScope);
+    const bool isSameScope =
+        gridPointScope == other.gridPointScope ||
+        (gridPointScope != nullptr && other.gridPointScope != nullptr && *gridPointScope == *other.gridPointScope);
     return stress.selectsSameAs(other.stress) && strain.selectsSameAs(other.strain) &&
            forces.selectsSameAs(other.forces) && isStrainAtFibres == other.isStrainAtFibres &&
            isMaximumShear == other.isMaximumShear && isSameScope && gridPoints.selectsSameAs(other.gridPoints);
@@ -543,8 +539,7 @@ bool recoverLayerKind(const assembly::AssemblyBatch& batch, const KindOfLayerTab
         kind.output == elements::LayerOutput::Strains ? chosen.strain : chosen.stress;
     if (!kindSelection.isRequested)
         return false;
-    const std::vector<elements::ElementRange> layerRanges =
-        selectedRanges(batch.view, kindSelection, {}, rangeLength);
+    const std::vector<elements::ElementRange> layerRanges = selectedRanges(batch.view, kindSelection, {}, rangeLength);
     std::vector<ChargedBlock> layers(layerRanges.size()); // bounded by the ranges of the batch
     runTasks(pool, layerRanges.size(),
              [&](std::size_t r)
@@ -592,8 +587,7 @@ KindTablesOfCase recoverKindsTogether(const assembly::AssemblyBatch& batch, cons
     std::vector<AskedKind> asked; // bounded by the kinds
     for (std::size_t k = 0; k < KINDS.size(); ++k)
         if (const std::optional<KindPlan> plan = planOf(batch, KINDS[k], chosen); plan && isIncluded[k])
-            asked.push_back(
-                {k, KINDS[k].kind, plan->recoveryOutput(), plan->selection, plan->shaping, plan});
+            asked.push_back({k, KINDS[k].kind, plan->recoveryOutput(), plan->selection, plan->shaping, plan});
     for (std::size_t k = 0; k < LAYER_KINDS.size(); ++k)
     {
         const KindOfLayerTable& kind = LAYER_KINDS[k];
@@ -1458,8 +1452,8 @@ void ElementResultBuilder::buildCases(std::span<const std::int32_t> subcases,
         for (std::size_t c = 0; c < subcases.size(); ++c)
         {
             if (hasTogether && lineLoadsOf(c, b).empty() && stationRows.empty())
-                togetherTables[c] = recoverKindsTogether(batch, chosen, isTogether, subcases[c], cases[c], rangeLength,
-                                                         budget, pool);
+                togetherTables[c] =
+                    recoverKindsTogether(batch, chosen, isTogether, subcases[c], cases[c], rangeLength, budget, pool);
             for (std::size_t k = 0; k < KINDS.size(); ++k)
             {
                 if (!plans[k])

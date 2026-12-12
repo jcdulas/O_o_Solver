@@ -15,10 +15,12 @@ namespace oos::elements
 // How a recovered column depends on the displacements of its element:
 // - Linear: affine in u, its constant part the thermal strains of the subcase or a value no displacement changes (a
 //   fibre distance): value(u) = value(0) + Σ_d slope_d·u_d exactly, the slopes those of RecoverySlopes;
-// - PlaneVonMises: the von Mises function of three Linear columns a, b (the normal components) and c (the shear) of the
-//   same row, scale·√(a² + b² − a·b + 3·(k·c)²) (ShellRecovery: k = 1 and scale = 1 for the stresses; k = ½ and
-//   scale = ⅔ for the strains, the equivalent strain of the result tables), whose rate follows from theirs by the
-//   chain rule;
+// - PlaneVonMises: a norm of three Linear columns a, b (the normal components) and c (the shear) of the same row,
+//   scale·√(a² + b² − m·a·b + n·(k·c)²), whose rate follows from theirs by the chain rule. With m = 1 and n = 3 it is
+//   the von Mises value (ShellRecovery: k = 1 and scale = 1 for the stresses; k = ½ and scale = ⅔ for the strains,
+//   the equivalent strain of the result tables). With m = 2 and n = 4 it is the diameter of Mohr's circle,
+//   √((a − b)² + (2·k·c)²): the largest shear of a ply (planeLargestShear: scale = ½ for the stresses, (σ1 − σ2)/2;
+//   k = ½ and scale = 1 for the strains, the engineering shear ε1 − ε2);
 // - Other: any other column (a principal value, an angle, a margin, a failure index), which slopes do not give.
 struct ColumnForm
 {
@@ -32,6 +34,8 @@ struct ColumnForm
     std::array<std::size_t, 3> components{}; // the columns a, b, c of a PlaneVonMises
     double shearFactor = 1.0;                // k
     double scale = 1.0;
+    double crossFactor = 1.0; // m, the factor of the product a·b: 1 for the von Mises value, 2 for the largest shear
+    double shearWeight = 3.0; // n, the factor of (k·c)²: 3 for the von Mises value, 4 for the largest shear
 
     [[nodiscard]] static constexpr ColumnForm linear() noexcept { return {Kind::Linear, {}, 1.0, 1.0}; }
     [[nodiscard]] static constexpr ColumnForm other() noexcept { return {}; }
@@ -40,18 +44,24 @@ struct ColumnForm
     {
         return {Kind::PlaneVonMises, components, shearFactor, scale};
     }
+    // The largest shear of the plane state (a, b, k·c): scale·√((a − b)² + (2·k·c)²).
+    [[nodiscard]] static constexpr ColumnForm planeLargestShear(std::array<std::size_t, 3> components,
+                                                                double shearFactor, double scale) noexcept
+    {
+        return {Kind::PlaneVonMises, components, shearFactor, scale, 2.0, 4.0};
+    }
 };
 
-// The rate of a plane von Mises value (ColumnForm::Kind::PlaneVonMises) from the values (a, b, c) of its components
-// and their rates: with q = a² + b² − a·b + 3·(k·c)², vm = scale·√q and
-//   d(vm) = scale·((2a − b)·da + (2b − a)·db + 6·k²·c·dc) / (2·√q);
-// zero at q = 0, where the function has no derivative (a state at rest: the von Mises value is 0 on every side).
+// The rate of a plane norm (ColumnForm::Kind::PlaneVonMises) from the values (a, b, c) of its components and their
+// rates: with q = a² + b² − m·a·b + n·(k·c)², vm = scale·√q and
+//   d(vm) = scale·((2a − m·b)·da + (2b − m·a)·db + 2·n·k²·c·dc) / (2·√q);
+// zero at q = 0, where the function has no derivative (a state at rest: the norm is 0 on every side).
 [[nodiscard]] double planeVonMisesRate(const ColumnForm& form, const std::array<double, 3>& values,
                                        const std::array<double, 3>& rates) noexcept;
 
 // The second derivative of a plane von Mises value along two directions A and B, from the rates of its
 // components along each (`ratesA`, `ratesB`) and their second derivative along both (`second`): with ∇q and the
-// constant Hessian H_q = [2 −1 0; −1 2 0; 0 0 6k²] of q,
+// constant Hessian H_q = [2 −m 0; −m 2 0; 0 0 2·n·k²] of q,
 //   d²(vm) = scale·(d²q/(2·√q) − dq_A·dq_B/(4·q^{3/2})),  d²q = r_Aᵀ·H_q·r_B + ∇q·second,  dq_X = ∇q·r_X;
 // zero at q = 0, as the rate.
 [[nodiscard]] double planeVonMisesSecondRate(const ColumnForm& form, const std::array<double, 3>& values,

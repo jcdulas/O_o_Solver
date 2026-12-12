@@ -11,11 +11,12 @@ double planeVonMisesRate(const ColumnForm& form, const std::array<double, 3>& va
     const double a = values[0];
     const double b = values[1];
     const double c = values[2];
-    const double k = form.shearFactor;
-    const double q = a * a + b * b - a * b + 3.0 * k * k * c * c;
+    const double m = form.crossFactor;
+    const double shear = form.shearWeight * form.shearFactor * form.shearFactor; // n·k²
+    const double q = a * a + b * b - m * a * b + shear * c * c;
     if (!(q > 0.0))
         return 0.0;
-    const double dq = (2.0 * a - b) * rates[0] + (2.0 * b - a) * rates[1] + 6.0 * k * k * c * rates[2];
+    const double dq = (2.0 * a - m * b) * rates[0] + (2.0 * b - m * a) * rates[1] + 2.0 * shear * c * rates[2];
     return form.scale * dq / (2.0 * std::sqrt(q));
 }
 
@@ -26,15 +27,16 @@ double planeVonMisesSecondRate(const ColumnForm& form, const std::array<double, 
     const double a = values[0];
     const double b = values[1];
     const double c = values[2];
-    const double k2 = form.shearFactor * form.shearFactor;
-    const double q = a * a + b * b - a * b + 3.0 * k2 * c * c;
+    const double m = form.crossFactor;
+    const double shear = form.shearWeight * form.shearFactor * form.shearFactor; // n·k²
+    const double q = a * a + b * b - m * a * b + shear * c * c;
     if (!(q > 0.0))
         return 0.0;
-    const std::array<double, 3> gradient{2.0 * a - b, 2.0 * b - a, 6.0 * k2 * c};
+    const std::array<double, 3> gradient{2.0 * a - m * b, 2.0 * b - m * a, 2.0 * shear * c};
     const double dqA = gradient[0] * ratesA[0] + gradient[1] * ratesA[1] + gradient[2] * ratesA[2];
     const double dqB = gradient[0] * ratesB[0] + gradient[1] * ratesB[1] + gradient[2] * ratesB[2];
-    const double curvature = 2.0 * ratesA[0] * ratesB[0] - ratesA[0] * ratesB[1] - ratesA[1] * ratesB[0] +
-                             2.0 * ratesA[1] * ratesB[1] + 6.0 * k2 * ratesA[2] * ratesB[2];
+    const double curvature = 2.0 * ratesA[0] * ratesB[0] - m * (ratesA[0] * ratesB[1] + ratesA[1] * ratesB[0]) +
+                             2.0 * ratesA[1] * ratesB[1] + 2.0 * shear * ratesA[2] * ratesB[2];
     const double d2q = curvature + gradient[0] * second[0] + gradient[1] * second[1] + gradient[2] * second[2];
     const double root = std::sqrt(q);
     return form.scale * (d2q / (2.0 * root) - dqA * dqB / (4.0 * q * root));

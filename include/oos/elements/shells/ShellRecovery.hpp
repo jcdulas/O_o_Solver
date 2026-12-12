@@ -175,9 +175,9 @@ inline constexpr std::size_t PLY_STATE_COLUMNS = 8;
 // Appends the rates of the rows of one place (appendShellRows) with respect to a designed field at fixed displacements,
 // from its state and the rates of its resultants: those of T (shellResultantRates, rates.thickness = t/T: the fibre
 // distance ∓t/2 of a blank Z1, Z2 follows T, a given one does not; I = (12I/T³)·t³/12 ∝ T³), or those of a section
-// term (ShellQuad4DrillingPlate::placeStateSectionRates, ShellTria3DrillingPlate::centreStateSectionRates: rates.thickness 0, the
-// membrane strains and the curvatures with rates of their own); σ(z) = N/t + z·M/I, ε(z) = ε_m − z·κ; the von Mises
-// chained from its components, the angle and the principal values NaN.
+// term (ShellQuad4DrillingPlate::placeStateSectionRates, ShellTria3DrillingPlate::centreStateSectionRates:
+// rates.thickness 0, the membrane strains and the curvatures with rates of their own); σ(z) = N/t + z·M/I, ε(z) = ε_m −
+// z·κ; the von Mises chained from its components, the angle and the principal values NaN.
 void appendShellRowRates(ElementResultBlock& block, std::int64_t row, std::int32_t elementId,
                          const ShellPlaceState& state, const ShellPlaceState& rates, const ShellSection& section,
                          ElementOutput output, CompositeOutput composite = CompositeOutput::PliesOnly);
@@ -205,8 +205,9 @@ void appendShellRowSecondRates(ElementResultBlock& block, std::int64_t row, std:
                                CompositeOutput composite = CompositeOutput::PliesOnly);
 
 // The form of each column of laminateOutputColumns(output) (ColumnForm): the in-plane and transverse shear
-// components of a ply's stresses or strains Linear, its angle and principal values Other, its von Mises a PlaneVonMises
-// of the in-plane components; the failure indices Other.
+// components of a ply's stresses or strains Linear, its angle and principal values Other, its largest shear a
+// PlaneVonMises of the in-plane components with the coefficients of the largest shear (ColumnForm::planeLargestShear);
+// the failure indices Other.
 [[nodiscard]] std::vector<ColumnForm> laminateOutputColumnForms(LayerOutput output);
 
 // Appends the ply rows of a laminated shell at its centre (one row per ply with SOUT = YES, layer = the ply number;

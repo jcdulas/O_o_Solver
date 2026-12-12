@@ -239,15 +239,16 @@ point 0); its layer is the ply number, 1 at the bottom.
 
 | Table kind | Asked by | Columns |
 | --- | --- | --- |
-| `stress` | `StressOutput` | `o11`, `o22`, `t12`, `t1z`, `t2z`, `angle`, `major`, `minor`, `vonMises` |
-| `strain` | `StrainOutput` | `e11`, `e22`, `e12`, `e1z`, `e2z`, `angle`, `major`, `minor`, `vonMises` |
+| `stress` | `StressOutput` | `o11`, `o22`, `t12`, `t1z`, `t2z`, `angle`, `major`, `minor`, `maxShear` |
+| `strain` | `StrainOutput` | `e11`, `e22`, `e12`, `e1z`, `e2z`, `angle`, `major`, `minor`, `maxShear` |
 | `failureIndices` | `StressOutput`, with a `failureTheory` | `failureIndex`, `bondFailureIndex`, `elementFailureIndex` |
 | `strengthRatios` | `StressOutput`, with a `failureTheory` and `Parameter;StrengthRatioCompositeStress;Yes` | `strengthRatio`, `bondStrengthRatio`, `elementStrengthRatio` |
 
 - The in-plane stresses and strains are those at the mid-thickness of the ply, in the ply axes (1 along the fibres).
   The strains include the thermal strain; the stresses are those of the mechanical strain `ε − α ΔT`. `major` and
   `minor` are the principal values of the in-plane components, `angle` the direction of the major one in degrees from
-  axis 1, and `vonMises` their von Mises value.
+  axis 1, and `maxShear` their largest shear: half the difference of the principal stresses, (σ1 − σ2)/2, and the
+  difference of the principal strains, ε1 − ε2 (the engineering shear, as `e12`).
 - `t1z` and `t2z` are the transverse shear stresses along the material axes x and y of the element, not along the ply
   axes. They are those at the top face of each ply, from the distribution above, whatever the stack: the top ply's
   are zero, and a stack of equal plies has the parabola of a homogeneous plate, `1.5 Q/t` at its middle. Only a
@@ -294,7 +295,7 @@ laminate cards, ply angles included, are refused when the design model is built.
 
 | Response type | Items (`attributeA`) | Ply |
 | --- | --- | --- |
-| `CompositeStress` | 3 to 11: `o11`, `o22`, `t12`, `t1z`, `t2z`, `angle`, `major`, `minor`, `vonMises` | `attributeB`, the ply number (default 1); in JavaScript `plies` for several |
+| `CompositeStress` | 3 to 11: `o11`, `o22`, `t12`, `t1z`, `t2z`, `angle`, `major`, `minor`, `maxShear` | `attributeB`, the ply number (default 1); in JavaScript `plies` for several |
 | `CompositeStrain` | 3 to 11: the same columns of the strain table | as above |
 | `CompositeFailure` | 5: the ply's failure index; 7: its bond index | as above |
 | `CompositeStrengthRatio` | 5: the ratio of the ply stresses; 7: the bond ratio | as above |
@@ -312,7 +313,7 @@ How the derivatives along a ply thickness are formed:
 | Mass | closed form on `ShellQuad4`, `ShellTria3` and their drilling variants; differences on `ShellQuad8`, `ShellTria6` | differences of the element computations |
 | A subcase with a temperature load | differences of the element computations | differences of the element computations |
 
-The ply stress and strain components, their von Mises values, the failure indices and the bond indices have exact
+The ply stress and strain components, their largest shears, the failure indices and the bond indices have exact
 slopes in the displacements: an index through the gradient of its criterion at the ply stresses and strains, except
 where the criterion has no derivative (two equal ratios of `StrainTheory`, two equal shear stresses of a bond
 index), which is differenced. Strength ratios, angles and principal values are differenced over the element, and so
