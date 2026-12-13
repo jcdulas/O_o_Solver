@@ -173,6 +173,10 @@ private:
     // The WeldProp D of the weld of a row, without its piercing points (the vectorised recovery of its stresses).
     // Precondition: check() accepted the row.
     [[nodiscard]] static double diameterOf(const ElementBatchView& view, const Columns& columns, std::int64_t row);
+    // The place of the WeldProp of the element in the columns of the property, and the Young modulus of its material.
+    [[nodiscard]] static std::size_t propertyIndexOf(const ElementBatchView& view, const Columns& columns,
+                                                     std::int64_t row);
+    [[nodiscard]] static double youngModulusOf(const ElementBatchView& view, const Columns& columns, std::int64_t row);
 };
 
 } // namespace oos::elements

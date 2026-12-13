@@ -65,22 +65,32 @@ std::array<double, STRESS_COLUMNS> stressRow(std::span<const double> forces, con
             shear / (d * d)};
 }
 
+// The strain row of a weld from its stress row: each stress over the Young modulus of the material of the weld, the
+// largest shear included; the place of the bearing stress holds zero.
+std::array<double, STRESS_COLUMNS> strainRow(std::array<double, STRESS_COLUMNS> stresses, double youngModulus)
+{
+    for (double& value : stresses)
+        value /= youngModulus;
+    stresses.back() = 0.0;
+    return stresses;
+}
+
 } // namespace
 
-// forces.weld and stress.weld of the O_o_Model data contract.
+// forces.weld and stress.weld of the O_o_Model data contract; the strains in the places of the stresses.
 std::vector<std::string> WeldElement::outputColumns(ElementOutput output) const
 {
     if (output == ElementOutput::Forces)
         return {"bendingMomentA1", "bendingMomentA2", "bendingMomentB1", "bendingMomentB2",
                 "shear1",          "shear2",          "axial",           "torque"};
-    if (output == ElementOutput::Stresses)
+    if (output == ElementOutput::Stresses || output == ElementOutput::Strains)
         return {"axial", "maxa", "mina", "maxb", "minb", "maxShear", "bearing"};
     return {};
 }
 
 // d = T·M·u, f = K_beam·d; the forces at A' (x = 0) and B' (x = beam length) and the stresses of WeldElement.hpp.
 void WeldElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
-                              const NodalDisplacements& displacements, ElementResultBlock& block) const
+                          const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
     requireOutput(output);
     block.reset(outputColumns(output));
@@ -97,16 +107,19 @@ void WeldElement::recover(const ElementBatchView& view, ElementRange range, Elem
             block.append(row, view.elementId(row), forces);
             continue;
         }
-        block.append(row, view.elementId(row), stressRow(forces, weld.section.stations[0], weld.diameter));
+        const std::array<double, STRESS_COLUMNS> stresses = stressRow(forces, weld.section.stations[0], weld.diameter);
+        block.append(row, view.elementId(row),
+                     output == ElementOutput::Strains ? strainRow(stresses, weld.material.youngModulus) : stresses);
     }
 }
 
-// The forces Linear; of the stresses the axial stress N/A, the others (resultants, an absolute value) not.
+// The forces Linear; of the stresses and of the strains the axial one, N/A and N/(E A), the others (resultants, an
+// absolute value) not.
 std::vector<ColumnForm> WeldElement::outputColumnForms(ElementOutput output) const
 {
     if (output == ElementOutput::Forces)
         return linearColumnForms(FORCE_COLUMNS);
-    if (output == ElementOutput::Stresses)
+    if (output == ElementOutput::Stresses || output == ElementOutput::Strains)
     {
         std::vector<ColumnForm> forms(STRESS_COLUMNS, ColumnForm::other());
         forms[0] = ColumnForm::linear();
@@ -116,7 +129,7 @@ std::vector<ColumnForm> WeldElement::outputColumnForms(ElementOutput output) con
 }
 
 bool WeldElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
-                                     RecoverySlopes& slopes) const
+                                 RecoverySlopes& slopes) const
 {
     const std::array<RecoveryOutput, 1> outputs{RecoveryOutput::of(output)};
     return recoverySlopesOfOutputs(view, row, outputs, std::span<RecoverySlopes>(&slopes, 1));
@@ -128,8 +141,8 @@ bool WeldElement::recoverySlopes(const ElementBatchView& view, std::int64_t row,
 // PERFORMANCE: each recovery of a case resolved the weld again (its piercing points' interpolation, its beam's
 // stiffness); the slopes take one resolution for every case of a block, the stresses made from the forces' rows.
 bool WeldElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
-                                              std::span<const RecoveryOutput> outputs,
-                                              std::span<RecoverySlopes> slopes) const
+                                          std::span<const RecoveryOutput> outputs,
+                                          std::span<RecoverySlopes> slopes) const
 {
     for (const RecoveryOutput& output : outputs)
         if (!output.isLayer)
@@ -162,10 +175,12 @@ bool WeldElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int
                     rowSlopes);
                 return;
             }
+            // The axial stress N/A, or the axial strain N/(E A).
             const double area = weld.section.stations[0].area;
+            const double divisor = output == ElementOutput::Strains ? area * weld.material.youngModulus : area;
             setLinearRowSlopes(
                 dofs, STRESS_COLUMNS, [&](std::size_t c, std::size_t d)
-                { return c == 0 ? rows[d * FORCE_COLUMNS + 6] / area : 0.0; }, rowSlopes);
+                { return c == 0 ? rows[d * FORCE_COLUMNS + 6] / divisor : 0.0; }, rowSlopes);
         });
 }
 
@@ -174,9 +189,10 @@ std::size_t WeldElement::vectorisedRecoveryMinCases(ElementOutput output) const
     return outputColumns(output).empty() ? 0 : FASTENER_VECTORISED_RECOVERY_MIN_CASES;
 }
 
-// The forces are all Linear: nothing to complete. The stresses are made from the forces (vectorisedSource).
+// The forces are all Linear: nothing to complete. The stresses and the strains are made from the forces
+// (vectorisedSource).
 void WeldElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
-                                            std::span<ElementResultBlock> /*blocks*/) const
+                                        std::span<ElementResultBlock> /*blocks*/) const
 {
     requireOutput(output);
     if (output != ElementOutput::Forces)
@@ -187,18 +203,19 @@ void WeldElement::completeRecoveredRows(const ElementBatchView& /*view*/, Elemen
 
 ElementOutput WeldElement::vectorisedSource(ElementOutput output) const
 {
-    return output == ElementOutput::Stresses ? ElementOutput::Forces : output;
+    return output == ElementOutput::Stresses || output == ElementOutput::Strains ? ElementOutput::Forces : output;
 }
 
-// The stress rows from the forces rows, by the function of recover(), the section of each element (its diameter, its
-// area and inertia) resolved once for every case without its piercing points.
+// The stress or strain rows from the forces rows, by the functions of recover(), the section of each element (its
+// diameter, its area and inertia) and for the strains its Young modulus resolved once for every case without its
+// piercing points.
 void WeldElement::completeRecoveredRowsFromSource(const ElementBatchView& view, ElementOutput output,
-                                                      std::span<const ElementResultBlock> sources,
-                                                      std::span<ElementResultBlock> blocks) const
+                                                  std::span<const ElementResultBlock> sources,
+                                                  std::span<ElementResultBlock> blocks) const
 {
-    if (output != ElementOutput::Stresses)
+    if (output != ElementOutput::Stresses && output != ElementOutput::Strains)
         throw std::invalid_argument(
-            "WeldElement::completeRecoveredRowsFromSource: expected the stresses (made from "
+            "WeldElement::completeRecoveredRowsFromSource: expected the stresses or the strains (made from "
             "the forces), found another output");
     if (sources.empty())
         return;
@@ -208,9 +225,14 @@ void WeldElement::completeRecoveredRowsFromSource(const ElementBatchView& view, 
     {
         const double diameter = diameterOf(view, columns, structure.elementRow(i));
         const BeamStation station = weldStation(diameter);
+        const double youngModulus =
+            output == ElementOutput::Strains ? youngModulusOf(view, columns, structure.elementRow(i)) : 1.0;
         for (std::size_t c = 0; c < sources.size(); ++c)
+        {
+            const std::array<double, STRESS_COLUMNS> stresses = stressRow(sources[c].values(i), station, diameter);
             blocks[c].append(sources[c].elementRow(i), sources[c].elementId(i), sources[c].place(i),
-                             stressRow(sources[c].values(i), station, diameter));
+                             output == ElementOutput::Strains ? strainRow(stresses, youngModulus) : stresses);
+        }
     }
 }
 

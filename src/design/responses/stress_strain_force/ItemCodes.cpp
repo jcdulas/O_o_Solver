@@ -132,8 +132,10 @@ constexpr std::array<ItemColumn, 16> SHEAR_PANEL_FORCE_ITEMS{{{2, "force41"},
                                                               {16, "kickForce4"},
                                                               {17, "shear41"}}};
 
-// SpringDofProperty to SpringScalarInline (no strains) and Bushing (the stresses and strains share their column names).
+// SpringDofProperty to SpringScalarInline (the last has no strain: it has no stress coefficient) and Bushing (the
+// stresses and strains share their column names).
 constexpr std::array<ItemColumn, 1> SPRING_STRESS_ITEMS{{{2, "springStress"}}};
+constexpr std::array<ItemColumn, 1> SPRING_STRAIN_ITEMS{{{2, "springStrain"}}};
 constexpr std::array<ItemColumn, 1> SPRING_FORCE_ITEMS{{{2, "springForce"}}};
 constexpr std::array<ItemColumn, 6> BUSH_STRESS_ITEMS{
     {{2, "tx"}, {3, "ty"}, {4, "tz"}, {5, "rx"}, {6, "ry"}, {7, "rz"}}};
@@ -148,6 +150,12 @@ constexpr std::array<ItemColumn, 7> BUSH_1D_RESULT_ITEMS{{{2, "elementForce"},
                                                           {8, "isFailed"}}};
 constexpr std::array<ItemColumn, 6> FASTENER_STRESS_ITEMS{
     {{2, "forceX"}, {3, "forceY"}, {4, "forceZ"}, {5, "momentX"}, {6, "momentY"}, {7, "momentZ"}}};
+constexpr std::array<ItemColumn, 6> FASTENER_STRAIN_ITEMS{{{2, "displacementX"},
+                                                           {3, "displacementY"},
+                                                           {4, "displacementZ"},
+                                                           {5, "rotationX"},
+                                                           {6, "rotationY"},
+                                                           {7, "rotationZ"}}};
 constexpr std::array<ItemColumn, 8> GAP_FORCE_ITEMS{
     {{2, "fx"}, {3, "sfy"}, {4, "sfz"}, {5, "u"}, {6, "v"}, {7, "w"}, {8, "sv"}, {9, "sw"}}};
 
@@ -419,20 +427,20 @@ std::variant<ItemLocation, std::string> locateItem(ResponseType type, std::strin
         return isForce ? plainItem(type, card, itemCode, SHEAR_PANEL_FORCE_ITEMS, "2 to 17")
                        : plainItem(type, card, itemCode, SHEAR_PANEL_STRESS_ITEMS, "2 to 4");
     case Family::Spring:
-        if (isStrain)
+        if (isStrain && card == "SpringScalarInline")
             return base::concatenate({"expected an element with strains for ", responseTypeName(type), ", found a ",
-                                      card, " (the scalar springs give stresses and forces only)"});
+                                      card, " (a spring without a stress coefficient has no strain)"});
+        if (isStrain)
+            return plainItem(type, card, itemCode, SPRING_STRAIN_ITEMS, "2");
         return isForce ? plainItem(type, card, itemCode, SPRING_FORCE_ITEMS, "2")
                        : plainItem(type, card, itemCode, SPRING_STRESS_ITEMS, "2");
     case Family::Bushing:
         return plainItem(type, card, itemCode, isForce ? BUSH_FORCE_ITEMS : BUSH_STRESS_ITEMS, "2 to 7");
-    case Family::Bushing1D:
-        if (isForce)
-            return "Bushing1D puts its element force in the stress and strain tables, not in a force table";
+    case Family::Bushing1D: // one record, in its stresses, its strains and its forces
         return plainItem(type, card, itemCode, BUSH_1D_RESULT_ITEMS, "2 to 8");
     case Family::Fastener:
         if (isStrain)
-            return "Fastener gives forces and stresses, with no strain table";
+            return plainItem(type, card, itemCode, FASTENER_STRAIN_ITEMS, "2 to 7");
         return plainItem(type, card, itemCode, isForce ? BUSH_FORCE_ITEMS : FASTENER_STRESS_ITEMS, "2 to 7");
     case Family::Gap2:
         if (!isForce)

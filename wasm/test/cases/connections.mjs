@@ -248,6 +248,92 @@ test("a ShellTemperatureField that is neither Mean nor GridPoints is refused", (
   });
 });
 
+// The strains of the connectors, and the forces of the bushing of one axis. Each connector joins two grid points
+// 3 apart along x (a scalar point for the scalar spring), the first clamped, the second pulled by 10:
+//  - a spring with a stress coefficient S: its stress is S times its force and its strain S times its relative
+//    displacement, so that stress / strain is its stiffness K (Dof property 1000, S 0.5; inline 2000, S 0.25;
+//    scalar 500, S 2), and the strain S F / K in size;
+//  - a bushing of one axis (K 1000): the same record in its forces as in its stresses, force 10, displacement 0.01;
+//  - a weld of diameter 2 and of modulus E = 1000: each of its strains is its stress over E, and it has no
+//    bearing strain.
+function pulledConnectors() {
+  const pair = (first, records) => [`Node;${first};;0.;${real(first)};0.`, `Node;${first + 1};;3.;${real(first)};0.`,
+    `SinglePointConstrList;1;123456;${first}`, `SinglePointConstrList;1;23456;${first + 1}`,
+    `PointForceLoad;2;${first + 1};;10.;1.;0.;0.`, ...records];
+  return ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All", "StressOutput;All", "StrainOutput;All", "ElemForceOutput;All",
+    "[model]",
+    ...pair(1, ["SpringDofProperty;11;1;1;1;2;1", "SpringProp;1;1000.;;0.5"]),
+    ...pair(3, ["SpringDofInline;12;2000.;3;1;4;1;;0.25"]),
+    "ScalarPoint;101", "ScalarPointLoad;2;101;10.", "SpringScalarProperty;13;2;101;0", "SpringProp;2;500.;;2.",
+    ...pair(5, ["Bushing1D;14;4;5;6;0", "BushProp1D;4;1000."]),
+    ...pair(7, ["Weld;15;5;;AlignedNodes;7;8", "WeldProp;5;1;2.", "IsoMat;1;1000.;;0.3;1."]), ""].join("\n");
+}
+// The row of the element type in the table `kind` of the run, as an object of its columns.
+function connectorRow(run, elementType, kind) {
+  const table = run.elementTables.find((t) => t.elementType === elementType && t.kind === kind);
+  assert.ok(table, `a ${kind} table of ${elementType}; the run has ${run.elementTables.map((t) =>
+    `${t.elementType}/${t.kind}`).join(", ")}`);
+  return Object.fromEntries(table.components.map((name, k) => [name, table.values[k]]));
+}
+test("a spring with a stress coefficient has a strain, the coefficient times its relative displacement", () => {
+  withModel(pulledConnectors(), (model) => {
+    const run = solver.run(model, "statics");
+    assertFinite(run);
+    for (const [elementType, stiffness, coefficient] of [["SpringDofProperty", 1000, 0.5],
+      ["SpringDofInline", 2000, 0.25], ["SpringScalarProperty", 500, 2]]) {
+      const stress = connectorRow(run, elementType, "stress").springStress;
+      const strain = connectorRow(run, elementType, "strain").springStrain;
+      const force = connectorRow(run, elementType, "forces").springForce;
+      near(Math.abs(force), 10, `${elementType}: its force`);
+      near(Math.abs(strain), coefficient * 10 / stiffness, `${elementType}: S times its relative displacement`);
+      near(stress / strain, stiffness, `${elementType}: its stress over its strain`);
+      near(stress, coefficient * force, `${elementType}: S times its force`);
+    }
+  });
+});
+test("a bushing of one axis has the record of its stresses in its forces", () => {
+  withModel(pulledConnectors(), (model) => {
+    const run = solver.run(model, "statics");
+    const forces = connectorRow(run, "Bushing1D", "forces");
+    assert.deepEqual(forces, connectorRow(run, "Bushing1D", "stress"));
+    near(Math.abs(forces.elementForce), 10, "its force");
+    near(Math.abs(forces.axialDisplacement), 0.01, "its displacement");
+  });
+});
+test("the strains of a weld are its stresses over the modulus of its material, with no bearing strain", () => {
+  withModel(pulledConnectors(), (model) => {
+    const run = solver.run(model, "statics");
+    const stresses = connectorRow(run, "Weld", "stress");
+    const strains = connectorRow(run, "Weld", "strain");
+    assert.deepEqual(Object.keys(strains), Object.keys(stresses));
+    near(stresses.axial, 10 / Math.PI, "the axial stress, F / (pi D^2 / 4)");
+    for (const name of Object.keys(stresses).filter((column) => column !== "bearing"))
+      near(strains[name], stresses[name] / 1000, `the strain ${name}`);
+    assert.equal(strains.bearing, 0);
+  });
+});
+test("the strains of a fastener are the relative displacements and rotations of its ends", () => {
+  const outputs = ["StressOutput;All", "StrainOutput;All", "ElemForceOutput;All"];
+  const text = shearedFastener().replace("DisplacementOutput;All", ["DisplacementOutput;All", ...outputs].join("\n"));
+  withModel(text, (model) => {
+    const run = solver.run(model, "statics");
+    assertFinite(run);
+    const strains = connectorRow(run, "Fastener", "strain");
+    const stresses = connectorRow(run, "Fastener", "stress");
+    assert.deepEqual(Object.keys(strains),
+      ["displacementX", "displacementY", "displacementZ", "rotationX", "rotationY", "rotationZ"]);
+    // each force or moment is the stiffness of its direction (1000 along, 100 about) times the relative motion
+    const pairs = [["displacementX", "forceX", 1000], ["displacementY", "forceY", 1000], ["displacementZ", "forceZ", 1000],
+      ["rotationX", "momentX", 100], ["rotationY", "momentY", 100], ["rotationZ", "momentZ", 100]];
+    for (const [motion, force, stiffness] of pairs)
+      assert.ok(Math.abs(stresses[force] - stiffness * strains[motion]) < 1e-9,
+        `${force} = ${stiffness} x ${motion}: ${stresses[force]} and ${strains[motion]}`);
+    const size = Math.hypot(strains.displacementX, strains.displacementY, strains.displacementZ);
+    assert.ok(Math.abs(size - 0.1) < 1e-9, `the fastener shears by F / K = 0.1: ${size}`);
+  });
+});
+
 for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [0.5, 1] }))
   test(`concentrated mass ${label(values)}`, () => {
     const { element, mass, weight } = values;

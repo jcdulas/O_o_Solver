@@ -54,7 +54,7 @@ WeldElement::Columns::Columns(const ElementBatchView& view)
 }
 
 Resolution<WeldElement::Weld> WeldElement::resolve(const ElementBatchView& view, const Columns& columns,
-                                                           std::int64_t row)
+                                                   std::int64_t row)
 {
     using Result = Resolution<Weld>;
     const auto r = static_cast<std::size_t>(row);
@@ -157,16 +157,28 @@ BeamStation WeldElement::weldStation(double diameter)
     return station;
 }
 
-double WeldElement::diameterOf(const ElementBatchView& view, const Columns& columns, std::int64_t row)
+std::size_t WeldElement::propertyIndexOf(const ElementBatchView& view, const Columns& columns, std::int64_t row)
 {
     const std::int32_t propId = columns.pwid[static_cast<std::size_t>(row)];
     const auto found = std::lower_bound(columns.weldPropIds.begin(), columns.weldPropIds.end(), propId);
     if (found == columns.weldPropIds.end() || *found != propId)
         throw std::invalid_argument(base::concatenate(
-            {"WeldElement: element ", std::to_string(view.elementId(row)), " names WeldProp ",
-             std::to_string(propId),
+            {"WeldElement: element ", std::to_string(view.elementId(row)), " names WeldProp ", std::to_string(propId),
              ", which the model does not define; check() refuses it: check the batch before recovering it"}));
-    return columns.d[static_cast<std::size_t>(found - columns.weldPropIds.begin())];
+    return static_cast<std::size_t>(found - columns.weldPropIds.begin());
+}
+
+double WeldElement::diameterOf(const ElementBatchView& view, const Columns& columns, std::int64_t row)
+{
+    return columns.d[propertyIndexOf(view, columns, row)];
+}
+
+double WeldElement::youngModulusOf(const ElementBatchView& view, const Columns& columns, std::int64_t row)
+{
+    const std::size_t p = propertyIndexOf(view, columns, row);
+    return resolveIsotropicMaterial(view, columns.materials, row, columns.matId[p], "WeldProp.matId")
+        .required()
+        .youngModulus;
 }
 
 void WeldElement::check(const ElementBatchView& view, base::DiagnosticSink& sink) const

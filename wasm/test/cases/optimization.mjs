@@ -72,6 +72,7 @@ for (const family of ["SpringDofProperty", "SpringDofInline", "SpringScalarPrope
         targetCard: property ? "SpringProp" : family, targetId: 1, field: "stressCoefficient",
         terms: [{ variableId: 2, coefficient: 1 }] });
       responses.push({ id: 12, type: "Stress", propertyType: "Elements", attributeA: 2, targets: [1] });
+      responses.push({ id: 13, type: "Strain", propertyType: "Elements", attributeA: 2, targets: [1] });
     }
     const problem = solver.createOptimization(nativeModel, { variables, relations, responses });
     const point = problem.evaluate();
@@ -91,6 +92,12 @@ for (const family of ["SpringDofProperty", "SpringDofInline", "SpringScalarPrope
         const stress = gradients.responses.find(r => r.id === 12).values;
         near(stress[0], 0, 1e-4);
         near(stress[1], scalar ? 10 : -10, 1e-5);
+        // the strain S F / k: its rates are -S F / k^2 along the spring rate and F / k along the coefficient
+        const side = scalar ? 1 : -1;
+        near(point.values().responses.find(r => r.id === 13).values[0], side * 0.02);
+        const strain = gradients.responses.find(r => r.id === 13).values;
+        near(strain[0], side * -2e-5, 1e-5);
+        near(strain[1], side * 0.01, 1e-5);
       }
     } finally { point.delete(); problem.delete(); nativeModel.delete(); deck.delete(); }
   });

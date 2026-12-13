@@ -253,7 +253,8 @@ extremes, the margins and its end forces; Beam2 the same at end A and end B (the
 the shells the fibre distance, the in-plane components, the angle, the principal and von Mises values at each fibre (or
 the membrane strains and the curvatures) and the centre forces (the corner format has the grid point first and its
 corners refused); ShearPanel4 the shears, the margin and its corner and kick forces; the springs and Bushing their
-components; the plies of the laminated shells their stresses or strains (the lamina is ATTB), the failure index of the
+components (a spring with a stress coefficient its strain too); Bushing1D its record in any of the three tables;
+Fastener its forces and moments, and its relative displacements and rotations as strains; the plies of the laminated shells their stresses or strains (the lamina is ATTB), the failure index of the
 direct stresses and that of the interlaminar shear; the strain energy, its percentage and its density.
 
 ### The response and constraint tables (as O_o_Solver reads them)

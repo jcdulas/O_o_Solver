@@ -1,6 +1,5 @@
-#include "oos/elements/fasteners/fastener/FastenerElement.hpp"
-
 #include "oos/elements/core/MatrixKernels.hpp"
+#include "oos/elements/fasteners/fastener/FastenerElement.hpp"
 
 namespace oos::elements
 {
@@ -40,7 +39,7 @@ FieldUse FastenerElement::designFieldUse(const DesignedField& field) const
 }
 
 bool FastenerElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
-                                              const DesignedField& field, ElementMatrixBlock& block) const
+                                               const DesignedField& field, ElementMatrixBlock& block) const
 {
     const int component = componentOf(field);
     if (component < 0 || component >= 6)
@@ -54,9 +53,8 @@ bool FastenerElement::stiffnessFieldDerivative(const ElementBatchView& view, std
     return true;
 }
 
-bool FastenerElement::massFieldDerivative(const ElementBatchView& view, std::int64_t row,
-                                         const DesignedField& field, const MassOptions& /*options*/,
-                                         ElementMatrixBlock& block) const
+bool FastenerElement::massFieldDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                          const MassOptions& /*options*/, ElementMatrixBlock& block) const
 {
     if (componentOf(field) != 6)
         return false;
@@ -72,9 +70,9 @@ bool FastenerElement::massFieldDerivative(const ElementBatchView& view, std::int
     return true;
 }
 
-bool FastenerElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row,
-                                        const DesignedField& field, ElementOutput output,
-                                        const NodalDisplacements& displacements, ElementResultBlock& rates) const
+bool FastenerElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                         ElementOutput output, const NodalDisplacements& displacements,
+                                         ElementResultBlock& rates) const
 {
     requireOutput(output);
     const int component = componentOf(field);
@@ -83,7 +81,8 @@ bool FastenerElement::recoveryFieldRates(const ElementBatchView& view, std::int6
     const Columns columns(view);
     const Fastener fastener = resolve(view, columns, row).required();
     std::array<double, 6> values{};
-    if (component < 6)
+    // The strains are the relative motion itself, which no stiffness of the property changes at fixed displacements.
+    if (component < 6 && output != ElementOutput::Strains)
     {
         const auto relative = fastener.relativeMotion * fastener.connection.pointMotions(displacements);
         const auto index = static_cast<std::size_t>(component);
@@ -95,21 +94,21 @@ bool FastenerElement::recoveryFieldRates(const ElementBatchView& view, std::int6
 }
 
 bool FastenerElement::stiffnessFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
-                                                    const DesignedField& field, ElementMatrixBlock& /*block*/) const
+                                                     const DesignedField& field, ElementMatrixBlock& /*block*/) const
 {
     const int component = componentOf(field);
     return component >= 0 && component < 6;
 }
 
 bool FastenerElement::massFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
-                                               const DesignedField& field, const MassOptions& /*options*/,
-                                               ElementMatrixBlock& /*block*/) const
+                                                const DesignedField& field, const MassOptions& /*options*/,
+                                                ElementMatrixBlock& /*block*/) const
 {
     return componentOf(field) == 6;
 }
 
-bool FastenerElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row,
-                                        const DesignedField& field, ElementOutput output, RecoverySlopes& rates) const
+bool FastenerElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                         ElementOutput output, RecoverySlopes& rates) const
 {
     requireOutput(output);
     const int component = componentOf(field);
@@ -120,7 +119,7 @@ bool FastenerElement::recoverySlopeRates(const ElementBatchView& view, std::int6
     const auto dofs = fastener.connection.dofs();
     rates.reset(dofs, 6);
     const std::size_t resultRow = rates.appendRow({});
-    if (component >= 6)
+    if (component >= 6 || output == ElementOutput::Strains)
         return true;
     const auto index = static_cast<std::size_t>(component);
     const std::size_t n = dofs.size();
@@ -132,9 +131,9 @@ bool FastenerElement::recoverySlopeRates(const ElementBatchView& view, std::int6
 }
 
 bool FastenerElement::recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row,
-                                              const DesignedField& field, ElementOutput output,
-                                              const NodalDisplacements& /*displacements*/,
-                                              ElementResultBlock& rates) const
+                                               const DesignedField& field, ElementOutput output,
+                                               const NodalDisplacements& /*displacements*/,
+                                               ElementResultBlock& rates) const
 {
     requireOutput(output);
     if (componentOf(field) < 0)
@@ -146,16 +145,16 @@ bool FastenerElement::recoveryFieldSecondRates(const ElementBatchView& view, std
 }
 
 bool FastenerElement::stiffnessFieldMixedDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
-                                                   const DesignedField& first, const DesignedField& second,
-                                                   ElementMatrixBlock& /*block*/) const
+                                                    const DesignedField& first, const DesignedField& second,
+                                                    ElementMatrixBlock& /*block*/) const
 {
     return componentOf(first) >= 0 && componentOf(second) >= 0;
 }
 
 bool FastenerElement::recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
-                                            const DesignedField& first, const DesignedField& second,
-                                            ElementOutput output, const NodalDisplacements& displacements,
-                                            ElementResultBlock& rates) const
+                                              const DesignedField& first, const DesignedField& second,
+                                              ElementOutput output, const NodalDisplacements& displacements,
+                                              ElementResultBlock& rates) const
 {
     return componentOf(second) >= 0 && recoveryFieldSecondRates(view, row, first, output, displacements, rates);
 }

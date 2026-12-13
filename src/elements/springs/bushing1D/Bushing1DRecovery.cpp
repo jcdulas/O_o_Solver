@@ -6,10 +6,11 @@
 namespace oos::elements
 {
 
-// stress.bushing1D and strain.bushing1D of the O_o_Model data contract (the same record).
+// stress.bushing1D and strain.bushing1D of the O_o_Model data contract (the same record); the forces hold that
+// record too, as the result files of the format do.
 std::vector<std::string> Bushing1DElement::outputColumns(ElementOutput output) const
 {
-    if (output == ElementOutput::Stresses || output == ElementOutput::Strains)
+    if (output == ElementOutput::Stresses || output == ElementOutput::Strains || output == ElementOutput::Forces)
         return {"elementForce", "axialDisplacement", "axialVelocity", "axialStress",
                 "axialStrain",  "plasticStrain",     "isFailed"};
     return {};
@@ -18,7 +19,7 @@ std::vector<std::string> Bushing1DElement::outputColumns(ElementOutput output) c
 // e = h·u, f = K·e; BushProp1D: stress SA·f, strain SE·e. A linear static analysis has no velocity, no plastic strain
 // and no failure.
 void Bushing1DElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
-                                const NodalDisplacements& displacements, ElementResultBlock& block) const
+                               const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
     requireOutput(output);
     block.reset(outputColumns(output));
@@ -44,7 +45,7 @@ std::vector<ColumnForm> Bushing1DElement::outputColumnForms(ElementOutput output
 }
 
 bool Bushing1DElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
-                                       RecoverySlopes& slopes) const
+                                      RecoverySlopes& slopes) const
 {
     const std::array<RecoveryOutput, 1> outputs{RecoveryOutput::of(output)};
     return recoverySlopesOfOutputs(view, row, outputs, std::span<RecoverySlopes>(&slopes, 1));
@@ -53,8 +54,8 @@ bool Bushing1DElement::recoverySlopes(const ElementBatchView& view, std::int64_t
 // The bush resolved once for every output: e = h·u, the row (K·e, e, 0, SA·K·e, SE·e, 0, 0), its slopes over the
 // translations of the stiffness (translationDofs) h_d times those coefficients.
 bool Bushing1DElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
-                                                std::span<const RecoveryOutput> outputs,
-                                                std::span<RecoverySlopes> slopes) const
+                                               std::span<const RecoveryOutput> outputs,
+                                               std::span<RecoverySlopes> slopes) const
 {
     for (const RecoveryOutput& output : outputs)
         if (!output.isLayer)
@@ -96,7 +97,7 @@ std::size_t Bushing1DElement::vectorisedRecoveryMinCases(ElementOutput output) c
 
 // Every column Linear: nothing to complete.
 void Bushing1DElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
-                                              std::span<ElementResultBlock> /*blocks*/) const
+                                             std::span<ElementResultBlock> /*blocks*/) const
 {
     requireOutput(output);
 }

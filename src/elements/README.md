@@ -398,16 +398,23 @@ independent of load values, so their existing caches remain valid across subcase
 The four scalar spring families give exact field derivatives for their spring rate: `dK/dk = s s^T` and
 `d(force)/dk = s^T u`. The three families with a stress coefficient also give
 `d(stress)/dk = S s^T u` and `d(stress)/dS = k s^T u`. Their same-field second derivatives vanish.
+The same three families have a strain, the stress coefficient times the relative displacement, `S s^T u` (the
+stress over the spring rate); `d(strain)/dk = 0` and `d(strain)/dS = s^T u`.
 These rates feed static, modal and buckling sensitivities through the common element facets.
 `Bushing1D` also supplies exact rates for its axial stiffness, lumped mass, stress factor and strain factor.
-Its seven stress and strain table components are available to optimization responses as item codes 2 through 8.
+Its record of seven components (its force, its displacement and its velocity along its axis, its stress, its strain,
+its plastic strain and its failure flag) is the same in its stress, strain and force tables, and is available to
+optimization responses as item codes 2 through 8.
 The four scalar mass families supply `dM/dm = s s^T` and a zero same-field second derivative.
 
 `Bushing` supplies exact stiffness-component, mass and recovery-coefficient rates. `Fastener` differentiates its
 six spring rates and mass before carrying the matrices through its piercing interpolation. `Gap2` differentiates
 its closed, open and transverse spring rates within the initial branch; changing the opening through zero is a
 branch change, outside those formulas. Optimization force items are mapped for `Fastener` (2 to 7) and `Gap2`
-(2 to 9); `Fastener` stress items (2 to 7) hold the same forces and moments.
+(2 to 9); `Fastener` stress items (2 to 7) hold the same forces and moments, and its strain items (2 to 7) the
+relative displacements and rotations of its two ends in its axes (each force over its spring rate: they do not
+depend on the rates once the displacements are known). The strains of a `Weld` are its stresses over the Young's
+modulus of its material, in the same columns; it has no bearing strain (zero).
 
 `PointMassMatrix` differentiates each of its 21 symmetric matrix terms before rotation to the displacement frame.
 `PointMassInertia` differentiates the rigid-body matrix in mass, all three offsets and all six inertia terms,
@@ -438,7 +445,7 @@ A designed FastenerProp or WeldProp D does not move the footprint either, which 
 
 | Card | Facets written | Not yet supported |
 |---|---|---|
-| `SpringDofProperty`–`SpringScalarProperty` | stiffness, recovery (force, stress), derivatives | |
+| `SpringDofProperty`–`SpringScalarProperty` | stiffness, recovery (force, stress, strain), derivatives | |
 | `SpringScalarInline` | stiffness, recovery (force), derivatives | |
 | `Bushing` | stiffness, mass (`BushProp` M), recovery (forces; stresses and strains by the coefficients of `RCV`), derivatives | curvilinear `CID`/`OCID` |
 | `Rod2`, `Rod2InlineSection`, `Tube2` | stiffness, mass (lumped, coupled), differential stiffness (axial force), thermal loads, recovery (forces, stresses, strains, margins) | tapered `Tube2` |
