@@ -130,6 +130,26 @@ balances is refused. The result says that the trim was redundant (`isRedundant`)
 The least-deflection objective is a convention of this solver. Fix the surfaces, link them (`AeroTrimLink`) or
 schedule them to impose another choice.
 
+A model may ask for another rule with `Parameter;TrimRedundantRule;RollMoment` (`LeastDeflection` is the default):
+every free control surface deflects in proportion to $\delta_{\max}^2\,C_l$, $\delta_{\max}$ its largest allowed
+deflection (as above) and $C_l$ the roll moment coefficient (CMX) of a unit deflection of the restrained elastic
+configuration, the one factor of proportion found from the equation:
+
+$$\delta_i = t\,\delta_{\max,i}^2\,C_{l,i}, \qquad \sum_j A_{j}\,u_j(t) + b = 0 .$$
+
+This is the choice another solver was measured to make, on trims with one equation left to the control surfaces
+(see [comparing with another solver](comparing-solvers.md)): the deflections it gives are those of this rule to six
+digits, with equal and with different limits and with two and four free surfaces, while the least-deflection rule
+gives them in the ratio of the lift coefficients over the weights instead. With this rule
+
+- the free variables that are not control surfaces must be one fewer than the supported degrees of freedom, so that
+  one equation is left to the surfaces; a trim where they take every equation, or leave more than one, is refused
+  (the other solver refuses the first too);
+- the limits are not held: a position or hinge moment limit the deflections pass is reported with a warning
+  (`trim-redundant-beyond-limit`), and the deflections stay those of the rule;
+- a half model whose symmetry cancels the roll moment (`SYMXZ = +1`) has no direction, and the trim is refused as
+  singular.
+
 ### Trim variables with user-defined aerodynamics
 
 A controller (`AeroController`), or any trim variable, can be given aerodynamic effects the lattice does not compute:
@@ -592,7 +612,8 @@ tables of the run as for a static analysis.
 | `body-interference-not-computed` | warning | The effect of the lifting surfaces on the bodies named is missing |
 | `monitor-displacement-undetermined` | warning | Components of a `MonitorDisplacement` its samples do not fix (NaN) |
 | `divergence-search-stopped` | warning | Roots may be missing: ask for fewer |
-| `trim-redundant` | information | The least-deflection trim was taken; what sits on a limit |
+| `trim-redundant` | information | The rule of a redundant trim taken (least deflection: what sits on a limit) |
+| `trim-redundant-beyond-limit` | warning | With `TrimRedundantRule` `RollMoment`: the limits the deflections pass |
 | `divergence-none`, `divergence-fewer-roots` | information | No divergence, or fewer roots than asked for |
 
 ## What is not supported

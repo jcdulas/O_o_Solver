@@ -1,5 +1,6 @@
 #include "oos/solutions/common/RunCatalog.hpp"
 
+#include "oos/aero/trim/RedundantTrimRule.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/fasteners/PiercingInterpolation.hpp"
 #include "oos/elements/shells/Laminate.hpp"
@@ -315,6 +316,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         base::Diagnostic diagnostic;
         diagnostic.code = "invalid-parameter";
         diagnostic.field = std::string(elements::SHELL_TEMPERATURE_FIELD_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
+    // The same for how a trim with redundant control surfaces chooses their deflections.
+    if (std::optional<std::string> problem = aero::redundantTrimRuleProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(aero::REDUNDANT_TRIM_RULE_PARAMETER);
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }

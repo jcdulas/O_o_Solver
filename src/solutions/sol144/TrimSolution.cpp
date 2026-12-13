@@ -8,9 +8,10 @@
 #include "oos/aero/supersonic/ConstantPressurePanels.hpp"
 #include "oos/aero/supersonic/SupersonicBodies.hpp"
 #include "oos/aero/trim/ControlSchedules.hpp"
+#include "oos/aero/trim/RedundantTrimRule.hpp"
+#include "oos/aero/trim/TrimCorrections.hpp"
 #include "oos/aero/trim/UserVectors.hpp"
 #include "oos/base/errors/UnsupportedCardError.hpp"
-#include "oos/aero/trim/TrimCorrections.hpp"
 
 #include <array>
 #include <functional>
@@ -147,8 +148,8 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
     {
         const aero::AeroBoxes& boxes = *slopesAt(mach).boxes;
         const linalg::DenseMatrix& slopes = *slopesAt(mach).slopes;
-        const std::string where = base::concatenate({"AeroDivergence ", std::to_string(divergence.setId), ", Mach ",
-                                                     std::to_string(mach)});
+        const std::string where =
+            base::concatenate({"AeroDivergence ", std::to_string(divergence.setId), ", Mach ", std::to_string(mach)});
         const linalg::DenseLu factor(
             aero::steadyNormalwashFactors(boxes, mach, reference.symmetryXz, reference.symmetryXy, budget), budget);
         if (factor.isSingular())
@@ -168,14 +169,15 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
         else if (found == 0)
             sink.report(subcaseProblem(
                 divergence.subcase, base::Severity::Information, "divergence-none",
-                base::concatenate({where, ": the structure does not diverge: no dynamic pressure, however high, "
-                                          "makes the aerodynamic loads of a deformation hold that deformation"})));
+                base::concatenate({where,
+                                   ": the structure does not diverge: no dynamic pressure, however high, "
+                                   "makes the aerodynamic loads of a deformation hold that deformation"})));
         else if (found < divergence.rootCount)
-            sink.report(subcaseProblem(
-                divergence.subcase, base::Severity::Information, "divergence-fewer-roots",
-                base::concatenate({where, ": the structure has ", std::to_string(found),
-                                   " divergence dynamic pressures, fewer than the ",
-                                   std::to_string(divergence.rootCount), " the card asks for"})));
+            sink.report(
+                subcaseProblem(divergence.subcase, base::Severity::Information, "divergence-fewer-roots",
+                               base::concatenate({where, ": the structure has ", std::to_string(found),
+                                                  " divergence dynamic pressures, fewer than the ",
+                                                  std::to_string(divergence.rootCount), " the card asks for"})));
         result.machs.push_back({mach, std::move(roots.dynamicPressures), roots.isComplete});
     }
     return result;
@@ -248,8 +250,9 @@ std::unique_ptr<AeroSide> aeroSideOf(aero::FlowRegime regime, std::optional<doub
         const std::vector<aero::WeightTerm> bodyTerms =
             bodyForceTerms(boxes, {reference.symmetryXz, reference.symmetryXy}, mach, budget);
         side->weightingName = terms.empty() ? std::string("the slender bodies of the model (AeroBody2)")
-                                            : base::concatenate({side->weightingName, " on the slender bodies of the "
-                                                                                      "model (AeroBody2)"});
+                                            : base::concatenate({side->weightingName,
+                                                                 " on the slender bodies of the "
+                                                                 "model (AeroBody2)"});
         terms = terms.empty() ? bodyTerms : aero::weightedMap(terms, bodyTerms);
     }
     side->weighting = std::make_unique<const aero::ForceWeighting>(boxes, std::move(terms));
@@ -286,9 +289,9 @@ std::unique_ptr<AeroSide> aeroSideOf(aero::FlowRegime regime, std::optional<doub
 // relieved loads, with m_rr⁻¹·(D_rᵀ·T) kept for the inertia of the free body. `subcase`: the first subcase of the set,
 // for messages. Throws SolverError when the supports move no mass.
 std::unique_ptr<GroupSide> groupSideOf(TrimStructure& structure, const AeroSide& side, const assembly::DofMap& dofMap,
-                                       const aero::AeroReference& reference,
-                                       const assembly::RigidBodyModes& rigidModes, base::EntityId subcase,
-                                       const base::CancellationToken* cancellation, base::MemoryBudget& budget)
+                                       const aero::AeroReference& reference, const assembly::RigidBodyModes& rigidModes,
+                                       base::EntityId subcase, const base::CancellationToken* cancellation,
+                                       base::MemoryBudget& budget)
 {
     auto groupSide = std::make_unique<GroupSide>();
     groupSide->flexibility = flexibilityOf(structure, dofMap, reference, *side.boxes, *side.splines, *side.weighting,
@@ -331,6 +334,8 @@ std::unique_ptr<GroupSide> groupSideOf(TrimStructure& structure, const AeroSide&
 TrimResults TrimSolution::run(base::MemoryBudget& budget) const
 {
     const input::ModelSnapshot& snapshot = *m_snapshot;
+    // How a trim with redundant control surfaces chooses their deflections (the model parameter TrimRedundantRule).
+    const aero::RedundantTrimRule redundantRule = aero::redundantTrimRuleOf(snapshot);
     const base::CancellationToken* cancellation = m_options.cancellation;
     base::ThreadPool* pool = m_options.pool;
     ProgressMonitor* monitor = m_options.monitor;
@@ -348,7 +353,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     std::vector<std::optional<aero::TrimCase>> trimCases;
     std::vector<std::optional<aero::DivergenceCase>> divergenceCases; // per subcase: its DivergenceSelection
     std::vector<std::vector<aero::ControlSchedule>> controlSchedules; // per subcase: its ControlScheduleSelection
-    std::vector<output::OutputPlan>& plans = kept->outputPlans; // bounded by the subcases
+    std::vector<output::OutputPlan>& plans = kept->outputPlans;       // bounded by the subcases
     AnalysisModelOptions modelOptions;
     modelOptions.index = m_options.snapshotIndex;
     modelOptions.checkCases = [&](base::DiagnosticSink& caseSink)
@@ -568,15 +573,13 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     // zero in the supported directions), the SPC forces (K·u − P − the MPC forces on the s and r sets: the reactions of
     // the SPCs, zero at the supports to round-off), the MPC forces, the element results, the grid point forces and the
     // strain energy.
-    const auto recoverStructure = [&](base::EntityId subcase, const output::OutputPlan& plan,
-                                      std::span<const double> displacements, std::span<const double> applied,
-                                      std::span<const double> thermalLoads,
-                                      const elements::ElementTemperatures* temperatures,
-                                      std::span<const double> supportAccelerations, const TrimStructure& structure,
-                                      std::span<const CondensedStatics::CaseWeight> cases,
-                                      std::span<const std::vector<elements::ElementLineLoad>> lineLoads,
-                                      base::MemoryBudget& recoveryBudget, output::ResultArrays& arrays,
-                                      std::vector<std::array<double, 6>>& monitor3Loads)
+    const auto recoverStructure =
+        [&](base::EntityId subcase, const output::OutputPlan& plan, std::span<const double> displacements,
+            std::span<const double> applied, std::span<const double> thermalLoads,
+            const elements::ElementTemperatures* temperatures, std::span<const double> supportAccelerations,
+            const TrimStructure& structure, std::span<const CondensedStatics::CaseWeight> cases,
+            std::span<const std::vector<elements::ElementLineLoad>> lineLoads, base::MemoryBudget& recoveryBudget,
+            output::ResultArrays& arrays, std::vector<std::array<double, 6>>& monitor3Loads)
     {
         base::BudgetedBuffer<double> elementForces(recoveryBudget, gSize, "trimmed K u");
         std::vector<output::StiffnessRecovery::UnitRow> unitRows; // the condensed path's units not recovered
@@ -700,9 +703,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     kept->plan = m_options.condensation;
     std::unique_ptr<assembly::LoadVectorBuilder>& loadBuilder = kept->loadBuilder;
     if (!m_options.condensation &&
-        (hasUserVectors ||
-         std::any_of(subcases.begin(), subcases.end(),
-                     [](const StaticSubcase& subcase) { return subcase.load || subcase.temperatureLoad; })))
+        (hasUserVectors || std::any_of(subcases.begin(), subcases.end(), [](const StaticSubcase& subcase)
+                                       { return subcase.load || subcase.temperatureLoad; })))
         loadBuilder = std::make_unique<assembly::LoadVectorBuilder>(elementSet, dofMap, budget);
     std::vector<assembly::SpcSet>& spcSets = kept->spcSets; // per subcase
     std::vector<std::size_t>& solved = kept->solved;        // bounded by the subcases
@@ -1086,8 +1088,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             // For the design derivatives along the dynamic pressure: the part of each column proportional to q, over
             // q (TrimSubcaseState::userLoadRates).
             const bool keepsRates = m_options.keepsLinearisation;
-            linalg::DenseMatrix userLoadRates(budget, keepsRates ? userLoads.rows() : 0,
-                                              keepsRates ? userLoadCount : 0, "rates of the user loads");
+            linalg::DenseMatrix userLoadRates(budget, keepsRates ? userLoads.rows() : 0, keepsRates ? userLoadCount : 0,
+                                              "rates of the user loads");
             // The loads of pressures kept apart, at the dynamic pressure of the case: their forces q·Δcp_e·A at the
             // force points of their boxes, through the splines and without the weighting.
             const auto addGivenLoads = [&](std::span<const double> pressures, std::size_t column)
@@ -1192,8 +1194,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 stopOnErrors(sink, "the user aerodynamic forces");
                 const linalg::DenseMatrix noAccelerations(budget, r, 0, "no support accelerations");
                 linalg::DenseMatrix displacements(budget, gSize, userLoadCount, "displacements of the user loads");
-                structure->solve((interfaceUserLoads ? *interfaceUserLoads : userLoads).view(),
-                                 noAccelerations.view(), displacements.view(), false, budget);
+                structure->solve((interfaceUserLoads ? *interfaceUserLoads : userLoads).view(), noAccelerations.view(),
+                                 displacements.view(), false, budget);
                 for (std::size_t c = 0; c < forceDisplacements.columns(); ++c)
                     for (std::size_t dof = 0; dof < gSize; ++dof)
                         displacements(dof, c) += forceDisplacements(dof, c);
@@ -1548,44 +1550,6 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             const std::vector<double> fixedMoments = fixedPressures.empty()
                                                          ? std::vector<double>(hinges.surfaceCount(), 0.0)
                                                          : hingeMomentsOf(fixedPressures, givenIntercept, {});
-            const aero::TrimLimits limits = limitsOf(
-                trimCase, variables,
-                [&](std::size_t x)
-                { return hingeMomentsOf(std::span<const double>(&restrained(0, x), n), givenOf(x), centerOf(x)); },
-                fixedMoments, budget);
-            aero::TrimSystemInputs trimInputs;
-            trimInputs.equations = &equations;
-            trimInputs.constant = constant;
-            trimInputs.schedules = schedules;
-            trimInputs.limits = &limits;
-            const aero::TrimSystemSolution trimSolution = aero::TrimSystem::solve(trimCase, trimInputs, budget);
-            const std::vector<double>& values = trimSolution.values;
-            for (const std::string& label : trimSolution.extrapolated)
-                sink.report(subcaseProblem(
-                    subcases[s].label, base::Severity::Warning, "trim-schedule-extrapolated",
-                    base::concatenate({"the schedule of ", label, " is read at an angle of attack beyond the angles "
-                                                                  "of its AeroControlSchedule: the line of its two "
-                                                                  "nearest ones goes on"})));
-            if (trimSolution.isRedundant)
-            {
-                if (m_options.keepsLinearisation)
-                    throw base::SolverError(base::concatenate(
-                        {"subcase ", std::to_string(subcases[s].label),
-                         ": the design derivatives of a trim with more free variables than supported DOFs (redundant "
-                         "control surfaces) are not supported by this version; fix variables on the AeroTrim, or "
-                         "leave the subcase out of the design"}));
-                std::string reached;
-                for (const std::string& item : trimSolution.atLimit)
-                    reached.append(reached.empty() ? "" : ", ").append(item);
-                sink.report(subcaseProblem(
-                    subcases[s].label, base::Severity::Information, "trim-redundant",
-                    base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
-                                       " has more free variables than supported DOFs: the trim of the smallest "
-                                       "control surface deflections, each over its largest allowed one, is given; at "
-                                       "a limit: ",
-                                       reached.empty() ? "nothing" : reached})));
-            }
-
             // The stability derivatives, per unit q (aero::ReferenceCoefficients); the intercept's row (the
             // reference row) from its pressures, the variable of value 1 with no acceleration.
             const auto derivativeRowOf =
@@ -1632,6 +1596,80 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 addTo(row.inertialUnrestrained,
                       aero::ReferenceCoefficients::of(reference, combine(flexibility.inertialResultant, relieved)));
             };
+            aero::TrimLimits limits = limitsOf(
+                trimCase, variables, [&](std::size_t x)
+                { return hingeMomentsOf(std::span<const double>(&restrained(0, x), n), givenOf(x), centerOf(x)); },
+                fixedMoments, budget);
+            // The rule of the model parameter TrimRedundantRule RollMoment: each control surface along δ_max²·C_l, its
+            // roll moment coefficient restrained elastic (that of its stability derivatives) over its weight 1/δ_max².
+            if (redundantRule == aero::RedundantTrimRule::RollMoment)
+            {
+                constexpr std::size_t ROLL_MOMENT = 3; // CMX among the six coefficients
+                limits.directions.assign(m, 0.0);
+                for (std::size_t x = 0; x < m; ++x)
+                {
+                    if (limits.weights[x] == 0.0)
+                        continue;
+                    const std::vector<double> noAcceleration(r, 0.0);
+                    StabilityDerivativeRow row = derivativeRowOf(
+                        std::span<const double>(&rigid(0, x), n), std::span<const double>(&restrained(0, x), n),
+                        std::span<const double>(&unrestrained(0, x), n), noAcceleration);
+                    if (loadColumnOf[x] != NO_COLUMN)
+                        addLoadCoefficients(row, loadColumnOf[x]);
+                    limits.directions[x] = row.elasticRestrained[ROLL_MOMENT] / limits.weights[x];
+                }
+            }
+            aero::TrimSystemInputs trimInputs;
+            trimInputs.equations = &equations;
+            trimInputs.constant = constant;
+            trimInputs.schedules = schedules;
+            trimInputs.limits = &limits;
+            const aero::TrimSystemSolution trimSolution = aero::TrimSystem::solve(trimCase, trimInputs, budget);
+            const std::vector<double>& values = trimSolution.values;
+            for (const std::string& label : trimSolution.extrapolated)
+                sink.report(subcaseProblem(subcases[s].label, base::Severity::Warning, "trim-schedule-extrapolated",
+                                           base::concatenate({"the schedule of ", label,
+                                                              " is read at an angle of attack beyond the angles "
+                                                              "of its AeroControlSchedule: the line of its two "
+                                                              "nearest ones goes on"})));
+            if (trimSolution.isRedundant)
+            {
+                if (m_options.keepsLinearisation)
+                    throw base::SolverError(base::concatenate(
+                        {"subcase ", std::to_string(subcases[s].label),
+                         ": the design derivatives of a trim with more free variables than supported DOFs (redundant "
+                         "control surfaces) are not supported by this version; fix variables on the AeroTrim, or "
+                         "leave the subcase out of the design"}));
+                std::string reached;
+                for (const std::string& item : trimSolution.atLimit)
+                    reached.append(reached.empty() ? "" : ", ").append(item);
+                const bool isRollMoment = redundantRule == aero::RedundantTrimRule::RollMoment;
+                sink.report(subcaseProblem(
+                    subcases[s].label, base::Severity::Information, "trim-redundant",
+                    isRollMoment
+                        ? base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
+                                             " has more free variables than supported DOFs: the free control surfaces "
+                                             "deflect in proportion to the square of their largest deflection times "
+                                             "their roll moment coefficient (Parameter TrimRedundantRule RollMoment)"})
+                        : base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
+                                             " has more free variables than supported DOFs: the trim of the smallest "
+                                             "control surface deflections, each over its largest allowed one, is "
+                                             "given; at a limit: ",
+                                             reached.empty() ? "nothing" : reached})));
+                std::string passed;
+                for (const std::string& item : trimSolution.beyondLimit)
+                    passed.append(passed.empty() ? "" : ", ").append(item);
+                if (!passed.empty())
+                    sink.report(subcaseProblem(
+                        subcases[s].label, base::Severity::Warning, "trim-redundant-beyond-limit",
+                        base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
+                                           ": the deflections of the rule of Parameter TrimRedundantRule RollMoment "
+                                           "pass limits it does not hold: ",
+                                           passed,
+                                           "; fix or link control surfaces, or remove the parameter to keep them "
+                                           "within their limits"})));
+            }
+
             // The pressures kept apart on the rigid configuration, unsplined: their forces A_j·Δcp_e·n_j at the force
             // points of their boxes, as they are.
             const auto addGivenCoefficients = [&](StabilityDerivativeRow& row, std::span<const double> beside)
@@ -1713,9 +1751,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 const std::vector<double> restrainedHinge =
                     hingeCoefficientsOf(std::span<const double>(&restrained(0, x), n), givenOf(x), centerOf(x));
                 const std::vector<double> unrestrainedHinge =
-                    r > 0 ? hingeCoefficientsOf(std::span<const double>(&unrestrained(0, x), n), givenOf(x),
-                                                centerOf(x))
-                          : std::vector<double>(hinges.surfaceCount(), 0.0);
+                    r > 0
+                        ? hingeCoefficientsOf(std::span<const double>(&unrestrained(0, x), n), givenOf(x), centerOf(x))
+                        : std::vector<double>(hinges.surfaceCount(), 0.0);
                 for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
                     result.hingeMomentDerivatives[surface].perVariable.push_back(
                         {rigidHinge[surface], restrainedHinge[surface], unrestrainedHinge[surface]});
@@ -1827,9 +1865,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     }
                     for (const aero::UserVariableVectors& user : userVectors)
                         for (const aero::UserVariableVectors::Load& load : user.loads)
-                            caseWeights.push_back({forceCases[groupIndex].at(load.loadSet),
-                                                   values[user.variable] * load.factor *
-                                                       (load.isPerDynamicPressure ? q : 1.0)});
+                            caseWeights.push_back(
+                                {forceCases[groupIndex].at(load.loadSet),
+                                 values[user.variable] * load.factor * (load.isPerDynamicPressure ? q : 1.0)});
                 }
                 result.displacements = base::BudgetedBuffer<double>(budget, gSize, "trimmed displacements");
                 for (std::size_t dof = 0; dof < gSize; ++dof)

@@ -107,8 +107,9 @@ void checkSchedules(const TrimCase& trimCase, std::span<const TrimSchedule> sche
         if (schedule.variable >= variableCount || schedule.deflections.empty() ||
             (hasAngles && (schedule.angles.size() < 2 || schedule.angles.size() != schedule.deflections.size())) ||
             !std::is_sorted(schedule.angles.begin(), schedule.angles.end(), std::less_equal<>()))
-            throw std::invalid_argument("TrimSystem::solve: a schedule must name a variable of the trim case and give "
-                                        "a deflection at each of two or more increasing angles, or one deflection");
+            throw std::invalid_argument(
+                "TrimSystem::solve: a schedule must name a variable of the trim case and give "
+                "a deflection at each of two or more increasing angles, or one deflection");
         hasSchedule[schedule.variable] = 1;
     }
     for (std::size_t x = 0; x < variableCount; ++x)
@@ -312,8 +313,9 @@ Elimination eliminate(const TrimCase& trimCase, const Dependencies& dependencies
             unweighted.push_back(dependencies.free[f]);
     if (unweighted.size() > rows)
         throw base::SolverError(base::concatenate(
-            {nameOf(trimCase), ": expected at most as many free variables that are not control surfaces as supported "
-                               "DOFs (",
+            {nameOf(trimCase),
+             ": expected at most as many free variables that are not control surfaces as supported "
+             "DOFs (",
              std::to_string(rows), "), found ", std::to_string(unweighted.size()), " (",
              labelList(trimCase, unweighted),
              "): a trim with more free variables than equations chooses the smallest deflections of its control "
@@ -408,8 +410,9 @@ struct InequalityRows
 [[noreturn]] void throwInfeasible(const TrimCase& trimCase, const std::string& what)
 {
     throw base::SolverError(
-        base::concatenate({nameOf(trimCase), ": no value of the free variables balances the supported rigid-body "
-                                             "motions within the limits (",
+        base::concatenate({nameOf(trimCase),
+                           ": no value of the free variables balances the supported rigid-body "
+                           "motions within the limits (",
                            what, "); widen the limits, free another control surface, or change the flight condition"}));
 }
 
@@ -488,8 +491,9 @@ std::vector<double> solveRedundant(const TrimCase& trimCase, const Dependencies&
             const bool isUpperMet = !std::isfinite(limits->rowUpper[i]) ||
                                     rows.add(normal, -1.0, value - limits->rowUpper[i], limits->rowNames[i]);
             if (!isLowerMet || !isUpperMet)
-                throwInfeasible(trimCase, base::concatenate({limits->rowNames[i], " is beyond its limit whatever the "
-                                                                                  "free variables"}));
+                throwInfeasible(trimCase, base::concatenate({limits->rowNames[i],
+                                                             " is beyond its limit whatever the "
+                                                             "free variables"}));
         }
     }
 
@@ -517,6 +521,71 @@ std::vector<double> solveRedundant(const TrimCase& trimCase, const Dependencies&
     return freeValues;
 }
 
+// More free variables than equations, the control surfaces along given directions (TrimLimits::directions): the free
+// variables without weight and the one factor t of the surfaces solve the equations, a square system. The limits are
+// checked, not held: those passed are added to `beyondLimit`.
+std::vector<double> solveAlongDirections(const TrimCase& trimCase, const Dependencies& dependencies,
+                                         const ReducedEquations& reduced, const TrimLimits& limits,
+                                         base::MemoryBudget& budget, std::vector<std::string>& beyondLimit)
+{
+    const std::size_t rows = reduced.rhs.size();
+    const std::size_t freeCount = dependencies.free.size();
+    std::vector<std::size_t> plain; // the free variables without weight, by their place among the free ones
+    for (std::size_t f = 0; f < freeCount; ++f)
+        if (limits.weights[dependencies.free[f]] == 0.0)
+            plain.push_back(f);
+    if (plain.size() + 1 != rows)
+        throw base::SolverError(
+            base::concatenate({nameOf(trimCase),
+                               ": the model parameter TrimRedundantRule RollMoment moves the free control surfaces "
+                               "together, which leaves one equation to them; expected ",
+                               std::to_string(rows - 1), " free variable(s) that are not control surfaces for the ",
+                               std::to_string(rows), " supported DOF(s), found ", std::to_string(plain.size()),
+                               "; fix variables on the AeroTrim, or remove the parameter"}));
+
+    // The columns of the square system: those of the plain variables, then the surfaces along their directions.
+    ReducedEquations square{linalg::DenseMatrix(budget, rows, rows, "trim equations along directions"), reduced.rhs};
+    for (std::size_t k = 0; k < rows; ++k)
+    {
+        for (std::size_t c = 0; c < plain.size(); ++c)
+            square.matrix(k, c) = reduced.matrix(k, plain[c]);
+        for (std::size_t f = 0; f < freeCount; ++f)
+            if (limits.weights[dependencies.free[f]] != 0.0)
+                square.matrix(k, rows - 1) += reduced.matrix(k, f) * limits.directions[dependencies.free[f]];
+    }
+    const std::vector<double> solved = solveSquare(trimCase, dependencies, square, budget);
+    std::vector<double> freeValues(freeCount, 0.0);
+    for (std::size_t c = 0; c < plain.size(); ++c)
+        freeValues[plain[c]] = solved[c];
+    for (std::size_t f = 0; f < freeCount; ++f)
+        if (limits.weights[dependencies.free[f]] != 0.0)
+            freeValues[f] = solved[rows - 1] * limits.directions[dependencies.free[f]];
+
+    // The limits the solution passes: of the variables, then of the rows (the hinge moments).
+    const std::vector<double> values = valuesOf(dependencies, freeValues);
+    const auto tolerance = [](double low, double high)
+    {
+        const bool isBounded = std::isfinite(low) && std::isfinite(high);
+        return TrimSystem::LIMIT_TOLERANCE * (isBounded ? std::max(high - low, 1.0e-300) : 1.0);
+    };
+    for (std::size_t x = 0; x < values.size(); ++x)
+    {
+        const double slack = tolerance(limits.lower[x], limits.upper[x]);
+        if (values[x] < limits.lower[x] - slack || values[x] > limits.upper[x] + slack)
+            beyondLimit.push_back(base::concatenate({"the position of ", trimCase.settings[x].label}));
+    }
+    for (std::size_t i = 0; i < limits.rowNames.size(); ++i)
+    {
+        double value = limits.rowOffsets[i];
+        for (std::size_t x = 0; x < values.size(); ++x)
+            value += limits.rows(i, x) * values[x];
+        const double slack = tolerance(limits.rowLower[i], limits.rowUpper[i]);
+        if (value < limits.rowLower[i] - slack || value > limits.rowUpper[i] + slack)
+            beyondLimit.push_back(limits.rowNames[i]);
+    }
+    return freeValues;
+}
+
 // --- One solve on the lines of the schedules about an angle --------------------------------------------------------
 
 struct IntervalSolution
@@ -524,6 +593,7 @@ struct IntervalSolution
     std::vector<double> values;
     bool isRedundant = false;
     std::vector<std::string> atLimit;
+    std::vector<std::string> beyondLimit;
 };
 
 IntervalSolution solveAbout(const TrimCase& trimCase, const TrimSystemInputs& inputs, double sampleAngle,
@@ -534,10 +604,10 @@ IntervalSolution solveAbout(const TrimCase& trimCase, const TrimSystemInputs& in
     const std::size_t freeCount = dependencies.free.size();
     if (freeCount < rows)
         throw base::SolverError(base::concatenate(
-            {nameOf(trimCase), ": expected at least as many free trim variables as supported DOFs (FreeBodySupport, "
-                               "FreeBodySupportSet: ",
-             std::to_string(rows), "), found ", std::to_string(freeCount), " (",
-             labelList(trimCase, dependencies.free),
+            {nameOf(trimCase),
+             ": expected at least as many free trim variables as supported DOFs (FreeBodySupport, "
+             "FreeBodySupportSet: ",
+             std::to_string(rows), "), found ", std::to_string(freeCount), " (", labelList(trimCase, dependencies.free),
              "); free variables on the AeroTrim, or change the FreeBodySupport"}));
     IntervalSolution solution;
     solution.isRedundant = freeCount > rows;
@@ -545,9 +615,15 @@ IntervalSolution solveAbout(const TrimCase& trimCase, const TrimSystemInputs& in
     if (freeCount > 0)
     {
         ReducedEquations reduced = reduce(*inputs.equations, inputs.constant, dependencies, budget);
-        freeValues = solution.isRedundant ? solveRedundant(trimCase, dependencies, reduced, inputs.limits, budget,
-                                                           solution.atLimit)
-                                          : solveSquare(trimCase, dependencies, reduced, budget);
+        const bool followsDirections =
+            solution.isRedundant && inputs.limits != nullptr && !inputs.limits->directions.empty();
+        if (followsDirections)
+            freeValues =
+                solveAlongDirections(trimCase, dependencies, reduced, *inputs.limits, budget, solution.beyondLimit);
+        else if (solution.isRedundant)
+            freeValues = solveRedundant(trimCase, dependencies, reduced, inputs.limits, budget, solution.atLimit);
+        else
+            freeValues = solveSquare(trimCase, dependencies, reduced, budget);
     }
     solution.values = valuesOf(dependencies, freeValues);
     return solution;
@@ -563,14 +639,17 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
     const std::size_t rows = inputs.equations->rows();
     const std::size_t variableCount = trimCase.settings.size();
     if (inputs.equations->columns() != variableCount || (!inputs.constant.empty() && inputs.constant.size() != rows))
-        throw std::invalid_argument(base::concatenate(
-            {"TrimSystem::solve: expected ", std::to_string(variableCount), " columns and ", std::to_string(rows),
-             " constants, found ", std::to_string(inputs.equations->columns()), " and ",
-             std::to_string(inputs.constant.size())}));
+        throw std::invalid_argument(
+            base::concatenate({"TrimSystem::solve: expected ", std::to_string(variableCount), " columns and ",
+                               std::to_string(rows), " constants, found ", std::to_string(inputs.equations->columns()),
+                               " and ", std::to_string(inputs.constant.size())}));
     if (inputs.limits != nullptr &&
         (inputs.limits->lower.size() != variableCount || inputs.limits->upper.size() != variableCount ||
-         inputs.limits->weights.size() != variableCount))
-        throw std::invalid_argument("TrimSystem::solve: expected a limit and a weight per variable of the trim case");
+         inputs.limits->weights.size() != variableCount ||
+         (!inputs.limits->directions.empty() && inputs.limits->directions.size() != variableCount)))
+        throw std::invalid_argument(
+            "TrimSystem::solve: expected a limit and a weight per variable of the trim case, and a direction each when "
+            "the directions are given");
     checkSchedules(trimCase, inputs.schedules);
 
     // Whether the scheduled deflections follow an angle of attack that the trim solves for.
@@ -580,8 +659,9 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
     if (hasAngleSchedules && angle &&
         (trimCase.settings[*angle].state == TrimVariableState::Linked ||
          trimCase.settings[*angle].state == TrimVariableState::Scheduled))
-        throw base::SolverError(base::concatenate(
-            {nameOf(trimCase), ": the angle of attack is linked or scheduled, and control surfaces are scheduled on "
+        throw base::SolverError(
+            base::concatenate({nameOf(trimCase),
+                               ": the angle of attack is linked or scheduled, and control surfaces are scheduled on "
                                "it: expected it free or fixed; fix it or free it on the AeroTrim"}));
     const bool walksIntervals =
         hasAngleSchedules && angle && trimCase.settings[*angle].state == TrimVariableState::Free;
@@ -622,8 +702,9 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
                         current = i;
         }
         if (!isConsistent)
-            throw base::SolverError(base::concatenate(
-                {nameOf(trimCase), ": no angle of attack balances the supported rigid-body motions with the "
+            throw base::SolverError(
+                base::concatenate({nameOf(trimCase),
+                                   ": no angle of attack balances the supported rigid-body motions with the "
                                    "scheduled control surfaces (on each range of their AeroControlSchedule the trim "
                                    "gives an angle outside it); check the schedules, or fix the angle of attack"}));
     }
@@ -632,6 +713,7 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
     solution.values = std::move(found.values);
     solution.isRedundant = found.isRedundant;
     solution.atLimit = std::move(found.atLimit);
+    solution.beyondLimit = std::move(found.beyondLimit);
     const double finalAngle = angle ? solution.values[*angle] : 0.0;
     for (const TrimSchedule& schedule : inputs.schedules)
         if (!schedule.angles.empty() && (finalAngle < schedule.angles.front() || finalAngle > schedule.angles.back()))

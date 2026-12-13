@@ -38,6 +38,10 @@ struct TrimLimits
     std::vector<double> lower;
     std::vector<double> upper;
     std::vector<double> weights;
+    // Empty, or per variable of the trim case the direction of the free control surfaces of a redundant trim
+    // (RedundantTrimRule::RollMoment): they deflect as t·directions, the one factor t found from the equation, in
+    // place of the smallest weighted deflections. The variables without weight are not in it.
+    std::vector<double> directions;
     // Quantities linear in the variables that have limits (the hinge moments): row i is
     //     rowLower_i <= Σ_x rows(i, x)·u_x + rowOffsets_i <= rowUpper_i.
     linalg::DenseMatrix rows;
@@ -66,6 +70,8 @@ struct TrimSystemSolution
     // The limits the solution of a redundant trim sits on: the labels of the variables at a position limit, the names
     // of the rows at theirs.
     std::vector<std::string> atLimit;
+    // The limits a redundant trim along TrimLimits::directions passes, which that rule does not hold.
+    std::vector<std::string> beyondLimit;
     // The scheduled variables whose deflection was read beyond the angles of their schedule.
     std::vector<std::string> extrapolated;
 };
@@ -87,7 +93,9 @@ struct TrimSystemSolution
 //   of the rows (the hinge moments). r variables are eliminated by Gauss-Jordan elimination with complete pivoting, the
 //   variables without weight first, and the others solve a strictly convex quadratic program (linalg::
 //   QuadraticProgram, the dual method of Goldfarb and Idnani). This objective is a convention of this solver: a least
-//   deflection trim (see docs/static-aeroelasticity.md).
+//   deflection trim (see docs/static-aeroelasticity.md). With TrimLimits::directions the free control surfaces move
+//   together along them instead, with one factor: the free variables without weight and that factor must then be as
+//   many as the equations, and the limits are not held but checked (TrimSystemSolution::beyondLimit).
 // - Fewer: refused, naming the variables.
 //
 // A schedule makes the equations piecewise linear in α. When α is fixed the scheduled deflections are read at its

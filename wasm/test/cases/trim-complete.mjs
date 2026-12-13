@@ -278,6 +278,69 @@ test("a hinge moment limit of a redundant trim stops its flap, and the other one
   assert.ok(Math.abs(lift) < 1e-10 * Math.abs(liftOf("AngleOfAttack") * ANGLE), `${lift}`);
 });
 
+// The rule of the model parameter TrimRedundantRule RollMoment: each free flap along the square of its largest
+// deflection times its roll moment coefficient (restrained elastic), the one factor from the equation. The outboard
+// flap may deflect half as far as the inboard one.
+const ROLL = 3; // the index of CMX in the coefficients of a variable
+const rollMomentWing = (surfaces) => slidingWing(surfaces).replace("FreeBodySupport;1;3",
+  "FreeBodySupport;1;3\nParameter;TrimRedundantRule;RollMoment");
+const LIMITED_FLAPS = ["AeroControlSurface;80;In;7;24;;;;;;;-0.4;0.4", "AeroControlSurface;81;Out;7;25;;;;;;;-0.2;0.2"];
+
+test("with TrimRedundantRule RollMoment the free flaps share the lift along their roll moment and their limits", () => {
+  const run = withRun(rollMomentWing(LIMITED_FLAPS), (r) => r);
+  const [trim] = run.aeroelastic.subcases;
+  assert.equal(trim.isRedundant, true);
+  assert.ok(run.diagnostics.some((d) => d.code === "trim-redundant" && /RollMoment/.test(d.message)),
+    JSON.stringify(run.diagnostics));
+  const valueOf = (label) => trim.variables.find((variable) => variable.label === label).value;
+  const rowOf = (label) => trim.derivatives.find((row) => row.label === label).elasticRestrained;
+  // In / Out = (0.4² · CMX_In) / (0.2² · CMX_Out)
+  const expected = (0.4 * 0.4 * rowOf("In")[ROLL]) / (0.2 * 0.2 * rowOf("Out")[ROLL]);
+  assert.ok(Math.abs(valueOf("In")) > 1e-3);
+  assert.ok(Math.abs(valueOf("In") / valueOf("Out") / expected - 1) < 1e-10, `${valueOf("In") / valueOf("Out")}`);
+  // The lift is cancelled all the same.
+  const lift = rowOf("AngleOfAttack")[LIFT] * ANGLE + rowOf("In")[LIFT] * valueOf("In") +
+    rowOf("Out")[LIFT] * valueOf("Out");
+  assert.ok(Math.abs(lift) < 1e-10 * Math.abs(rowOf("AngleOfAttack")[LIFT] * ANGLE), `${lift}`);
+  // Not the least deflection trim, whose ratio is that of the lift slopes over the weights.
+  const least = withRun(slidingWing(LIMITED_FLAPS), (r) => r.aeroelastic.subcases[0]);
+  const leastIn = least.variables.find((variable) => variable.label === "In").value;
+  assert.ok(Math.abs(leastIn - valueOf("In")) > 1e-3 * Math.abs(leastIn));
+});
+
+test("with TrimRedundantRule RollMoment a limit the flaps pass is reported, not held", () => {
+  // Limits far below the deflections the lift needs.
+  const tight = ["AeroControlSurface;80;In;7;24;;;;;;;-1e-4;1e-4", "AeroControlSurface;81;Out;7;25;;;;;;;-1e-4;1e-4"];
+  const run = withRun(rollMomentWing(tight), (r) => r);
+  const passed = run.diagnostics.find((d) => d.code === "trim-redundant-beyond-limit");
+  assert.ok(passed, JSON.stringify(run.diagnostics));
+  assert.equal(passed.severity, "warning");
+  assert.match(passed.message, /the position of In/);
+  assert.match(passed.message, /the position of Out/);
+});
+
+test("with TrimRedundantRule RollMoment a free variable that takes the one equation leaves the flaps none: refused", () => {
+  // The angle of attack free too: it balances the lift alone, and nothing is left to move the flaps.
+  const free = rollMomentWing(LIMITED_FLAPS).replace(/(AeroTrim;\d+;[^;]*;[^;]*;)AngleOfAttack;[^;]*;/, "$1");
+  assert.throws(() => withRun(free, () => null), /TrimRedundantRule RollMoment[^\n]*expected 0 free variable/);
+});
+
+test("a TrimRedundantRule that is neither LeastDeflection nor RollMoment is refused", () => {
+  const text = slidingWing(LIMITED_FLAPS).replace("FreeBodySupport;1;3",
+    "FreeBodySupport;1;3\nParameter;TrimRedundantRule;Sometimes");
+  oor.writeFile("/work/trim-redundant-rule.oos", text);
+  const deck = oor.readModel("/work/trim-redundant-rule.oos");
+  const model = solver.modelFromReader(oor, deck);
+  try {
+    const refusals = model.checkSupport("aeroelastic").refusals.filter((d) => d.code === "invalid-parameter");
+    assert.equal(refusals.length, 1, JSON.stringify(model.checkSupport("aeroelastic").refusals));
+    assert.equal(refusals[0].field, "TrimRedundantRule");
+    assert.match(refusals[0].text, /LeastDeflection/);
+    assert.match(refusals[0].text, /RollMoment/);
+    assert.match(refusals[0].text, /found Sometimes/);
+  } finally { model.delete(); deck.delete(); }
+});
+
 // --- 5. Trim variables with user-defined aerodynamics ----------------------------------------------------------------
 
 const BOX_COUNT = 4 * BOXES_A_STRIP;
