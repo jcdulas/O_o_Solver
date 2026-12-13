@@ -382,6 +382,9 @@ function componentClass(table, component) {
   if (/angle/i.test(component) || /^ms[A-Z]/.test(component) || /^sm[at]$/.test(component)) return null;
   // The direction cosines of the principal stresses of a solid: undefined at equal principal values.
   if (/^o[123][xyz]$/.test(component)) return null;
+  // A fastener writes the relative displacements and rotations of its ends as strains.
+  if (table.elementType === "Fastener" && table.kind === "strain")
+    return /^rotation/.test(component) ? { name: "rotation", exponent: 0 } : { name: "stretch", exponent: 1 };
   if (table.elementType === "Fastener" && table.kind !== "strainEnergy")
     return /^moment|^m[xyz]$/.test(component) ? { name: "moment", exponent: 1 } : { name: "force", exponent: 0 };
   // A bushing writes its forces and couples as stresses, its stretches and rotations as strains.
