@@ -43,11 +43,11 @@ namespace oos::elements
 // grid points share with the neighbouring elements (ShellDirectors.hpp).
 struct ShellTria3Geometry
 {
-    base::Mat3 axes = base::Mat3::identity(); // columns x, y, z of the element frame, in basic
-    base::Vec3 centre;                        // the centroid, in basic
+    base::Mat3 axes = base::Mat3::identity();  // columns x, y, z of the element frame, in basic
+    base::Vec3 centre;                         // the centroid, in basic
     std::array<Vector3<double>, 3> position{}; // the nodes in the element frame, from the centroid (z = 0)
     std::array<Vector3<double>, 3> normal{};   // the unit directors in the element frame (z when not shared)
-    std::array<double, 3> dX{}; // ∂N_a/∂x, ∂N_a/∂y of the linear shapes (constant)
+    std::array<double, 3> dX{};                // ∂N_a/∂x, ∂N_a/∂y of the linear shapes (constant)
     std::array<double, 3> dY{};
     double determinant = 0.0; // 2 × the area: the area of the parallelogram the triangle is half of
     // The widths a and b of that parallelogram along x and y (those of the ShellQuad4 on its four corners).
@@ -65,6 +65,13 @@ struct ShellTria3GeometryResult
 
 // The geometry from the positions of G1 to G3 in the basic system; refused: coincident or collinear grid points.
 [[nodiscard]] ShellTria3GeometryResult buildShellTria3Geometry(const std::array<base::Vec3, 3>& positions);
+
+// The residual bending stiffness k_q of the rotational part of the transverse shear of the triangle
+// (docs/shell-tria3-formulation.md, section 4), for the bending stiffness D* of its section in the element frame
+// (rows and columns xx, yy, xy, the twist an engineering strain). 6 (4 − 3ν) D / a² on an isotropic right triangle
+// whose two shorter sides have the length a.
+[[nodiscard]] double shellTria3RotationalStiffness(const ShellTria3Geometry& geometry,
+                                                   const std::array<std::array<double, 3>, 3>& bending);
 
 // The ShellTria3 kernel, with the interface of ShellQuad4.
 struct ShellTria3

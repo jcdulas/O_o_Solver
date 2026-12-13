@@ -194,9 +194,9 @@ for (const mesh of MESHES)
 for (const mesh of MESHES.filter((m) => m.family === "tria3"))
   test(`a cantilever strip of ${mesh.name} wider than its cells are long stays within its bound`, (t) => {
     // The triangles of a cell wider than long are softer than the beam (section 6 of the ShellTria3 document): the
-    // deflection is above the beam's by 0.4 % on one cell of 2 by 1, 3.1 % of 1 by 1 and 10.1 % of 0.5 by 1, and
-    // by 0.03 %, 0.16 % and 0.44 % at most for four cells along.
-    const cases = [{ cell: 2, n: 1, bound: 0.006 }, { cell: 1, n: 1, bound: 0.04 }, { cell: 0.5, n: 1, bound: 0.12 },
+    // deflection is above the beam's by 0.8 % on one cell of 2 by 1, 4.8 % of 1 by 1 and 19.4 % of 0.5 by 1, and
+    // by 0.04 %, 0.23 % and 0.68 % at most for four cells along.
+    const cases = [{ cell: 2, n: 1, bound: 0.01 }, { cell: 1, n: 1, bound: 0.06 }, { cell: 0.5, n: 1, bound: 0.21 },
       { cell: 2, n: 4, bound: 0.001 }, { cell: 1, n: 4, bound: 0.003 }, { cell: 0.5, n: 4, bound: 0.008 }];
     for (const { cell, n, bound } of cases) {
       const length = cell * n * STRIP.width;
@@ -227,9 +227,9 @@ for (const mesh of MESHES)
     // The rotation of the tip over T L / (G J), J = b t³ / 3. The bar of section b × t has J = b t³ / 3 (1 − 0.63
     // t / b): 1.067 here, less the restraint of the clamped end. Square cells, one, two and four across the width.
     const reference = STRIP.length / ((STRIP.young / 2) * STRIP.width * STRIP.thickness ** 3 / 3);
-    // ShellQuad4: 1.006, 1.028, 1.036. ShellTria3: 1.130, 1.071, 1.043: softer on a strip one cell wide.
+    // ShellQuad4: 1.006, 1.028, 1.036. ShellTria3: 1.196, 1.084, 1.044 to 1.046: softer on a strip one cell wide.
     // ShellQuad8: 0.996, 1.025, 1.050. ShellTria6: 0.988 to 0.991, 1.009 to 1.011, 1.030 to 1.032.
-    const bounds = { quad4: [0.02, 0.04, 0.05], tria3: [0.14, 0.08, 0.05], quad8: [0.02, 0.04, 0.06],
+    const bounds = { quad4: [0.02, 0.04, 0.05], tria3: [0.21, 0.09, 0.05], quad8: [0.02, 0.04, 0.06],
       tria6: [0.02, 0.03, 0.05] }[mesh.family];
     [1, 2, 4].forEach((across, k) => {
       const rotation = strip({ mesh, n: 10 * across, across, load: "twist" });
@@ -300,9 +300,10 @@ for (const support of ["simple", "clamped"])
     test(`a ${support === "simple" ? "simply supported" : "clamped"} thin plate of ${mesh.name} under a pressure`,
       (t) => {
         // a / t = 100. The ShellQuad4 comes from above (1.017 and 1.006 simply supported, 1.059 and 1.021 clamped),
-        // the ShellTria3 from below (0.955 to 0.976, then 0.990 to 0.997). ShellQuad8: 1.0005 and 1.0006, 0.995 and
-        // 1.002. ShellTria6, from above: 1.007 to 1.011 and 1.003, 1.016 to 1.029 and 1.011 to 1.012 (0.846 to 0.901
-        // and 0.985 to 0.991 clamped with the strains of its displacements).
+        // the ShellTria3 from below (0.967 to 0.968 and 0.992 simply supported, 0.986 to 0.988 and 0.998 to 0.999
+        // clamped). ShellQuad8: 1.0005 and 1.0006, 0.995 and 1.002. ShellTria6, from above: 1.007 to 1.011 and 1.003,
+        // 1.016 to 1.029 and 1.011 to 1.012 (0.846 to 0.901 and 0.985 to 0.991 clamped with the strains of its
+        // displacements).
         const bounds = { quad4: { 8: 0.07, 16: 0.03 }, tria3: { 8: 0.055, 16: 0.015 }, quad8: { 8: 0.01, 16: 0.005 },
           tria6: { 8: 0.04, 16: 0.015 } }[mesh.family];
         for (const n of [8, 16]) ratio(t, `${n} x ${n} cells`, plateDeflection({ mesh, n, support }), 1, bounds[n]);
@@ -364,7 +365,7 @@ function hemisphere({ mesh, n }) {
 for (const mesh of MESHES)
   test(`the pinched hemisphere of ${mesh.name}`, (t) => {
     // The rotation about the normal is held by the drilling term alone. ShellQuad4: 1.013 and 0.999; ShellTria3:
-    // 0.996 to 0.998, then 0.988 to 0.990. ShellQuad8: 0.992 and 0.997. ShellTria6: 0.933 to 0.952, then 0.988 to
+    // 1.002 to 1.008, then 0.993. ShellQuad8: 0.992 and 0.997. ShellTria6: 0.933 to 0.952, then 0.988 to
     // 0.991 (0.38 to 0.44 and 0.88 to 0.91 with the strains of its displacements, which lock).
     const bounds = mesh.family === "tria6" ? { 8: 0.08, 16: 0.02 } : { 8: 0.02, 16: 0.015 };
     for (const n of [8, 16]) ratio(t, `${n} x ${n} cells`, hemisphere({ mesh, n }), 0.0940, bounds[n]);
@@ -390,8 +391,8 @@ function twistedBeam({ mesh, nx, across, inPlane, parameters = [] }) {
 
 for (const mesh of MESHES)
   test(`the twisted beam of ${mesh.name}`, (t) => {
-    // ShellQuad4: 0.996 and 0.987, then 0.998 and 0.994. Triangles: 0.990 to 0.999 and 0.842 to 0.860, then 0.993
-    // to 0.996 and 0.925 to 0.936: the force across the tip bends the beam in the plane of its elements at the root,
+    // ShellQuad4: 0.996 and 0.987, then 0.998 and 0.994. Triangles: 0.978 to 0.979 and 0.831 to 0.841, then 0.990
+    // and 0.922 to 0.931: the force across the tip bends the beam in the plane of its elements at the root,
     // where the triangles need more cells across the width (section 6 of the ShellTria3 document, item 4). Without
     // the bending term of their drilling stiffness (c_n) the triangles soften with the refinement of this mesh.
     const meshes = [{ nx: 12, across: 2 }, { nx: 24, across: 4 }];
@@ -575,7 +576,7 @@ for (const mesh of MESHES)
 for (const mesh of MESHES)
   test(`the first frequencies of a simply supported thin plate of ${mesh.name}`, (t) => {
     // ω = π² (m² + n²) / a² √(D / (ρ t)) for the thin plate; a / t = 100 lowers them by less than 1e-3. 16 × 16
-    // cells, the coupled mass. ShellQuad4: 0.998, 1.005, 1.005, 1.001; ShellTria3: 1.002 to 1.026; ShellQuad8:
+    // cells, the coupled mass. ShellQuad4: 0.998, 1.005, 1.005, 1.001; ShellTria3: 1.001 to 1.022; ShellQuad8:
     // 0.994 to 0.996; ShellTria6: 0.992 to 0.997.
     const n = 16;
     const density = 1;

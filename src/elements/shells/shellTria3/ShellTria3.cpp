@@ -30,11 +30,6 @@ constexpr double DEGENERATE_FACTOR = 1.0e-12;
 // The longest side is chosen with ties to the earlier side; sides whose lengths differ by less than this share are a
 // tie (the round-off of lengths computed in another order), so that the frame does not flip on it.
 constexpr double EDGE_TIE_TOLERANCE = 1.0e-10;
-// c_t of the triangle (docs/shell-tria3-formulation.md, section 4): the twist constant of the factors of the
-// rotational part of its transverse shear. That part is −½ (θx,x + θy,y), which the linear rotations of a coarse
-// mesh cannot keep at zero: a large value (the 99 of the ShellQuad4) stiffens coarse meshes, a small one leaves a
-// strip one element wide too soft in torsion.
-constexpr double TWIST_FACTOR = 8.0;
 // The mid-sides (½, 0), (½, ½), (0, ½) in (ξ, η): the integration points of the stiffness, of the mass and of the
 // thermal loads (weight 1/6 of the area Jacobian each, exact for a polynomial of degree 2), and the interior points
 // (⅙, ⅙), (⅙, ⅔), (⅔, ⅙) of the pressure.
@@ -140,21 +135,154 @@ template <typename T>
                                          covariant);
 }
 
-// The factors of the transverse shear of a point, s(z) = z / (1 + z), on the widths a and b of the parallelogram:
-// the mean shear takes those of the ShellQuad4, s_x0 = s(12 D*11 / (H11 a²)) and s_y0 = s(12 D*22 / (H22 b²)), which
-// make a strip of right triangles bend as a beam along the sides of their right angle; the rotational part takes
-// s_x1 = s(12 (D*11 + c_t D*33) / (H11 a²)) and s_y1 = s(12 (D*22 + c_t D*33) / (H22 b²)).
+// The bending stiffness of a section whose membrane forces are zero, D − B A⁻¹ B (D when B is zero, or when A is
+// singular or the reduced matrix has a diagonal term that is not positive).
+template <typename T>
+[[nodiscard]] Matrix3<T> freeBendingOf(const PointSection<T>& section)
+{
+    bool hasCoupling = false;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            hasCoupling = hasCoupling || realPart(section.b(i, j)) != 0.0;
+    if (!hasCoupling || realPart(determinantOf(section.a)) <= 0.0)
+        return section.d;
+    const Matrix3<T> coupled = productOf(productOf(section.b, inverseOf(section.a)), section.b);
+    Matrix3<T> reduced;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            reduced(i, j) = section.d(i, j) - coupled(i, j);
+    for (std::size_t k = 0; k < 3; ++k)
+        if (realPart(reduced(k, k)) <= 0.0)
+            return section.d;
+    return reduced;
+}
+
+// The residual bending stiffness of the rotational part q of the tied transverse shear, per unit of q² ∫(x² + y²)
+// (docs/shell-tria3-formulation.md, section 4). The element's linear rotations and constant curvature represent the
+// quadratic deflections exactly, with no transverse shear; a cubic deflection w = Σ c_k m_k (m = x³, x²y, xy², y³,
+// from the centroid) gives each side the shear γ_e = −L_e² w_sss / 12 (its third derivative along the side), and a
+// curvature varying linearly about its value at the centroid, whose energy the constant curvature leaves out:
+// R_kl = ∫ κ_kᵀ D κ_l dA. The tied field takes from the three sides its two mean shears and its rotational part,
+// g = T c. In a thin plate the shear energy of the element stands for that left out bending energy: the cubic of
+// least energy R with the shears g gives ½ gᵀ K g, K = (T R⁻¹ Tᵀ)⁻¹, and the rotational part, with no mean shear,
+// takes K_qq. The value divided by ∫(x² + y²) is the stiffness of the shear of that part: it depends on the
+// section and on the shape of the triangle alone.
+template <typename T>
+[[nodiscard]] T rotationalStiffnessOf(const ShellTria3Geometry& geometry, const Matrix3<T>& bending)
+{
+    // the curvature (w_xx, w_yy, 2 w_xy) of each cubic monomial, a linear function of (x, y): its matrix (3 x 2)
+    constexpr std::array<std::array<std::array<double, 2>, 3>, 4> CURVATURE{{
+        {{{6.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}}},
+        {{{0.0, 2.0}, {0.0, 0.0}, {4.0, 0.0}}},
+        {{{0.0, 0.0}, {2.0, 0.0}, {0.0, 4.0}}},
+        {{{0.0, 0.0}, {0.0, 6.0}, {0.0, 0.0}}},
+    }};
+    // the second moments of the triangle about its centroid: ∫ p pᵀ = (area / 12) Σ p_i p_iᵀ
+    const double area = 0.5 * geometry.determinant;
+    std::array<std::array<double, 2>, 2> moments{};
+    for (std::size_t a = 0; a < NODES; ++a)
+        for (std::size_t i = 0; i < 2; ++i)
+            for (std::size_t j = 0; j < 2; ++j)
+                moments[i][j] += area / 12.0 * geometry.position[a][i] * geometry.position[a][j];
+    // R_kl = Σ_ij (G_kᵀ D G_l)_ij moments_ij
+    ScalarMatrix<T, 4> residual;
+    for (std::size_t k = 0; k < 4; ++k)
+        for (std::size_t l = 0; l < 4; ++l)
+        {
+            T sum{};
+            for (std::size_t i = 0; i < 2; ++i)
+                for (std::size_t j = 0; j < 2; ++j)
+                    for (std::size_t r = 0; r < 3; ++r)
+                        for (std::size_t s = 0; s < 3; ++s)
+                            sum += CURVATURE[k][r][i] * bending(r, s) * CURVATURE[l][s][j] * moments[i][j];
+            residual(k, l) = sum;
+        }
+    // the shear of each side for each monomial, and the map from the three sides to (γ̄x, γ̄y, q): the tangential
+    // component of γ̄ + q (−y, x) at the middle of each side is its shear
+    Matrix3<double> sides;
+    ScalarMatrix<double, 3, 4> sideShears;
+    for (std::size_t e = 0; e < 3; ++e)
+    {
+        const Vector3<double>& from = geometry.position[e];
+        const Vector3<double>& to = geometry.position[(e + 1) % 3];
+        const double dx = to[0] - from[0];
+        const double dy = to[1] - from[1];
+        const double length = std::sqrt(dx * dx + dy * dy);
+        const double tx = dx / length;
+        const double ty = dy / length;
+        const double mx = 0.5 * (from[0] + to[0]);
+        const double my = 0.5 * (from[1] + to[1]);
+        sides(e, 0) = tx;
+        sides(e, 1) = ty;
+        sides(e, 2) = -my * tx + mx * ty;
+        const double factor = -0.5 * length * length; // −L² / 12 times the 6 of the third derivatives
+        sideShears(e, 0) = factor * tx * tx * tx;
+        sideShears(e, 1) = factor * tx * tx * ty;
+        sideShears(e, 2) = factor * tx * ty * ty;
+        sideShears(e, 3) = factor * ty * ty * ty;
+    }
+    const ScalarMatrix<double, 3, 4> modes = productOf(inverseOf(sides), sideShears); // g = modes · c
+    // X = R⁻¹ modesᵀ by Gaussian elimination (R is symmetric positive definite)
+    ScalarMatrix<T, 4, 3> solved;
+    for (std::size_t k = 0; k < 4; ++k)
+        for (std::size_t m = 0; m < 3; ++m)
+            solved(k, m) = T(modes(m, k));
+    for (std::size_t pivot = 0; pivot < 4; ++pivot)
+    {
+        if (realPart(residual(pivot, pivot)) <= 0.0)
+            return T{};
+        for (std::size_t row = pivot + 1; row < 4; ++row)
+        {
+            const T ratio = residual(row, pivot) / residual(pivot, pivot);
+            for (std::size_t col = pivot; col < 4; ++col)
+                residual(row, col) -= ratio * residual(pivot, col);
+            for (std::size_t m = 0; m < 3; ++m)
+                solved(row, m) -= ratio * solved(pivot, m);
+        }
+    }
+    for (std::size_t pivot = 4; pivot-- > 0;)
+    {
+        for (std::size_t m = 0; m < 3; ++m)
+        {
+            T value = solved(pivot, m);
+            for (std::size_t col = pivot + 1; col < 4; ++col)
+                value -= residual(pivot, col) * solved(col, m);
+            solved(pivot, m) = value / residual(pivot, pivot);
+        }
+    }
+    // S = T R⁻¹ Tᵀ, and K_qq = (S⁻¹)_qq
+    Matrix3<T> flexibility;
+    for (std::size_t m = 0; m < 3; ++m)
+        for (std::size_t n = 0; n < 3; ++n)
+        {
+            T sum{};
+            for (std::size_t k = 0; k < 4; ++k)
+                sum += modes(m, k) * solved(k, n);
+            flexibility(m, n) = sum;
+        }
+    const T determinant = determinantOf(flexibility);
+    if (realPart(determinant) <= 0.0)
+        return T{};
+    const T stiffness = (flexibility(0, 0) * flexibility(1, 1) - flexibility(0, 1) * flexibility(1, 0)) / determinant;
+    return stiffness / (moments[0][0] + moments[1][1]);
+}
+
+// The factors of the transverse shear of a point, s(z) = z / (1 + z): the mean shear takes those of the ShellQuad4 on
+// the widths a and b of the parallelogram, s_x0 = s(12 D*11 / (H11 a²)) and s_y0 = s(12 D*22 / (H22 b²)), which make
+// a strip of right triangles bend as a beam along the sides of their right angle; the rotational part takes
+// s_x1 = s(k_q / H11) and s_y1 = s(k_q / H22), k_q its residual bending stiffness (rotationalStiffnessOf).
 template <typename T>
 [[nodiscard]] ShearFactors<T> shearFactorsOf(const ShellTria3Geometry& geometry, const PointSection<T>& section)
 {
     const std::array<T, 3> strip = stripBendingOf(section);
     const T alongX = RESIDUAL_BENDING_FACTOR / (section.h(0, 0) * (geometry.widthX * geometry.widthX));
     const T alongY = RESIDUAL_BENDING_FACTOR / (section.h(1, 1) * (geometry.widthY * geometry.widthY));
+    const T rotational = rotationalStiffnessOf(geometry, freeBendingOf(section));
     ShearFactors<T> factors;
     factors.evenX = saturatedOf(alongX * strip[0]);
-    factors.oddX = saturatedOf(alongX * (strip[0] + TWIST_FACTOR * strip[2]));
+    factors.oddX = saturatedOf(rotational / section.h(0, 0));
     factors.evenY = saturatedOf(alongY * strip[1]);
-    factors.oddY = saturatedOf(alongY * (strip[1] + TWIST_FACTOR * strip[2]));
+    factors.oddY = saturatedOf(rotational / section.h(1, 1));
     return factors;
 }
 
@@ -200,6 +328,16 @@ template <typename T>
 }
 
 } // namespace
+
+double shellTria3RotationalStiffness(const ShellTria3Geometry& geometry,
+                                     const std::array<std::array<double, 3>, 3>& bending)
+{
+    Matrix3<double> matrix;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            matrix(i, j) = bending[i][j];
+    return rotationalStiffnessOf(geometry, matrix);
+}
 
 ShellTria3GeometryResult buildShellTria3Geometry(const std::array<base::Vec3, 3>& positions)
 {

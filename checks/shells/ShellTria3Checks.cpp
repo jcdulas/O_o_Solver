@@ -49,14 +49,15 @@ struct ReferenceValues
 };
 
 // The twelve non-zero eigenvalues of the stiffness of the scalene triangle with the section of the document
-// (E = 1000, ν = 0.3, t = 0.05), from an independent implementation of docs/shell-tria3-formulation.md.
+// (E = 1000, ν = 0.3, t = 0.05), the values of section 7 of docs/shell-tria3-formulation.md. The rotational factor of
+// the transverse shear (k_q, section 4), which these values depend on, is checked against independent values below.
 const std::array<ReferenceValues, 2> REFERENCE{{
     {true,
-     {3.452772614e-04, 3.452772614e-04, 4.584678133e-03, 5.950790620e-03, 6.213710696e-03, 1.436811758e-02,
-      2.426647736e-02, 8.562176106e-02, 2.097010749e-01, 2.979552950e+01, 3.463211936e+01, 6.915264118e+01}},
+     {3.452772614e-04, 3.452772614e-04, 4.584678133e-03, 5.362950503e-03, 5.950824920e-03, 9.458245836e-03,
+      1.436811790e-02, 8.562156918e-02, 2.096355328e-01, 2.979552950e+01, 3.463211936e+01, 6.915264118e+01}},
     {false,
-     {3.452772614e-04, 3.452772614e-04, 4.584678133e-03, 5.950907217e-03, 6.220952221e-03, 1.436816311e-02,
-      2.502438656e-02, 8.613741876e-02, 2.116889453e-01, 2.979552950e+01, 3.463211936e+01, 6.915264118e+01}},
+     {3.452772614e-04, 3.452772614e-04, 4.584678133e-03, 5.383026246e-03, 5.950941346e-03, 9.519427647e-03,
+      1.436816343e-02, 8.613721185e-02, 2.116203869e-01, 2.979552950e+01, 3.463211936e+01, 6.915264118e+01}},
 }};
 constexpr double REFERENCE_MASS_TRACE = 4.040305034e-02;
 
@@ -117,9 +118,9 @@ CHECK_CASE("shellTria3: the eigenvalues of the stiffness and the trace of the ma
         const std::vector<double> values = sortedEigenvalues<DOFS>(ShellTria3::stiffness(geometry, section, UNIFORM));
         const double largest = values.back();
         for (std::size_t k = 0; k < 6; ++k)
-            runner.expect(std::fabs(values[k]) < 1.0e-10 * largest, "zero-energy mode " + std::to_string(k + 1) +
-                                                                        " has the eigenvalue " +
-                                                                        std::to_string(values[k]));
+            runner.expect(
+                std::fabs(values[k]) < 1.0e-10 * largest,
+                "zero-energy mode " + std::to_string(k + 1) + " has the eigenvalue " + std::to_string(values[k]));
         for (std::size_t k = 0; k < expected.eigenvalues.size(); ++k)
             runner.expect(std::fabs(values[6 + k] / expected.eigenvalues[k] - 1.0) < PRINTED,
                           "eigenvalue " + std::to_string(k + 1) + " is " + std::to_string(values[6 + k]) +
@@ -141,15 +142,15 @@ CHECK_CASE("shellTria3: the eigenvalues of the stiffness and the trace of the ma
 CHECK_CASE("shellTria3: directors that are not the normal of the triangle give the values of the formulation")
 {
     // The scalene triangle with a director at each node 6 to 10 degrees off its normal, as the normals its grid points
-    // would share with neighbouring elements: the twelve non-zero eigenvalues of the stiffness, from an independent
-    // implementation, six zero-energy modes, and no force under a rigid motion.
+    // would share with neighbouring elements: the twelve non-zero eigenvalues of the stiffness, six zero-energy modes,
+    // and no force under a rigid motion.
     const std::array<oos::base::Vec3, 3> directors{
         oos::base::Vec3{0.11634746723402964, -0.26768324260002146, 0.95645645405285662},
         oos::base::Vec3{-0.06255936396723194, -0.10466846902744856, 0.99253757489148253},
         oos::base::Vec3{0.049310513060364561, -0.13482329824164022, 0.98964193097956865}};
-    const std::array<double, 12> expected{3.412781254e-04, 3.450049511e-04, 4.378774519e-03, 5.975466350e-03,
-                                          6.544627910e-03, 1.462007979e-02, 2.443904227e-02, 8.569121971e-02,
-                                          2.105586843e-01, 2.979652551e+01, 3.463327897e+01, 6.915416522e+01};
+    const std::array<double, 12> expected{3.412781254e-04, 3.450049511e-04, 4.316658233e-03, 5.704680893e-03,
+                                          5.975696243e-03, 9.570718554e-03, 1.462036230e-02, 8.569064431e-02,
+                                          2.104868193e-01, 2.979647547e+01, 3.463298586e+01, 6.915411804e+01};
     ShellTria3::Geometry geometry = scalene();
     for (std::size_t a = 0; a < 3; ++a)
         for (std::size_t k = 0; k < 3; ++k)
@@ -158,9 +159,9 @@ CHECK_CASE("shellTria3: directors that are not the normal of the triangle give t
     const auto k = ShellTria3::stiffness(geometry, isotropicSection(true), UNIFORM);
     const std::vector<double> values = sortedEigenvalues<DOFS>(k);
     for (std::size_t mode = 0; mode < 6; ++mode)
-        runner.expect(std::fabs(values[mode]) < 1.0e-10 * values.back(),
-                      "zero-energy mode " + std::to_string(mode + 1) + " has the eigenvalue " +
-                          std::to_string(values[mode]));
+        runner.expect(
+            std::fabs(values[mode]) < 1.0e-10 * values.back(),
+            "zero-energy mode " + std::to_string(mode + 1) + " has the eigenvalue " + std::to_string(values[mode]));
     for (std::size_t mode = 0; mode < expected.size(); ++mode)
         runner.expect(std::fabs(values[6 + mode] / expected[mode] - 1.0) < 5.0e-9,
                       "eigenvalue " + std::to_string(mode + 1) + " is " + std::to_string(values[6 + mode]) +
@@ -176,9 +177,9 @@ CHECK_CASE("shellTria3: directors that are not the normal of the triangle give t
             double force = 0.0;
             for (std::size_t j = 0; j < DOFS; ++j)
                 force += k(i, j) * q[j];
-            runner.expect(std::fabs(force) < 1.0e-10 * values.back(),
-                          "rigid motion " + std::to_string(mode + 1) + " gives the force " + std::to_string(force) +
-                              " on DOF " + std::to_string(i));
+            runner.expect(std::fabs(force) < 1.0e-10 * values.back(), "rigid motion " + std::to_string(mode + 1) +
+                                                                          " gives the force " + std::to_string(force) +
+                                                                          " on DOF " + std::to_string(i));
         }
     }
 }
@@ -203,9 +204,9 @@ CHECK_CASE("shellTria3: a rigid motion gives no force, with or without shear fle
                 double force = 0.0;
                 for (std::size_t j = 0; j < DOFS; ++j)
                     force += k(i, j) * q[j];
-                runner.expect(std::fabs(force) < 1.0e-10 * largest,
-                              "rigid motion " + std::to_string(mode + 1) + " gives the force " + std::to_string(force) +
-                                  " on DOF " + std::to_string(i));
+                runner.expect(std::fabs(force) < 1.0e-10 * largest, "rigid motion " + std::to_string(mode + 1) +
+                                                                        " gives the force " + std::to_string(force) +
+                                                                        " on DOF " + std::to_string(i));
             }
         }
     }
@@ -243,9 +244,9 @@ CHECK_CASE("shellTria3: the loads of a free thermal expansion are balanced by it
         double force = 0.0;
         for (std::size_t j = 0; j < DOFS; ++j)
             force += k(i, j) * q[j];
-        runner.expect(std::fabs(force - loads[i]) < 1.0e-10 * scale,
-                      "DOF " + std::to_string(i) + ": K q = " + std::to_string(force) + ", load " +
-                          std::to_string(loads[i]));
+        runner.expect(
+            std::fabs(force - loads[i]) < 1.0e-10 * scale,
+            "DOF " + std::to_string(i) + ": K q = " + std::to_string(force) + ", load " + std::to_string(loads[i]));
     }
     const std::array<double, 2> fibres{-0.5 * THICKNESS, 0.5 * THICKNESS};
     const auto recovery = ShellTria3::recovery(geometry, section, UNIFORM, fibres, thermal);
@@ -254,8 +255,8 @@ CHECK_CASE("shellTria3: the loads of a free thermal expansion are balanced by it
         double value = recovery(row, DOFS);
         for (std::size_t j = 0; j < DOFS; ++j)
             value += recovery(row, j) * q[j];
-        runner.expect(std::fabs(value) < 1.0e-10 * scale, "force or stress row " + std::to_string(row) + " is " +
-                                                              std::to_string(value));
+        runner.expect(std::fabs(value) < 1.0e-10 * scale,
+                      "force or stress row " + std::to_string(row) + " is " + std::to_string(value));
     }
 }
 
@@ -303,6 +304,33 @@ CHECK_CASE("shellTria3: the centre recovery gives the forces and moments of a co
     runner.expectNear(valueOf(SHEAR_FORCE + 1) / (rigidity * BENDING), 0.0, 1.0e-9, "shear force Q_y");
 }
 
+CHECK_CASE("shellTria3: the rotational part of the transverse shear has the residual bending stiffness of a cubic")
+{
+    // k_q of section 4 of docs/shell-tria3-formulation.md, against values computed apart from this implementation:
+    // by quadrature of the curvatures of the four cubic deflections over the triangle and the least energy of the
+    // cubic with a unit rotational shear and no mean shear. On a right triangle of sides 1 it is 6 (4 − 3ν) D.
+    const auto isotropic = [](double poisson)
+    {
+        const double rigidity = YOUNG * THICKNESS * THICKNESS * THICKNESS / (12.0 * (1.0 - poisson * poisson));
+        return std::array<std::array<double, 3>, 3>{{{rigidity, poisson * rigidity, 0.0},
+                                                     {poisson * rigidity, rigidity, 0.0},
+                                                     {0.0, 0.0, 0.5 * (1.0 - poisson) * rigidity}}};
+    };
+    runner.expectNear(oos::elements::shellTria3RotationalStiffness(scalene(), isotropic(POISSON)) / 1.659032568545e-01,
+                      1.0, 1.0e-10, "the scalene triangle, nu = 0.3");
+    const ShellTria3::Geometry right =
+        ShellTria3::buildGeometry(
+            {oos::base::Vec3{0.0, 0.0, 0.0}, oos::base::Vec3{1.0, 0.0, 0.0}, oos::base::Vec3{0.0, 1.0, 0.0}})
+            .geometry;
+    for (const double poisson : {0.0, 0.3, 0.45})
+    {
+        const double rigidity = isotropic(poisson)[0][0];
+        runner.expectNear(oos::elements::shellTria3RotationalStiffness(right, isotropic(poisson)) /
+                              (6.0 * (4.0 - 3.0 * poisson) * rigidity),
+                          1.0, 1.0e-12, "the right triangle of sides 1, nu = " + std::to_string(poisson));
+    }
+}
+
 CHECK_CASE("shellTria3: two triangles bend a cantilever cell as one ShellQuad4")
 {
     // The ShellQuad4 gives the deflection of the beam with one element. Two ShellTria3 are within 1 % of it on a cell
@@ -310,7 +338,7 @@ CHECK_CASE("shellTria3: two triangles bend a cantilever cell as one ShellQuad4")
     runner.expectNear(cantileverRatio(2.0, 1.0, 0), 1.0, 1.0e-9, "one ShellQuad4");
     for (const int diagonal : {1, 2})
     {
-        runner.expectNear(cantileverRatio(2.0, 1.0, diagonal), 1.003744278, 1.0e-8,
+        runner.expectNear(cantileverRatio(2.0, 1.0, diagonal), 1.007773597, 1.0e-8,
                           "two ShellTria3, cell 2 x 1, diagonal " + std::to_string(diagonal));
         runner.expectNear(cantileverRatio(10.0, 1.0, diagonal), 1.0, 1.0e-4,
                           "two ShellTria3, cell 10 x 1, diagonal " + std::to_string(diagonal));
