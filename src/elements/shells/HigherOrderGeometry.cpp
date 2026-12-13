@@ -19,9 +19,6 @@ namespace oos::elements
 namespace
 {
 
-// O_o_Model gives 0 for a blank edge grid point.
-constexpr std::int32_t BLANK_GRID = 0;
-
 // The element frame of the corners, its x axis along the edge G1→G2 (projected on the mean plane of the corners of
 // a quadrilateral, whose normal is along the cross product of its diagonals): the reference of THETA and the x axis
 // of the results, as for the ShellQuad4 and the ShellTria3. `edgeAngle` is the angle of the edge G1→G2 from the x
@@ -90,18 +87,20 @@ Resolution<HigherOrderShellGeometry<Shape::NODES>> resolveHigherOrderShellGeomet
     constexpr std::size_t N = Shape::NODES;
     constexpr std::size_t C = Shape::CORNERS;
     using Result = Resolution<HigherOrderShellGeometry<N>>;
-    const std::span<const std::int32_t> ids = connectivity.ids[row];
-    for (std::size_t i = C; i < N && i < ids.size(); ++i)
-        if (ids[i] == BLANK_GRID)
-            return Result::failure(elementProblem(
-                view, row, problem_code::UNSUPPORTED_FIELD, std::string("node").append(std::to_string(i + 1)),
-                base::concatenate({"expected every edge grid point of the ", view.card(), ", found ", view.card(),
-                                   ".node", std::to_string(i + 1),
-                                   " blank; an element without its edge nodes is not supported: give the edge nodes "
-                                   "or use a ShellQuad4 or ShellTria3"})));
-    Resolution<ShellCorners<N>> nodes = resolveShellCorners<N>(view, connectivity, row);
+    // the edge nodes may be blank: each absent one at the middle of its edge
+    Resolution<ShellCorners<N>> nodes = resolveShellCorners<N>(view, connectivity, row, C);
     if (!nodes)
         return Result::failure(std::move(nodes.problem));
+    std::array<bool, N> isPresent{};
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        isPresent[i] = nodes.value->rows[i] != ABSENT_NODE_ROW;
+        if (!isPresent[i])
+        {
+            const std::array<std::size_t, 2> edge = edgeCornersOf<Shape>(i);
+            nodes.value->positions[i] = 0.5 * (nodes.value->positions[edge[0]] + nodes.value->positions[edge[1]]);
+        }
+    }
     std::array<base::Vec3, C> corners{};
     for (std::size_t i = 0; i < C; ++i)
         corners[i] = nodes.value->positions[i];
@@ -112,6 +111,7 @@ Resolution<HigherOrderShellGeometry<Shape::NODES>> resolveHigherOrderShellGeomet
                                               "or coincident; correct their positions or their order"));
     HigherOrderShellGeometry<N> geometry;
     geometry.nodes = *nodes.value;
+    geometry.isPresent = isPresent;
     geometry.axes = frame.axes;
     geometry.edgeAngle = frame.edgeAngle;
     std::array<double, N> x{};

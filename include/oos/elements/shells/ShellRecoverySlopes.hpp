@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace oos::elements
@@ -73,9 +74,13 @@ void shellRecoverySlopes(const ShellNodeFrames<N>& frames, std::span<const Colum
 // The slopes of several outputs of a shell at once (the vectorised recovery): `appendRows(q, blocks)` appends
 // to blocks[k] the rows of the k-th output at the local displacements q from one evaluation of the place states, and
 // slopes[k] gets the slopes of that output as shellRecoverySlopes gives them (the same rows, differences and frame
-// products), the place states evaluated once per unit displacement for every output.
-template <std::size_t N, typename AppendRows>
-void shellRecoverySlopesOfOutputs(const ShellNodeFrames<N>& frames, std::span<const std::vector<ColumnForm>> forms,
+// products), the place states evaluated once per unit displacement for every output. The slopes are over the DOFs
+// `dofs` of the grid points of the element: `carry(local, slope)` writes in `slope` (one value per DOF of `dofs`) the
+// slopes of a column from its slopes `local` on the 6N local DOFs (the overload below for an element whose local DOFs
+// are those of its grid points, one node each; a ShellQuad8 or a ShellTria6 with an absent edge node gives its own).
+template <std::size_t N, typename AppendRows, typename Carry>
+void shellRecoverySlopesOfOutputs(std::span<const ElementDof> dofs, Carry&& carry,
+                                  std::span<const std::vector<ColumnForm>> forms,
                                   std::span<const std::vector<std::string>> columns, AppendRows&& appendRows,
                                   std::span<RecoverySlopes> slopes)
 {
@@ -95,7 +100,6 @@ void shellRecoverySlopesOfOutputs(const ShellNodeFrames<N>& frames, std::span<co
         appendRows(q, std::span<ElementResultBlock>(blocks));
         q[d] = 0.0;
     }
-    const std::array<ElementDof, DOFS> dofs = frames.dofs();
     std::array<double, DOFS> local{};
     for (std::size_t k = 0; k < outputs; ++k)
     {
@@ -114,18 +118,32 @@ void shellRecoverySlopesOfOutputs(const ShellNodeFrames<N>& frames, std::span<co
                     continue;
                 for (std::size_t d = 0; d < DOFS; ++d)
                     local[d] = block.values((d + 1) * rowCount + r)[c] - atRest[c];
-                const std::span<double> slope = slopes[k].slopes(r, c);
-                for (std::size_t i = 0; i < N; ++i)
-                    for (std::size_t j = 0; j < 6; ++j)
-                    {
-                        double sum = 0.0;
-                        for (std::size_t m = 0; m < 6; ++m)
-                            sum += local[6 * i + m] * frames.toLocal[i](m, j);
-                        slope[6 * i + j] = sum;
-                    }
+                carry(local, slopes[k].slopes(r, c));
             }
         }
     }
+}
+
+template <std::size_t N, typename AppendRows>
+void shellRecoverySlopesOfOutputs(const ShellNodeFrames<N>& frames, std::span<const std::vector<ColumnForm>> forms,
+                                  std::span<const std::vector<std::string>> columns, AppendRows&& appendRows,
+                                  std::span<RecoverySlopes> slopes)
+{
+    const std::array<ElementDof, 6 * N> dofs = frames.dofs();
+    shellRecoverySlopesOfOutputs<N>(
+        std::span<const ElementDof>(dofs),
+        [&frames](const std::array<double, 6 * N>& local, std::span<double> slope)
+        {
+            for (std::size_t i = 0; i < N; ++i)
+                for (std::size_t j = 0; j < 6; ++j)
+                {
+                    double sum = 0.0;
+                    for (std::size_t m = 0; m < 6; ++m)
+                        sum += local[6 * i + m] * frames.toLocal[i](m, j);
+                    slope[6 * i + j] = sum;
+                }
+        },
+        forms, columns, std::forward<AppendRows>(appendRows), slopes);
 }
 
 } // namespace oos::elements

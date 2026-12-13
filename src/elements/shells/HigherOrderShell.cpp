@@ -50,6 +50,289 @@ template <std::size_t N>
     return directors;
 }
 
+// --- the edge nodes a card leaves blank -----------------------------------------------------------------------------
+//
+// An absent edge node moves with the mean of the two corners of its edge (HigherOrderShell.hpp): its local DOFs are
+// q_m = ½(q_a + q_b). The matrices and the loads of the element of every node are reduced to the grid points of the
+// nodes present, K' = Pᵀ·K·P and f' = Pᵀ·f, then carried to their displacement systems as ShellNodeFrames carries them,
+// node by node. An element with all its nodes goes through ShellNodeFrames itself, with the same bits as before.
+
+// The local DOFs of a node as a mean of those of the nodes present: itself with the weight 1, or the two corners of
+// its edge with ½ each.
+struct NodeTie
+{
+    std::size_t count = 1;
+    std::array<std::size_t, 2> nodes{};
+    std::array<double, 2> weights{1.0, 0.0};
+};
+
+template <typename Shape>
+[[nodiscard]] NodeTie tieOf(const HigherOrderShellData<Shape>& data, std::size_t node)
+{
+    NodeTie tie;
+    if (data.isPresent[node])
+    {
+        tie.nodes[0] = node;
+        return tie;
+    }
+    tie.count = 2;
+    tie.nodes = edgeCornersOf<Shape>(node);
+    tie.weights = {0.5, 0.5};
+    return tie;
+}
+
+template <typename Shape>
+[[nodiscard]] bool hasAbsentNode(const HigherOrderShellData<Shape>& data)
+{
+    return std::find(data.isPresent.begin(), data.isPresent.end(), false) != data.isPresent.end();
+}
+
+// The nodes present, in their order, and the place of each node among them (its own for a node present).
+template <typename Shape>
+struct PresentNodes
+{
+    std::vector<std::size_t> nodes; // bounded by the nodes of one element
+    std::array<std::size_t, Shape::NODES> placeOf{};
+
+    explicit PresentNodes(const HigherOrderShellData<Shape>& data)
+    {
+        for (std::size_t i = 0; i < Shape::NODES; ++i)
+        {
+            if (!data.isPresent[i])
+                continue;
+            placeOf[i] = nodes.size();
+            nodes.push_back(i);
+        }
+    }
+    [[nodiscard]] std::size_t dofCount() const noexcept { return 6 * nodes.size(); }
+};
+
+// The six DOFs of the grid point of each node present.
+template <typename Shape>
+[[nodiscard]] std::vector<ElementDof> presentDofs(const HigherOrderShellData<Shape>& data,
+                                                  const PresentNodes<Shape>& present)
+{
+    std::vector<ElementDof> dofs; // bounded by the DOFs of one element
+    dofs.reserve(present.dofCount());
+    for (const std::size_t node : present.nodes)
+        for (std::size_t k = 0; k < 6; ++k)
+            dofs.push_back(ElementDof::grid(data.frames.gridRows[node], static_cast<int>(k + 1)));
+    return dofs;
+}
+
+// Pᵀ·local·P: a matrix on the local DOFs of every node reduced to those of the nodes present (row-major).
+template <typename Shape>
+[[nodiscard]] std::vector<double> foldedMatrix(const HigherOrderShellData<Shape>& data,
+                                               const PresentNodes<Shape>& present,
+                                               const base::MatN<6 * Shape::NODES>& local)
+{
+    constexpr std::size_t N = Shape::NODES;
+    const std::size_t size = present.dofCount();
+    std::vector<double> folded(size * size, 0.0); // bounded by the DOFs of one element, squared
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        const NodeTie rowTie = tieOf(data, i);
+        for (std::size_t j = 0; j < N; ++j)
+        {
+            const NodeTie columnTie = tieOf(data, j);
+            for (std::size_t a = 0; a < rowTie.count; ++a)
+                for (std::size_t b = 0; b < columnTie.count; ++b)
+                {
+                    const double weight = rowTie.weights[a] * columnTie.weights[b];
+                    const std::size_t p = present.placeOf[rowTie.nodes[a]];
+                    const std::size_t q = present.placeOf[columnTie.nodes[b]];
+                    for (std::size_t r = 0; r < 6; ++r)
+                        for (std::size_t c = 0; c < 6; ++c)
+                            folded[(6 * p + r) * size + 6 * q + c] += weight * local(6 * i + r, 6 * j + c);
+                }
+        }
+    }
+    return folded;
+}
+
+// A matrix on the local DOFs of the nodes present carried to their grid points, block by block T_pᵀ·M(p, q)·T_q, T the
+// transformations of ShellNodeFrames (`transforms`: toLocal, or rotationToLocal for a mass off its offset).
+template <typename Shape>
+[[nodiscard]] std::vector<double> carriedToGridPoints(const PresentNodes<Shape>& present,
+                                                      const std::vector<double>& folded,
+                                                      const std::array<base::MatN<6>, Shape::NODES>& transforms)
+{
+    const std::size_t size = present.dofCount();
+    std::vector<double> carried(size * size, 0.0); // bounded by the DOFs of one element, squared
+    for (std::size_t p = 0; p < present.nodes.size(); ++p)
+        for (std::size_t q = 0; q < present.nodes.size(); ++q)
+        {
+            base::MatN<6> block;
+            for (std::size_t r = 0; r < 6; ++r)
+                for (std::size_t c = 0; c < 6; ++c)
+                    block(r, c) = folded[(6 * p + r) * size + 6 * q + c];
+            const base::MatN<6> pair = transforms[present.nodes[p]].transposed() * block * transforms[present.nodes[q]];
+            for (std::size_t r = 0; r < 6; ++r)
+                for (std::size_t c = 0; c < 6; ++c)
+                    carried[(6 * p + r) * size + 6 * q + c] = pair(r, c);
+        }
+    return carried;
+}
+
+// A matrix on the local DOFs of every node (the stiffness, the differential stiffness, their rates), appended on the
+// grid points of the element.
+template <typename Shape>
+void appendLocalMatrix(ElementMatrixBlock& block, std::int64_t row, const HigherOrderShellData<Shape>& data,
+                       const base::MatN<6 * Shape::NODES>& local)
+{
+    if (!hasAbsentNode(data))
+    {
+        appendMatrix(block, row, data.frames.dofs(), data.frames.toDisplacementSystems(local));
+        return;
+    }
+    const PresentNodes<Shape> present(data);
+    block.append(row, presentDofs(data, present),
+                 carriedToGridPoints(present, foldedMatrix(data, present, local), data.frames.toLocal));
+}
+
+// The loads of the element on the local DOFs of every node, appended on its grid points (through the offset when
+// `areLoadsOnOffsets`, ShellNodeFrames::loadsToDisplacementSystems).
+template <typename Shape>
+void appendLocalLoads(ElementVectorBlock& block, std::int64_t row, const HigherOrderShellData<Shape>& data,
+                      const std::array<double, 6 * Shape::NODES>& local, bool areLoadsOnOffsets)
+{
+    if (!hasAbsentNode(data))
+    {
+        block.append(row, data.frames.dofs(), data.frames.loadsToDisplacementSystems(local, areLoadsOnOffsets));
+        return;
+    }
+    const PresentNodes<Shape> present(data);
+    std::vector<double> folded(present.dofCount(), 0.0); // Pᵀ·f, bounded by the DOFs of one element
+    for (std::size_t i = 0; i < Shape::NODES; ++i)
+    {
+        const NodeTie tie = tieOf(data, i);
+        for (std::size_t a = 0; a < tie.count; ++a)
+            for (std::size_t r = 0; r < 6; ++r)
+                folded[6 * present.placeOf[tie.nodes[a]] + r] += tie.weights[a] * local[6 * i + r];
+    }
+    const std::array<base::MatN<6>, Shape::NODES>& transforms =
+        areLoadsOnOffsets ? data.frames.toLocal : data.frames.rotationToLocal;
+    std::vector<double> loads(present.dofCount(), 0.0); // bounded by the DOFs of one element
+    for (std::size_t p = 0; p < present.nodes.size(); ++p)
+        for (std::size_t c = 0; c < 6; ++c)
+        {
+            double sum = 0.0;
+            for (std::size_t r = 0; r < 6; ++r)
+                sum += transforms[present.nodes[p]](r, c) * folded[6 * p + r];
+            loads[6 * p + c] = sum;
+        }
+    block.append(row, presentDofs(data, present), loads);
+}
+
+// The mass of the element appended on its grid points. With an absent node: the consistent mass reduced (Pᵀ·M·P) and,
+// for a lumped mass, the HRZ lumping of the reduced translational mass (as MindlinShell::mass lumps the mass of every
+// node: its diagonal scaled so that each direction carries the element's whole mass, no rotary inertia).
+template <typename Shape>
+void appendElementMass(ElementMatrixBlock& block, std::int64_t row, const HigherOrderShellData<Shape>& data,
+                       MassFormulation formulation, double added, bool isMassOnOffsets)
+{
+    if (!hasAbsentNode(data))
+    {
+        appendMatrix(
+            block, row, data.frames.dofs(),
+            data.frames.massMatrixToDisplacementSystems(data.shell().mass(formulation, added), isMassOnOffsets));
+        return;
+    }
+    const PresentNodes<Shape> present(data);
+    const std::size_t size = present.dofCount();
+    std::vector<double> folded = foldedMatrix(data, present, data.shell().mass(MassFormulation::Coupled, added));
+    if (formulation == MassFormulation::Lumped)
+    {
+        // the translational mass of one direction: its terms sum to the element's mass, the partition of unity kept
+        double total = 0.0;
+        double diagonalSum = 0.0;
+        for (std::size_t p = 0; p < present.nodes.size(); ++p)
+        {
+            diagonalSum += folded[(6 * p) * size + 6 * p];
+            for (std::size_t q = 0; q < present.nodes.size(); ++q)
+                total += folded[(6 * p) * size + 6 * q];
+        }
+        const double scale = diagonalSum > 0.0 ? total / diagonalSum : 0.0; // a massless element: zero, not 0/0
+        std::vector<double> lumped(size * size, 0.0); // bounded by the DOFs of one element, squared
+        for (std::size_t p = 0; p < present.nodes.size(); ++p)
+            for (std::size_t d = 0; d < 3; ++d)
+                lumped[(6 * p + d) * size + 6 * p + d] = folded[(6 * p) * size + 6 * p] * scale;
+        folded = std::move(lumped);
+    }
+    std::vector<double> mass =
+        carriedToGridPoints(present, folded, isMassOnOffsets ? data.frames.toLocal : data.frames.rotationToLocal);
+    // the diagonal round-off of ShellNodeFrames::massMatrixToDisplacementSystems
+    double largest = 0.0;
+    for (std::size_t i = 0; i < size; ++i)
+        largest = std::max(largest, mass[i * size + i]);
+    for (std::size_t i = 0; i < size; ++i)
+        if (mass[i * size + i] < 0.0 &&
+            mass[i * size + i] >= -ShellNodeFrames<Shape::NODES>::MASS_DIAGONAL_ROUND_OFF * largest)
+            mass[i * size + i] = 0.0;
+    block.append(row, presentDofs(data, present), mass);
+}
+
+// The local DOFs of every node from the displacements of the model: those of an absent node the mean of its corners'.
+template <typename Shape>
+[[nodiscard]] std::array<double, 6 * Shape::NODES> localDisplacementsOf(const HigherOrderShellData<Shape>& data,
+                                                                        const NodalDisplacements& displacements)
+{
+    if (!hasAbsentNode(data))
+        return data.frames.localDisplacements(displacements);
+    std::array<double, 6 * Shape::NODES> q{};
+    for (std::size_t i = 0; i < Shape::NODES; ++i)
+    {
+        if (!data.isPresent[i])
+            continue;
+        std::array<double, 6> u{};
+        for (std::size_t k = 0; k < 6; ++k)
+            u[k] = displacements.valueAt(ElementDof::grid(data.frames.gridRows[i], static_cast<int>(k + 1)));
+        const std::array<double, 6> local = data.frames.toLocal[i] * u;
+        for (std::size_t k = 0; k < 6; ++k)
+            q[6 * i + k] = local[k];
+    }
+    for (std::size_t i = 0; i < Shape::NODES; ++i)
+    {
+        if (data.isPresent[i])
+            continue;
+        const std::array<std::size_t, 2> edge = edgeCornersOf<Shape>(i);
+        for (std::size_t k = 0; k < 6; ++k)
+            q[6 * i + k] = 0.5 * (q[6 * edge[0] + k] + q[6 * edge[1] + k]);
+    }
+    return q;
+}
+
+// The temperature change of the element (resolveShellTemperature at its grid points). An absent node takes the mean
+// of the changes of the two corners of its edge, and the mean change is that of every node.
+template <typename Shape>
+[[nodiscard]] Resolution<ShellTemperatureChange> temperatureChangeOf(const ElementBatchView& view, std::int64_t row,
+                                                                     const ElementTemperatures& temperatures,
+                                                                     const HigherOrderShellData<Shape>& data)
+{
+    if (!hasAbsentNode(data))
+        return resolveShellTemperature(view, row, temperatures, data.frames.gridRows, data.section);
+    std::array<std::int32_t, Shape::NODES> rows = data.frames.gridRows;
+    for (std::size_t i = 0; i < Shape::NODES; ++i)
+        if (!data.isPresent[i])
+            rows[i] = rows[edgeCornersOf<Shape>(i)[0]]; // read at a corner of the edge, replaced below
+    Resolution<ShellTemperatureChange> change = resolveShellTemperature(view, row, temperatures, rows, data.section);
+    if (!change || !change.value->hasCornerValues)
+        return change;
+    std::array<double, 8>& atNodes = change.value->atCorners;
+    double sum = 0.0;
+    for (std::size_t i = 0; i < Shape::NODES; ++i)
+    {
+        if (!data.isPresent[i])
+        {
+            const std::array<std::size_t, 2> edge = edgeCornersOf<Shape>(i);
+            atNodes[i] = 0.5 * (atNodes[edge[0]] + atNodes[edge[1]]);
+        }
+        sum += atNodes[i];
+    }
+    change.value->deltaT = sum / static_cast<double>(Shape::NODES);
+    return change;
+}
+
 } // namespace
 
 HigherOrderShellColumns::HigherOrderShellColumns(const ElementBatchView& view)
@@ -85,6 +368,7 @@ Resolution<HigherOrderShellData<Shape>> resolveHigherOrderShell(const ElementBat
     Data data;
     data.axes = geometry.value->axes;
     data.gridIds = nodes.ids;
+    data.isPresent = geometry.value->isPresent;
     data.isCurved = geometry.value->isCurved;
     data.position = geometry.value->position;
     data.director = directorsOf<N>(view, columns, row, *geometry.value);
@@ -165,7 +449,7 @@ void appendHigherOrderShellStiffness(const ElementBatchView& view, ElementRange 
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
-        appendMatrix(block, row, data.frames.dofs(), data.frames.toDisplacementSystems(data.shell().stiffness()));
+        appendLocalMatrix(block, row, data, data.shell().stiffness());
     }
 }
 
@@ -180,9 +464,7 @@ void appendHigherOrderShellMass(const ElementBatchView& view, ElementRange range
         const double added = options.addedNonStructuralMass.empty()
                                  ? 0.0
                                  : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-        appendMatrix(block, row, data.frames.dofs(),
-                     data.frames.massMatrixToDisplacementSystems(data.shell().mass(options.formulation, added),
-                                                                 view.isMassOnOffsets()));
+        appendElementMass(block, row, data, options.formulation, added, view.isMassOnOffsets());
     }
 }
 
@@ -195,7 +477,7 @@ void higherOrderShellStabilisationEnergies(const ElementBatchView& view, Element
     {
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         energies[static_cast<std::size_t>(row - range.first)] =
-            data.shell().drillingEnergy(data.frames.localDisplacements(displacements));
+            data.shell().drillingEnergy(localDisplacementsOf(data, displacements));
     }
 }
 
@@ -217,9 +499,8 @@ void appendHigherOrderShellPressures(const ElementBatchView& view, std::span<con
         std::array<double, Shape::CORNERS> corners{};
         for (std::size_t i = 0; i < Shape::CORNERS; ++i)
             corners[i] = pressure.cornerPressures[i];
-        block.append(pressure.elementRow, data.frames.dofs(),
-                     data.frames.loadsToDisplacementSystems(
-                         data.shell().pressureLoads(corners, direction.inElementFrame), view.areLoadsOnOffsets()));
+        appendLocalLoads(block, pressure.elementRow, data,
+                         data.shell().pressureLoads(corners, direction.inElementFrame), view.areLoadsOnOffsets());
     }
 }
 
@@ -233,8 +514,7 @@ void checkHigherOrderShellThermalLoads(const ElementBatchView& view, const Eleme
         Resolution<HigherOrderShellData<Shape>> data = resolveHigherOrderShell<Shape>(view, columns, row);
         if (!data)
             continue; // check() reports it
-        Resolution<ShellTemperatureChange> change =
-            resolveShellTemperature(view, row, temperatures, data.value->frames.gridRows, data.value->section);
+        Resolution<ShellTemperatureChange> change = temperatureChangeOf(view, row, temperatures, *data.value);
         if (!change)
             sink.report(std::move(change.problem));
     }
@@ -248,13 +528,10 @@ void appendHigherOrderShellThermalLoads(const ElementBatchView& view, ElementRan
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
-        const ShellTemperatureChange change =
-            resolveShellTemperature(view, row, temperatures, data.frames.gridRows, data.section).required();
+        const ShellTemperatureChange change = temperatureChangeOf(view, row, temperatures, data).required();
         if (change.isZero())
             continue;
-        block.append(
-            row, data.frames.dofs(),
-            data.frames.loadsToDisplacementSystems(data.shell().thermalLoads(change), view.areLoadsOnOffsets()));
+        appendLocalLoads(block, row, data, data.shell().thermalLoads(change), view.areLoadsOnOffsets());
     }
 }
 
@@ -268,8 +545,7 @@ template <typename Shape>
 {
     if (displacements.temperatures == nullptr)
         return {};
-    return resolveShellTemperature(view, row, *displacements.temperatures, data.frames.gridRows, data.section)
-        .required();
+    return temperatureChangeOf(view, row, *displacements.temperatures, data).required();
 }
 
 } // namespace
@@ -285,10 +561,9 @@ void appendHigherOrderShellDifferential(const ElementBatchView& view, ElementRan
     {
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         const MindlinShell<Shape> shell = data.shell();
-        const auto q = data.frames.localDisplacements(preload);
+        const auto q = localDisplacementsOf(data, preload);
         const ShellPlaceState centre = shell.placeStates(q, data.gridIds, temperatureOf(view, row, data, preload))[0];
-        appendMatrix(block, row, data.frames.dofs(),
-                     data.frames.toDisplacementSystems(shell.differentialStiffness(centre.membraneForce)));
+        appendLocalMatrix(block, row, data, shell.differentialStiffness(centre.membraneForce));
     }
 }
 
@@ -324,7 +599,7 @@ void recoverHigherOrderShellOutputs(const ElementBatchView& view, ElementRange r
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         if (!hasElementOutput && !data.section.isLaminate())
             continue;
-        const auto q = data.frames.localDisplacements(displacements);
+        const auto q = localDisplacementsOf(data, displacements);
         const auto states = data.shell().placeStates(q, data.gridIds, temperatureOf(view, row, data, displacements));
         for (std::size_t k = 0; k < outputs.size(); ++k)
             appendShellOutputRows(blocks[k], row, view.elementId(row), states, data.section, outputs[k], composite,
@@ -369,15 +644,43 @@ void higherOrderShellSlopes(const ElementBatchView& view, std::int64_t row, std:
     // The place states' parts that do not depend on the displacements, once for every unit displacement.
     const typename MindlinShell<Shape>::PlaceOperators operators = shell.placeOperators();
     const typename MindlinShell<Shape>::PlaceThermal atRest = shell.placeThermal(operators, {});
+    const auto appendRows = [&](const std::array<double, 6 * Shape::NODES>& q, std::span<ElementResultBlock> blocks)
+    {
+        const auto states = shell.placeStates(operators, atRest, q, data.gridIds);
+        for (std::size_t k = 0; k < outputs.size(); ++k)
+            appendShellOutputRows(blocks[k], row, elementId, states, data.section, outputs[k], composite);
+    };
+    if (!hasAbsentNode(data))
+    {
+        shellRecoverySlopesOfOutputs<Shape::NODES>(data.frames, forms, columns, appendRows, slopes);
+        return;
+    }
+    // With an absent node: the slopes on the local DOFs of every node folded on those of the nodes present (Pᵀ), then
+    // carried to their grid points (S_u(·, 6p + j) = Σ_k S_q'(·, 6p + k)·T_p(k, j)).
+    const PresentNodes<Shape> present(data);
+    const std::vector<ElementDof> dofs = presentDofs(data, present);
     shellRecoverySlopesOfOutputs<Shape::NODES>(
-        data.frames, forms, columns,
-        [&](const std::array<double, 6 * Shape::NODES>& q, std::span<ElementResultBlock> blocks)
+        std::span<const ElementDof>(dofs),
+        [&](const std::array<double, 6 * Shape::NODES>& local, std::span<double> slope)
         {
-            const auto states = shell.placeStates(operators, atRest, q, data.gridIds);
-            for (std::size_t k = 0; k < outputs.size(); ++k)
-                appendShellOutputRows(blocks[k], row, elementId, states, data.section, outputs[k], composite);
+            std::vector<double> folded(present.dofCount(), 0.0); // bounded by the DOFs of one element
+            for (std::size_t i = 0; i < Shape::NODES; ++i)
+            {
+                const NodeTie tie = tieOf(data, i);
+                for (std::size_t a = 0; a < tie.count; ++a)
+                    for (std::size_t k = 0; k < 6; ++k)
+                        folded[6 * present.placeOf[tie.nodes[a]] + k] += tie.weights[a] * local[6 * i + k];
+            }
+            for (std::size_t p = 0; p < present.nodes.size(); ++p)
+                for (std::size_t j = 0; j < 6; ++j)
+                {
+                    double sum = 0.0;
+                    for (std::size_t k = 0; k < 6; ++k)
+                        sum += folded[6 * p + k] * data.frames.toLocal[present.nodes[p]](k, j);
+                    slope[6 * p + j] = sum;
+                }
         },
-        slopes);
+        forms, columns, appendRows, slopes);
 }
 
 template <typename Shape>
@@ -428,8 +731,7 @@ bool higherOrderShellStiffnessRate(const ElementBatchView& view, std::int64_t ro
     const std::optional<ShellSectionRate> rate = mindlinSectionRate(data, field);
     if (!rate)
         return false;
-    appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(data.shell().stiffnessSectionRate(*rate)));
+    appendLocalMatrix(block, row, data, data.shell().stiffnessSectionRate(*rate));
     return true;
 }
 
@@ -445,11 +747,10 @@ bool higherOrderShellDifferentialRate(const ElementBatchView& view, std::int64_t
     if (!rate)
         return false;
     const MindlinShell<Shape> shell = data.shell();
-    const auto q = data.frames.localDisplacements(preload);
+    const auto q = localDisplacementsOf(data, preload);
     const auto states = shell.placeStates(q, data.gridIds);
     const ShellPlaceState centre = shell.placeStateSectionRates(states, q, *rate)[0];
-    appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(shell.differentialStiffness(centre.membraneForce)));
+    appendLocalMatrix(block, row, data, shell.differentialStiffness(centre.membraneForce));
     return true;
 }
 
@@ -469,7 +770,7 @@ bool higherOrderShellRecoveryRates(const ElementBatchView& view, std::int64_t ro
     if (!rate)
         return false;
     const MindlinShell<Shape> shell = data.shell();
-    const auto q = data.frames.localDisplacements(displacements);
+    const auto q = localDisplacementsOf(data, displacements);
     const auto states = shell.placeStates(q, data.gridIds);
     const auto stateRates = shell.placeStateSectionRates(states, q, *rate);
     const CompositeOutput composite = compositeOutputOf(view.snapshot());
@@ -493,7 +794,7 @@ bool higherOrderShellLayerRates(const ElementBatchView& view, std::int64_t row, 
     if (!rate)
         return false;
     const MindlinShell<Shape> shell = data.shell();
-    const auto q = data.frames.localDisplacements(displacements);
+    const auto q = localDisplacementsOf(data, displacements);
     const auto states = shell.placeStates(q, data.gridIds);
     const auto stateRates = shell.placeStateSectionRates(states, q, *rate);
     rates.reset(laminateOutputColumns(output));

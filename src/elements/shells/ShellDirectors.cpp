@@ -96,10 +96,14 @@ void collectNodeNormals(const SnapshotIndex& index, std::string_view card, std::
         if (!geometry)
             continue; // check() reports it
         for (std::size_t node = 0; node < Shape::NODES; ++node)
+        {
+            if (!geometry.value->isPresent[node])
+                continue; // an absent edge node has no grid point to share a normal at
             normals.push_back({geometry.value->nodes.rows[node], tableOf(card),
                                static_cast<std::size_t>(row) * Shape::NODES + node,
                                toBasic(geometry.value->axes, geometry.value->ownDirector[node]),
                                batch->ids()[static_cast<std::size_t>(row)]});
+        }
     }
 }
 

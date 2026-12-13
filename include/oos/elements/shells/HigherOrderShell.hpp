@@ -50,11 +50,18 @@ namespace oos::elements
 // component best aligned with it (assembly::GridPointSingularities; exact, the direction having no stiffness). Where
 // elements of different directions meet (a fold, a stiffener), each holds the others' rotation by its bending.
 //
-// Not supported (refused with a diagnostic): an element without all its edge grid points (a ShellQuad4 or ShellTria3
-// serves there), a map whose Jacobian on the element plane is not positive (an edge node far from the middle third of
-// its edge, or a surface folding over the plane of its corners), a curved element whose surface normal turns by more
-// than 45° from the element normal (HIGHER_ORDER_SHELL_MIN_NORMAL_COSINE: one quadratic element cannot follow so curved
-// a surface), and everything the ShellQuad4 refuses.
+// An edge node the card leaves blank is absent: the element places it at the middle of its edge and ties its local DOFs
+// (in the element frame, on the reference surface) to the mean of those of the two corners of the edge,
+// q_m = ½(q_a + q_b). The edge is then straight and the displacement linear along it: the element of a variable number
+// of nodes (Bathe, Finite Element Procedures, 1996, §5.3: the shape function of the missing node dropped, the corner
+// functions no longer corrected for it), which the substitution gives exactly. Its matrices, loads and recovery are
+// those of the element of every node reduced to the grid points it has, K' = Pᵀ K P and f' = Pᵀ f, P the map from their
+// DOFs to the local DOFs of every node; its lumped mass is the HRZ lumping of the reduced consistent mass.
+//
+// Not supported (refused with a diagnostic): a map whose Jacobian on the element plane is not positive (an edge node
+// far from the middle third of its edge, or a surface folding over the plane of its corners), a curved element whose
+// surface normal turns by more than 45° from the element normal (HIGHER_ORDER_SHELL_MIN_NORMAL_COSINE: one quadratic
+// element cannot follow so curved a surface), and everything the ShellQuad4 refuses.
 
 // The columns of a ShellQuad8 or ShellTria6 batch, read once per facet call.
 struct HigherOrderShellColumns
@@ -86,8 +93,9 @@ struct HigherOrderShellData
     std::array<base::Vec3, N> director{}; // unit, in the element frame; n on a flat element
     ShellSection section;                 // in the element frame
     std::array<double, C> thickness{};
-    std::array<std::int32_t, N> gridIds{};
-    ShellNodeFrames<N> frames;
+    std::array<std::int32_t, N> gridIds{}; // 0 for an absent edge node
+    std::array<bool, N> isPresent{};       // false for an absent edge node, tied to the corners of its edge
+    ShellNodeFrames<N> frames;             // those of the absent nodes are not used
     double materialAngle = 0.0;
     double drillingFactor = 0.0; // c_d of the model (ShellDirectors)
 

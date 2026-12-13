@@ -24,7 +24,10 @@ struct ShellConnectivity
 };
 
 // The grid points of a shell of N corners: their node table rows and IDs, their positions in basic and the rotations
-// of their displacement systems.
+// of their displacement systems. A node the card may leave blank and leaves blank (resolveShellCorners) has the row
+// ABSENT_NODE_ROW, the ID 0, no position and no rotation: its element places it itself.
+inline constexpr std::int32_t ABSENT_NODE_ROW = -1;
+
 template <std::size_t N>
 struct ShellCorners
 {
@@ -35,9 +38,11 @@ struct ShellCorners
 };
 
 // The corners of the shell of batch row `row`; an unknown grid point (field G1, G2 ...) or a grid point named twice is
-// a problem.
+// a problem. The nodes from `firstOptional` on (the edge nodes of a ShellQuad8 or a ShellTria6) may be left blank: such
+// a node is absent (ABSENT_NODE_ROW); the others must be given.
 template <std::size_t N>
 [[nodiscard]] Resolution<ShellCorners<N>> resolveShellCorners(const ElementBatchView& view,
-                                                              const ShellConnectivity& connectivity, std::int64_t row);
+                                                              const ShellConnectivity& connectivity, std::int64_t row,
+                                                              std::size_t firstOptional = N);
 
 } // namespace oos::elements

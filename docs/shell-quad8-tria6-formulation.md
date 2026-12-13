@@ -12,8 +12,9 @@ literature listed in section 9.
 ## 1. Data and conventions
 
 - N grids $\mathbf X_a$: the corners, counter-clockwise, then the grids at the middle of the sides (N = 8: sides 1-2,
-  2-3, 3-4, 4-1; N = 6: sides 1-2, 2-3, 3-1), every one of them given; six degrees of freedom per grid. The thickness
-  is given at the corners, and is their mean at the middle of a side.
+  2-3, 3-4, 4-1; N = 6: sides 1-2, 2-3, 3-1); six degrees of freedom per grid. A grid of a side may be left out
+  (section 6a); the corners are always given. The thickness is given at the corners, and is their mean at the middle
+  of a side.
 - Section stiffnesses $A, B, D, H$ per unit length, mass moments, material axis, offset and drilling factor $c_d$: as
   in section 1 of the quadrilateral document, with the same conventions for $\mathbf e_0$, $\boldsymbol\kappa$,
   $\mathbf N$, $\mathbf M$, $\mathbf Q$.
@@ -240,6 +241,24 @@ What the table shows:
    $4\cdot10^{-4}$ give the same displacement within $3\cdot10^{-5}$, and the shared normals, the own normals of the
    elements and the normals of the sphere given at every grid the same within $5\cdot10^{-5}$.
 
+## 6a. A side without its middle grid
+
+A side whose middle grid the card leaves out is straight, and the motion along it is linear: the node is placed at
+the middle of the two corners of the side, $\mathbf X_m=\tfrac12(\mathbf X_a+\mathbf X_b)$, and its degrees of
+freedom in the element frame, on the reference surface, are tied to theirs,
+$\mathbf q_m=\tfrac12(\mathbf q_a+\mathbf q_b)$. This is the element of a variable number of nodes (Bathe, section 9):
+with $N_m$ dropped and the corner functions no longer corrected for it, $N_a+\tfrac12 N_m$ is what the tie gives the
+corners, exactly. The element is the one of every node, reduced: with $\mathsf P$ the map from the degrees of freedom
+of the grids it has to the local degrees of freedom of every node, its stiffness, differential stiffness and consistent
+mass are $\mathsf P^{\mathsf T}K\mathsf P$, its loads $\mathsf P^{\mathsf T}\mathbf f$, and its resultants those of
+$\mathbf q=\mathsf P\,\mathbf q'$; its lumped mass is the lumping of section 6 applied to the reduced consistent mass of
+the translations. Its director, its thickness and its temperature are those of the middle of the side: its own normal
+there (it shares none with a grid), the mean thickness of the corners, the mean temperature of the corners.
+
+Checks: a uniform membrane stress is recovered at every place of a quadrilateral or of a triangle of straight sides
+with a side left out, its mass is the whole mass of the element, and its consistent mass has its centre of gravity at
+the centroid.
+
 ## 8. Checks of an implementation
 
 The triangle with the grids (0, 0), (1, 0.1), (0.2, 0.9), (0.5, 0.05), (0.6, 0.5), (0.1, 0.45) in the plane z = 0 and
@@ -268,6 +287,8 @@ sides and of a parallelogram, and its membrane strains at every place of any qua
   Int. J. Numer. Methods Eng. 3 (1971): the uniform reduced integration of the eight-node element.
 - T. J. R. Hughes, M. Cohen, The "heterosis" finite element for plate bending, Comput. Struct. 9 (1978): the modes of
   the reduced rule, which a mesh does not have.
+- K.-J. Bathe, Finite Element Procedures, Prentice Hall, 1996, section 5.3: the elements of a variable number of nodes
+  (section 6a).
 - K.-J. Bathe, E. N. Dvorkin, A formulation of general shell elements — the use of mixed interpolation of tensorial
   components, Int. J. Numer. Methods Eng. 22 (1986): covariant strains tied at points.
 - P.-S. Lee, K.-J. Bathe, Development of MITC isotropic triangular shell finite elements, Comput. Struct. 82 (2004):

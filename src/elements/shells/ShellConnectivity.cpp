@@ -14,18 +14,29 @@ ShellConnectivity::ShellConnectivity(const ElementBatchView& view)
 {
 }
 
+namespace
+{
+
+// O_o_Model gives 0 for a blank grid point.
+constexpr std::int32_t BLANK_GRID = 0;
+
+} // namespace
+
 template <std::size_t N>
 Resolution<ShellCorners<N>> resolveShellCorners(const ElementBatchView& view, const ShellConnectivity& connectivity,
-                                                std::int64_t row)
+                                                std::int64_t row, std::size_t firstOptional)
 {
     using Result = Resolution<ShellCorners<N>>;
     const std::int64_t nodeCount = view.snapshot().nodes().rowCount();
     const std::span<const std::int32_t> rows = connectivity.rows[row];
     const std::span<const std::int32_t> ids = connectivity.ids[row];
     const bool isValid = connectivity.valid.isValid(row) && rows.size() == N;
+    const auto isAbsent = [&](std::size_t i) { return i >= firstOptional && i < ids.size() && ids[i] == BLANK_GRID; };
     ShellCorners<N> corners;
     for (std::size_t i = 0; i < N; ++i)
     {
+        if (isAbsent(i))
+            continue;
         const std::string field = std::string("node").append(std::to_string(i + 1));
         // A null row of nodesRows does not say which grid point is unknown: the IDs tell it.
         const bool isKnown = isValid ? rows[i] >= 0 && rows[i] < nodeCount
@@ -52,6 +63,13 @@ Resolution<ShellCorners<N>> resolveShellCorners(const ElementBatchView& view, co
              "different snapshots: take every table of the snapshot from one model"}));
     for (std::size_t i = 0; i < N; ++i)
     {
+        if (isAbsent(i))
+        {
+            corners.rows[i] = ABSENT_NODE_ROW;
+            corners.ids[i] = BLANK_GRID;
+            corners.cdFrames[i] = base::Mat3::identity();
+            continue;
+        }
         const std::int32_t gridRow = checkedGridRow(view, rows[i], ids[i]);
         corners.rows[i] = gridRow;
         corners.ids[i] = ids[i];
@@ -62,12 +80,12 @@ Resolution<ShellCorners<N>> resolveShellCorners(const ElementBatchView& view, co
 }
 
 template Resolution<ShellCorners<3>> resolveShellCorners<3>(const ElementBatchView&, const ShellConnectivity&,
-                                                            std::int64_t);
+                                                            std::int64_t, std::size_t);
 template Resolution<ShellCorners<4>> resolveShellCorners<4>(const ElementBatchView&, const ShellConnectivity&,
-                                                            std::int64_t);
+                                                            std::int64_t, std::size_t);
 template Resolution<ShellCorners<6>> resolveShellCorners<6>(const ElementBatchView&, const ShellConnectivity&,
-                                                            std::int64_t);
+                                                            std::int64_t, std::size_t);
 template Resolution<ShellCorners<8>> resolveShellCorners<8>(const ElementBatchView&, const ShellConnectivity&,
-                                                            std::int64_t);
+                                                            std::int64_t, std::size_t);
 
 } // namespace oos::elements

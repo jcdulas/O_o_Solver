@@ -3,7 +3,9 @@
 // - a laminate is rigid in transverse shear only where every ply is: a sandwich whose faces leave G1Z and G2Z blank
 //   shears in its core;
 // - a ShellQuad8 without shear material takes the shear modulus of its bending material in the material axes;
-// - the transverse shear strain of a ply is its stress over the ply's modulus in the direction of that stress.
+// - the transverse shear strain of a ply is its stress over the ply's modulus in the direction of that stress;
+// - a ShellQuad8 or a ShellTria6 whose card leaves an edge node blank is a straight edge with a linear displacement: a
+//   uniform stress is exact, and the mass of the element is all there.
 
 import assert from "node:assert/strict";
 import { test } from "../helpers/register.mjs";
@@ -229,3 +231,73 @@ test("the transverse shear strain of a ply is its stress over the modulus of the
     assertRatio(stresses.get(layer) / strains.get(layer), modulus, 1e-9, `the shear modulus of ply ${layer} along x`);
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 5. Edge nodes left blank.
+//
+// A square of side 100 and thickness 2 (one ShellQuad8 whose edge node G7 on the side y = 100 is blank), or a right
+// triangle of sides 100 (one ShellTria6 whose edge node G4 on the side y = 0 is blank), held along x on its side x = 0
+// and pulled along x by 100 over a side of 100 that has its edge node (the loads of a uniform stress on a quadratic
+// side: 1/6, 4/6, 1/6). The element ties its absent node to the corners of its edge and keeps the uniform stress
+// 100 / (100 · 2) = 0.5 exactly: the side x = 100 moves by 0.5 L / E and the side y = 100 by −ν 0.5 L / E.
+const BLANK_EDGE = { side: 100, thickness: 2, young: 70000, poisson: 0.3, density: 2.7e-9, pull: 100 };
+
+function blankEdgeModel(shape, parameters = []) {
+  const { side, thickness, young, poisson, density, pull } = BLANK_EDGE;
+  const half = side / 2;
+  const nodes = shape === "ShellQuad8"
+    ? [[1, 0, 0], [2, side, 0], [3, side, side], [4, 0, side], [5, half, 0], [6, side, half], [8, 0, half]]
+    : [[1, 0, 0], [2, side, 0], [3, 0, side], [5, half, half], [6, 0, half]];
+  // the side pulled: G2, G6, G3 of the square; G2, G5, G3 of the triangle (its hypotenuse, of height 100 along y)
+  const pulled = shape === "ShellQuad8" ? [[2, 1 / 6], [6, 4 / 6], [3, 1 / 6]] : [[2, 1 / 6], [5, 4 / 6], [3, 1 / 6]];
+  const held = shape === "ShellQuad8" ? [4, 8] : [3, 6];
+  return deck({
+    loads: true,
+    outputs: ["StressOutput;All"],
+    model: [
+      ...nodes.map(([id, x, y]) => `Node;${id};;${real(x)};${real(y)};0.`),
+      shape === "ShellQuad8" ? "ShellQuad8;1;1;1;2;3;4;5;6;;8" : "ShellTria6;1;1;1;2;3;;5;6",
+      `ShellProp;1;1;${real(thickness)};1;;1`,
+      `IsoMat;1;${real(young)};;${real(poisson)};${density}`,
+      "SinglePointConstrList;1;123456;1",
+      `SinglePointConstrList;1;13456;${held.join(";")}`,
+      `SinglePointConstrList;1;3456;${nodes.map(([id]) => id).filter((id) => id !== 1 && !held.includes(id)).join(";")}`,
+      ...pulled.map(([id, share]) => `PointForceLoad;2;${id};;${real(pull * share)};1.;0.;0.`),
+      ...parameters,
+    ],
+  });
+}
+
+for (const shape of ["ShellQuad8", "ShellTria6"]) {
+  test(`a ${shape} whose card leaves an edge node blank keeps a uniform stress exactly`, () => {
+    const { side, thickness, young, poisson, pull } = BLANK_EDGE;
+    const stress = pull / (side * thickness);
+    const run = solve(blankEdgeModel(shape));
+    const corner = 3; // G3, on the side y = 100 of both elements
+    assertRatio(displacement(run, 2, 0), stress * side / young, 1e-9, "the pulled side along x");
+    assertRatio(displacement(run, corner, 1), -poisson * stress * side / young, 1e-9, "the side y = 100 along y");
+    const table = run.elementTables.find((t) => t.kind === "stress" && t.elementType === shape);
+    assert.ok(table, "the stresses of the element");
+    const column = table.components.indexOf("oxx");
+    for (let row = 0; row < table.ids.length; ++row)
+      assertRatio(table.values[row * table.components.length + column], stress, 1e-9, `the stress of row ${row}`);
+  });
+
+  test(`a ${shape} whose card leaves an edge node blank has all its mass, at its centre when it is consistent`, () => {
+    const { side, thickness, density } = BLANK_EDGE;
+    const area = shape === "ShellQuad8" ? side * side : side * side / 2;
+    const mass = density * thickness * area;
+    for (const coupled of [false, true]) {
+      const parameters = ["Parameter;WeightReferenceNode;0", ...(coupled ? ["Parameter;CoupledMass;1"] : [])];
+      const weight = solve(blankEdgeModel(shape, parameters)).gridPointWeight;
+      assert.ok(weight, "the weight of the model");
+      assertRatio(weight.rigidBodyMass[0], mass, 1e-12, `the mass, ${coupled ? "consistent" : "lumped"}`);
+      if (coupled) {
+        // the centroid: (50, 50) for the square, (100/3, 100/3) for the triangle
+        const centre = shape === "ShellQuad8" ? side / 2 : side / 3;
+        assertRatio(weight.centresOfGravity[2][0], centre, 1e-12, "x of the centre of gravity");
+        assertRatio(weight.centresOfGravity[2][1], centre, 1e-12, "y of the centre of gravity");
+      }
+    }
+  });
+}
