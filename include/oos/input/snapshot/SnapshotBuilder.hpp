@@ -54,6 +54,9 @@ public:
     // The model's ModelParams OffsetDefinition as its value: one offsetDefinitionOf takes, or another one, kept for the
     // support report to refuse (ModelSnapshot::unsupportedOffsetDefinition) with the default definition.
     void setOffsetDefinitionValue(std::string_view value);
+    // Marks the snapshot as one whose temperature-dependent materials are evaluated
+    // (ModelSnapshot::hasMaterialsAtTemperature); not marked without this call.
+    void setMaterialsAtTemperature(bool isEvaluated) { m_hasMaterialsAtTemperature = isEvaluated; }
     // The formulation of the elements of one card (the card by its neutral name, "ShellQuad4"; the formulation
     // "ClassicFormulation": ModelSnapshot::elementFormulations), the formulation compared exactly; a second call for
     // the same card replaces the first. The card name is kept exactly; the element registry reports unsupported cards.
@@ -113,6 +116,7 @@ private:
     std::vector<SourceCard> m_sourceCards;
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
+    bool m_hasMaterialsAtTemperature = false;
     std::vector<ElementFormulationChoice> m_elementFormulations; // sorted by card
     std::string m_modelFormulation;
     std::optional<FormulationGeometry> m_formulationGeometry;

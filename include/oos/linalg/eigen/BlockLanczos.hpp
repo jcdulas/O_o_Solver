@@ -85,6 +85,7 @@ struct EigenSolution
     std::vector<double> residualBounds;
     std::vector<ShiftRecord> shifts;
     std::size_t factorisationCount = 0;
+    std::size_t blockSize = 0; // of the Lanczos runs (0: none ran)
     // The roots of the request found and confirmed by the Sturm counts (all of them when isComplete).
     std::size_t verifiedCount = 0;
     // False when the shift limit was reached before the request was met: the eigenpairs are those found.

@@ -1,9 +1,11 @@
-#include "oos/output/monitors/MonitorDefinitions.hpp"
 #include "oos/api/Analyses.hpp"
 
 #include "AdaptiveShellStatics.hpp"
 #include "CondensationPlanning.hpp"
+#include "FastenerAuxiliaryPoints.hpp"
 #include "KeptPlanner.hpp"
+#include "RunMemory.hpp"
+#include "RunSettings.hpp"
 #include "oos/api/Threading.hpp"
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/assemble/ParamLookup.hpp"
@@ -11,30 +13,31 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
-#include "oos/base/threading/Stopwatch.hpp"
-#include "RunMemory.hpp"
-#include "RunSettings.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
+#include "oos/base/threading/Stopwatch.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
-#include "oos/elements/shells/ShellSection.hpp"
 #include "oos/elements/shells/Laminate.hpp"
+#include "oos/elements/shells/ShellSection.hpp"
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/PiercingFootprint.hpp"
 #include "oos/linalg/dense/KernelSelection.hpp"
 #include "oos/linalg/kernels/KernelKind.hpp"
 #include "oos/output/arrays/ShellGridPointStresses.hpp"
+#include "oos/output/monitors/MonitorDefinitions.hpp"
 #include "oos/reduction/external/ExternalUnit.hpp"
 #include "oos/reduction/units/UnitSet.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/common/PathChoice.hpp"
 #include "oos/solutions/common/PathCosts.hpp"
 #include "oos/solutions/common/RunCatalog.hpp"
-#include "oos/solutions/sol101/StaticSubcases.hpp"
+#include "oos/solutions/common/RunChecks.hpp"
 #include "oos/solutions/sol101/StaticSolution.hpp"
+#include "oos/solutions/sol101/StaticSubcases.hpp"
 #include "oos/solutions/sol103/ModesSolution.hpp"
 #include "oos/solutions/sol105/BucklingSolution.hpp"
 #include "oos/solutions/superelements/SuperelementSolution.hpp"
@@ -147,9 +150,9 @@ solutions::EigenSolverOptions eigenSolverOf(const AnalysisSettings& settings, st
              ", found a condensation too: the condensed path solves its reduced problem itself; leave one of "
              "settings.condensation and settings.eigenSolver out"}));
     if (!(chosen.cutoffFactor >= 0.0))
-        throw base::SolverError(base::concatenate(
-            {"expected a cut-off factor of the substructuring of 0 (the default) or more, found ",
-             std::to_string(chosen.cutoffFactor)}));
+        throw base::SolverError(
+            base::concatenate({"expected a cut-off factor of the substructuring of 0 (the default) or more, found ",
+                               std::to_string(chosen.cutoffFactor)}));
     options.substructuringCutoffFactor = chosen.cutoffFactor;
     options.scratchFolder = chosen.scratchFolder;
     if (options.scratchFolder.empty() && chosen.solver == EigenSolver::OutOfCore)
@@ -217,8 +220,8 @@ RunReport modesReport(const solutions::ModesResults& results, linalg::KernelKind
     report.factorisations = factorisationsOf(results.solves);
     report.eigenSolver = eigenSolverName(results.path);
     const solutions::ModesTimings& t = results.timings;
-    report.stages = {{"setup", t.setup}, {"assembly", t.assembly}, {"eigenvalues", t.eigenvalues},
-                     {"recovery", t.recovery}};
+    report.stages = {
+        {"setup", t.setup}, {"assembly", t.assembly}, {"eigenvalues", t.eigenvalues}, {"recovery", t.recovery}};
     return report;
 }
 
@@ -233,8 +236,8 @@ RunReport bucklingReport(const solutions::BucklingResults& results, linalg::Kern
         static_cast<std::size_t>(results.preload.constraintSetCount) + factorisationsOf(results.solves);
     report.eigenSolver = eigenSolverName(results.path);
     const solutions::BucklingTimings& t = results.timings;
-    report.stages = {{"preload", t.preload}, {"assembly", t.assembly}, {"eigenvalues", t.eigenvalues},
-                     {"recovery", t.recovery}};
+    report.stages = {
+        {"preload", t.preload}, {"assembly", t.assembly}, {"eigenvalues", t.eigenvalues}, {"recovery", t.recovery}};
     return report;
 }
 
@@ -307,6 +310,7 @@ AnalysisOutput runStatics(const input::ModelSnapshot& snapshot, const AnalysisSe
     AnalysisOutput output;
     solutions::StaticResults results = runStaticSolution(snapshot, options, budget, output.selectedQuarticShells);
     output.diagnostics = std::move(results.diagnostics);
+    output.gridPointWeight = results.gridPointWeight;
     // The plan's own analysis model reports what the run reports again: only its other diagnostics are added.
     addPlanDiagnostics(output.diagnostics, planDiagnostics);
     output.tables = std::move(results.arrays);
@@ -383,7 +387,12 @@ AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSett
     solutions::ModesResults results = solutions::ModesSolution(snapshot, options).run(budget);
     AnalysisOutput output;
     for (const solutions::ModesSubcaseResult& subcase : results.subcases)
+    {
         output.eigenvalues.push_back(subcase.eigenvalues);
+        if (subcase.modalEffectiveMass)
+            output.modalEffectiveMasses.push_back(*subcase.modalEffectiveMass);
+    }
+    output.gridPointWeight = results.gridPointWeight;
     output.diagnostics = std::move(results.diagnostics);
     addPlanDiagnostics(output.diagnostics, planDiagnostics);
     output.tables = std::move(results.arrays);
@@ -577,8 +586,8 @@ std::shared_ptr<reduction::CondensationCache> makeCondensationCache(const Conden
 
 CondensationUnitTable condensationUnitTable(const input::ModelSnapshot& snapshot, const ModelUnits* units)
 {
-    if (units == nullptr && !(snapshot.hasTable(input::TableRole::Components) &&
-                              snapshot.hasTable(input::TableRole::ComponentElements)))
+    if (units == nullptr &&
+        !(snapshot.hasTable(input::TableRole::Components) && snapshot.hasTable(input::TableRole::ComponentElements)))
         throw base::SolverError(
             "expected the component tables of the model to list its units of condensation, found none; read the "
             "model with its component tables (modelFromReader(oor, deck, { condensation: true }))");
@@ -683,10 +692,34 @@ SurfaceEdgeTable surfaceEdges(const input::ModelSnapshot& snapshot)
     return table;
 }
 
-static SupportCheck checkAnalysisSupport(const input::ModelSnapshot& snapshot, Analysis analysis, solutions::AnalysisKind kind)
+// The memory of the lookups a support check makes to plan the temperature-dependent materials (the point index and a
+// temperature per grid point): a check runs before any analysis, with no budget of its own.
+constexpr std::uint64_t MATERIAL_TEMPERATURE_CHECK_BYTES = std::uint64_t{1} << 32;
+
+// True for the analyses runAnalysis evaluates the temperature-dependent materials of (MaterialTemperatures.hpp).
+static bool evaluatesMaterialTemperatures(solutions::AnalysisKind kind)
+{
+    return kind != solutions::AnalysisKind::TrimPreloadedBuckling;
+}
+
+static SupportCheck checkAnalysisSupport(const input::ModelSnapshot& snapshot, Analysis analysis,
+                                         solutions::AnalysisKind kind)
 {
     const elements::ElementRegistry registry = elements::ElementRegistry::forModel(snapshot);
-    base::SupportReport report = solutions::checkSupport(snapshot, registry, kind);
+    const bool evaluates = evaluatesMaterialTemperatures(kind);
+    base::SupportReport report = solutions::checkSupport(snapshot, registry, kind, false, evaluates);
+    // What the run cannot do with the temperature-dependent materials, said before it starts.
+    if (evaluates)
+    {
+        base::MemoryBudget budget(MATERIAL_TEMPERATURE_CHECK_BYTES);
+        base::DiagnosticSink sink;
+        static_cast<void>(solutions::planMaterialTemperatures(snapshot, kind, budget, sink));
+        for (const base::Diagnostic& diagnostic : sink.diagnostics())
+        {
+            if (diagnostic.severity == base::Severity::Error)
+                report.refusals.push_back(diagnostic);
+        }
+    }
     // Diagnostics keep the neutral names used by the model and the tables.
     // With every card supported, the formulation's own problems: an analysis would stop on them too.
     if (report.refusals.empty())
@@ -772,15 +805,27 @@ void addLaminateShearNote(const std::vector<LaminateShear>& laminates, std::vect
     note.id = furthest->propId;
     note.field = std::string(elements::LAMINATE_SHEAR_PARAMETER);
     note.message = base::concatenate(
-        {std::to_string(count), " of the ", std::to_string(laminates.size()),
+        {std::to_string(count),
+         " of the ",
+         std::to_string(laminates.size()),
          " laminate properties of the shells have a transverse shear stiffness that is not 5/6 of the sum of their "
-         "plies' shear moduli times their thicknesses (the furthest: ", furthest->card, " ",
-         std::to_string(furthest->propId), ", factor ", std::to_string(furthest->factor[furthestAxis]), " along ",
-         furthestAxis == 0 ? "x" : "y", "): the stiffness follows the shear stresses of the stack (Parameter ",
-         elements::LAMINATE_SHEAR_PARAMETER, " = ", elements::LAMINATE_SHEAR_EQUILIBRIUM,
+         "plies' shear moduli times their thicknesses (the furthest: ",
+         furthest->card,
+         " ",
+         std::to_string(furthest->propId),
+         ", factor ",
+         std::to_string(furthest->factor[furthestAxis]),
+         " along ",
+         furthestAxis == 0 ? "x" : "y",
+         "): the stiffness follows the shear stresses of the stack (Parameter ",
+         elements::LAMINATE_SHEAR_PARAMETER,
+         " = ",
+         elements::LAMINATE_SHEAR_EQUILIBRIUM,
          ", the default); a program or a formula that takes the factor 5/6 for every stack has another transverse "
          "shear stiffness, in the ratio of the factors; to compare with one, give Parameter ",
-         elements::LAMINATE_SHEAR_PARAMETER, " = ", elements::LAMINATE_SHEAR_FIVE_SIXTHS,
+         elements::LAMINATE_SHEAR_PARAMETER,
+         " = ",
+         elements::LAMINATE_SHEAR_FIVE_SIXTHS,
          " (the laminate rows of the report of the run give the stiffness and the factor of each property)"});
     diagnostics.push_back(std::move(note));
 }
@@ -790,11 +835,12 @@ void addLaminateShearNote(const std::vector<LaminateShear>& laminates, std::vect
 // that an interface that shows each message once shows it once.
 void addFormulationNote(const input::ModelSnapshot& snapshot, std::vector<base::Diagnostic>& diagnostics)
 {
-    const bool hasShells =
-        std::any_of(input::PIERCED_SHELL_CARDS.begin(), input::PIERCED_SHELL_CARDS.end(), [&](std::string_view card) {
-            const input::ElementBatch* batch = snapshot.findElementBatch(card);
-            return batch != nullptr && batch->rowCount() > 0;
-        });
+    const bool hasShells = std::any_of(input::PIERCED_SHELL_CARDS.begin(), input::PIERCED_SHELL_CARDS.end(),
+                                       [&](std::string_view card)
+                                       {
+                                           const input::ElementBatch* batch = snapshot.findElementBatch(card);
+                                           return batch != nullptr && batch->rowCount() > 0;
+                                       });
     if (!hasShells || elements::ElementRegistry::forModel(snapshot).isMixedHybrid())
         return;
     base::Diagnostic note;
@@ -871,9 +917,9 @@ void addStressDiscontinuityNote(const std::vector<output::ElementResultTable>& t
     // One entry per grid point, its largest; the grid points by decreasing value.
     std::sort(worst.begin(), worst.end(), [](const Worst& a, const Worst& b)
               { return a.gridId != b.gridId ? a.gridId < b.gridId : a.relative > b.relative; });
-    worst.erase(std::unique(worst.begin(), worst.end(),
-                            [](const Worst& a, const Worst& b) { return a.gridId == b.gridId; }),
-                worst.end());
+    worst.erase(
+        std::unique(worst.begin(), worst.end(), [](const Worst& a, const Worst& b) { return a.gridId == b.gridId; }),
+        worst.end());
     std::sort(worst.begin(), worst.end(), [](const Worst& a, const Worst& b)
               { return a.relative != b.relative ? a.relative > b.relative : a.gridId < b.gridId; });
     std::string named;
@@ -907,9 +953,73 @@ void addStressDiscontinuityNote(const std::vector<output::ElementResultTable>& t
 
 } // namespace
 
-AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analysis, const AnalysisSettings& settings)
+namespace
+{
+
+// True when the model has temperature-dependent materials or a subcase selects a temperature set for the materials:
+// the analysis then runs on the snapshot with its materials evaluated (MaterialTemperatures.hpp).
+bool hasMaterialTemperatures(const input::ModelSnapshot& snapshot)
+{
+    if (const input::CardTable* cards = snapshot.findMaterialCardTable(solutions::MATERIAL_TEMPERATURE_CARD))
+    {
+        if (cards->rowCount() > 0)
+            return true;
+    }
+    if (!snapshot.hasTable(input::TableRole::Subcases))
+        return false;
+    const base::ContractReader& subcases = snapshot.subcases().reader();
+    return subcases.hasColumn("temperatureMaterial") &&
+           subcases.validity("temperatureMaterial").nullCount() < subcases.rowCount();
+}
+
+// The snapshot of `snapshot` with its temperature-dependent materials at the temperature of its subcases, or nothing
+// when it has none. Throws SolverError naming what this version cannot do with them.
+std::optional<input::ModelSnapshot> materialsAtTemperatureOf(const input::ModelSnapshot& snapshot,
+                                                             solutions::AnalysisKind kind, base::MemoryBudget& budget,
+                                                             std::vector<base::Diagnostic>& diagnostics)
+{
+    if (!hasMaterialTemperatures(snapshot) || snapshot.hasMaterialsAtTemperature())
+        return std::nullopt;
+    base::DiagnosticSink sink;
+    const solutions::MaterialTemperaturePlan plan = solutions::planMaterialTemperatures(snapshot, kind, budget, sink);
+    solutions::stopOnErrors(sink, "the evaluation of the temperature-dependent materials");
+    if (plan.set)
+    {
+        base::Diagnostic note;
+        note.severity = base::Severity::Information;
+        note.code = "materials-at-temperature";
+        note.card = std::string(solutions::MATERIAL_TEMPERATURE_CARD);
+        note.message = base::concatenate({"the temperature-dependent materials are evaluated at the temperature ",
+                                          std::to_string(plan.temperature), " of the temperature set ",
+                                          std::to_string(*plan.set), " of the subcases"});
+        diagnostics.push_back(std::move(note));
+    }
+    else if (plan.hasTemperatureMaterials)
+    {
+        base::Diagnostic note;
+        note.severity = base::Severity::Information;
+        note.code = "materials-at-temperature";
+        note.card = std::string(solutions::MATERIAL_TEMPERATURE_CARD);
+        note.message =
+            "no subcase selects a temperature for the materials (TEMPERATURE(MATERIAL), or "
+            "TEMPERATURE(LOAD) in a static analysis): the temperature-dependent materials keep the "
+            "constants of their cards";
+        diagnostics.push_back(std::move(note));
+    }
+    return solutions::materialsAtTemperature(snapshot, plan, {});
+}
+
+} // namespace
+
+AnalysisOutput runAnalysis(const input::ModelSnapshot& model, Analysis analysis, const AnalysisSettings& settings)
 {
     base::Stopwatch watch;
+    // The temperature-dependent materials at the temperature of the subcases: the analysis runs on that snapshot.
+    std::vector<base::Diagnostic> materialNotes;
+    base::MemoryBudget planBudget(budgetBytes(settings));
+    const std::optional<input::ModelSnapshot> atTemperature =
+        materialsAtTemperatureOf(model, kindOf(analysis), planBudget, materialNotes);
+    const input::ModelSnapshot& snapshot = atTemperature ? *atTemperature : model;
     const auto pool = acquireThreadPool(settings.threads);
     // PERFORMANCE: the first static analysis (a trim, for a model with an aerodynamic model) of a model in an element
     // formulation takes the planner its automatic units were made with and runs in its budget, where the model of the
@@ -943,6 +1053,8 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& snapshot, Analysis analys
         output = runTrim(snapshot, settings, *budget, pool.get(), std::move(keptPlanner));
         break;
     }
+    addFastenerAuxiliaryPoints(snapshot, output.tables, *budget, output.diagnostics);
+    output.diagnostics.insert(output.diagnostics.begin(), materialNotes.begin(), materialNotes.end());
     output.report.threads = pool ? pool->threadCount() : 1;
     output.report.peakBudgetBytes = budget->peak();
     output.report.laminateShear = laminateShearOf(snapshot, settings);

@@ -101,6 +101,42 @@ test("a fastener follows the rotations of the grid points of its sheet, or its s
     close(reaction(run, 1, 0) + reaction(run, 2, 0) + reaction(run, 3, 0), -100, "the shear at the clamped sheet");
 });
 
+// The auxiliary points of the fastener, asked by the model parameter FastenerAuxiliaryPoints (the ID of the first):
+// A and B, then the four corners of side A and the four of side B, appended to every nodal table of every point
+// (the forces of multipoint constraint of A and B, in a model that has them, are checked by O_o_Nastran).
+test("the auxiliary points of a fastener are given in the nodal tables when the model asks for them", () => {
+  const runOf = (parameters) => withModel(shearedFastener(parameters), (model) => {
+    const run = solver.run(model, "statics");
+    assertFinite(run);
+    return run;
+  });
+  const plain = runOf([]);
+  const run = runOf(["Parameter;FastenerAuxiliaryPoints;1001"]);
+  const tableOf = (result, kind) => result.nodalTables.find((t) => t.kind === kind);
+  const ids = Array.from({ length: 10 }, (_, k) => 1001 + k);
+  for (const kind of ["displacements", "singlePointConstrForces"]) {
+    assert.equal(tableOf(run, kind).ids.length, tableOf(plain, kind).ids.length + 10, `${kind}: ten points more`);
+    assert.deepEqual(Array.from(tableOf(run, kind).ids.slice(-10)), ids, `${kind}: their IDs`);
+  }
+  const rowOf = (kind, id) => {
+    const table = tableOf(run, kind);
+    const row = table.ids.indexOf(id);
+    return Array.from(table.values.slice(row * 6, row * 6 + 6));
+  };
+  const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}: ${actual}`);
+  // Side A is on the clamped sheet: it and its corners do not move. B moves with the mean translation of its corners.
+  for (const id of [1001, 1003, 1004, 1005, 1006])
+    rowOf("displacements", id).forEach((value, c) => close(value, 0, `point ${id}, component ${c}`));
+  const corners = [1007, 1008, 1009, 1010].map((id) => rowOf("displacements", id));
+  for (let c = 0; c < 3; ++c)
+    close(rowOf("displacements", 1002)[c], corners.reduce((sum, corner) => sum + corner[c], 0) / 4, `mean ${c}`);
+  corners.forEach((corner) => corner.slice(3).forEach((value) => close(value, 0, "a corner has no rotation")));
+  assert.ok(rowOf("displacements", 1002)[0] > 0, "B moves with the load");
+  // No auxiliary point takes a force of single-point constraint.
+  for (const id of ids)
+    rowOf("singlePointConstrForces", id).forEach((value) => close(value, 0, `no reaction at ${id}`));
+});
+
 test("a FastenerSheetRotation that is neither GridRotations nor Slopes is refused", () => {
   withModel(shearedFastener(["Parameter;FastenerSheetRotation;Sometimes"]), (model) => {
     const refusals = model.checkSupport("statics").refusals.filter((d) => d.code === "invalid-parameter");

@@ -16,6 +16,7 @@
 #include "oos/output/volume/OutputVolumeEstimate.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/ConstrainedSystem.hpp"
+#include "oos/solutions/common/EigenSolveSummary.hpp"
 #include "oos/solutions/common/EigenvectorScaling.hpp"
 #include "oos/solutions/common/ElementEigenSystem.hpp"
 #include "oos/solutions/common/FsetOrdering.hpp"
@@ -332,6 +333,7 @@ void solveCondensed(const CondensedBucklingContext& context)
         solve.verifiedCount = solution.verifiedCount;
         solve.isComplete = solution.isComplete;
         fillEigenvalueRows(solve, solution.eigenvalues);
+        solve.eigenvalues.solveSummary = eigenSolveSummaryOf(solution);
         const std::size_t modes = solution.eigenvalues.size();
         output::OutputVolumeEstimate estimate(context.model.elementSet(), dofMap);
         for (std::size_t mode = 0; mode < modes; ++mode)
@@ -770,6 +772,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             sink.report(incompleteProblem(subcase.label, item.method, solution));
         const std::size_t modes = solution.eigenvalues.size();
         fillEigenvalueRows(solve, solution.eigenvalues);
+        solve.eigenvalues.solveSummary = eigenSolveSummaryOf(solution);
         output::OutputVolumeEstimate estimate(model.elementSet(), dofMap);
         for (std::size_t mode = 0; mode < modes; ++mode)
             estimate.addCase(plan, system.gm().rowCount() > 0, [](const std::string&) { return true; });

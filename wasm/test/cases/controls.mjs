@@ -77,7 +77,6 @@ const incompatibleSelections = {
   dynamicLoadSelection: "DynamicLoadSelection;100",
   freq: "FreqSetSelection;100",
   timeStepSelection: "TimeStepSelection;100",
-  temperatureMaterial: "TemperatureSelection;100;MaterialTemperature",
 };
 for (const values of product({ selection: Object.keys(incompatibleSelections), scope: ["local", "global"],
   load: ["force", "gravity"], nsm: ["none", "direct"] }))
@@ -91,6 +90,27 @@ for (const values of product({ selection: Object.keys(incompatibleSelections), s
       assert.equal(report.isComplete, false);
       assert.ok(report.refusals.some(x => x.code === "unsupported-selection" && x.field === values.selection));
       assert.throws(() => solver.run(model, "statics"), new RegExp(values.selection));
+    });
+  });
+
+// A temperature set for the materials (TEMPERATURE(MATERIAL)) is taken: with no temperature-dependent material it
+// changes nothing, and a set no temperature card defines is refused, named.
+for (const values of product({ scope: ["local", "global"], defined: ["yes", "no"] }))
+  test(`a temperature set of the materials ${label(values)}`, () => {
+    const built = lineModel({ load: "force", nsm: "none" });
+    const command = "TemperatureSelection;100;MaterialTemperature";
+    const text = built.text.replace("[case]", `[case]\n${values.scope === "global" ? command : ""}`)
+      .replace("SubcaseStart;1", `SubcaseStart;1\n${values.scope === "local" ? command : ""}`)
+      + (values.defined === "yes" ? "DefaultTemperatureLoad;100;50.\n" : "");
+    withModel(text, model => {
+      const report = model.checkSupport("statics");
+      if (values.defined === "yes") {
+        assert.equal(report.isComplete, true, JSON.stringify(report.refusals));
+        near(displacement(solver.run(model, "statics")), built.expected);
+      } else {
+        assert.ok(report.refusals.some(x => x.code === "material-temperature" && x.field === "temperatureMaterial"));
+        assert.throws(() => solver.run(model, "statics"), /set 100/);
+      }
     });
   });
 

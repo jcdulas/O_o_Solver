@@ -78,8 +78,12 @@ const NODE_COLUMNS = ["id", "positionFrameId", "displacementFrameId", "permanent
 const ROW_INDEX_COLUMNS = ["nodesRows", "propIdRow", "propType"];
 // The scalar points among the point cards.
 const SCALAR_POINT_CARDS = ["ScalarPoint", "ExtraPoint"];
-// The material cards whose own fields the shells and solids read (beyond materialsTable).
-const MATERIAL_CARDS = ["IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D"];
+// The material cards whose own fields the shells and solids read (beyond materialsTable), and the temperature-dependent
+// materials with their tables, which the analyses evaluate at the temperature of the subcases.
+const MATERIAL_CARDS = [
+  "IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D", "IsoMatTemperature", "TableMaterial1", "TableMaterial2",
+  "TableMaterial3", "TableMaterial4",
+];
 // The eigenvalue method cards and the column of their ID.
 const METHOD_CARDS = { LanczosEigenMethod: "id", RealEigenMethod: "id", BucklingEigenMethod: "id" };
 // The named queries read as they are.
@@ -422,7 +426,10 @@ export class OosSolver {
       }
       const materials = cardTypes("materials");
       for (const card of MATERIAL_CARDS) {
-        if (materials.includes(card)) input.addMaterialTable(card, packageOf(reader.cardTable(deck, card, null)));
+        // the material tables are not of the category of the materials: their counts say whether the deck has them
+        if (materials.includes(card) || counts[card] > 0) {
+          input.addMaterialTable(card, packageOf(reader.cardTable(deck, card, null)));
+        }
       }
 
       // The query tables. LOAD combinations are left unexpanded when the reader gives their terms, so that a load set

@@ -98,11 +98,11 @@ TableContract contractOf(TableRole role)
         // surfaceOrLine: "Surface" or "Line" for a FacePressureLoad (a pressure on a face, or a load per unit length
         // along the edges of the element, which the solver refuses), null for the other cards. Optional: a table
         // without it (an earlier O_o_Model, a table built by hand) is read as pressures on faces.
-        return tableOf(role,
-                       {required("setId", INT32), required("card", TEXTS), required("elementId", INT32),
-                        required("faceNodes", INT32_LIST), required("frameId", INT32),
-                        optional("surfaceOrLine", TEXTS)},
-                       {"p1", "p2", "p3", "p4", "directionX", "directionY", "directionZ", "scale"});
+        return tableOf(
+            role,
+            {required("setId", INT32), required("card", TEXTS), required("elementId", INT32),
+             required("faceNodes", INT32_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS)},
+            {"p1", "p2", "p3", "p4", "directionX", "directionY", "directionZ", "scale"});
     case TableRole::PressureFields:
         // O_o_Model contract 55: pressureTable(detail="fields"), a row per field (the rows of consecutive cards
         // of a set that share all but their element and pressure): elementCount rows, the elements of its element
@@ -162,32 +162,35 @@ TableContract contractOf(TableRole role)
         return tableOf(role, {required("load", INT32), required("loadSet", INT32)},
                        {"scale", "factor", "combinedFactor"});
     case TableRole::Subcases:
-        return tableOf(role, {required("subcase", INT32),
-                              required("kind", TEXTS),
-                              required("title", UTF8),
-                              required("subtitle", UTF8),
-                              required("label", UTF8),
-                              required("spc", INT32),
-                              required("mpc", INT32),
-                              required("load", INT32),
-                              required("dynamicLoadSelection", INT32),
-                              required("method", INT32),
-                              required("temperatureLoad", INT32),
-                              required("temperatureInitial", INT32),
-                              required("outputs", "list<utf8>"),
-                              optional("combinedSubcases", INT32_LIST),
-                              optional("coefficients", REAL_LIST),
-                              // The contact table the subcase's BCONTACT selects, effective (null: none).
-                              optional("contactSelection", INT32),
-                              optional("nonStructMass", INT32),
-                              // The AeroDivergence set its DivergenceSelection selects (static aeroelasticity).
-                              optional("divergenceSelection", INT32),
-                              // The AeroControlSchedule set its ControlScheduleSelection selects.
-                              optional("controlScheduleSelection", INT32),
-                              // The element deformation set its DEFORM selects, effective: int32 as O_o_Model gives
-                              // it (contract 59), float64 (NaN: none) as the snapshot adds it from the Case Control
-                              // for an older O_o_Model; absent: no subcase selects one.
-                              {"deform", INT32, true, {FLOAT64}}});
+        return tableOf(role,
+                       {required("subcase", INT32),
+                        required("kind", TEXTS),
+                        required("title", UTF8),
+                        required("subtitle", UTF8),
+                        required("label", UTF8),
+                        required("spc", INT32),
+                        required("mpc", INT32),
+                        required("load", INT32),
+                        required("dynamicLoadSelection", INT32),
+                        required("method", INT32),
+                        required("temperatureLoad", INT32),
+                        required("temperatureInitial", INT32),
+                        required("outputs", "list<utf8>"),
+                        optional("combinedSubcases", INT32_LIST),
+                        optional("coefficients", REAL_LIST),
+                        // The contact table the subcase's BCONTACT selects, effective (null: none).
+                        optional("contactSelection", INT32),
+                        optional("nonStructMass", INT32),
+                        // The temperature set its TEMPERATURE(MATERIAL) selects (solutions::MaterialTemperatures).
+                        optional("temperatureMaterial", INT32),
+                        // The AeroDivergence set its DivergenceSelection selects (static aeroelasticity).
+                        optional("divergenceSelection", INT32),
+                        // The AeroControlSchedule set its ControlScheduleSelection selects.
+                        optional("controlScheduleSelection", INT32),
+                        // The element deformation set its DEFORM selects, effective: int32 as O_o_Model gives
+                        // it (contract 59), float64 (NaN: none) as the snapshot adds it from the Case Control
+                        // for an older O_o_Model; absent: no subcase selects one.
+                        {"deform", INT32, true, {FLOAT64}}});
     case TableRole::Params:
         // O_o_Model paramsTable (contract 31): one row per PARAM name (its neutral name: WeightToMass) of the Bulk
         // Data (subcase null) and of each Case Control section (subcase 0 the global section); kind "integer", "real",
@@ -330,10 +333,9 @@ TableContract contractOf(TableRole role)
         // A body (AeroBody2) also reads its property, its divisions, its interference group, its nose (basic
         // system) and its length.
         return tableOf(role, {required("elementId", INT32), required("type", TEXTS), required("firstBox", INT32),
-                              required("boxCount", INT64), optional("propId", INT32),
-                              optional("spanBoxCount", INT32), optional("chordBoxCount", INT32),
-                              optional("chordDivisionListId", INT32), optional("spanDivisionListId", INT32),
-                              optional("interferenceGroupId", INT32),
+                              required("boxCount", INT64), optional("propId", INT32), optional("spanBoxCount", INT32),
+                              optional("chordBoxCount", INT32), optional("chordDivisionListId", INT32),
+                              optional("spanDivisionListId", INT32), optional("interferenceGroupId", INT32),
                               optional("x1", FLOAT64), optional("y1", FLOAT64), optional("z1", FLOAT64),
                               optional("x12", FLOAT64)});
     case TableRole::AeroBoxes:
@@ -405,14 +407,14 @@ TableContract contractOf(TableRole role)
         // elementIds the elements of a MonitorNodeForceSum3; isResolved false when a component, a list, a set or a
         // panel is missing; sampledComponents the INDDOF of a displacement, momentChordFraction the MREF of the
         // strips.
-        return tableOf(role, {required("kind", TEXTS), required("name", UTF8), required("label", UTF8),
-                              required("outputAxes", INT32), required("component", UTF8),
-                              required("isAerodynamic", BOOL), required("isResolved", BOOL),
-                              required("ids", INT32_LIST), required("panelIds", INT32_LIST),
-                              required("elementIds", INT32_LIST), required("positionFrameId", INT32),
-                              required("x", FLOAT64), required("y", FLOAT64), required("z", FLOAT64),
-                              required("displacementFrameId", INT32), required("excludedForces", UTF8),
-                              optional("sampledComponents", INT32), optional("momentChordFraction", FLOAT64)});
+        return tableOf(
+            role,
+            {required("kind", TEXTS), required("name", UTF8), required("label", UTF8), required("outputAxes", INT32),
+             required("component", UTF8), required("isAerodynamic", BOOL), required("isResolved", BOOL),
+             required("ids", INT32_LIST), required("panelIds", INT32_LIST), required("elementIds", INT32_LIST),
+             required("positionFrameId", INT32), required("x", FLOAT64), required("y", FLOAT64), required("z", FLOAT64),
+             required("displacementFrameId", INT32), required("excludedForces", UTF8),
+             optional("sampledComponents", INT32), optional("momentChordFraction", FLOAT64)});
     case TableRole::Supports:
         // O_o_Model dofSetsTable(cards=["FreeBodySupport", "FreeBodySupportSet"]) (contract 31): one row per (card,
         // point); dof the components as text; setId the FreeBodySupportSet set (null for FreeBodySupport); subcases the

@@ -4,6 +4,7 @@
 #include "oos/elements/core/ElementReferences.hpp"
 #include "oos/elements/fasteners/PiercingInterpolation.hpp"
 #include "oos/input/contract/TableRole.hpp"
+#include "oos/input/tables/FastenerPiercingTable.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -170,6 +171,43 @@ Resolution<FastenerConnection> resolveFastenerConnection(const ElementBatchView&
                 connection.map[(6 * s + i) * n + localOf[s][j]] += motion.map[i * width + j];
     }
     return Result::success(std::move(connection));
+}
+
+std::array<std::vector<base::Vec3>, 2> footprintCornerTranslations(const ElementBatchView& view, std::int64_t row,
+                                                                   const NodalDisplacements& displacements)
+{
+    std::array<std::vector<base::Vec3>, 2> corners;
+    if (!view.snapshot().hasTable(input::TableRole::FastenerPiercings))
+        return corners;
+    const input::FastenerPiercingTable& table = view.snapshot().fastenerPiercings();
+    const std::optional<input::FastenerPiercingRows> rows = table.findFastener(view.elementId(row));
+    if (!rows)
+        return corners;
+    const input::FootprintSamples& samples = table.cornerFootprint();
+    for (std::size_t side = 0; side < 2; ++side)
+    {
+        const input::PiercingRows sideRows = side == 0 ? rows->sideA : rows->sideB;
+        if (sideRows.isEmpty() || sideRows.first >= samples.rowCount())
+            continue;
+        for (std::int64_t k = 0; k < samples.count(sideRows.first); ++k)
+        {
+            const input::FootprintSample sample = samples.at(sideRows.first, k);
+            base::Vec3 translation;
+            for (std::size_t j = 0; j < sample.grids.size(); ++j)
+            {
+                const std::optional<std::int32_t> gridRow = view.index().points().findGrid(sample.grids[j]);
+                if (!gridRow)
+                    continue;
+                base::Vec3 local;
+                for (int component = 1; component <= 3; ++component)
+                    local[static_cast<std::size_t>(component - 1)] =
+                        displacements.valueAt(ElementDof::grid(*gridRow, component));
+                translation = translation + sample.shapeValues[j] * (view.displacementFrame(*gridRow) * local);
+            }
+            corners[side].push_back(translation);
+        }
+    }
+    return corners;
 }
 
 base::Mat3 fastenerAxes(base::Vec3 pointA, base::Vec3 pointB)

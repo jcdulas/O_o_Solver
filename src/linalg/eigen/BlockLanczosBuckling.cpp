@@ -137,6 +137,7 @@ EigenSolution BlockLanczos::solveBuckling(ShiftedPencil& pencil, const EigenRequ
     }
 
     const BasisShape shape = shapeFor(dimension, request);
+    solution.blockSize = shape.blockSize;
     std::optional<LanczosWorkspace> workspace;
     workspace.emplace(budget, dimension, shape.basisColumns, shape.blockSize);
     EigenvectorStore store(budget, dimension,

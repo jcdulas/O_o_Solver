@@ -297,6 +297,37 @@ export interface EigenvalueTable {
   }[];
 }
 
+// The modal effective mass of one subcase of normal modes (ModalEffectiveMassOutput). Every array of six is in the order
+// T1, T2, T3, R1, R2, R3 of the rigid-body motions about the reference point; the 6 × 6 matrices are row by row. The
+// effective weight is the effective mass in the units of the input masses (divided by WeightToMass).
+export interface ModalEffectiveMassTable {
+  subcase: number;
+  referencePoint: number;         // 0: the origin of the basic system
+  rigidBodyMass: number[];        // 36: Dᵀ·M·D of the analysis set
+  effectiveMassMatrix: number[];  // 36: Σ over the modes of pᵀ·p / m, p = φᵀ·M·D
+  totalParticipation: number[];
+  totalEffectiveMass: number[];
+  totalEffectiveWeight: number[];
+  rows: {
+    mode: number; cycles: number; participation: number[]; effectiveMass: number[]; effectiveWeight: number[];
+    fraction: number[]; fractionSum: number[];
+  }[];
+}
+
+// The grid point weight generator (Parameter WeightReferenceNode): the rigid-body mass properties of the model about
+// the reference point, in the units of the input masses. The 3 × 3 and 6 × 6 matrices are row by row.
+export interface GridPointWeight {
+  referencePoint: number;      // 0: the origin of the basic system
+  referencePosition: number[]; // in the basic system
+  rigidBodyMass: number[];     // 36: MO
+  massAxes: number[];          // 9: S
+  masses: number[];            // the mass along each axis of S
+  centresOfGravity: number[][]; // for each axis of S, [x, y, z] from the reference point (its own one 0)
+  inertia: number[];           // 9: I(S), about the centre of gravity
+  principalInertia: number[];  // I(Q)
+  principalAxes: number[];     // 9: Q
+}
+
 // One path of an estimate of the memory of a run.
 export interface PathEstimate {
   estimated: boolean;   // false: the path has no estimate, and note says why
@@ -328,6 +359,8 @@ export interface AnalysisResult {
   elementTables: ElementTable[];
   gridPointForces: GridPointForceTable[];
   eigenvalues: EigenvalueTable[];
+  modalEffectiveMasses: ModalEffectiveMassTable[]; // normal modes: the subcases that ask for them
+  gridPointWeight: GridPointWeight | null;         // statics and normal modes, with Parameter WeightReferenceNode
   envelopes: EnvelopeTable[]; // statics: those settings.envelopes asks for
   diagnostics: Diagnostic[];
   aeroelastic: AeroelasticResult | null;

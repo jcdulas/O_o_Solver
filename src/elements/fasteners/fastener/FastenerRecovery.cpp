@@ -39,6 +39,28 @@ void FastenerElement::recover(const ElementBatchView& view, ElementRange range, 
     }
 }
 
+std::optional<FastenerElement::AuxiliaryPoints> FastenerElement::auxiliaryPoints(
+    const ElementBatchView& view, std::int64_t row, const NodalDisplacements& displacements) const
+{
+    const Columns columns(view);
+    const Resolution<Fastener> resolved = resolve(view, columns, row);
+    if (!resolved)
+        return std::nullopt;
+    const Fastener& fastener = *resolved.value;
+    AuxiliaryPoints points;
+    points.motions = fastener.connection.pointMotions(displacements);
+    const std::array<double, 6> relative = fastener.relativeMotion * points.motions;
+    for (std::size_t i = 0; i < 12; ++i)
+    {
+        double sum = 0.0;
+        for (std::size_t c = 0; c < 6; ++c)
+            sum += fastener.relativeMotion(c, i) * fastener.stiffness[c] * relative[c];
+        points.forces[i] = sum;
+    }
+    points.corners = footprintCornerTranslations(view, row, displacements);
+    return points;
+}
+
 std::vector<ColumnForm> FastenerElement::outputColumnForms(ElementOutput output) const
 {
     return linearColumnForms(outputColumns(output).size());

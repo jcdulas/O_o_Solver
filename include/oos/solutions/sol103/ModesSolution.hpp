@@ -119,8 +119,9 @@ struct ModesSolve
     // The Lanczos shifts (factorisations, Sturm counts, runs) of the solve, for the run report.
     std::vector<linalg::ShiftRecord> shifts;
     std::size_t factorisationCount = 0;
-    std::size_t verifiedCount = 0; // the roots of the request confirmed by the Sturm counts
-    bool isComplete = true;        // false: the shift limit was reached before the request was met (a warning)
+    output::EigenSolveSummary summary; // for the eigenvalue tables of its subcases
+    std::size_t verifiedCount = 0;     // the roots of the request confirmed by the Sturm counts
+    bool isComplete = true;            // false: the shift limit was reached before the request was met (a warning)
     std::int64_t analysisSetSize =
         0; // the equations of the pencil (on the condensed path: the interface's, q included)
     std::int64_t modalCoordinateCount = 0; // the condensed path: the units' modal coordinates (their q sets)

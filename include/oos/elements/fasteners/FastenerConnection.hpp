@@ -68,6 +68,14 @@ struct FastenerConnection
 [[nodiscard]] Resolution<FastenerConnection> resolveFastenerConnection(const ElementBatchView& view, std::int64_t row,
                                                                        std::array<std::int32_t, 2> directGrids);
 
+// The translations of the corners of the footprint of each side of fastener `row` (input/tables/PiercingFootprint.hpp:
+// the auxiliary points at which the shells are read), in the basic system and in the order of the corners of the
+// square: u_k = Σ_j N_kj·R_j·u_j over the grid points of the element corner k is on, R_j the axes of the
+// displacement system of grid point j. None for a side without corners (a fastener on a free edge, without a
+// diameter) or one that connects directly.
+[[nodiscard]] std::array<std::vector<base::Vec3>, 2> footprintCornerTranslations(
+    const ElementBatchView& view, std::int64_t row, const NodalDisplacements& displacements);
+
 // The piercing points A and B closer than this (model length units) give no fastener axis.
 inline constexpr double FASTENER_COINCIDENT_DISTANCE = 1.0e-8;
 

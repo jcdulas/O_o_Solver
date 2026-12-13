@@ -48,6 +48,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace oos::elements
@@ -108,6 +109,19 @@ public:
     [[nodiscard]] std::size_t vectorisedRecoveryMinCases(ElementOutput output) const override;
     void completeRecoveredRows(const ElementBatchView& view, ElementOutput output,
                                std::span<ElementResultBlock> blocks) const override;
+
+    // The auxiliary points of the fastener of batch row `row` under the displacements of a case, all in the basic
+    // system: the motions of the piercing points w = (u_A, θ_A, u_B, θ_B), the forces of the element on them,
+    // Hᵀ·diag(KT, KR)·H·w (those of A and B, force then moment), and the translations of the corners of each side
+    // (footprintCornerTranslations). Nothing when the fastener does not resolve (its problem is reported by check()).
+    struct AuxiliaryPoints
+    {
+        std::array<double, 12> motions{};
+        std::array<double, 12> forces{};
+        std::array<std::vector<base::Vec3>, 2> corners;
+    };
+    [[nodiscard]] std::optional<AuxiliaryPoints> auxiliaryPoints(const ElementBatchView& view, std::int64_t row,
+                                                                 const NodalDisplacements& displacements) const;
 
     // One resolved Fastener: its connection, H (the relative motion in the fastener system over w = (u_A, θ_A, u_B,
     // θ_B) in basic), its stiffnesses and mass.

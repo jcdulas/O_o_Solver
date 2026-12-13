@@ -7,8 +7,8 @@
 //                                       formulation of each card first
 //   Model                            .tableNames() .checkSupport(analysis) .surfaceEdges() .condensationUnits()
 //                                    .condensationUnitTable()
-//   runAnalysis(model, analysis, settings) -> { nodalTables, elementTables, gridPointForces, eigenvalues, diagnostics,
-//                                               condensation }
+//   runAnalysis(model, analysis, settings) -> { nodalTables, elementTables, gridPointForces, eigenvalues,
+//                                               modalEffectiveMasses, gridPointWeight, diagnostics, condensation }
 //   estimateRun(model, analysis, settings) -> { budgetBytes, full, condensed, path, fits, advice, ... }: whether that
 //                                       run fits its memory, without running it
 //   condensationCache(settings)      -> CondensationCache .statistics() .info() .clear(filter) .verify() .folder(),
@@ -110,21 +110,25 @@ std::shared_ptr<api::AeroCoupling> aeroTransfer(Model& model)
 
 val boxMotion(const api::AeroCoupling& transfer, const val& nodalMotion)
 {
-    return guarded([&] {
-        const auto motion = transfer.boxMotion(numbersOf(nodalMotion));
-        auto result = val::object();
-        result.set("plunge", typedArray("Float64Array", motion.plunge.data(), motion.plunge.size()));
-        result.set("slope", typedArray("Float64Array", motion.slope.data(), motion.slope.size()));
-        return result;
-    });
+    return guarded(
+        [&]
+        {
+            const auto motion = transfer.boxMotion(numbersOf(nodalMotion));
+            auto result = val::object();
+            result.set("plunge", typedArray("Float64Array", motion.plunge.data(), motion.plunge.size()));
+            result.set("slope", typedArray("Float64Array", motion.slope.data(), motion.slope.size()));
+            return result;
+        });
 }
 
 val structuralLoads(const api::AeroCoupling& transfer, const val& boxForces)
 {
-    return guarded([&] {
-        const auto loads = transfer.structuralLoads(numbersOf(boxForces));
-        return typedArray("Float64Array", loads.data(), loads.size());
-    });
+    return guarded(
+        [&]
+        {
+            const auto loads = transfer.structuralLoads(numbersOf(boxForces));
+            return typedArray("Float64Array", loads.data(), loads.size());
+        });
 }
 
 val capabilitiesObject(const api::OptimizationCapabilities& source)
@@ -356,7 +360,8 @@ val checkSupport(Model& model, const std::string& analysis)
         [&]
         {
             const api::SupportCheck check = analysis == "trimPreloadedBuckling"
-                ? api::checkTrimPreloadedBuckling(*model.snapshot) : api::checkSupport(*model.snapshot, analysisNamed(analysis));
+                                                ? api::checkTrimPreloadedBuckling(*model.snapshot)
+                                                : api::checkSupport(*model.snapshot, analysisNamed(analysis));
             val result = val::object();
             result.set("supported", textArray(check.supported));
             result.set("refusals", diagnosticArray(check.refusals));
@@ -463,6 +468,68 @@ val eigenvalueTableObject(const output::EigenvalueTable& table)
     return object;
 }
 
+// An array of numbers from a fixed array of reals: the six components of a rigid-body motion, a 6 × 6 or 3 × 3
+// matrix row by row.
+template <std::size_t Count>
+val realArray(const std::array<double, Count>& values)
+{
+    val array = val::array();
+    for (const double value : values)
+        array.call<void>("push", value);
+    return array;
+}
+
+// { subcase, referencePoint, rigidBodyMass, effectiveMassMatrix, totalParticipation, totalEffectiveMass,
+//   totalEffectiveWeight, rows: [{ mode, cycles, participation, effectiveMass, effectiveWeight, fraction,
+//   fractionSum }] }: the six components of each row in the order T1, T2, T3, R1, R2, R3; the matrices 6 × 6 row by
+// row.
+val modalEffectiveMassObject(const output::ModalEffectiveMassTable& table)
+{
+    val rows = val::array();
+    for (const output::ModalEffectiveMassRow& row : table.rows)
+    {
+        val entry = val::object();
+        entry.set("mode", row.mode);
+        entry.set("cycles", row.cycles);
+        entry.set("participation", realArray(row.participation));
+        entry.set("effectiveMass", realArray(row.effectiveMass));
+        entry.set("effectiveWeight", realArray(row.effectiveWeight));
+        entry.set("fraction", realArray(row.fraction));
+        entry.set("fractionSum", realArray(row.fractionSum));
+        rows.call<void>("push", entry);
+    }
+    val object = val::object();
+    object.set("subcase", table.subcase);
+    object.set("referencePoint", table.referencePoint);
+    object.set("rigidBodyMass", realArray(table.rigidBodyMass));
+    object.set("effectiveMassMatrix", realArray(table.effectiveMassMatrix));
+    object.set("totalParticipation", realArray(table.totalParticipation));
+    object.set("totalEffectiveMass", realArray(table.totalEffectiveMass));
+    object.set("totalEffectiveWeight", realArray(table.totalEffectiveWeight));
+    object.set("rows", rows);
+    return object;
+}
+
+// { referencePoint, referencePosition, rigidBodyMass (MO, 6 × 6), massAxes (S, 3 × 3), masses, centresOfGravity
+//   (one [x, y, z] per mass axis), inertia (I(S), 3 × 3), principalInertia (I(Q)), principalAxes (Q, 3 × 3) }.
+val gridPointWeightObject(const assembly::GridPointWeight& weight)
+{
+    val centres = val::array();
+    for (const base::Vec3& centre : weight.centresOfGravity)
+        centres.call<void>("push", realArray(centre.components));
+    val object = val::object();
+    object.set("referencePoint", weight.referencePoint);
+    object.set("referencePosition", realArray(weight.referencePosition.components));
+    object.set("rigidBodyMass", realArray(weight.rigidBodyMass.values));
+    object.set("massAxes", realArray(weight.massAxes.values));
+    object.set("masses", realArray(weight.masses));
+    object.set("centresOfGravity", centres);
+    object.set("inertia", realArray(weight.inertia.values));
+    object.set("principalInertia", realArray(weight.principalInertia));
+    object.set("principalAxes", realArray(weight.principalAxes.values));
+    return object;
+}
+
 // settings.condensation: "automatic" (the solver chooses the path), "all", "recommended", number[] (the units
 // condensed), or { units: "automatic" | "all" | "recommended" | number[], fullUnits?: number[],
 // retainedNodes?: number[], modeCount?: number, memoryMode?: "auto" | "speed" | "low_memory",
@@ -492,8 +559,9 @@ api::CondensationSettings condensationSettingsOf(const val& given)
         else if (name == "none")
             settings.units = api::CondensedUnits::None;
         else
-            throw std::invalid_argument("condensation: expected \"automatic\", \"all\", \"recommended\", "
-                                        "\"none\" or an array of unit IDs");
+            throw std::invalid_argument(
+                "condensation: expected \"automatic\", \"all\", \"recommended\", "
+                "\"none\" or an array of unit IDs");
     };
     // The units alone: a name, or the list of those condensed.
     if (given.isString() || given.isArray())
@@ -856,8 +924,8 @@ std::vector<output::EnvelopeSpec> envelopesOf(const val& given)
     for (unsigned i = 0; i < given["length"].as<unsigned>(); ++i)
     {
         const val entry = given[i];
-        envelopes.push_back({entry["kind"].as<std::string>(), entry["quantity"].as<std::string>(),
-                             entry["mode"].as<std::string>()});
+        envelopes.push_back(
+            {entry["kind"].as<std::string>(), entry["quantity"].as<std::string>(), entry["mode"].as<std::string>()});
     }
     return envelopes;
 }
@@ -936,6 +1004,9 @@ val analysisObject(const api::AnalysisOutput& output)
     val envelopes = val::array();
     for (const output::EnvelopeTable& table : output.envelopes)
         envelopes.call<void>("push", envelopeTableObject(table));
+    val effectiveMasses = val::array();
+    for (const output::ModalEffectiveMassTable& table : output.modalEffectiveMasses)
+        effectiveMasses.call<void>("push", modalEffectiveMassObject(table));
 
     val result = val::object();
     if (output.selectedQuarticShells)
@@ -944,6 +1015,9 @@ val analysisObject(const api::AnalysisOutput& output)
     result.set("elementTables", elements);
     result.set("gridPointForces", forces);
     result.set("eigenvalues", eigenvalues);
+    result.set("modalEffectiveMasses", effectiveMasses);
+    result.set("gridPointWeight",
+               output.gridPointWeight ? gridPointWeightObject(*output.gridPointWeight) : val::null());
     result.set("envelopes", envelopes);
     result.set("aeroelastic", output.aeroelastic ? wasm::trimResultsObject(*output.aeroelastic) : val::null());
     result.set("diagnostics", diagnosticArray(output.diagnostics));
@@ -965,8 +1039,10 @@ val coupledObject(const api::AeroCoupledResult& run)
         motions.call<void>("push", field);
     }
     result.set("boxMotions", motions);
-    if (run.preload) result.set("preload", val(run.preload));
-    if (run.modalBasis) result.set("modalBasis", val(run.modalBasis));
+    if (run.preload)
+        result.set("preload", val(run.preload));
+    if (run.modalBasis)
+        result.set("modalBasis", val(run.modalBasis));
     return result;
 }
 
@@ -1286,31 +1362,41 @@ EMSCRIPTEN_BINDINGS(oos_solver)
         .smart_ptr<std::shared_ptr<api::AeroStaticPreload>>("AeroStaticPreloadPointer");
     class_<api::AeroModalBasis>("AeroModalBasis")
         .smart_ptr<std::shared_ptr<api::AeroModalBasis>>("AeroModalBasisPointer")
-        .function("generalizedLoads", optional_override([](const api::AeroModalBasis& basis, const val& forces) {
-            return guarded([&] {
-                const auto q = basis.generalizedLoads(numbersOf(forces));
-                return typedArray("Float64Array", q.data(), q.size());
-            });
-        }));
+        .function("generalizedLoads", optional_override(
+                                          [](const api::AeroModalBasis& basis, const val& forces)
+                                          {
+                                              return guarded(
+                                                  [&]
+                                                  {
+                                                      const auto q = basis.generalizedLoads(numbersOf(forces));
+                                                      return typedArray("Float64Array", q.data(), q.size());
+                                                  });
+                                          }));
     class_<api::AeroCoupling>("AeroTransfer")
         .smart_ptr<std::shared_ptr<api::AeroCoupling>>("AeroTransferPointer")
-        .property("nodeIds", optional_override([](const api::AeroCoupling& transfer) {
-            const auto ids = transfer.nodeIds();
-            return typedArray("Int32Array", ids.data(), ids.size());
-        }))
-        .property("boxIds", optional_override([](const api::AeroCoupling& transfer) {
-            const auto ids = transfer.boxIds();
-            return typedArray("Int32Array", ids.data(), ids.size());
-        }))
-        .function("solveStatic", optional_override([](const api::AeroCoupling& t, int subcase, const val& forces) {
-            return guarded([&] { return coupledObject(t.solveStatic(subcase, numbersOf(forces))); });
-        }))
-        .function("solveModes", optional_override([](const api::AeroCoupling& t, int subcase) {
-            return guarded([&] { return coupledObject(t.solveModes(subcase)); });
-        }))
-        .function("solveBuckling", optional_override([](const api::AeroCoupling& t, int subcase, const api::AeroStaticPreload& preload) {
-            return guarded([&] { return coupledObject(t.solveBuckling(subcase, preload)); });
-        }))
+        .property("nodeIds", optional_override(
+                                 [](const api::AeroCoupling& transfer)
+                                 {
+                                     const auto ids = transfer.nodeIds();
+                                     return typedArray("Int32Array", ids.data(), ids.size());
+                                 }))
+        .property("boxIds", optional_override(
+                                [](const api::AeroCoupling& transfer)
+                                {
+                                    const auto ids = transfer.boxIds();
+                                    return typedArray("Int32Array", ids.data(), ids.size());
+                                }))
+        .function("solveStatic",
+                  optional_override(
+                      [](const api::AeroCoupling& t, int subcase, const val& forces)
+                      { return guarded([&] { return coupledObject(t.solveStatic(subcase, numbersOf(forces))); }); }))
+        .function("solveModes",
+                  optional_override([](const api::AeroCoupling& t, int subcase)
+                                    { return guarded([&] { return coupledObject(t.solveModes(subcase)); }); }))
+        .function(
+            "solveBuckling",
+            optional_override([](const api::AeroCoupling& t, int subcase, const api::AeroStaticPreload& preload)
+                              { return guarded([&] { return coupledObject(t.solveBuckling(subcase, preload)); }); }))
         .function("boxMotion", &boxMotion)
         .function("structuralLoads", &structuralLoads);
 

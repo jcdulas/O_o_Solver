@@ -43,6 +43,10 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   aeroelastic analysis refuses the dynamic tables: they may give deflection limits it does not follow. An
   unsupported card stops the run before any computation (`UnsupportedCardError`); the problems found by the element
   check, the constraint and load builders stop it with every diagnostic listed (`SolverError`).
+- `common/MaterialTemperatures`: the temperature-dependent isotropic materials (IsoMatTemperature and its tables
+  TableMaterial1 to 4), evaluated at the temperature of the materials of the subcases (TEMPERATURE(MATERIAL), else
+  TEMPERATURE(LOAD) in linear statics) and laid over the materials of the snapshot (`input::ColumnOverlay`), before
+  any analysis of `api::runAnalysis`; one temperature for the run, the rest refused with its reason.
 - `common/ProgressMonitor`: the stages ("connectivity", "assembly", "factorisation", "solve", "recovery") polled by
   the calling thread, which may report the progress and cancel the analysis.
 
@@ -131,8 +135,8 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   analysis, the mode number (`step`) and the eigenvalue.
 - `sol103/ModesSolution` (its class comment lists the steps): the subcases grouped by constraints and method, one
   block Lanczos solve per group (`linalg::SparsePencil`, `BlockLanczos`), the eigenvalue table (λ, radians, cycles,
-  generalised mass s², generalised stiffness s²·λ), MEFFMASS (participation factors, effective masses and fractions
-  about the Node= point), Parameter WeightReferenceNode, the output volume checked before the recovery. FreeBodySupport is not separated as an r
+  generalised mass s², generalised stiffness s²·λ), MEFFMASS (participation factors, effective masses, effective
+  weights and fractions about the Node= point, the effective mass matrix Σ pᵢᵀ·pᵢ / mᵢ), Parameter WeightReferenceNode, the output volume checked before the recovery. FreeBodySupport is not separated as an r
   set (a warning: the rigid-body modes come from the free stiffness). The element stiffness matrices of the
   connectivity pass are kept for the first assembly of Kgg, as in the static solution
   (`KEPT_STIFFNESS_BUDGET_FRACTION`), and released before the first eigenvalue solve; the condensed path and the

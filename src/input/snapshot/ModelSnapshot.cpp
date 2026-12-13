@@ -64,6 +64,7 @@ ModelSnapshot::ModelSnapshot(Parts parts)
       m_sourceCards(std::move(parts.sourceCards)),
       m_offsetDefinition(parts.offsetDefinition),
       m_unsupportedOffsetDefinition(std::move(parts.unsupportedOffsetDefinition)),
+      m_hasMaterialsAtTemperature(parts.hasMaterialsAtTemperature),
       m_elementFormulations(std::move(parts.elementFormulations)),
       m_modelFormulation(std::move(parts.modelFormulation)),
       m_formulationGeometry(std::move(parts.formulationGeometry)),

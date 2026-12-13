@@ -54,6 +54,11 @@ public:
     // applyTo() (one writer per cell: a design model refuses a field driven by two relations before it gets here).
     void setValue(const std::string& table, const std::string& column, const CellValue& cell);
 
+    // Marks the snapshot applyTo() gives as one whose temperature-dependent materials are evaluated
+    // (ModelSnapshot::hasMaterialsAtTemperature, solutions::materialsAtTemperature); a snapshot whose base is marked is
+    // marked without this call.
+    void markMaterialsAtTemperature() noexcept { m_marksMaterialsAtTemperature = true; }
+
     [[nodiscard]] bool isEmpty() const noexcept { return m_columns.empty(); }
     [[nodiscard]] std::size_t cellCount() const noexcept;
     // The overlaid columns, in the order of their first value.
@@ -70,6 +75,7 @@ public:
 
 private:
     std::vector<ColumnEdits> m_columns;
+    bool m_marksMaterialsAtTemperature = false;
 };
 
 // A float64 column O_o_Solver adds to a table of O_o_Model: its name and one value per row.

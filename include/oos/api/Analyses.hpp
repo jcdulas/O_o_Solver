@@ -2,6 +2,7 @@
 
 #include "oos/api/AutomaticUnits.hpp"
 #include "oos/api/Threading.hpp"
+#include "oos/assembly/relief/GridPointWeight.hpp"
 #include "oos/base/diagnostics/Diagnostic.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
@@ -160,7 +161,7 @@ struct CondensationSummary
     // condensed stiffness (a boundary grid point brings the DOFs something acts on: three for a grid point of
     // solids). Empty when no unit was condensed, and in the summary of a design, which is made before its analyses.
     std::vector<std::int64_t> boundaryDofs;
-    std::string note;                         // why the plan differs from the request (the one-unit rule), or empty
+    std::string note; // why the plan differs from the request (the one-unit rule), or empty
     // Statics: whether a constraint set recovered its units unit by unit (CondensedStatics::GroupInputs::visitUnit).
     bool isUnitByUnit = false;
     // CondensedUnits::Automatic: the path the solver chose (false: the full path, every unit then listed in fullUnits)
@@ -202,15 +203,15 @@ struct LaminateShear
 
 struct RunReport
 {
-    std::size_t threads = 1;   // the threads of the run, the calling thread included
-    std::string kernel;        // the dense kernel family the factorisations ran on ("avx2", "reference", "wasm128")
-    std::int64_t dofs = 0;     // the degrees of freedom of the model (six per grid point, one per scalar point)
+    std::size_t threads = 1;     // the threads of the run, the calling thread included
+    std::string kernel;          // the dense kernel family the factorisations ran on ("avx2", "reference", "wasm128")
+    std::int64_t dofs = 0;       // the degrees of freedom of the model (six per grid point, one per scalar point)
     std::int64_t solvedDofs = 0; // the equations of the largest system factorised (the free set, or the interface's)
     std::size_t factorisations = 0; // the sparse factorisations made (0 when the analysis does not count them)
     // Normal modes and buckling: the eigenvalue solver that ran ("lanczos", "substructuring", "outOfCore"; "condensed"
     // on the condensed path); empty for the other analyses.
     std::string eigenSolver;
-    double seconds = 0.0;           // the wall time of the run
+    double seconds = 0.0; // the wall time of the run
     std::vector<RunStage> stages;
     // The largest memory the run's budget held at once, in bytes: the matrices, factors and result tables the solver
     // reserves in it (base::MemoryBudget::peak), not the memory of the process.
@@ -231,6 +232,11 @@ struct AnalysisOutput
     output::ResultArrays tables;
     // The eigenvalue table of each modal or buckling subcase (empty for statics).
     std::vector<output::EigenvalueTable> eigenvalues;
+    // The modal effective mass table of each modal subcase that asks for it (ModalEffectiveMassOutput).
+    std::vector<output::ModalEffectiveMassTable> modalEffectiveMasses;
+    // The grid point weight generator of statics and normal modes, with PARAM WeightReferenceNode (none on the
+    // condensed path, which says so).
+    std::optional<assembly::GridPointWeight> gridPointWeight;
     // Aerodynamic and trim results for SOL 144; its structural tables are in tables.
     std::shared_ptr<solutions::TrimResults> aeroelastic;
     // The warnings and information of the run (an error stops the run with an exception instead).
@@ -375,7 +381,7 @@ struct CondensationUnitTable
     std::vector<std::int64_t> boundaryCounts; // per unit: its points that a connection or another unit uses
     std::vector<std::int64_t> elementUnits;   // per element row: its unit
     std::vector<std::int32_t> elementIds;
-    std::vector<std::int64_t> boundaryUnits;  // per boundary row: its unit
+    std::vector<std::int64_t> boundaryUnits; // per boundary row: its unit
     std::vector<std::int32_t> boundaryNodeIds;
 };
 

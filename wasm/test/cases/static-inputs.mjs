@@ -78,14 +78,100 @@ test("a table of one variable that no card of the analysis names is ignored with
   });
 });
 
-test("a material that takes its values from a table is still refused, with its table ignored", () => {
-  // The temperature-dependent material is the card that would make the table act: it is not read, and says so.
-  withModel(CASE, BULK + TABLES + "IsoMatTemperature;1;20\n", model => {
+// The rod of BULK, its Young's modulus a table of the temperature (IsoMatTemperature), at the temperature 50 of set 30.
+// Its tip moves as 1 / E: E at 50 is E(50) / 1000 of the modulus of its card.
+const AT_FIFTY = "DefaultTemperatureLoad;30;50.\n";
+const MATERIAL_AT_30 = "TemperatureSelection;30;MaterialTemperature\n";
+function tipWith(control, bulk) {
+  return withModel(control, bulk, model => {
     const report = model.checkSupport("statics");
-    assert.equal(report.isComplete, false);
-    assert.ok(report.refusals.some(d => d.code === "unsupported-card" && d.card === "IsoMatTemperature"));
-    assert.ok(!report.refusals.some(d => TABLE_CARDS.includes(d.card)), JSON.stringify(report.refusals));
-    assert.throws(() => solver.run(model, "statics"), /IsoMatTemperature/);
+    assert.equal(report.isComplete, true, JSON.stringify(report.refusals));
+    const run = solver.run(model, "statics");
+    assert.ok(!run.diagnostics.some(d => d.code === "ignored-card" && d.card.startsWith("TableMaterial")));
+    return tip(run);
+  });
+}
+
+test("a Young's modulus given by a table of the temperature is taken at the temperature of the materials", () => {
+  const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
+  // E itself (from 1000 at 0 to 500 at 100), then a factor of the 1000 of the card in the three other forms: 0.9 at 50
+  const forms = [
+    ["TableMaterial1;41;;;0.;1000.;100.;500.;EndTable", 750],
+    ["TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable", 900],
+    ["TableMaterial3;41;0.;100.;0.;1.;1.;0.8;EndTable", 900],
+    ["TableMaterial4;41;0.;100.;0.;100.;1.;-0.2;EndTable", 900],
+  ];
+  for (const [table, modulus] of forms)
+    near(tipWith(CASE + MATERIAL_AT_30, BULK + AT_FIFTY + "IsoMatTemperature;1;41\n" + table + "\n"),
+      plain * 1000 / modulus);
+  // beyond the table, from its two last points: 250 at 150
+  near(tipWith(CASE + MATERIAL_AT_30, BULK + "DefaultTemperatureLoad;30;150.\nIsoMatTemperature;1;41\n" + forms[0][0] +
+    "\n"), plain * 1000 / 250);
+  // on logarithmic axes, the logarithms interpolated: 100 at 10 between 1000 at 1 and 10 at 100
+  near(tipWith(CASE + MATERIAL_AT_30, BULK + "DefaultTemperatureLoad;30;10.\nIsoMatTemperature;1;41\n" +
+    "TableMaterial1;41;Logarithmic;Logarithmic;1.;1000.;100.;10.;EndTable\n"), plain * 1000 / 100);
+  // TableMaterial4 holds the temperature within its limits [0, 100]: at 150, the value at 100
+  near(tipWith(CASE + MATERIAL_AT_30, BULK + "DefaultTemperatureLoad;30;150.\nIsoMatTemperature;1;41\n" + forms[3][0] +
+    "\n"), plain * 1000 / 800);
+});
+
+test("a static subcase takes the temperature of its thermal load for its materials when it selects none for them", () => {
+  const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
+  const bulk = BULK + AT_FIFTY + "IsoMatTemperature;1;41\nTableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n";
+  near(tipWith(CASE + "TemperatureSelection;30;TemperatureLoadPart\n", bulk), plain / 0.9);
+  // with no temperature at all, the constants of the card, and a note that says so
+  withModel(CASE, bulk, model => {
+    const run = solver.run(model, "statics");
+    near(tip(run), plain);
+    assert.ok(run.diagnostics.some(d => d.code === "materials-at-temperature"), JSON.stringify(run.diagnostics));
+  });
+});
+
+test("a shear modulus the card leaves blank follows the moduli of the temperature", () => {
+  // the rod twisted at its free end: its rotation is T L / (G J), G = E / (2 (1 + nu)) at the temperature
+  const twisted = `Node;1;;0.;0.;0.
+Node;2;;3.;0.;0.
+Rod2;1;1;1;2
+RodProp;1;1;2.;1.
+IsoMat;1;1000.;;0.3
+SinglePointConstrList;1;123456;1
+SinglePointConstrList;1;2356;2
+PointMomentLoad;2;2;;1.;1.;0.;0.
+`;
+  const rotation = (control, bulk) => withModel(control, bulk, model => {
+    const run = solver.run(model, "statics");
+    const table = run.nodalTables.find(t => t.kind === "displacements");
+    return table.values[Array.from(table.ids).indexOf(2) * 6 + 3];
+  });
+  const plain = rotation(CASE, twisted);
+  near(plain, 3 / (1000 / 2.6));
+  near(rotation(CASE + MATERIAL_AT_30, twisted + AT_FIFTY + "IsoMatTemperature;1;41\n" +
+    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n"), plain / 0.9);
+});
+
+test("materials at two temperature sets, or at a set that is not uniform, are refused before the run", () => {
+  const bulk = BULK + AT_FIFTY + "DefaultTemperatureLoad;31;60.\nIsoMatTemperature;1;41\n" +
+    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n";
+  // set 30 above the subcases, which subcase 1 inherits and subcase 2 replaces by set 31
+  const twoSubcases = MATERIAL_AT_30 + CASE +
+    "SubcaseStart;2\nSinglePointConstrSelection;1\nStaticLoadSelection;2\nTemperatureSelection;31;MaterialTemperature\n";
+  withModel(twoSubcases, bulk, model => {
+    const report = model.checkSupport("statics");
+    assert.ok(report.refusals.some(d => d.code === "material-temperature" && /different temperature sets/.test(d.message)),
+      JSON.stringify(report.refusals));
+    assert.throws(() => solver.run(model, "statics"), /one set for the whole run/);
+  });
+  withModel(CASE + MATERIAL_AT_30, bulk + "NodeTemperatureLoad;30;2;80.\n", model => {
+    const report = model.checkSupport("statics");
+    assert.ok(report.refusals.some(d => d.code === "material-temperature" && /one temperature to every grid/.test(d.message)),
+      JSON.stringify(report.refusals));
+  });
+  // a table of thermal strains (a negative ID for the expansion coefficient) is refused, named
+  withModel(CASE + MATERIAL_AT_30, BULK + AT_FIFTY + "IsoMatTemperature;1;;;;;-42\n" +
+    "TableMaterial1;-42;;;20.;1.E-5;100.;2.E-5;EndTable\n", model => {
+    const report = model.checkSupport("statics");
+    assert.ok(report.refusals.some(d => d.code === "material-temperature" && d.field === "thermalExpansionTableId"),
+      JSON.stringify(report.refusals));
   });
 });
 

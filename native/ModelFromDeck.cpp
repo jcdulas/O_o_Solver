@@ -25,8 +25,10 @@ base::ImportedTable importTable(const Table& table)
         ArrowArray array{};
         ~Batch()
         {
-            if (array.release) array.release(&array);
-            if (schema.release) schema.release(&schema);
+            if (array.release)
+                array.release(&array);
+            if (schema.release)
+                schema.release(&schema);
         }
     } batch;
     oor::query::ArrowExport::exportSchema(*table, &batch.schema);
@@ -43,32 +45,33 @@ bool contains(const std::vector<std::string>& columns, const std::string& name)
 std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<oor::api::Deck>& deck,
                                                           const DeckOptions& options)
 {
-    if (!deck) throw std::invalid_argument("modelFromDeck requires a deck");
+    if (!deck)
+        throw std::invalid_argument("modelFromDeck requires a deck");
     input::SnapshotBuilder builder;
     const auto versions = oor::api::modelVersions(*deck);
     builder.setVersions(versions.structure, versions.content);
-    if (!options.elementFormulation.empty()) builder.setModelFormulation(options.elementFormulation);
+    if (!options.elementFormulation.empty())
+        builder.setModelFormulation(options.elementFormulation);
     const auto counts = deck->cardCounts();
     std::vector<input::SourceCard> sourceCards;
     for (const auto& [name, count] : counts)
         sourceCards.push_back({name, static_cast<std::int64_t>(count)});
     builder.setSourceCards(std::move(sourceCards));
-    const auto has = [&](const char* name) {
-        return std::any_of(counts.begin(), counts.end(), [&](const auto& c) { return c.first == name && c.second; });
-    };
-    const auto card = [&](const std::string& name, const std::vector<std::string>& columns = {}) {
-        return importTable(oor::api::cardTable(*deck, name, columns));
-    };
-    const auto put = [&](const char* role, base::ImportedTable table) {
-        builder.setTable(input::findTableRole(role).value(), std::move(table));
-    };
-    const auto query = [&](const char* name, const char* json = "{}", const char* role = nullptr) {
+    const auto has = [&](const char* name)
+    { return std::any_of(counts.begin(), counts.end(), [&](const auto& c) { return c.first == name && c.second; }); };
+    const auto card = [&](const std::string& name, const std::vector<std::string>& columns = {})
+    { return importTable(oor::api::cardTable(*deck, name, columns)); };
+    const auto put = [&](const char* role, base::ImportedTable table)
+    { builder.setTable(input::findTableRole(role).value(), std::move(table)); };
+    const auto query = [&](const char* name, const char* json = "{}", const char* role = nullptr)
+    {
         auto args = oor::api::argumentsFromJson(name, json);
         put(role ? role : name, importTable(oor::api::runQuery(name, deck, nullptr, args)));
     };
 
-    const auto nodes = oor::api::cardTable(*deck, "nodes", {"id", "positionFrameId", "displacementFrameId",
-                                                            "permanentConstraints", "superelementId", "xyzGlobal"});
+    const auto nodes = oor::api::cardTable(
+        *deck, "nodes",
+        {"id", "positionFrameId", "displacementFrameId", "permanentConstraints", "superelementId", "xyzGlobal"});
     put("nodes", importTable(nodes));
     const auto frames = nodes->column("displacementFrameId").as<std::int32_t>();
     if (std::any_of(frames.begin(), frames.end(), [](auto id) { return id != 0; }))
@@ -79,7 +82,8 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
     const auto points = oor::api::cardTypesOf(*deck, "points");
     std::vector<std::string> scalar;
     for (const auto& type : points)
-        if (type == "ScalarPoint" || type == "ExtraPoint") scalar.push_back(type);
+        if (type == "ScalarPoint" || type == "ExtraPoint")
+            scalar.push_back(type);
     if (!scalar.empty())
     {
         if (points.size() != scalar.size() && scalar.size() != 1)
@@ -93,8 +97,10 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
             if (parameters->column("name").textAt(row) == "OffsetDefinition")
                 builder.setOffsetDefinitionValue(parameters->column("text").textAt(row));
     }
-    const auto optional = [&](const char* type, const char* role, const std::vector<std::string>& columns) {
-        if (has(type)) put(role, card(type, columns));
+    const auto optional = [&](const char* type, const char* role, const std::vector<std::string>& columns)
+    {
+        if (has(type))
+            put(role, card(type, columns));
     };
     if (options.formulationGeometry)
         builder.setFormulationGeometry(formulationGeometryOf(*options.formulationGeometry));
@@ -106,39 +112,48 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
     optional("SurfaceEdge", "surfaceEdges", {"id", "node1Id", "node2Id", "state", "elementId"});
     optional("SurfaceFacet", "surfaceFacets", {"elementId"});
     optional("SurfaceLine", "surfaceLines", {"id", "node1Id", "throughNodeId", "node2Id"});
-    optional("Bar2Stations", "barStations", {"id", "stationScale", "listedStations", "stationCount", "station1", "stationSpacing"});
+    optional("Bar2Stations", "barStations",
+             {"id", "stationScale", "listedStations", "stationCount", "station1", "stationSpacing"});
     optional("AxialDeformationLoad", "deformations", {"id", "element", "deformation"});
 
     for (const auto& name : oor::api::cardTypesOf(*deck, "elements"))
     {
         auto columns = oor::api::cardTableColumns(name);
         for (const char* index : {"nodesRows", "propIdRow", "propType"})
-            if (contains(columns.computed, index)) columns.stored.emplace_back(index);
+            if (contains(columns.computed, index))
+                columns.stored.emplace_back(index);
         builder.addElementBatch(name, card(name, columns.stored));
     }
     for (const auto& name : oor::api::cardTypesOf(*deck, "properties"))
-        if (contains(oor::api::cardTableColumns(name).stored, "id")) builder.addPropertyTable(name, card(name));
+        if (contains(oor::api::cardTableColumns(name).stored, "id"))
+            builder.addPropertyTable(name, card(name));
     for (const char* name : {"LanczosEigenMethod", "RealEigenMethod", "BucklingEigenMethod"})
-        if (has(name)) builder.addMethodTable(name, "id", card(name));
-    for (const char* name : {"IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D"})
-        if (has(name)) builder.addMaterialCardTable(name, card(name));
+        if (has(name))
+            builder.addMethodTable(name, "id", card(name));
+    // the material cards the elements read field by field, and the temperature-dependent materials with their tables
+    for (const char* name : {"IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "IsoMatTemperature", "TableMaterial1",
+                             "TableMaterial2", "TableMaterial3", "TableMaterial4"})
+        if (has(name))
+            builder.addMaterialCardTable(name, card(name));
     for (const std::string name : {"PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad",
-             "PointMomentLoad1", "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
-             "ShellPressureLoad", "FacePressureLoad", "LoadCombination"})
+                                   "PointMomentLoad1", "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad",
+                                   "BeamDistributedLoad", "ShellPressureLoad", "FacePressureLoad", "LoadCombination"})
     {
-        if (!has(name.c_str())) continue;
+        if (!has(name.c_str()))
+            continue;
         const auto available = oor::api::cardTableColumns(name);
         std::vector<std::string> columns{"id", "significantDigits"};
-        if (name == "LoadCombination") columns.emplace_back("termLoad");
-        if (std::all_of(columns.begin(), columns.end(), [&](const auto& col) {
-                return contains(available.stored, col) || contains(available.computed, col);
-            }))
+        if (name == "LoadCombination")
+            columns.emplace_back("termLoad");
+        if (std::all_of(columns.begin(), columns.end(), [&](const auto& col)
+                        { return contains(available.stored, col) || contains(available.computed, col); }))
             builder.addLoadCardTable(name, card(name, columns));
     }
 
-    for (const char* name : {"materialsTable", "multiPointConstrTable", "rigidElementsTable", "temperatureTable",
-             "subcasesTable", "nonStructMassTable", "coordsTable", "laminatePliesTable", "laminateSummary",
-             "paramsTable", "outputRequestsTable", "caseSetsTable", "fastenerPiercings"})
+    for (const char* name :
+         {"materialsTable", "multiPointConstrTable", "rigidElementsTable", "temperatureTable", "subcasesTable",
+          "nonStructMassTable", "coordsTable", "laminatePliesTable", "laminateSummary", "paramsTable",
+          "outputRequestsTable", "caseSetsTable", "fastenerPiercings"})
         query(name);
     for (const char* name : {"loadsTable", "lineLoadsTable", "singlePointConstrTable", "inertialLoadsTable"})
         query(name, R"({"expandCombinations":false})");
@@ -167,13 +182,15 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
         has("AeroPistonPanel5"))
     {
         for (const char* name : {"aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
-                                  "aeroTrimCasesTable", "splinesTable", "splineNodes"}) query(name);
-        for (const char* name : {"AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable",
-                                 "AeroController", "AeroTrimLink", "AeroDivergence", "AeroControlSchedule",
-                                 "AeroFactorList", "AeroDownwash", "AeroPressureVector", "AeroForceVector",
-                                 "AeroControlVector", "AeroSplineEquation3", "AeroRigidSpline", "AeroSurfaceSpline1",
-                                 "AeroSurfaceSpline4", "AeroBodyProp2"})
-            if (has(name)) builder.addAeroCardTable(name, ModelInput::aeroCardIdColumn(name), card(name));
+                                 "aeroTrimCasesTable", "splinesTable", "splineNodes"})
+            query(name);
+        for (const char* name :
+             {"AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroController",
+              "AeroTrimLink", "AeroDivergence", "AeroControlSchedule", "AeroFactorList", "AeroDownwash",
+              "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation3", "AeroRigidSpline",
+              "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2"})
+            if (has(name))
+                builder.addAeroCardTable(name, ModelInput::aeroCardIdColumn(name), card(name));
         // The monitor points the model declares, with what each one sums or follows resolved.
         if (has("MonitorIntegratedLoad1") || has("MonitorNodeForceSum3") || has("MonitorDisplacement") ||
             has("MonitorChordNormalCoeffs"))
@@ -193,7 +210,8 @@ std::shared_ptr<const ModelUnits> automaticUnitsOf(const std::shared_ptr<oor::ap
                                                    const input::ModelSnapshot& snapshot,
                                                    const AutomaticUnitSettings& settings)
 {
-    if (!deck) throw std::invalid_argument("automaticUnitsOf requires a deck");
+    if (!deck)
+        throw std::invalid_argument("automaticUnitsOf requires a deck");
     const AutomaticUnits automatic(snapshot, settings);
     // The groups as the queries read them: {"<group ID>": {"elements": [IDs]}, ...}.
     std::string groups = "{";
@@ -205,7 +223,8 @@ std::shared_ptr<const ModelUnits> automaticUnitsOf(const std::shared_ptr<oor::ap
         groups += "]}";
     }
     groups += "}";
-    const auto query = [&](const char* name, const std::string& detail) {
+    const auto query = [&](const char* name, const std::string& detail)
+    {
         const std::string json =
             "{\"groups\":" + groups + (detail.empty() ? "" : ",\"detail\":\"" + detail + "\"") + "}";
         auto args = oor::api::argumentsFromJson(name, json);

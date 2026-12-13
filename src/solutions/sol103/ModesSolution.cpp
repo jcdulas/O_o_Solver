@@ -1,4 +1,3 @@
-#include "oos/solutions/common/StabilisationEnergy.hpp"
 #include "oos/solutions/sol103/ModesSolution.hpp"
 
 #include "oos/assembly/assemble/MassAssembler.hpp"
@@ -21,6 +20,7 @@
 #include "oos/output/volume/OutputVolumeEstimate.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/ConstrainedSystem.hpp"
+#include "oos/solutions/common/EigenSolveSummary.hpp"
 #include "oos/solutions/common/EigenvectorScaling.hpp"
 #include "oos/solutions/common/ElementEigenSystem.hpp"
 #include "oos/solutions/common/FsetOrdering.hpp"
@@ -28,6 +28,7 @@
 #include "oos/solutions/common/FullPathEigen.hpp"
 #include "oos/solutions/common/ModeRecovery.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
+#include "oos/solutions/common/StabilisationEnergy.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -97,20 +98,20 @@ bool isSameSolve(const ModalSubcase& left, const ModalSubcase& right)
 {
     return left.subcase.spc == right.subcase.spc && left.subcase.mpc == right.subcase.mpc &&
            left.subcase.contact == right.subcase.contact && left.method.card == right.method.card &&
-           left.method.setId == right.method.setId &&
-           left.subcase.nonStructuralMass == right.subcase.nonStructuralMass;
+           left.method.setId == right.method.setId && left.subcase.nonStructuralMass == right.subcase.nonStructuralMass;
 }
 
 // The modal effective mass of the modes: with D_a the six
 // rigid-body motions of the analysis-set DOFs about the reference point and M_aa the analysis-set mass,
 //     p_ij = φ_iᵀ·M_aa·D_j,   Γ_ij = p_ij / m_i,   M_eff,ij = p_ij² / m_i,   m_i = φ_iᵀ·M_aa·φ_i,
-// and the fractions M_eff,ij / (Dᵀ·M_aa·D)_jj. With every mode of the analysis set the effective masses sum to the
-// rigid-body mass (Σ_i φ_i·φ_iᵀ·M / m_i is the identity on the range of M).
+// the effective mass matrix Σ_i p_ijp_ik / m_i, the effective weights M_eff,ij / WeightToMass, and the fractions
+// M_eff,ij / (Dᵀ·M_aa·D)_jj. With every mode of the analysis set the effective mass matrix is the rigid-body mass
+// (Σ_i φ_i·φ_iᵀ·M / m_i is the identity on the range of M).
 output::ModalEffectiveMassTable modalEffectiveMassOf(
     base::EntityId subcase, std::int32_t referencePoint, base::Vec3 referencePosition, const AnalysisModel& model,
     const linalg::DofSelection& selection, const linalg::SymmetricCsc& mass, const linalg::DenseMatrix& vectors,
-    const std::vector<double>& eigenvalues, const std::vector<double>& scales, base::MemoryBudget& budget,
-    base::ThreadPool* pool)
+    const std::vector<double>& eigenvalues, const std::vector<double>& scales, double weightToMass,
+    base::MemoryBudget& budget, base::ThreadPool* pool)
 {
     const std::size_t equations = vectors.rows();
     const assembly::RigidBodyModes rigid(model.dofMap(), referencePosition, budget);
@@ -142,19 +143,27 @@ output::ModalEffectiveMassTable modalEffectiveMassOf(
         row.mode = static_cast<std::int32_t>(i + 1);
         row.cycles = std::sqrt(std::abs(eigenvalues[i])) / TWO_PI;
         const double generalizedMass = scales[i] * scales[i];
+        std::array<double, RIGID_MODES> products{};
         for (std::size_t j = 0; j < RIGID_MODES; ++j)
         {
             double product = 0.0;
             for (std::size_t e = 0; e < equations; ++e)
                 product += vectors(e, i) * massMotions(e, j);
+            products[j] = product;
             row.participation[j] = product / generalizedMass;
             row.effectiveMass[j] = product * product / generalizedMass;
+            row.effectiveWeight[j] = weightToMass != 0.0 ? row.effectiveMass[j] / weightToMass : row.effectiveMass[j];
             const double total = table.rigidBodyMass[j * RIGID_MODES + j];
             row.fraction[j] = total > 0.0 ? row.effectiveMass[j] / total : 0.0;
             running[j] += row.fraction[j];
             row.fractionSum[j] = running[j];
+            table.totalParticipation[j] += row.participation[j];
             table.totalEffectiveMass[j] += row.effectiveMass[j];
+            table.totalEffectiveWeight[j] += row.effectiveWeight[j];
         }
+        for (std::size_t j = 0; j < RIGID_MODES; ++j)
+            for (std::size_t k = 0; k < RIGID_MODES; ++k)
+                table.effectiveMassMatrix[j * RIGID_MODES + k] += products[j] * products[k] / generalizedMass;
         table.rows.push_back(row);
     }
     return table;
@@ -274,6 +283,7 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     solve.shifts = solution.shifts;
     solve.factorisationCount = solution.factorisationCount;
     solve.verifiedCount = solution.verifiedCount;
+    solve.summary = eigenSolveSummaryOf(solution);
     solve.isComplete = solution.isComplete;
 
     // The output volume, then the tables of each mode for each subcase (their plans without the units not
@@ -333,6 +343,7 @@ void solveCondensedGroup(const CondensedGroupContext& context)
         result.subcase = context.subcases[s].subcase.label;
         result.solve = results.solves.size();
         result.eigenvalues = eigenvalueTableOf(result.subcase, solve.eigenvalues, solve.scales);
+        result.eigenvalues.solveSummary = solve.summary;
         results.subcases.push_back(std::move(result));
     }
     results.timings.recovery += context.watch.lap();
@@ -405,8 +416,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
     // Measured on hexahedra of MixedHybridFormulation of degree 4, whose kernels beyond those their part keeps whole
     // were built twice (WebAssembly, six modes with their stresses): 125 of them with 2 GB of memory on one thread
     // from 27.0 s to 21.7 s, 512 of them on eight threads from 127.3 s to 118.6 s.
-    modelOptions.keptStiffnessBudgetFraction =
-        isCondensedPath || isFromElements ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
+    modelOptions.keptStiffnessBudgetFraction = isCondensedPath || isFromElements ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
     AnalysisModel model(snapshot, AnalysisKind::Modes, budget, pool, cancellation, sink, modelOptions);
     if (progress != nullptr)
         progress->advance();
@@ -755,19 +765,18 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                          elementSystem->productBytes(lanczos.blockSize),
                                          linalg::SpectralTransform::Vibration, request, lanczos, factorOptions, kernels,
                                          budget)
-                    : isInBlocks
-                          ? solveFullPathModes(ordering.symbolic(), system.knn(), *mass, dofs, request, lanczos,
-                                               factorOptions, kernels, budget)
-                          : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness, *scalarMass,
-                                               linalg::SpectralTransform::Vibration, request, lanczos, factorOptions,
-                                               kernels, budget);
+                : isInBlocks ? solveFullPathModes(ordering.symbolic(), system.knn(), *mass, dofs, request, lanczos,
+                                                  factorOptions, kernels, budget)
+                             : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness, *scalarMass,
+                                                  linalg::SpectralTransform::Vibration, request, lanczos, factorOptions,
+                                                  kernels, budget);
             if (isInBlocks)
             {
                 // The modal effective mass multiplies the mass of the analysis set: its scalar copy is made for it
                 // alone, now that the factor is gone.
                 const bool asksEffectiveMass =
-                    std::any_of(group.begin(), group.end(), [&](std::size_t s)
-                                { return subcases[s].plan.modalEffectiveMass().isRequested; });
+                    std::any_of(group.begin(), group.end(),
+                                [&](std::size_t s) { return subcases[s].plan.modalEffectiveMass().isRequested; });
                 if (asksEffectiveMass)
                     scalarMass.emplace(linalg::SymmetricCsc::fromBlocks(*mass, dofs, budget, pool));
             }
@@ -785,6 +794,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             solve.shifts = solution.shifts;
             solve.factorisationCount = solution.factorisationCount;
             solve.verifiedCount = solution.verifiedCount;
+            solve.summary = eigenSolveSummaryOf(solution);
             solve.isComplete = solution.isComplete;
             if (!solution.isComplete)
                 sink.report(incompleteProblem(first.subcase.label, method, solution));
@@ -852,6 +862,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 result.subcase = modal.subcase.label;
                 result.solve = results.solves.size();
                 result.eigenvalues = eigenvalueTableOf(modal.subcase.label, solution.eigenvalues, solve.scales);
+                result.eigenvalues.solveSummary = solve.summary;
                 const output::ModalEffectiveMassRequest& meff = modal.plan.modalEffectiveMass();
                 if (meff.isRequested && scalarMass)
                 {
@@ -873,9 +884,11 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                      "): no such grid point; the reference point is the origin of the "
                                      "basic system"})));
                     }
+                    const double weightToMass =
+                        assembly::findRealParam(params, "WeightToMass", modal.subcase.label, sink).value_or(1.0);
                     result.modalEffectiveMass = modalEffectiveMassOf(
                         modal.subcase.label, referencePoint, referencePosition, model, dofs, *scalarMass,
-                        solution.eigenvectors, solution.eigenvalues, solve.scales, budget, pool);
+                        solution.eigenvectors, solution.eigenvalues, solve.scales, weightToMass, budget, pool);
                 }
                 results.subcases.push_back(std::move(result));
             }

@@ -171,6 +171,51 @@ test("a cantilever plate of ShellQuad4 vibrates at the beam's first frequency (n
   model.delete();
 });
 
+// The modal effective mass (ModalEffectiveMassOutput) and the grid point weight (Parameter WeightReferenceNode) of the
+// cantilever plate, its masses given in the units of a weight (Parameter WeightToMass 0.5).
+test("the modal effective mass and the grid point weight of a cantilever plate", () => {
+  const WEIGHT_TO_MASS = 0.5;
+  const model = modelOf(
+    plateModel({ nx: 2, ny: 1, elements: "ShellQuad4", solution: 103,
+      caseRecords: ["SubcaseStart;1", "SinglePointConstrSelection;1", "EigenMethodSelection;4",
+        "ModalEffectiveMassOutput;Yes"] })
+      .replace("[model]\n", `[model]\nParameter;WeightReferenceNode;0\nParameter;WeightToMass;${WEIGHT_TO_MASS}\n` +
+        "Parameter;CoupledMass;1\nLanczosEigenMethod;4;;;100\n"),
+    "effective-mass");
+  const run = solver.run(model, "modes");
+  assert.equal(run.modalEffectiveMasses.length, 1, "one table, for the subcase that asks for it");
+  const table = run.modalEffectiveMasses[0];
+  const close = (a, b, scale, what) => assert.ok(Math.abs(a - b) <= 1e-9 * scale, `${what}: ${a} and ${b}`);
+  const massScale = Math.max(...table.rigidBodyMass.map(Math.abs));
+  for (let j = 0; j < 6; ++j) {
+    // the diagonal of the effective mass matrix is the total effective mass; the weight is the mass in the units of
+    // the input masses; the totals are the sums over the modes
+    close(table.effectiveMassMatrix[j * 6 + j], table.totalEffectiveMass[j], massScale, `effective mass ${j}`);
+    close(table.totalEffectiveWeight[j], table.totalEffectiveMass[j] / WEIGHT_TO_MASS, massScale, `weight ${j}`);
+    const participation = table.rows.reduce((sum, row) => sum + row.participation[j], 0);
+    close(table.totalParticipation[j], participation, Math.max(1, Math.abs(participation)), `participation ${j}`);
+    for (let k = 0; k < 6; ++k) {
+      close(table.effectiveMassMatrix[j * 6 + k], table.effectiveMassMatrix[k * 6 + j], massScale, `symmetry ${j} ${k}`);
+      // every mode of the analysis set is computed: the effective mass matrix is the rigid-body mass
+      assert.ok(Math.abs(table.effectiveMassMatrix[j * 6 + k] - table.rigidBodyMass[j * 6 + k]) <= 1e-6 * massScale,
+        `all the modes give the rigid-body mass at ${j} ${k}: ${table.effectiveMassMatrix[j * 6 + k]} and ` +
+        `${table.rigidBodyMass[j * 6 + k]}`);
+    }
+  }
+  for (const row of table.rows)
+    row.effectiveMass.forEach((mass, j) => close(row.effectiveWeight[j], mass / WEIGHT_TO_MASS, massScale, "row weight"));
+
+  // the weight of the plate, in the units of the input masses, its centre of gravity at the middle of the plate
+  const weight = run.gridPointWeight;
+  assert.ok(weight, "the grid point weight is given");
+  const plateMass = PLATE.density * PLATE.thickness * PLATE.length * PLATE.width;
+  weight.masses.forEach((mass) => close(mass, plateMass, plateMass, "mass"));
+  close(weight.centresOfGravity[2][0], PLATE.length / 2, PLATE.length, "x of the centre of gravity");
+  close(weight.centresOfGravity[2][1], PLATE.width / 2, PLATE.length, "y of the centre of gravity");
+  close(weight.rigidBodyMass[0], plateMass, plateMass, "MO(1, 1)");
+  model.delete();
+});
+
 const frameKinds = ["", "OffsetsGlobalGlobalGlobal", "OffsetsGlobalGlobalOrient", "OffsetsGlobalOrientGlobal",
   "OffsetsGlobalOrientOrient", "OffsetsBasicGlobalGlobal", "OffsetsBasicGlobalOrient", "OffsetsBasicOrientGlobal",
   "OffsetsBasicOrientOrient"];

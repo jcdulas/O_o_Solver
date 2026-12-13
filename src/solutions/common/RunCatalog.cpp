@@ -7,6 +7,7 @@
 #include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/input/tables/ConstraintTable.hpp"
 #include "oos/input/tables/ParamTable.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -198,9 +199,21 @@ base::SupportReport checkStaticSupport(const input::ModelSnapshot& snapshot, con
 }
 
 base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const elements::ElementRegistry& registry,
-                                 AnalysisKind analysis, bool usesAeroTransfer)
+                                 AnalysisKind analysis, bool usesAeroTransfer, bool evaluatesMaterialTemperatures)
 {
     input::SupportCatalog catalog = staticSupportCatalog(registry);
+    // The temperature-dependent materials, which the run evaluates at the temperature of its subcases, and their
+    // tables when the model has such materials (with none, a table acts through no card: it is ignored, said).
+    const bool takesMaterialTemperatures = evaluatesMaterialTemperatures || snapshot.hasMaterialsAtTemperature();
+    if (takesMaterialTemperatures)
+    {
+        catalog.addCard(std::string(MATERIAL_TEMPERATURE_CARD));
+        if (holdsCard(snapshot, MATERIAL_TEMPERATURE_CARD))
+        {
+            for (const std::string_view card : MATERIAL_TABLE_CARDS)
+                catalog.addCard(std::string(card));
+        }
+    }
     const bool readsAeroCards = usesAeroTransfer || analysis == AnalysisKind::StaticAeroelastic ||
                                 analysis == AnalysisKind::TrimPreloadedBuckling;
     if (readsAeroCards)
@@ -370,7 +383,8 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
                                                        "timeStepSelection", "temperatureMaterial"};
         for (const char* column : UNSUPPORTED_SELECTIONS)
         {
-            if (!table.hasColumn(column))
+            if (!table.hasColumn(column) ||
+                (takesMaterialTemperatures && std::string_view(column) == "temperatureMaterial"))
                 continue;
             const auto valid = table.validity(column);
             for (std::int64_t row = 0; row < table.rowCount(); ++row)

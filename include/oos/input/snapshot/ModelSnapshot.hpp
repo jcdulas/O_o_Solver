@@ -118,10 +118,9 @@ struct FormulationGeometry
 // trim), in the order ModelSnapshot keeps them.
 inline constexpr std::size_t AERO_TABLE_COUNT = 10;
 inline constexpr std::array<TableRole, AERO_TABLE_COUNT> AERO_TABLE_ROLES{
-    TableRole::AeroReference,   TableRole::AeroPanels,         TableRole::AeroBoxes,
-    TableRole::ControlSurfaces, TableRole::TrimCases,          TableRole::Splines,
-    TableRole::SplineNodes,     TableRole::DirectMatrixShapes, TableRole::DirectMatrices,
-    TableRole::MonitorPoints};
+    TableRole::AeroReference,  TableRole::AeroPanels,   TableRole::AeroBoxes,   TableRole::ControlSurfaces,
+    TableRole::TrimCases,      TableRole::Splines,      TableRole::SplineNodes, TableRole::DirectMatrixShapes,
+    TableRole::DirectMatrices, TableRole::MonitorPoints};
 
 // The version stamps of the model a snapshot was taken from (O_o_Model: model.structure_version, which changes when
 // cards are added or removed and invalidates the row-index columns; model.content_version, which changes with any
@@ -187,6 +186,12 @@ public:
     {
         return m_unsupportedOffsetDefinition;
     }
+    // True for a snapshot whose temperature-dependent materials (IsoMatTemperature) have been evaluated at the material
+    // temperature of its subcases (solutions::MaterialTemperatures): its materials table and its IsoMat cards hold the
+    // values at that temperature, or the values of their cards when no subcase selects one. The support check takes
+    // the IsoMatTemperature and TableMaterial cards and the TEMPERATURE(MATERIAL) selection of such a snapshot, and
+    // refuses them on another (no analysis would follow them).
+    [[nodiscard]] bool hasMaterialsAtTemperature() const noexcept { return m_hasMaterialsAtTemperature; }
 
     // One batch per element card type present in the model, in the order they were given.
     [[nodiscard]] const std::vector<ElementBatch>& elementBatches() const noexcept { return m_elementBatches; }
@@ -307,6 +312,7 @@ private:
         std::vector<SourceCard> sourceCards;
         OffsetDefinition offsetDefinition = OffsetDefinition::ElementOffsets;
         std::string unsupportedOffsetDefinition;
+        bool hasMaterialsAtTemperature = false;
         std::vector<ElementFormulationChoice> elementFormulations;
         std::string modelFormulation;
         std::optional<FormulationGeometry> formulationGeometry;
@@ -354,6 +360,7 @@ private:
     std::vector<SourceCard> m_sourceCards;
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
+    bool m_hasMaterialsAtTemperature = false;
     std::vector<ElementFormulationChoice> m_elementFormulations;
     std::string m_modelFormulation;
     std::optional<FormulationGeometry> m_formulationGeometry;

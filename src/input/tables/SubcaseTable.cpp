@@ -18,9 +18,17 @@ namespace oos::input
 namespace
 {
 
-constexpr std::array<std::string_view, 10> SELECTION_COLUMNS{
-    "spc",             "mpc",                "load",          "dynamicLoadSelection", "method",
-    "temperatureLoad", "temperatureInitial", "nonStructMass", "divergenceSelection",  "controlScheduleSelection"};
+constexpr std::array<std::string_view, 11> SELECTION_COLUMNS{"spc",
+                                                             "mpc",
+                                                             "load",
+                                                             "dynamicLoadSelection",
+                                                             "method",
+                                                             "temperatureLoad",
+                                                             "temperatureInitial",
+                                                             "nonStructMass",
+                                                             "divergenceSelection",
+                                                             "controlScheduleSelection",
+                                                             "temperatureMaterial"};
 
 } // namespace
 

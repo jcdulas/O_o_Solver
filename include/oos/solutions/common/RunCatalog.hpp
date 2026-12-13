@@ -53,7 +53,15 @@ enum class AnalysisKind : std::uint8_t
 // the others ignored as a static run ignores them. The loads of a SOL 103 run are accepted and not applied (a vibration
 // analysis has no load). The PARAMs that change nothing in this version (none at present) are listed in
 // SupportReport::ignored as warnings ("ignored-parameter"), whether given in the Bulk Data or in the Case Control.
+//
+// The temperature-dependent materials (IsoMatTemperature, with TableMaterial1 to TableMaterial4) and the selection of
+// a temperature set for the materials (TEMPERATURE(MATERIAL)) are taken when `evaluatesMaterialTemperatures` is true
+// (the run evaluates them first: api::runAnalysis, MaterialTemperatures.hpp) or the snapshot has them evaluated
+// (ModelSnapshot::hasMaterialsAtTemperature), the TableMaterial cards when the model has an IsoMatTemperature card
+// (else they are ignored, as tables no card names); otherwise IsoMatTemperature and the selection are refused.
 [[nodiscard]] base::SupportReport checkSupport(const input::ModelSnapshot& snapshot,
-                                               const elements::ElementRegistry& registry, AnalysisKind analysis, bool usesAeroTransfer = false);
+                                               const elements::ElementRegistry& registry, AnalysisKind analysis,
+                                               bool usesAeroTransfer = false,
+                                               bool evaluatesMaterialTemperatures = false);
 
 } // namespace oos::solutions

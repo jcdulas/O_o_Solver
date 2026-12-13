@@ -1,0 +1,74 @@
+#pragma once
+
+#include "oos/base/diagnostics/DiagnosticSink.hpp"
+#include "oos/base/memory/MemoryBudget.hpp"
+#include "oos/input/snapshot/ModelSnapshot.hpp"
+#include "oos/solutions/common/RunCatalog.hpp"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace oos::solutions
+{
+
+// The temperature-dependent isotropic materials. An IsoMatTemperature card names, for constants of the IsoMat of its
+// ID (its Young's and shear moduli, its Poisson's ratio, its density, its expansion coefficient, its structural
+// damping and its three stress limits), a material table of the temperature. The value of a constant at the
+// temperature T, with Z the constant of the IsoMat and x = T:
+//
+//   TableMaterial1  y(x): the table gives the constant itself, interpolated linearly between its points (on the
+//                   logarithm of x, or of y, for an axis the table says is logarithmic) and extrapolated linearly from
+//                   its two first or two last points
+//   TableMaterial2  Z · y(x − X1), X1 the shift of the table
+//   TableMaterial3  Z · y((x − X1) / X2), X2 its scale
+//   TableMaterial4  Z · Σ Ai · ((x − X1) / X2)^i, x held within [X3, X4]
+//
+// A constant the IsoMat derives from two others (a modulus or the ratio its card leaves blank: E = 2 G (1 + ν),
+// G = E / (2 (1 + ν)), ν = E / (2 G) − 1) is derived again from their values at T.
+//
+// The temperature of the materials of a subcase is that of its TEMPERATURE(MATERIAL) set or, in a static analysis
+// that selects none, that of its TEMPERATURE(LOAD) set, as the input format defines them; with neither, the
+// materials keep the constants of their cards. This version evaluates the materials at one temperature for the whole
+// run: the subcases the analysis computes must come to the same set (or all to none), and that set must give one
+// temperature to every grid point (a DefaultTemperatureLoad, with NodeTemperatureLoad cards at that temperature if
+// any); otherwise the run is refused, the subcases or the set named.
+
+inline constexpr std::string_view MATERIAL_TEMPERATURE_CARD = "IsoMatTemperature";
+inline constexpr std::array<std::string_view, 4> MATERIAL_TABLE_CARDS = {"TableMaterial1", "TableMaterial2",
+                                                                         "TableMaterial3", "TableMaterial4"};
+
+// What a run does with the temperature-dependent materials of its model.
+struct MaterialTemperaturePlan
+{
+    bool hasTemperatureMaterials = false; // the model has IsoMatTemperature cards
+    std::optional<std::int32_t> set;      // the temperature set of the materials; none: the constants of the cards
+    double temperature = 0.0;             // the temperature that set gives every grid point
+};
+
+// The plan of a run of `analysis` on `snapshot`. Errors (code "material-temperature") in `sink`: subcases that come
+// to different sets, a set no temperature card defines, a set that does not give one temperature to every grid
+// point, and, for each IsoMatTemperature card, a table the model does not define, a table of thermal strains (a
+// negative ID for the expansion coefficient) and a table that cannot be evaluated at the temperature.
+[[nodiscard]] MaterialTemperaturePlan planMaterialTemperatures(const input::ModelSnapshot& snapshot,
+                                                               AnalysisKind analysis, base::MemoryBudget& budget,
+                                                               base::DiagnosticSink& sink);
+
+// The snapshot with its temperature-dependent materials at the temperature of the plan: the constants of the
+// materials table and of the IsoMat cards (input::ColumnOverlay, `keepAlive` as for ColumnOverlay::applyTo), marked
+// (ModelSnapshot::hasMaterialsAtTemperature). A plan without a set marks the snapshot and changes no value.
+// Precondition: the plan is of this snapshot, with no error.
+[[nodiscard]] input::ModelSnapshot materialsAtTemperature(const input::ModelSnapshot& snapshot,
+                                                          const MaterialTemperaturePlan& plan,
+                                                          const std::shared_ptr<const void>& keepAlive);
+
+// The value at `temperature` of the material table `tableId` for a constant `cardValue` of the IsoMat, or nothing,
+// `problem` saying why: the model has no table of that ID, or it has no point, or a logarithmic axis meets a value
+// that is not above zero.
+[[nodiscard]] std::optional<double> materialTableValue(const input::ModelSnapshot& snapshot, std::int32_t tableId,
+                                                       double temperature, double cardValue, std::string& problem);
+
+} // namespace oos::solutions

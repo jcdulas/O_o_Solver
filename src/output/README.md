@@ -36,8 +36,14 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
   unknowns of the edges, faces and interiors are carried to the grid points of their entities
   (`assembly::EntityForceCarry`), and the forces of the formulation's own relations are a row `elementFormulation`.
 - `EigenvalueTable` and `ModalEffectiveMassTable`: the eigenvalues of a modal or buckling solution (extraction order,
-  eigenvalue, radians, cycles, generalised mass and stiffness) and the modal effective masses (MEFFMASS). A nodal or
-  element table of a mode carries its `step` (the mode number, 0 for a static table) and its `eigenvalue`.
+  eigenvalue, radians, cycles, generalised mass and stiffness) and the modal effective masses (MEFFMASS: the
+  participation factors, the effective masses and weights, the fractions of each mode, the rigid-body mass of the
+  analysis set and the effective mass matrix of the modes, and the sums over the modes). `api::AnalysisOutput` gives
+  them with the grid point weight (`assembly::GridPointWeight`). A table of eigenvalues carries the summary of the
+  solve that found them (`EigenSolveSummary`: the block size of its Lanczos runs, its factorisations, the roots found,
+  its block solves). A nodal or element table of a mode carries its `step` (the mode number, 0 for a static table)
+  and its `eigenvalue`. `api::NodalResultants` gives the resultant of a nodal table of forces about the origin of the
+  basic system, broken down by the component of the forces it comes from (`include/oos/api/Resultants.hpp`).
 - `ResultArrays`: every table of a run, in the order they were made; the WebAssembly bindings hand them to the
   JavaScript layer.
 
