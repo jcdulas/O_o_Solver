@@ -396,14 +396,17 @@ The inner loop of a SOL 200 design cycle, every piece public so that an external
    feasibility condition): the objective is steady when |ΔF| ≤ CONV2 (default |F0|/1000, ADS DABSTR) or |ΔF|/|F| ≤
    CONV1 (0.001, ADS DELSTR); the run converges to a feasible design after 2 consecutive steady cycles with max g ≤
    GMAX (0.01, the role of ADS CTMIN; 2 is ADS ITRMST), ends at an infeasible design after 5 consecutive steady
-   cycles with max g > GMAX (CONMIN: "a feasible design may not exist"), and after the analysis of cycle DESMAX (20,
-   ADS JTMAX) otherwise.
+   cycles with max g > GMAX (CONMIN: "a feasible design may not exist") or, when CONVDV or CONVPR is given, after
+   ITRMST consecutive steady cycles at an infeasible design that no longer moves (a best compromise), and after the
+   analysis of cycle DESMAX (20, ADS JTMAX) otherwise. `isSoftConverged` says whether an optimisation proposed a
+   design that does not move from the one of its cycle (CONVDV, CONVPR): a soft convergence, after which the caller
+   analyses that design as the last.
 5. **DesignOptimParams** (`OptimisationParameters`, `ParameterTables`): every keyword of the DesignOptimParams entry with the default and
    range O_o_Solver applies, each from the ADS or CONMIN parameter whose role it plays
    (`optimiser/OptimiserDefaults.hpp` gives the sources: NASA CR-177985 and TM X-62282) or a documented choice of
    this project, and a use: optimiser (used here), driver (the property checks PTOL, PLVIOL of the SOL 200 driver),
    no effect (accepted with any value of its type and listed by `ignoredNames()` for the driver to report: the print
-   controls, OPTCOD, CONVDV, CONVPR, DELB, STPSCL, and the controls of capabilities a linear sizing run never enters),
+   controls, OPTCOD, DELB, STPSCL, and the controls of capabilities a linear sizing run never enters),
    default only (refused unless at the value that turns it off: FSDMAX, IGMAX, OBJMOD, PENAL, TREGION; METHOD above
    3).
 
@@ -425,11 +428,13 @@ screened gradients and the DesignOptimParams parameters; `ApproximateProblem`, `
   Farshi 1974; Schmit and Miura, NASA CR-2552, 1976; Fleury and Braibant 1986) or from a textbook (Fletcher's trust
   region), or it is a choice of this project and says so; `optimiser/OptimiserDefaults.hpp` gathers them.
 - **One convergence test**, on the exact analysis: a run is never ended on the approximate optimisation's prediction
-  alone. CONVDV and CONVPR have no effect (ADS and CONMIN converge on the objective and the feasibility); the changes
-  of the variables and properties are reported in each `ConvergenceCheck`.
+  alone. CONVDV and CONVPR, when given (no default: ADS and CONMIN converge on the objective and the feasibility),
+  say when a design no longer moves: a soft convergence (the design an optimisation proposed is analysed as the
+  last one, so that the run still ends on an exact analysis) and a best compromise at an infeasible design; the
+  changes of the variables and properties are reported in each `ConvergenceCheck`.
 - **DABOBJ and CONV2** default to |F0|/1000 (ADS DABOBJ, DABSTR), at least 1.0E-10 (CONMIN's floor of DABFUN).
-- `Convergence` takes CONV1, CONV2, GMAX and DESMAX; DELP and DELX are move limits, not convergence criteria, and are
-  not taken.
+- `Convergence` takes CONV1, CONV2, GMAX, DESMAX, CONVDV and CONVPR; DELP and DELX are move limits, not convergence
+  criteria, and are not taken.
 
 ### The DesignOptimParams table (as O_o_Solver reads it)
 

@@ -43,12 +43,13 @@ constexpr std::array<ParameterDefinition, DESIGN_OPTIM_PARAMS_COUNT> DEFINITIONS
      INF, true, false,
      "absolute change of the objective between two design cycles that indicates convergence (ADS DABSTR, default "
      "|F0|/1000 with F0 the initial objective)"},
-    {DesignOptimParams::DesignVarConvergence, "DesignVarConvergence", Real, NoEffect, NO_EFFECT, -INF, INF, false,
+    {DesignOptimParams::DesignVarConvergence, "DesignVarConvergence", Real, Optimiser, NO_DEFAULT, 0.0, INF, false,
      false,
-     "relative change of the design variables as a convergence test: the design cycles converge on the objective and "
-     "the feasibility (ADS, CONMIN); the changes are reported by each convergence check"},
-    {DesignOptimParams::PropertyConvergence, "PropertyConvergence", Real, NoEffect, NO_EFFECT, -INF, INF, false, false,
-     "relative change of the designed properties as a convergence test: as CONVDV"},
+     "largest relative change of the design variables of a design that no longer moves (Convergence: a soft "
+     "convergence, and a best compromise at an infeasible design; no default: not tested, the design cycles then "
+     "converge on the objective and the feasibility as ADS and CONMIN do; a choice of this project)"},
+    {DesignOptimParams::PropertyConvergence, "PropertyConvergence", Real, Optimiser, NO_DEFAULT, 0.0, INF, false, false,
+     "largest relative change of the designed properties of a design that no longer moves: as CONVDV"},
     {DesignOptimParams::ConstraintActiveThreshold, "ConstraintActiveThreshold", Real, Optimiser,
      defaults::ACTIVE_CONSTRAINT_THRESHOLD, -INF, 0.0, false, true,
      "a constraint above CT is active in the approximate optimisation (ADS CT, -0.03)"},

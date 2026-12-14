@@ -45,6 +45,10 @@ ConvergenceCriteria ConvergenceCriteria::fromParameters(const OptimisationParame
         criteria.absoluteObjectiveChange = parameters.value(DesignOptimParams::AbsoluteObjectiveConvergence);
     criteria.feasibilityTolerance = parameters.value(DesignOptimParams::MaxConstraintViolation);
     criteria.maximumCycles = parameters.integer(DesignOptimParams::MaxDesignCycles);
+    if (parameters.isSet(DesignOptimParams::DesignVarConvergence))
+        criteria.designVariableChange = parameters.value(DesignOptimParams::DesignVarConvergence);
+    if (parameters.isSet(DesignOptimParams::PropertyConvergence))
+        criteria.propertyChange = parameters.value(DesignOptimParams::PropertyConvergence);
     return criteria;
 }
 
@@ -84,7 +88,19 @@ ConvergenceCheck Convergence::check(const DesignCycle& previous, const DesignCyc
     check.isObjectiveSteady = check.absoluteObjectiveChange <= criteria.absoluteChange(initialObjective) ||
                               check.relativeObjectiveChange <= criteria.relativeObjectiveChange;
     check.isFeasible = current.maxConstraint <= criteria.feasibilityTolerance;
+    const bool isTested = criteria.designVariableChange || criteria.propertyChange;
+    check.isDesignSteady =
+        isTested &&
+        (!criteria.designVariableChange || check.maxRelativeVariableChange <= *criteria.designVariableChange) &&
+        (!criteria.propertyChange || check.maxRelativePropertyChange <= *criteria.propertyChange);
     return check;
+}
+
+bool Convergence::isSoftConverged(const DesignCycle& current, const DesignCycle& proposed,
+                                  const ConvergenceCriteria& criteria)
+{
+    constexpr std::size_t NEXT_CYCLE = 1; // the cycle number only names the cycles of an error
+    return check(current, proposed, NEXT_CYCLE, current.objective, criteria).isDesignSteady;
 }
 
 ConvergenceDecision Convergence::review(std::span<const DesignCycle> history, const ConvergenceCriteria& criteria)
@@ -95,6 +111,7 @@ ConvergenceDecision Convergence::review(std::span<const DesignCycle> history, co
     const double initialObjective = history.front().objective;
     std::size_t steadyFeasible = 0;
     std::size_t steadyInfeasible = 0;
+    std::size_t steadyCompromise = 0;
     for (std::size_t cycle = 1; cycle < history.size(); ++cycle)
     {
         ConvergenceCheck check =
@@ -103,14 +120,18 @@ ConvergenceDecision Convergence::review(std::span<const DesignCycle> history, co
         // counts of the objective test at an infeasible design).
         steadyFeasible = check.isObjectiveSteady && check.isFeasible ? steadyFeasible + 1 : 0;
         steadyInfeasible = check.isObjectiveSteady && !check.isFeasible ? steadyInfeasible + 1 : 0;
+        steadyCompromise =
+            check.isObjectiveSteady && !check.isFeasible && check.isDesignSteady ? steadyCompromise + 1 : 0;
         check.steadyFeasibleCycles = steadyFeasible;
         check.steadyInfeasibleCycles = steadyInfeasible;
+        check.steadyCompromiseCycles = steadyCompromise;
         decision.checks.push_back(check);
         if (decision.kind != ConvergenceKind::NotConverged)
             continue;
         if (steadyFeasible >= criteria.consecutiveCycles)
             decision.kind = ConvergenceKind::Feasible;
-        else if (steadyInfeasible >= criteria.infeasibleConsecutiveCycles)
+        else if (steadyInfeasible >= criteria.infeasibleConsecutiveCycles ||
+                 steadyCompromise >= criteria.consecutiveCycles)
             decision.kind = ConvergenceKind::Infeasible;
         else if (static_cast<std::int64_t>(cycle) >= criteria.maximumCycles)
             decision.kind = ConvergenceKind::DesignCycleLimit;
