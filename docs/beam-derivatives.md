@@ -130,7 +130,8 @@ Fixed grid rotations and offsets are applied with the ordinary element transform
 Mass is affine in the station section values at fixed density. Unit-density structural matrices and zero-density
 NSM matrices provide exact coefficients. Product rules then include density/area and density/inertia cross terms.
 Differentiated rigid-arm transforms include neutral-axis and NSM-centre curvature. Lumped and coupled mass keep
-the element's existing choices: `Beam2` includes polar torsional inertia; `Bar2` does not.
+the element's existing choices: `Beam2` includes polar torsional inertia; `Bar2` does not; the lumped masses have
+no rotary inertia of bending.
 
 `BeamSizingRecovery.cpp` differentiates end forces, station resultants and the linear stress/strain columns.
 `BeamFieldDerivatives` packs those values into the common element facets. Recovery-slope rates reuse one resolved

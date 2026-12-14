@@ -33,8 +33,10 @@ namespace oos::solutions
 //     (RigidElimination::computeMpcForces with −c·Bgg·φ as the "load"), the SPC forces the rest on the constrained
 //     DOFs, as the static solution computes them from Kgg·u − P;
 //   - STRESS, STRAIN, FORCE (output::ElementResultBuilder) and ESE (output::StiffnessRecovery) of the mode shape;
-//   - OLOAD and GPFORCE have no table (a mode has no applied load; the grid point force balance of a mode is not
-//     produced by this version): the solution reports them once.
+//   - GPFORCE (output::StiffnessRecovery::gridPointForces): the forces of the elements −K_e·φ_e at their grid points
+//     with the SPC and MPC forces above, with the full path's constrained system; no applied load, so the total of
+//     a grid point is its mass times its acceleration, −λ·M·φ, which the table does not list;
+//   - OLOAD has no table (a mode has no applied load): the solution reports it once.
 // Every table carries the analysis ("modes" or "buckling"), the mode number as its step and the eigenvalue.
 //
 // Thread-safety: recover() is const and uses the pool given. Ownership: borrows the model and the system.
@@ -94,6 +96,15 @@ public:
         base::MemoryBudget& budget, base::ThreadPool* pool, const base::CancellationToken* cancellation) const;
 
 private:
+    // The grid point force table of one mode (GPFORCE): `spcForces` and `mpcForces` those of the mode (mpcForces empty
+    // without an m set).
+    [[nodiscard]] output::GridPointForceTable gridPointForces(std::int32_t subcase, const output::OutputPlan& plan,
+                                                              std::span<const double> modeG,
+                                                              std::span<const double> spcForces,
+                                                              std::span<const double> mpcForces,
+                                                              base::MemoryBudget& budget, base::ThreadPool* pool,
+                                                              const base::CancellationToken* cancellation) const;
+
     const AnalysisModel* m_model;
     const ConstrainedSystem* m_system;
     std::string m_analysis;

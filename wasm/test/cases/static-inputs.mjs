@@ -372,7 +372,10 @@ test("a selected mass set lowers the frequencies of the real eigenvalue analysis
     assert.ok(bare > 0);
     relativelyNear(eigenvalueOf(run, 2), bare / 2, "the set of 2 per length");
     relativelyNear(eigenvalueOf(run, 3), bare / 3, "the set of 4 per length");
-    relativelyNear(eigenvalueOf(run, 4), bare / 2, "the same set in another subcase");
+    // the same set in another subcase: the solve of subcase 2, whose one mode is subcase 2's; the eigenvalues are a
+    // table of the first subcase of the solve alone
+    assert.equal(run.eigenvalues.find(t => t.subcase === 4), undefined);
+    assert.ok(!run.nodalTables.some(t => t.subcase === 4));
   });
 });
 

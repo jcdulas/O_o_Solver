@@ -153,7 +153,8 @@ folders in that order, which is the order in which the pieces depend on one anot
   of the sets it combines).
 - `relief/RigidBodyModes` (D of the grid point weight generator), `relief/GridPointWeight` (Parameter WeightReferenceNode: MO, S, the
   masses and centres of gravity, I(S) with the products of inertia printed as +Σ m·x·y, the opposite sign of the
-  tensor terms of MO, I(Q), Q), `relief/InertiaRelief` (FreeBodySupport, FreeBodySupportSet from dofSetsTable; Parameter InertiaRelief −1 with the
+  tensor terms of MO, I(Q) and Q from one cyclic sweep of Jacobi rotations of positive tangent over the tensor, the
+  order and orientation of the axes of the table), `relief/InertiaRelief` (FreeBodySupport, FreeBodySupportSet from dofSetsTable; Parameter InertiaRelief −1 with the
   support modes of the stiffness, −2 with the supports `chooseAutomaticSupports` picks and the rigid motion removed in
   the mass metric).
 

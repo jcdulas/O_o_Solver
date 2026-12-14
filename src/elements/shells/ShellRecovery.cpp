@@ -252,6 +252,7 @@ std::vector<ColumnForm> laminateOutputColumnForms(LayerOutput output)
     case LayerOutput::Strains:
         return {linear, linear, linear, linear, linear, other, other, other, plyLargestShearForm(false)};
     case LayerOutput::FailureIndices:
+        return {other, other, other, other};
     case LayerOutput::StrengthRatios:
         return {other, other, other};
     case LayerOutput::PlyStates:
@@ -535,7 +536,7 @@ std::vector<std::string> laminateOutputColumns(LayerOutput output)
     case LayerOutput::Strains:
         return {"e11", "e22", "e12", "e1z", "e2z", "angle", "major", "minor", "maxShear"};
     case LayerOutput::FailureIndices:
-        return {"failureIndex", "bondFailureIndex", "elementFailureIndex"};
+        return {"failureIndex", "bondFailureIndex", "elementFailureIndex", "failureMode"};
     case LayerOutput::StrengthRatios:
         return {"strengthRatio", "bondStrengthRatio", "elementStrengthRatio"};
     case LayerOutput::PlyStates:
@@ -543,6 +544,32 @@ std::vector<std::string> laminateOutputColumns(LayerOutput output)
     }
     return {};
 }
+
+namespace
+{
+
+// The three ratios of STRN at the mechanical strains of a ply: ε1 over Xt (ε1 ≥ 0) or −ε1 over Xc, ε2 over Yt or −ε2
+// over Yc, |γ12| over S, with the strain allowables as given (STRN = 1.0) or the stress allowables over the moduli.
+[[nodiscard]] std::array<double, 3> largestStrainRatios(const PlyAllowables& allowables, const ShellMaterial& material,
+                                                        const std::array<double, 3>& strain)
+{
+    const bool isStrain = allowables.areStrainAllowables;
+    const double e1t = isStrain ? allowables.xt : allowables.xt / material.e1;
+    const double e1c = isStrain ? allowables.xc : allowables.xc / material.e1;
+    const double e2t = isStrain ? allowables.yt : allowables.yt / material.e2;
+    const double e2c = isStrain ? allowables.yc : allowables.yc / material.e2;
+    const double gs = isStrain ? allowables.s : allowables.s / material.g12;
+    return {strain[0] >= 0.0 ? strain[0] / e1t : -strain[0] / e1c,
+            strain[1] >= 0.0 ? strain[1] / e2t : -strain[1] / e2c, std::abs(strain[2]) / gs};
+}
+
+// The place of the largest of the ratios, the first of equal ones.
+[[nodiscard]] std::size_t largestRatioPlace(const std::array<double, 3>& ratios)
+{
+    return static_cast<std::size_t>(std::max_element(ratios.begin(), ratios.end()) - ratios.begin());
+}
+
+} // namespace
 
 FailureIndexGradient plyFailureIndexGradient(FailureTheory theory, const PlyAllowables& allowables,
                                              const ShellMaterial& material, const std::array<double, 3>& stress,
@@ -582,20 +609,18 @@ FailureIndexGradient plyFailureIndexGradient(FailureTheory theory, const PlyAllo
         return gradient;
     case FailureTheory::MaxStrain:
     {
+        const std::array<double, 3> ratios = largestStrainRatios(allowables, material, strain);
+        // The slope of each ratio in its strain, on the side of zero the strain is on.
         const bool isStrain = allowables.areStrainAllowables;
         const double e1t = isStrain ? xt : xt / material.e1;
         const double e1c = isStrain ? xc : xc / material.e1;
         const double e2t = isStrain ? yt : yt / material.e2;
         const double e2c = isStrain ? yc : yc / material.e2;
         const double gs = isStrain ? s : s / material.g12;
-        const std::array<double, 3> ratios{strain[0] >= 0.0 ? strain[0] / e1t : -strain[0] / e1c,
-                                           strain[1] >= 0.0 ? strain[1] / e2t : -strain[1] / e2c,
-                                           std::abs(strain[2]) / gs};
         const std::array<double, 3> slopes{strain[0] >= 0.0 ? 1.0 / e1t : -1.0 / e1c,
                                            strain[1] >= 0.0 ? 1.0 / e2t : -1.0 / e2c,
                                            (strain[2] >= 0.0 ? 1.0 : -1.0) / gs};
-        const std::size_t largest =
-            static_cast<std::size_t>(std::max_element(ratios.begin(), ratios.end()) - ratios.begin());
+        const std::size_t largest = largestRatioPlace(ratios);
         for (std::size_t k = 0; k < 3; ++k)
             if (k != largest && ratios[k] == ratios[largest])
                 gradient.isDefined = false;
@@ -636,19 +661,19 @@ double plyFailureIndex(FailureTheory theory, const PlyAllowables& allowables, co
                t12 * t12 / (s * s) + 2.0 * allowables.f12 * s1 * s2;
     case FailureTheory::MaxStrain:
     {
-        // The strain allowables: as given (STRN = 1.0), or the stress allowables over the moduli.
-        const bool isStrain = allowables.areStrainAllowables;
-        const double e1t = isStrain ? xt : xt / material.e1;
-        const double e1c = isStrain ? xc : xc / material.e1;
-        const double e2t = isStrain ? yt : yt / material.e2;
-        const double e2c = isStrain ? yc : yc / material.e2;
-        const double gs = isStrain ? s : s / material.g12;
-        const double f1 = strain[0] >= 0.0 ? strain[0] / e1t : -strain[0] / e1c;
-        const double f2 = strain[1] >= 0.0 ? strain[1] / e2t : -strain[1] / e2c;
-        return std::max({f1, f2, std::abs(strain[2]) / gs});
+        const std::array<double, 3> ratios = largestStrainRatios(allowables, material, strain);
+        return ratios[largestRatioPlace(ratios)];
     }
     }
     return 0.0;
+}
+
+std::int32_t plyFailureMode(FailureTheory theory, const PlyAllowables& allowables, const ShellMaterial& material,
+                            const std::array<double, 3>& strain)
+{
+    if (theory != FailureTheory::MaxStrain)
+        return NO_FAILURE_MODE;
+    return static_cast<std::int32_t>(largestRatioPlace(largestStrainRatios(allowables, material, strain))) + 1;
 }
 
 namespace
@@ -678,8 +703,11 @@ namespace
 
 // The failure index rows of the written plies from their states (`stateOf(w)` the state of the w-th written ply): the
 // index of each ply by the laminate's theory, the bond index above it (none above the last ply) and the element index,
-// the largest of them, on the last row (appendLaminateRows' comment). With LayerOutput::StrengthRatios, the strength
-// ratio of each ply and bond in place of its index, and the element's ratio, the smallest of them.
+// the largest of their magnitudes, on the last row (appendLaminateRows' comment): a quadratic criterion such as
+// Tsai-Wu's has linear terms and can be negative, and the element's index is how near its worst ply or bond is to
+// failure either way, as the failure index table of the format gives it; then the failure mode of the ply
+// (plyFailureMode). With LayerOutput::StrengthRatios, the strength ratio of each ply and bond in place of its index,
+// and the element's ratio, the smallest of them, and no mode.
 template <typename StateOf>
 void appendFailureRows(ElementResultBlock& block, std::int64_t row, std::int32_t elementId, const Laminate& laminate,
                        const std::vector<std::size_t>& written, LayerOutput output, StateOf&& stateOf)
@@ -715,7 +743,7 @@ void appendFailureRows(ElementResultBlock& block, std::int64_t row, std::int32_t
         return;
     }
     double largest = -std::numeric_limits<double>::infinity();
-    std::vector<std::array<double, 2>> indices(written.size()); // bounded by the plies
+    std::vector<std::array<double, 3>> indices(written.size()); // bounded by the plies: index, bond, mode
     for (std::size_t w = 0; w < written.size(); ++w)
     {
         const std::size_t k = written[w];
@@ -723,19 +751,21 @@ void appendFailureRows(ElementResultBlock& block, std::int64_t row, std::int32_t
         const PlyState state = stateOf(w);
         const double index = plyFailureIndex(laminate.failureTheory, ply.material.allowables, ply.material,
                                              state.stress, state.mechanicalStrain);
+        const std::int32_t mode =
+            plyFailureMode(laminate.failureTheory, ply.material.allowables, ply.material, state.mechanicalStrain);
         const bool isLast = k + 1 == laminate.plies.size();
         double bond = NO_INDEX;
         if (!isLast && laminate.bondAllowable > 0.0)
             bond = std::max(std::abs(state.shear[0]), std::abs(state.shear[1])) / laminate.bondAllowable;
-        indices[w] = {index, bond};
-        largest = std::max(largest, index);
+        indices[w] = {index, bond, static_cast<double>(mode)};
+        largest = std::max(largest, std::abs(index));
         if (std::isfinite(bond))
             largest = std::max(largest, bond);
     }
     for (std::size_t w = 0; w < written.size(); ++w)
     {
         const bool isLastRow = w + 1 == written.size();
-        const std::array<double, 3> values{indices[w][0], indices[w][1], isLastRow ? largest : NO_INDEX};
+        const std::array<double, 4> values{indices[w][0], indices[w][1], isLastRow ? largest : NO_INDEX, indices[w][2]};
         block.append(row, elementId, {0, laminate.plies[written[w]].number}, values);
     }
 }
@@ -904,7 +934,7 @@ void appendLaminateRowRates(ElementResultBlock& block, std::int64_t row, std::in
                     bond = sign * d.shear[larger] / laminate.bondAllowable;
                 }
             }
-            const std::array<double, 3> values{index, bond, NONE};
+            const std::array<double, 4> values{index, bond, NONE, NONE};
             block.append(row, elementId, {0, laminate.plies[k].number}, values);
         }
         return;

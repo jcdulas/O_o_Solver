@@ -241,7 +241,7 @@ point 0); its layer is the ply number, 1 at the bottom.
 | --- | --- | --- |
 | `stress` | `StressOutput` | `o11`, `o22`, `t12`, `t1z`, `t2z`, `angle`, `major`, `minor`, `maxShear` |
 | `strain` | `StrainOutput` | `e11`, `e22`, `e12`, `e1z`, `e2z`, `angle`, `major`, `minor`, `maxShear` |
-| `failureIndices` | `StressOutput`, with a `failureTheory` | `failureIndex`, `bondFailureIndex`, `elementFailureIndex` |
+| `failureIndices` | `StressOutput`, with a `failureTheory` | `failureIndex`, `bondFailureIndex`, `elementFailureIndex`, `failureMode` |
 | `strengthRatios` | `StressOutput`, with a `failureTheory` and `Parameter;StrengthRatioCompositeStress;Yes` | `strengthRatio`, `bondStrengthRatio`, `elementStrengthRatio` |
 
 - The in-plane stresses and strains are those at the mid-thickness of the ply, in the ply axes (1 along the fibres).
@@ -273,9 +273,13 @@ In `Hill`, X is Xt or Xc by the sign of σ1 (of σ1 σ2 in the product term) and
 strengths themselves when `strainAllowables` is 1. The `Hoffman` and `TsaiWu` indices have linear terms and can be
 negative under compression.
 
+The `failureMode` of a ply says which strain gives its `StrainTheory` index: 1 the strain along the fibres, 2 the
+strain across them, 3 the in-plane shear, in tension or in compression alike (the first of equal ratios). It is 0 for
+the other theories, whose index is not that of one component.
+
 The bond index of a ply is `max(|t1z|, |t2z|) / bondAllowable` at its top face, the bond with the ply above; the top
-ply has none (NaN). The element index, the largest ply or bond index of the plies with an output, is on the last row
-of the element; the other rows hold NaN.
+ply has none (NaN). The element index, the largest magnitude of a ply or bond index of the plies with an output (a
+Tsai-Wu index below zero counts by its size), is on the last row of the element; the other rows hold NaN.
 
 **Strength ratios.** With `Parameter;StrengthRatioCompositeStress;Yes`, a `strengthRatios` table has the same rows.
 The strength ratio of a ply is the factor λ that would bring it to failure, F(λσ) = 1: `1/√F` for `Hill`, `1/F` for

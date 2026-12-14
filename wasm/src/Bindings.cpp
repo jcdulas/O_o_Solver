@@ -438,6 +438,8 @@ val gridPointForceObject(const output::GridPointForceTable& table)
     val object = val::object();
     object.set("subcase", table.subcase);
     object.set("analysis", table.analysis);
+    object.set("step", table.step);
+    object.set("eigenvalue", table.eigenvalue);
     object.set("names", textArray(table.names));
     object.set("nodeIds", typedArray("Int32Array", table.nodeIds.data(), table.nodeIds.size()));
     object.set("elementIds", typedArray("Int32Array", table.elementIds.data(), table.elementIds.size()));
@@ -511,7 +513,8 @@ val modalEffectiveMassObject(const output::ModalEffectiveMassTable& table)
 }
 
 // { referencePoint, referencePosition, rigidBodyMass (MO, 6 × 6), massAxes (S, 3 × 3), masses, centresOfGravity
-//   (one [x, y, z] per mass axis), inertia (I(S), 3 × 3), principalInertia (I(Q)), principalAxes (Q, 3 × 3) }.
+//   (one [x, y, z] per mass axis), inertia (I(S), 3 × 3), principalInertia (I(Q)), principalAxes (Q, 3 × 3, column k
+//   the axis of I(Q)_k) }.
 val gridPointWeightObject(const assembly::GridPointWeight& weight)
 {
     val centres = val::array();

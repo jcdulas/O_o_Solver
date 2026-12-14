@@ -127,13 +127,20 @@ struct ModesSolve
     std::int64_t modalCoordinateCount = 0; // the condensed path: the units' modal coordinates (their q sets)
 };
 
-// The eigensolution of one subcase.
+// The eigensolution of one subcase. The subcases of one solve share its modes in turn (ModesSolution, step 4): the
+// subcase takes the modes [firstMode, firstMode + modeCount).
 struct ModesSubcaseResult
 {
     base::EntityId subcase = 1;
     std::size_t solve = 0; // its solve in ModesResults::solves
-    output::EigenvalueTable eigenvalues;
-    std::optional<output::ModalEffectiveMassTable> modalEffectiveMass; // with MEFFMASS
+    // Whether the subcase is the first of its solve: the one that gives the eigenvalue table and the modal effective
+    // mass of the solve, which every subcase of the solve shares.
+    bool isFirstOfSolve = true;
+    std::size_t firstMode = 0;
+    std::size_t modeCount = 0;
+    output::EigenvalueTable eigenvalues; // every root of the solve
+    // With MEFFMASS in a subcase of the solve: on the first subcase of the solve only.
+    std::optional<output::ModalEffectiveMassTable> modalEffectiveMass;
 };
 
 // The results of a real eigenvalue analysis and its report.
@@ -173,7 +180,12 @@ struct ModesResults
 //     SUBCOM has no meaning here and is refused), their METHOD (readEigenMethod: a RealEigenMethod method other than
 //     LAN is refused naming it) and their output plans; FreeBodySupport is not separated (the rigid-body modes come
 //     from the free stiffness: a warning);
-//  2. the subcases are grouped by constraint set and method: one solve per group;
+//  2. the subcases are grouped by constraint set and method: one solve per group, whose subcases share its modes in
+//     turn, as the format reference reads several subcases of a vibration analysis on one set of supports: each
+//     subcase of the group the next mode, or the next n modes with ModeRepetition = n (at least 1: an error below),
+//     the last one every mode left (a group of one subcase every mode); the tables of a mode carry the subcase it
+//     falls to, and the eigenvalue table and the modal effective mass of the solve the first subcase of the group
+//     (ModesSubcaseResult);
 //  3. per group: the constrained system (ConstrainedSystem: Gm, sets, Kgg, Knn, AutoSingularityConstr), Mgg
 //     (assembly::MassAssembler: lumped or coupled by PARAM CoupledMass, the non-structural mass, PARAM WeightToMass) on
 //     the pattern of K and reduced to the n set, the analysis-set ordering and symbolic factor (FsetOrdering), K and M
@@ -182,8 +194,9 @@ struct ModesResults
 //     (PARAM WeightReferenceNode) from the first Mgg;
 //  4. the eigenvectors normalised (scaleEigenvectors: MASS, MAX, POINT), the eigenvalue table (λ, radians, cycles,
 //     generalised mass and stiffness), the output volume checked against the limit (OutputVolumeError before the
-//     recovery), then the tables of each mode for each subcase of the group (ModeRecovery), and the modal effective
-//     mass of the subcases that request MEFFMASS.
+//     recovery), then the tables of each mode for the subcase of the group it falls to (ModeRecovery), and the modal
+//     effective mass of the group when one of its subcases requests MEFFMASS (with the request of the first that
+//     does).
 //
 // With ModesOptions::condensation, the condensed path (Craig-Bampton for SOL 103): the units of the plan condensed
 // with their mass once for every group
@@ -192,7 +205,7 @@ struct ModesResults
 // interface (CondensedStatics::solveEigenGroup), the shapes on the interface and in the recovered units, normalised on
 // the components of the full path's analysis set they know (scaleEigenvectorsOnSet), and their tables. The modes are
 // approximate but with every mode of each unit (equal to the full path's then to round-off); the SPC and MPC forces,
-// MEFFMASS and WeightReferenceNode are not produced there (an information diagnostic).
+// the grid point forces, MEFFMASS and WeightReferenceNode are not produced there (an information diagnostic).
 //
 // Determinism: the assembly, the Lanczos solver (seeded starts, deterministic factor, solves and products), the
 // normalisation and the recovery have the same bits for any number of threads, for a given kernel family.

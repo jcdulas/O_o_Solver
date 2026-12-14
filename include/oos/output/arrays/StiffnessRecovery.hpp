@@ -32,8 +32,12 @@ namespace oos::output
 // - ESE, the strain energy of each element, E = ½·u_eᵀ·K_e·u_e, its percentage of the total of every element of the
 //   model, and its density, the energy over the element volume (assembly::ElementVolumes; NaN for an element without
 //   a volume, a spring or a bush); each element type's table ends with its subtotal row (element ID 100000000, as the
-//   result tables carry it, with no density). With a thermal load the energy is that of the total strain (the energy
-//   of the mechanical strain would need the thermal strain field of each element).
+//   result tables carry it, with no density). With a thermal load f_e,T, the energy is the element's share of the
+//   total potential energy, E = ½·u_eᵀ·K_e·u_e − u_eᵀ·f_e,T: with f_e,T = ∫Bᵀ·D·ε_T dV, it is
+//   ½∫(ε − ε_T)ᵀ·D·(ε − ε_T) dV − ½∫ε_Tᵀ·D·ε_T dV, the energy of the stresses less that of the element with its
+//   thermal strain fully held (a constant of the element and its temperatures). An element free to expand holds
+//   −½∫ε_Tᵀ·D·ε_T dV, one held at every grid point none; summed over the elements, less the work of the applied
+//   loads, it is the total potential energy ½·uᵀ·K·u − uᵀ·(f + f_T) of the solution.
 // The element matrices are those of the assembly (the stiffness facet, in the displacement systems of the grid
 // points), computed again range by range (a bounded block each), the ranges of a wave on the pool given, and their
 // forces K_e·u_e used in element order: the same bits for any thread count.
@@ -187,18 +191,21 @@ public:
                                                       base::MemoryBudget& budget) const;
 
     // Appends to `tables` the strain energy tables of one subcase, one per element type with a stiffness, for the
-    // elements of `request` (the ESE request).
+    // elements of `request` (the ESE request); `temperatures` those of the subcase's thermal load (null: none).
     void strainEnergy(std::int32_t subcase, std::span<const double> displacements, const OutputRequestPlan& request,
                       base::MemoryBudget& budget, std::vector<ElementResultTable>& tables,
-                      const base::CancellationToken* cancellation = nullptr) const;
+                      const base::CancellationToken* cancellation = nullptr,
+                      const elements::ElementTemperatures* temperatures = nullptr) const;
     // strainEnergy() for every column of `vectors` (g × columns: the modes of an eigenvalue solution, the cases of a
     // subcase), into tables[j] for column j (resized to the columns): each element's stiffness computed once for a
     // group of columns (STRAIN_ENERGY_MEMORY_DIVISOR; at most `largestGroup` columns when it is not 0), the energies
     // of a column the chains of strainEnergy(), so the same tables to the bit whatever the group or the threads.
     // Throws std::invalid_argument for vectors not of the g-set size.
+    // `temperatures`: the thermal load of every column (null: none).
     void strainEnergies(std::int32_t subcase, linalg::ConstDenseMatrixView vectors, const OutputRequestPlan& request,
                         base::MemoryBudget& budget, std::vector<std::vector<ElementResultTable>>& tables,
-                        const base::CancellationToken* cancellation = nullptr, std::size_t largestGroup = 0) const;
+                        const base::CancellationToken* cancellation = nullptr, std::size_t largestGroup = 0,
+                        const elements::ElementTemperatures* temperatures = nullptr) const;
 
 private:
     const assembly::ElementSet* m_set;

@@ -187,6 +187,8 @@ TableContract contractOf(TableRole role)
                         optional("divergenceSelection", INT32),
                         // The AeroControlSchedule set its ControlScheduleSelection selects.
                         optional("controlScheduleSelection", INT32),
+                        // The number of modes a subcase of normal modes takes (ModeRepetition, contract 76).
+                        optional("modeRepetition", INT32),
                         // The element deformation set its DEFORM selects, effective: int32 as O_o_Model gives
                         // it (contract 59), float64 (NaN: none) as the snapshot adds it from the Case Control
                         // for an older O_o_Model; absent: no subcase selects one.

@@ -275,7 +275,9 @@ export interface ElementTable {
 // element connected and their total (zero to round-off).
 export interface GridPointForceTable {
   subcase: number;
-  analysis: string;
+  analysis: string;   // "static", or "modes" for the balance of a mode (its total row −λ M φ at the point)
+  step: number;       // the mode number of a modal table, 0 for statics
+  eigenvalue: number; // the eigenvalue of that mode
   // The row names: "appliedLoad", "singlePointConstrForce", "multiPointConstrForce", "total", then the result element
   // types of the elements ("ShellQuad4"), "condensedUnit" (a condensed component on its boundary) and
   // "elementFormulation" (MixedHybridFormulation: the forces of the formulation's own relations at the grid point).
@@ -325,7 +327,7 @@ export interface GridPointWeight {
   centresOfGravity: number[][]; // for each axis of S, [x, y, z] from the reference point (its own one 0)
   inertia: number[];           // 9: I(S), about the centre of gravity
   principalInertia: number[];  // I(Q)
-  principalAxes: number[];     // 9: Q
+  principalAxes: number[];     // 9: Q row by row, column k the axis of principalInertia[k]
 }
 
 // One path of an estimate of the memory of a run.

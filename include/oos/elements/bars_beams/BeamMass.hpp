@@ -15,7 +15,12 @@ enum class TorsionalInertia
 };
 
 // Section mass over the physical end DOFs. Integrate material at the neutral axis and additional mass at its
-// centre. Both carry bending rotary inertia, and Beam2 also carries polar inertia. The grid operator applies releases and rigid offsets.
+// centre. The coupled mass of both carries the bending rotary inertia ρ·I1, ρ·I2 of the section, and Beam2 also the
+// polar inertia. The lumped mass is two point masses, the halves of the mass at the ends, without the bending rotary
+// inertia, as the lumped mass of the shells; a Beam2 keeps the polar inertia ρ·(I1 + I2) of its section about its
+// axis, lumped at its ends the same way, and a Bar2 has none. This is what the grid point kinetic energy of the
+// format shows at the end of a lumped beam: the rotation about its axis alone carries energy, ρ·(I1 + I2)·L/2 times
+// its square. The grid operator applies releases and rigid offsets.
 [[nodiscard]] base::MatN<12> beamMass(const BeamSection& section, double density, double addedMassPerLength,
                                       double length, MassFormulation formulation, TorsionalInertia torsionalInertia);
 

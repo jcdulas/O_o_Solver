@@ -1110,9 +1110,11 @@ test("a Bar2 from a grid point of a SolidHexa to a pinned support: the end on th
   check.done();
 });
 
+// The rotary inertia of bending is in the coupled mass of a Beam2; its lumped mass has the polar inertia alone.
 test("classic Beam2 rotary inertia converges on the third Timoshenko bending mode", () => {
   const length = 0.3, count = 32, shearFactor = 0.85;
-  const model = [SKEW_FRAME, ...straightLine({ card: "Beam2", from: [0, 0, 0], to: [length, 0, 0], count,
+  const model = ["Parameter;CoupledMass;1", SKEW_FRAME, ...straightLine({ card: "Beam2", from: [0, 0, 0],
+    to: [length, 0, 0], count,
     displacementFrame: 5 }), beamProp(1, shearFactor), MATERIAL, "SinglePointConstrList;1;1234;1",
     `SinglePointConstrList;1;23;${count + 1}`, eigenMethod(14)];
   const run = runModel(deck(103, [...MODES_CASE, "DisplacementOutput;All"], model), CLASSIC, "modes");

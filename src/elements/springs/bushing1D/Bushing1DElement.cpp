@@ -4,6 +4,7 @@
 #include "oos/elements/core/ElementReferences.hpp"
 #include "oos/elements/springs/SpringAxes.hpp"
 
+#include <cmath>
 #include <string>
 
 namespace oos::elements
@@ -91,6 +92,24 @@ Resolution<Bushing1DElement::Bush> Bushing1DElement::resolve(const ElementBatchV
             bush.axialMap[3 + c] = alongB[c];
     }
     return Result::success(bush);
+}
+
+bool Bushing1DElement::computeVolumes(const ElementBatchView& view, ElementRange range, std::span<double> volumes) const
+{
+    const Columns columns(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        double volume = 0.0;
+        const Resolution<Bush> bush = resolve(view, columns, row);
+        if (bush && !bush.value->isGrounded && bush.value->stressCoefficient != 0.0)
+        {
+            const double length =
+                base::norm(view.positionInBasic(bush.value->rowB) - view.positionInBasic(bush.value->rowA));
+            volume = length / std::abs(bush.value->stressCoefficient);
+        }
+        volumes[static_cast<std::size_t>(row - range.first)] = volume;
+    }
+    return true;
 }
 
 void Bushing1DElement::check(const ElementBatchView& view, base::DiagnosticSink& sink) const

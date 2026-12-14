@@ -8,7 +8,7 @@ Dependencies: `base` and `linalg` only.
 
 ## Names
 
-The tables and diagnostics use the neutral names of the model (data contract 75): card types (`ShellQuad4`,
+The tables and diagnostics use the neutral names of the model (data contract 76): card types (`ShellQuad4`,
 `ShellProp`), table names (`singlePointConstrTable`), columns (`propId`, `nodesRows`) and word values. Parameters
 have their full names in `paramsTable`, such as `WeightToMass` and `ShellQuad4Formulation`.
 

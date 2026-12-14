@@ -386,9 +386,11 @@ AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSett
     options.cacheModelTag = settings.condensation.cacheModelTag;
     solutions::ModesResults results = solutions::ModesSolution(snapshot, options).run(budget);
     AnalysisOutput output;
+    // One eigenvalue table per solve, under its first subcase: the subcases of a solve share its modes in turn.
     for (const solutions::ModesSubcaseResult& subcase : results.subcases)
     {
-        output.eigenvalues.push_back(subcase.eigenvalues);
+        if (subcase.isFirstOfSolve)
+            output.eigenvalues.push_back(subcase.eigenvalues);
         if (subcase.modalEffectiveMass)
             output.modalEffectiveMasses.push_back(*subcase.modalEffectiveMass);
     }

@@ -305,3 +305,155 @@ test("normal modes are the same to the bit whether their element stiffness matri
   assert.ok(kept.report.peakBudgetBytes > 1.5 * computedAgain.report.peakBudgetBytes,
     `peaks of ${kept.report.peakBudgetBytes} and ${computedAgain.report.peakBudgetBytes} bytes`);
 });
+
+// --- 8. Energies under a thermal load, the volume of a bushing, the mass of a bar, the axes of the weight, modes -----
+
+// |actual − expected| within `relative` of |expected|, or within `relative` itself of a zero.
+const within = (actual, expected, relative, what) =>
+  assert.ok(Number.isFinite(actual) &&
+    Math.abs(actual - expected) <= relative * (expected === 0 ? 1 : Math.abs(expected)),
+  `${what}: ${actual}, expected ${expected}`);
+
+// Two rods of 100 (area 10, E 70000, α 1e-5) heated by 100 from 0: rod 1 is free to expand, rod 2 held at both ends.
+// Under a thermal load the energy of an element is its share of the potential energy, ½uᵀKu − uᵀf_T: −½ E (αΔT)² V =
+// −35 for the free rod (it moves by 0.1 without stress), 0 for the held one (under −70 without moving).
+test("a heated rod free to expand holds a negative strain energy, one held at both ends none", () => {
+  const text = deckOf(101, ["ElemStrainEnergyOutput;All", "TemperatureSelection;20;TemperatureLoadPart",
+    "SubcaseStart;1", "SinglePointConstrSelection;1"],
+  ["IsoMat;1;70000.;;0.3;;1.E-5", "Node;1;;0.;0.;0.", "Node;2;;100.;0.;0.", "Node;11;;0.;10.;0.",
+    "Node;12;;100.;10.;0.", "Rod2;1;1;1;2", "Rod2;2;1;11;12", "RodProp;1;1;10.",
+    "SinglePointConstrList;1;123456;1;11;12", "SinglePointConstrList;1;23456;2", "DefaultTemperatureLoad;20;100."]);
+  withModel(text, (model) => {
+    const run = solver.run(model, "statics");
+    hasNoError(run);
+    const energies = run.elementTables.find((t) => t.kind === "strainEnergy");
+    within(energies.values[0], -35, 1e-9, "the free rod");
+    within(energies.values[3], 0, 1e-9, "the held rod");
+  }, {}, "review-thermal-energy");
+});
+
+// Two bushings of one axis of length 10, stiffness 1000, pulled by 100: energy 5 each. The stress coefficient SA = 0.5
+// of the first gives it an area of 1/SA = 2, a volume of 20 and an energy density of 0.25; the second has none.
+test("the volume of a bushing of one axis is its length over its stress coefficient", () => {
+  const text = deckOf(101, ["ElemStrainEnergyOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2"],
+  ["Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.", "Node;3;;0.;10.;0.", "Node;4;;10.;10.;0.", "Bushing1D;1;1;1;2",
+    "Bushing1D;2;2;3;4", "BushProp1D;1;1000.;;;0.5;4.", "BushProp1D;2;1000.;;;;4.",
+    "SinglePointConstrList;1;123456;1;3", "SinglePointConstrList;1;23456;2;4", "PointForceLoad;2;2;;100.;1.;0.;0.",
+    "PointForceLoad;2;4;;100.;1.;0.;0."]);
+  withModel(text, (model) => {
+    const run = solver.run(model, "statics");
+    hasNoError(run);
+    const energies = run.elementTables.find((t) => t.kind === "strainEnergy");
+    within(energies.values[0], 5, 1e-9, "the energy of the first");
+    within(energies.values[2], 0.25, 1e-9, "its density");
+    assert.ok(Number.isNaN(energies.values[5]), "no density without a stress coefficient");
+  }, {}, "review-bushing-volume");
+});
+
+// A bar of 10 along x from the origin (area 10, I1 = I2 = 100, J = 200, density 2.7e-9): mass 2.7e-7. Its lumped mass
+// is two point masses of 1.35e-7 at its ends, without rotary inertia: about the origin, a rotation about y or z sees
+// 1.35e-7 · 10² = 1.35e-5 and a rotation about x nothing. Its coupled mass has the rotary inertia of the section
+// beside the exact second moment: m L² / 3 + ρ I L = 9e-6 + 2.7e-6. A beam of the same section has in its lumped mass
+// the polar inertia of the section alone, ρ (I1 + I2) L = 5.4e-6 about x, and no rotary inertia of bending.
+test("the lumped mass of a bar or a beam has no rotary inertia of bending, its coupled mass has it", () => {
+  const MO = (row, column) => row * 6 + column;
+  const weightOf = (coupled, card = "Bar2") => {
+    const property = card === "Bar2" ? "BarProp;1;1;10.;100.;100.;200." : "BeamProp;1;1;10.;100.;100.;;200.";
+    const text = deckOf(101, ["SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2"],
+      ["Parameter;WeightReferenceNode;0", ...(coupled ? ["Parameter;CoupledMass;1"] : []),
+        "IsoMat;1;70000.;;0.3;2.7E-9", "Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.", `${card};1;1;1;2;0.;;0.;1.`,
+        property, "SinglePointConstrList;1;123456;1", "PointForceLoad;2;2;;1.;1.;0.;0."]);
+    return withModel(text, (model) => {
+      const run = solver.run(model, "statics");
+      hasNoError(run);
+      return run.gridPointWeight.rigidBodyMass;
+    }, {}, "review-bar-mass");
+  };
+  const lumped = weightOf(false);
+  within(lumped[MO(4, 4)], 1.35e-5, 1e-9, "lumped, about y");
+  within(lumped[MO(5, 5)], 1.35e-5, 1e-9, "lumped, about z");
+  assert.equal(lumped[MO(3, 3)], 0, "lumped, about x");
+  const coupled = weightOf(true);
+  within(coupled[MO(4, 4)], 9e-6 + 2.7e-6, 1e-9, "coupled, about y");
+  const beam = weightOf(false, "Beam2");
+  within(beam[MO(3, 3)], 5.4e-6, 1e-9, "lumped beam, about its axis");
+  within(beam[MO(4, 4)], 1.35e-5, 1e-9, "lumped beam, about y");
+  within(beam[MO(5, 5)], 1.35e-5, 1e-9, "lumped beam, about z");
+});
+
+// A point mass at the origin with the inertia tensor [[4, −1, 0.01], [−1, 3, −0.02], [0.01, −0.02, 6]] (I21 = 1,
+// I31 = −0.01, I32 = 0.02 on the card). One sweep of rotations of positive tangent: the pair (1,2) turns by 31.7°,
+// (1,3) by 0.8°, then (2,3), whose θ is negative, by more than 45°: the axes 2 and 3 change places, and the axis of
+// the largest moment is the second. The values are those of the sweep, computed apart.
+test("the principal axes of the grid point weight are those of one sweep of rotations of positive tangent", () => {
+  const text = deckOf(101, ["SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2"],
+    ["Parameter;WeightReferenceNode;0", "IsoMat;1;70000.;;0.3", "Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.",
+      "Rod2;1;1;1;2", "RodProp;1;1;10.", "PointMassInertia;2;1;;1.;;;;4.;1.;3.;-0.01;0.02;6.",
+      "SinglePointConstrList;1;123456;2", "SinglePointConstrList;1;23456;1", "PointForceLoad;2;1;;1.;1.;0.;0."]);
+  withModel(text, (model) => {
+    const run = solver.run(model, "statics");
+    hasNoError(run);
+    const weight = run.gridPointWeight;
+    [4.617772234928983, 6.000299940024387, 2.381927825046627].forEach((moment, k) =>
+      within(weight.principalInertia[k], moment, 1e-12, `I(Q) ${k + 1}`));
+    const Q = [0.850570275502896, -0.009996925131509, 0.525766362483225,
+      -0.525681340081152, 0.00999740126114, 0.850622819267452,
+      -0.013759909934724, -0.999900051733141, 0.003248295345178];
+    Q.forEach((term, i) => assert.ok(Math.abs(weight.principalAxes[i] - term) <= 1e-12,
+      `Q term ${i}: ${weight.principalAxes[i]}, expected ${term}`));
+    // I(S) keeps the products with the opposite sign of the tensor
+    within(weight.inertia[1], 1, 1e-12, "I(S)(1,2)");
+  }, {}, "review-principal-axes");
+});
+
+// Two masses of 2.5 on a chain of two springs of 1000 along x, two modes, and two subcases on the same supports: they
+// share the modes of their one solve in turn, subcase 1 the first and subcase 2 the second; the eigenvalue table is
+// subcase 1's alone. Each mode has its grid point forces, whose total at a grid point is its mass times its
+// acceleration, −λ m φ.
+test("the subcases of one solve of normal modes share its modes in turn, each with its grid point forces", () => {
+  const text = deckOf(103, ["DisplacementOutput;All", "NodeForceOutput;All", "EigenMethodSelection;10",
+    "SubcaseStart;1", "SubcaseStart;2"],
+  ["LanczosEigenMethod;10;;;2", "Node;1;;0.;0.;0.;;23456", "Node;2;;1.;0.;0.;;23456",
+    "SpringDofInline;1;1000.;1;1", "SpringDofInline;2;1000.;1;1;2;1", "PointMassInertia;3;1;;2.5",
+    "PointMassInertia;4;2;;2.5"]);
+  withModel(text, (model) => {
+    const run = solver.run(model, "modes");
+    hasNoError(run);
+    assert.equal(run.eigenvalues.length, 1);
+    assert.equal(run.eigenvalues[0].subcase, 1);
+    assert.equal(run.eigenvalues[0].rows.length, 2);
+    const shapes = run.nodalTables.filter((t) => t.kind === "eigenvectors");
+    assert.deepEqual(shapes.map((t) => [t.subcase, t.step]), [[1, 1], [2, 2]]);
+    assert.equal(run.gridPointForces.length, 2);
+    run.gridPointForces.forEach((forces, mode) => {
+      const shape = shapes[mode];
+      assert.equal(forces.analysis, "modes");
+      assert.equal(forces.step, mode + 1);
+      assert.equal(forces.eigenvalue, shape.eigenvalue);
+      const total = forces.names.indexOf("total");
+      const row = Array.from(forces.nodeIds).findLastIndex((node, r) => node === 2 && forces.nameIndices[r] === total);
+      const phi = shape.values[shape.ids.indexOf(2) * 6];
+      within(forces.values[row * 6], -shape.eigenvalue * 2.5 * phi, 1e-6,
+        `the total of grid point 2, mode ${mode + 1}`);
+    });
+  }, {}, "review-shared-modes");
+});
+
+// Three masses on a chain of three springs, three modes, two subcases on the same supports: ModeRepetition = 2 gives
+// subcase 1 the first two modes, and subcase 2, the last, the third.
+test("a subcase of normal modes with ModeRepetition takes that many modes of its solve", () => {
+  const text = deckOf(103, ["DisplacementOutput;All", "EigenMethodSelection;10", "SubcaseStart;1",
+    "ModeRepetition;2", "SubcaseStart;2"],
+  ["LanczosEigenMethod;10;;;3", "Node;1;;0.;0.;0.;;23456", "Node;2;;1.;0.;0.;;23456", "Node;3;;2.;0.;0.;;23456",
+    "SpringDofInline;1;1000.;1;1", "SpringDofInline;2;1000.;1;1;2;1", "SpringDofInline;5;1000.;2;1;3;1",
+    "PointMassInertia;3;1;;2.5", "PointMassInertia;4;2;;2.5", "PointMassInertia;6;3;;2.5"]);
+  withModel(text, (model) => {
+    const run = solver.run(model, "modes");
+    hasNoError(run);
+    assert.equal(run.eigenvalues.length, 1);
+    assert.equal(run.eigenvalues[0].rows.length, 3);
+    const shapes = run.nodalTables.filter((t) => t.kind === "eigenvectors");
+    assert.deepEqual(shapes.map((t) => [t.subcase, t.step]), [[1, 1], [1, 2], [2, 3]]);
+  }, {}, "review-mode-repetition");
+});

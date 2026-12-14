@@ -154,7 +154,8 @@ inline constexpr std::size_t SHELL_VECTORISED_RECOVERY_MIN_CASES = 8;
 void completeShellRows(ElementOutput output, std::span<ElementResultBlock> blocks);
 
 // The columns of the ply tables (stress of a ShellQuad4Composite: o11, o22, t12, t1z, t2z, angle, major, minor,
-// vonMises; strain: e11 ...; failureIndices: failureIndex, bondFailureIndex, elementFailureIndex; strengthRatios:
+// vonMises; strain: e11 ...; failureIndices: failureIndex, bondFailureIndex, elementFailureIndex, failureMode;
+// strengthRatios:
 // strengthRatio, bondStrengthRatio, elementStrengthRatio), and of the ply states
 // (LayerOutput::PlyStates, no table: the stresses σ1, σ2, τ12, the mechanical strains ε − α·ΔT and the transverse
 // shears τ1z, τ2z of the plies whose failure indices are written, PLY_STATE_COLUMNS values).
@@ -220,8 +221,9 @@ void appendShellRowSecondRates(ElementResultBlock& block, std::int64_t row, std:
 //   x, y of the element (the columns t1z, t2z), and its strains (e1z, e2z), those stresses over the ply's modulus in
 //   the same direction (plyShearModulus: G1Z and G2Z turned by the ply angle; 0 where the ply is rigid);
 // - the failure indices of the plies by the laminate's failureTheory, the bond indices max(|τ1z|, |τ2z|) over the
-//   bondAllowable at the interface above each ply (NaN above the last), and the element index, the largest of them, on
-//   the last ply (NaN on the others), by the convention of the failure index table. No rows without a theory, or when
+//   bondAllowable at the interface above each ply (NaN above the last), the element index, the largest magnitude
+//   of them (a Tsai-Wu index can be negative), on the last ply (NaN on the others), by the convention of the failure
+//   index table, and the failure mode of each ply (plyFailureMode). No rows without a theory, or when
 //   a ply's material lacks its allowables;
 // - the strength ratios (LayerOutput::StrengthRatios), the same rows: the ratio of each ply (plyStrengthRatio), of the
 //   bond above it (bondStrengthRatio) and, on the last ply, the element's, the smallest of them.
@@ -244,7 +246,8 @@ void appendLaminateRows(ElementResultBlock& block, std::int64_t row, std::int32_
 //   dτ_k = dQ s_k + Q ds_k (a shear distribution), d(Q/t) = dQ/T − Q dT/T² (the mean shear),
 // the ply's von Mises chained from its components, its angle and principal values NaN; the failure index along the
 // gradient of its theory (plyFailureIndexGradient), the bond index along its larger shear's, the element index (the
-// largest) NaN. No temperature: the caller refuses the closed form under a temperature change.
+// largest) and the failure mode (a whole number) NaN. No temperature: the caller refuses the closed form under a
+// temperature change.
 void appendLaminateRowRates(ElementResultBlock& block, std::int64_t row, std::int32_t elementId,
                             const ShellPlaceState& centre, const ShellPlaceState& centreRates,
                             const ShellSection& section, const LaminateRate& rate, LayerOutput output,
@@ -342,6 +345,13 @@ inline constexpr std::size_t LAMINATE_VECTORISED_RECOVERY_MIN_CASES = 4;
 [[nodiscard]] double plyFailureIndex(FailureTheory theory, const PlyAllowables& allowables,
                                      const ShellMaterial& material, const std::array<double, 3>& stress,
                                      const std::array<double, 3>& strain);
+
+// The failure mode of a ply: for STRN, the strain component whose ratio is its index (the first of equal ones),
+// 1 along the fibres (ε1), 2 across them (ε2), 3 the in-plane shear (γ12), in tension or in compression alike; 0 for
+// the other theories, whose index is not that of one component. `strain` the mechanical strains of the ply.
+inline constexpr std::int32_t NO_FAILURE_MODE = 0;
+[[nodiscard]] std::int32_t plyFailureMode(FailureTheory theory, const PlyAllowables& allowables,
+                                          const ShellMaterial& material, const std::array<double, 3>& strain);
 
 // The gradient of plyFailureIndex in the stresses and the mechanical strains of the ply: the quadratic
 // criteria's ∂/∂σ (HILL with the allowables its signs select at the point), STRN's the largest ratio's ∂/∂ε;

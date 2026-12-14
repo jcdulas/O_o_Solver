@@ -91,6 +91,7 @@ struct ModalSubcase
     StaticSubcase subcase;
     EigenMethod method;
     output::OutputPlan plan;
+    std::size_t modeCount = 1; // the modes it takes in its solve, ModeRepetition (1 without one)
 };
 
 // One solve per constraint set, method and selected non-structural mass set (another mass, other modes).
@@ -203,6 +204,38 @@ base::Diagnostic incompleteProblem(base::EntityId subcase, const EigenMethod& me
              " confirmed by the Sturm counts; narrow the range or lower LanczosEigenMethod.desiredModeCount"}));
 }
 
+// The modes one subcase of a group takes: [first, first + count).
+struct ModeShare
+{
+    std::size_t first = 0;
+    std::size_t count = 0;
+
+    [[nodiscard]] bool holds(std::size_t mode) const noexcept { return mode >= first && mode < first + count; }
+};
+
+// The modes of a solve shared by the subcases of its group (ModesSolution.hpp, step 2), in turn: each subcase the
+// next modeCount modes, the last one every mode left; a subcase past the last mode none.
+std::vector<ModeShare> modeSharesOf(const std::vector<ModalSubcase>& subcases, const std::vector<std::size_t>& group,
+                                    std::size_t modes)
+{
+    std::vector<ModeShare> shares(group.size()); // bounded by the subcases
+    std::size_t next = 0;
+    for (std::size_t k = 0; k < group.size(); ++k)
+    {
+        shares[k].first = std::min(next, modes);
+        const std::size_t left = modes - shares[k].first;
+        shares[k].count = k + 1 == group.size() ? left : std::min(subcases[group[k]].modeCount, left);
+        next = shares[k].first + shares[k].count;
+    }
+    return shares;
+}
+
+// The mode shapes `share` gives a subcase, as a view of the columns of `modes`.
+linalg::ConstDenseMatrixView modesOf(linalg::ConstDenseMatrixView modes, const ModeShare& share)
+{
+    return modes.block(0, share.first, modes.rows, share.count);
+}
+
 // What the condensed solve of one group of subcases reads and writes.
 struct CondensedGroupContext
 {
@@ -289,26 +322,28 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     // The output volume, then the tables of each mode for each subcase (their plans without the units not
     // recovered).
     const std::size_t modes = solution.eigenvalues.size();
+    const std::vector<ModeShare> shares = modeSharesOf(context.subcases, context.group, modes);
     output::OutputVolumeEstimate estimate(context.model.elementSet(), dofMap);
-    for (const std::size_t s : context.group)
-        for (std::size_t mode = 0; mode < modes; ++mode)
-            estimate.addCase(context.plans[s], false, [](const std::string&) { return true; });
+    for (std::size_t k = 0; k < context.group.size(); ++k)
+        for (std::size_t mode = 0; mode < shares[k].count; ++mode)
+            estimate.addCase(context.plans[context.group[k]], false, [](const std::string&) { return true; });
     estimate.requireWithin(options.outputLimitBytes.value_or(
         static_cast<std::uint64_t>(OUTPUT_BUDGET_FRACTION * static_cast<double>(budget.available()))));
     progress = beginStage(options.monitor, "recovery", modes);
     const ModeRecovery recovery(context.model, "modes", options.recoveryRangeElements, options.isRecoveredCaseByCase);
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     // The strain energies of every mode at once (ModeRecovery::strainEnergyTables), then each mode's tables.
-    std::vector<std::vector<std::vector<output::ElementResultTable>>> energies; // per subcase of the group, per mode
+    // per subcase of the group, per mode of its share
+    std::vector<std::vector<std::vector<output::ElementResultTable>>> energies;
     std::vector<std::vector<std::vector<output::ElementResultTable>>> elementTables; // the same, by blocks of modes
-    for (const std::size_t s : context.group)
+    for (std::size_t k = 0; k < context.group.size(); ++k)
     {
-        energies.push_back(recovery.strainEnergyTables(context.subcases[s].subcase.label, context.plans[s],
-                                                       vectors.vectors.view(), budget, options.pool,
-                                                       options.cancellation));
-        elementTables.push_back(recovery.elementTables(context.subcases[s].subcase.label, context.plans[s],
-                                                       vectors.vectors.view(), budget, options.pool,
-                                                       options.cancellation));
+        const std::size_t s = context.group[k];
+        const linalg::ConstDenseMatrixView share = modesOf(vectors.vectors.view(), shares[k]);
+        energies.push_back(recovery.strainEnergyTables(context.subcases[s].subcase.label, context.plans[s], share,
+                                                       budget, options.pool, options.cancellation));
+        elementTables.push_back(recovery.elementTables(context.subcases[s].subcase.label, context.plans[s], share,
+                                                       budget, options.pool, options.cancellation));
     }
     for (std::size_t mode = 0; mode < modes; ++mode)
     {
@@ -326,22 +361,28 @@ void solveCondensedGroup(const CondensedGroupContext& context)
                 sink);
         for (std::size_t k = 0; k < context.group.size(); ++k)
         {
+            if (!shares[k].holds(mode))
+                continue;
             const std::size_t s = context.group[k];
+            const std::size_t at = mode - shares[k].first;
             recovery.recover(context.subcases[s].subcase.label, context.plans[s], modeG,
                              static_cast<std::int32_t>(mode + 1), solution.eigenvalues[mode], nullptr, 0.0, budget,
                              options.pool, options.cancellation, results.arrays,
-                             energies[k].empty() ? nullptr : &energies[k][mode],
-                             elementTables[k].empty() ? nullptr : &elementTables[k][mode]);
+                             energies[k].empty() ? nullptr : &energies[k][at],
+                             elementTables[k].empty() ? nullptr : &elementTables[k][at]);
         }
         if (progress != nullptr)
             progress->advance();
     }
     solve.eigenvectors = std::move(vectors.vectors);
-    for (const std::size_t s : context.group)
+    for (std::size_t k = 0; k < context.group.size(); ++k)
     {
         ModesSubcaseResult result;
-        result.subcase = context.subcases[s].subcase.label;
+        result.subcase = context.subcases[context.group[k]].subcase.label;
         result.solve = results.solves.size();
+        result.isFirstOfSolve = k == 0;
+        result.firstMode = shares[k].first;
+        result.modeCount = shares[k].count;
         result.eigenvalues = eigenvalueTableOf(result.subcase, solve.eigenvalues, solve.scales);
         result.eigenvalues.solveSummary = solve.summary;
         results.subcases.push_back(std::move(result));
@@ -352,7 +393,8 @@ void solveCondensedGroup(const CondensedGroupContext& context)
 }
 
 // The pencil from the elements assembles neither Kgg nor Mgg: the SPC and MPC forces of
-// the modes (Kgg·φ − λ·Mgg·φ) are not asked of the recovery, MEFFMASS (Mgg on the analysis set) and PARAM
+// the modes (Kgg·φ − λ·Mgg·φ) and their grid point forces are not asked of the recovery, MEFFMASS (Mgg on the
+// analysis set) and PARAM
 // WeightReferenceNode (Mgg) are not produced; one information diagnostic each, naming the assembled pencil that gives
 // them.
 void reportElementPencilOutputs(std::vector<ModalSubcase>& subcases, std::span<const std::size_t> group,
@@ -362,7 +404,8 @@ void reportElementPencilOutputs(std::vector<ModalSubcase>& subcases, std::span<c
     for (const std::size_t s : group)
     {
         ModalSubcase& modal = subcases[s];
-        for (const output::OutputKind kind : {output::OutputKind::SpcForces, output::OutputKind::MpcForces})
+        for (const output::OutputKind kind :
+             {output::OutputKind::SpcForces, output::OutputKind::MpcForces, output::OutputKind::GridPointForces})
             if (modal.plan.of(kind).isRequested)
             {
                 sink.report(subcaseProblem(modal.subcase.label, base::Severity::Information, "output-not-produced",
@@ -462,13 +505,24 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 continue;
             modal.method = *method;
         }
-        if (modal.plan.of(output::OutputKind::AppliedLoads).isRequested ||
-            modal.plan.of(output::OutputKind::GridPointForces).isRequested)
+        if (snapshot.hasTable(input::TableRole::Subcases))
+        {
+            if (const std::optional<std::int32_t> repetition = snapshot.subcases().modeRepetition(subcase.tableId))
+            {
+                if (*repetition < 1)
+                {
+                    sink.report(subcaseProblem(subcase.label, base::Severity::Error, "invalid-mode-repetition",
+                                               "expected ModeRepetition = a number of modes of at least 1, found " +
+                                                   std::to_string(*repetition) + "; correct the Case Control"));
+                    continue;
+                }
+                modal.modeCount = static_cast<std::size_t>(*repetition);
+            }
+        }
+        if (modal.plan.of(output::OutputKind::AppliedLoads).isRequested)
             sink.report(subcaseProblem(subcase.label, base::Severity::Information, "output-not-produced",
-                                       "AppliedLoadOutput and NodeForceOutput give no table in a "
-                                       "real eigenvalue analysis (a mode has "
-                                       "no applied load; the grid point force balance of the modes is not produced "
-                                       "by this version)"));
+                                       "AppliedLoadOutput gives no table in a real eigenvalue analysis (a mode has "
+                                       "no applied load)"));
         if (!assembly::supportDofsOf(snapshot, dofMap, subcase.tableId, sink).empty())
             sink.report(subcaseProblem(subcase.label, base::Severity::Warning, "free-body-support-in-modes",
                                        "FreeBodySupport in a real eigenvalue analysis: the r set is not separated; the "
@@ -595,10 +649,11 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         for (const ModalSubcase& modal : subcases)
         {
             if (modal.plan.of(output::OutputKind::SpcForces).isRequested ||
-                modal.plan.of(output::OutputKind::MpcForces).isRequested)
+                modal.plan.of(output::OutputKind::MpcForces).isRequested ||
+                modal.plan.of(output::OutputKind::GridPointForces).isRequested)
                 sink.report(subcaseProblem(modal.subcase.label, base::Severity::Information, "output-not-produced",
-                                           "SinglePointConstrForceOutput and MultiPointConstrForceOutput "
-                                           "of the modes are not produced on the condensed "
+                                           "SinglePointConstrForceOutput, MultiPointConstrForceOutput and "
+                                           "NodeForceOutput of the modes are not produced on the condensed "
                                            "path of this version (no Kgg is assembled there); run the full path "
                                            "(no condensation) for them"));
             if (modal.plan.modalEffectiveMass().isRequested)
@@ -799,10 +854,11 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             if (!solution.isComplete)
                 sink.report(incompleteProblem(first.subcase.label, method, solution));
             const std::size_t modes = solution.eigenvalues.size();
+            const std::vector<ModeShare> shares = modeSharesOf(subcases, group, modes);
             output::OutputVolumeEstimate estimate(model.elementSet(), dofMap);
-            for (const std::size_t s : group)
-                for (std::size_t mode = 0; mode < modes; ++mode)
-                    estimate.addCase(subcases[s].plan, system.gm().rowCount() > 0,
+            for (std::size_t k = 0; k < group.size(); ++k)
+                for (std::size_t mode = 0; mode < shares[k].count; ++mode)
+                    estimate.addCase(subcases[group[k]].plan, system.gm().rowCount() > 0,
                                      [](const std::string&) { return true; });
             estimate.requireWithin(m_options.outputLimitBytes.value_or(
                 static_cast<std::uint64_t>(OUTPUT_BUDGET_FRACTION * static_cast<double>(budget.available()))));
@@ -819,14 +875,17 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 std::copy(modeG.data(), modeG.data() + gSize, &solve.eigenvectors(0, mode));
             }
             // The strain energies of every mode at once (ModeRecovery::strainEnergyTables), then each mode's tables.
-            std::vector<std::vector<std::vector<output::ElementResultTable>>> energies;      // per subcase, per mode
+            // per subcase, per mode of its share
+            std::vector<std::vector<std::vector<output::ElementResultTable>>> energies;
             std::vector<std::vector<std::vector<output::ElementResultTable>>> elementTables; // the same
-            for (const std::size_t s : group)
+            for (std::size_t k = 0; k < group.size(); ++k)
             {
-                energies.push_back(recovery.strainEnergyTables(subcases[s].subcase.label, subcases[s].plan,
-                                                               solve.eigenvectors.view(), budget, pool, cancellation));
-                elementTables.push_back(recovery.elementTables(subcases[s].subcase.label, subcases[s].plan,
-                                                               solve.eigenvectors.view(), budget, pool, cancellation));
+                const std::size_t s = group[k];
+                const linalg::ConstDenseMatrixView share = modesOf(solve.eigenvectors.view(), shares[k]);
+                energies.push_back(recovery.strainEnergyTables(subcases[s].subcase.label, subcases[s].plan, share,
+                                                               budget, pool, cancellation));
+                elementTables.push_back(recovery.elementTables(subcases[s].subcase.label, subcases[s].plan, share,
+                                                               budget, pool, cancellation));
             }
             for (std::size_t mode = 0; mode < modes; ++mode)
             {
@@ -844,28 +903,39 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                         sink);
                 for (std::size_t k = 0; k < group.size(); ++k)
                 {
+                    if (!shares[k].holds(mode))
+                        continue;
                     const std::size_t s = group[k];
+                    const std::size_t at = mode - shares[k].first;
                     recovery.recover(subcases[s].subcase.label, subcases[s].plan, modeG,
                                      static_cast<std::int32_t>(mode + 1), solution.eigenvalues[mode],
                                      mgg ? &*mgg : nullptr, -solution.eigenvalues[mode], budget, pool, cancellation,
-                                     results.arrays, energies[k].empty() ? nullptr : &energies[k][mode],
-                                     elementTables[k].empty() ? nullptr : &elementTables[k][mode]);
+                                     results.arrays, energies[k].empty() ? nullptr : &energies[k][at],
+                                     elementTables[k].empty() ? nullptr : &elementTables[k][at]);
                 }
                 if (progress != nullptr)
                     progress->advance();
             }
 
+            // The modal effective mass of the solve, with the request of the first subcase of the group that asks.
+            const ModalSubcase* asksEffectiveMass = nullptr;
             for (const std::size_t s : group)
+                if (asksEffectiveMass == nullptr && subcases[s].plan.modalEffectiveMass().isRequested)
+                    asksEffectiveMass = &subcases[s];
+            for (std::size_t k = 0; k < group.size(); ++k)
             {
-                const ModalSubcase& modal = subcases[s];
+                const ModalSubcase& modal = subcases[group[k]];
                 ModesSubcaseResult result;
                 result.subcase = modal.subcase.label;
                 result.solve = results.solves.size();
+                result.isFirstOfSolve = k == 0;
+                result.firstMode = shares[k].first;
+                result.modeCount = shares[k].count;
                 result.eigenvalues = eigenvalueTableOf(modal.subcase.label, solution.eigenvalues, solve.scales);
                 result.eigenvalues.solveSummary = solve.summary;
-                const output::ModalEffectiveMassRequest& meff = modal.plan.modalEffectiveMass();
-                if (meff.isRequested && scalarMass)
+                if (k == 0 && asksEffectiveMass != nullptr && scalarMass)
                 {
+                    const output::ModalEffectiveMassRequest& meff = asksEffectiveMass->plan.modalEffectiveMass();
                     base::Vec3 referencePosition{};
                     std::int32_t referencePoint = 0;
                     if (meff.referencePoint > 0)
@@ -895,11 +965,12 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             results.timings.recovery += watch.lap();
         }
         if (ordering.equationCount() == 0)
-            for (const std::size_t s : group)
+            for (std::size_t k = 0; k < group.size(); ++k)
             {
                 ModesSubcaseResult result;
-                result.subcase = subcases[s].subcase.label;
+                result.subcase = subcases[group[k]].subcase.label;
                 result.solve = results.solves.size();
+                result.isFirstOfSolve = k == 0;
                 result.eigenvalues.subcase = result.subcase;
                 results.subcases.push_back(std::move(result));
             }

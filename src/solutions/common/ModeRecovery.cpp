@@ -1,5 +1,7 @@
 #include "oos/solutions/common/ModeRecovery.hpp"
 
+#include "oos/input/contract/ContractVersion.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -81,6 +83,39 @@ base::BudgetedBuffer<double> ModeRecovery::expand(const linalg::DenseMatrix& vec
     return modeG;
 }
 
+output::GridPointForceTable ModeRecovery::gridPointForces(std::int32_t subcase, const output::OutputPlan& plan,
+                                                          std::span<const double> modeG,
+                                                          std::span<const double> spcForces,
+                                                          std::span<const double> mpcForces, base::MemoryBudget& budget,
+                                                          base::ThreadPool* pool,
+                                                          const base::CancellationToken* cancellation) const
+{
+    // A mode has no applied load: the balance of a grid point is the forces of its elements and of its supports and
+    // relations, and its total its mass times its acceleration, −λ·M·φ, which the table does not list.
+    const auto gSize = modeG.size();
+    base::BudgetedBuffer<double> noLoads(budget, gSize, "mode applied loads");
+    std::fill(noLoads.data(), noLoads.data() + gSize, 0.0);
+    output::StiffnessRecovery::NodalState nodal;
+    nodal.displacements = modeG;
+    nodal.appliedLoads = noLoads.span();
+    nodal.spcForces = spcForces;
+    nodal.mpcForces = mpcForces;
+    nodal.isConstrained = m_system->isConstrained();
+    nodal.spc = &m_system->spc();
+    nodal.relations = &m_system->gm();
+    // The multiPointConstrForce rows split by relation for an O_o_Model of data contract 56 or later, as in statics.
+    base::BudgetedBuffer<assembly::RelationForce> relationForces;
+    if (!mpcForces.empty() &&
+        m_model->snapshot().versions().dataContractVersion >= input::FIRST_CONTRACT_WITH_SPLIT_MPC_ROWS)
+    {
+        relationForces = m_system->gm().relationForces(mpcForces, budget);
+        nodal.isMpcSplit = true;
+        nodal.mpcRelationForces = relationForces.span();
+    }
+    return output::StiffnessRecovery(m_model->elementSet(), m_model->dofMap(), pool)
+        .gridPointForces(subcase, nodal, plan.of(output::OutputKind::GridPointForces), budget, cancellation);
+}
+
 void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan, std::span<const double> modeG,
                            std::int32_t step, double eigenvalue, const linalg::OriginalMatrix* second,
                            double secondFactor, base::MemoryBudget& budget, base::ThreadPool* pool,
@@ -110,7 +145,8 @@ void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan,
     const bool hasMset = m_system != nullptr && m_system->gm().rowCount() > 0;
     const bool wantsSpc = m_system != nullptr && plan.of(output::OutputKind::SpcForces).isRequested;
     const bool wantsMpc = hasMset && plan.of(output::OutputKind::MpcForces).isRequested;
-    if (wantsSpc || wantsMpc)
+    const bool wantsGridPointForces = m_system != nullptr && plan.of(output::OutputKind::GridPointForces).isRequested;
+    if (wantsSpc || wantsMpc || wantsGridPointForces)
     {
         // r = Kgg·φ + c·Bgg·φ split into MPC forces (Gm) and SPC forces, with −c·Bgg·φ in the place of the loads.
         base::BudgetedBuffer<double> elementForces(budget, gSize, "mode Kgg phi");
@@ -144,6 +180,14 @@ void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan,
             addNodal(output::OutputKind::SpcForces, "singlePointConstrForces", spcForces.span());
         if (wantsMpc)
             addNodal(output::OutputKind::MpcForces, "multiPointConstrForces", mpcForces.span());
+        if (wantsGridPointForces)
+        {
+            output::GridPointForceTable table =
+                gridPointForces(subcase, plan, modeG, spcForces.span(),
+                                hasMset ? mpcForces.span() : std::span<const double>{}, budget, pool, cancellation);
+            stamp(table);
+            arrays.gridPointForceTables.push_back(std::move(table));
+        }
     }
 
     const output::ElementOutputSelection selection = output::elementSelectionOf(plan);

@@ -79,14 +79,21 @@ void addStation(Matrix& mass, double xi, double length, double weight, MassFormu
 {
     addStream(mass, weight * density * area, neutral, xi, length, formulation);
     addStream(mass, weight * nsm, centre, xi, length, formulation);
+    // The lumped mass: point masses, and for a Beam2 the polar inertia of its section alone, without the bending
+    // rotary inertia (beamMass).
+    const bool isLumped = formulation == MassFormulation::Lumped;
+    if (isLumped && torsion == TorsionalInertia::None)
+        return;
     const std::array<double, 2> n{1.0 - xi, xi};
     for (std::size_t a = 0; a < 2; ++a)
         for (std::size_t b = 0; b < 2; ++b)
         {
-            const auto w = density * weight * n[a] * (formulation == MassFormulation::Lumped ? double(a == b) : n[b]);
+            const auto w = density * weight * n[a] * (isLumped ? double(a == b) : n[b]);
             const auto r = 6 * a + 3, c = 6 * b + 3;
             if (torsion == TorsionalInertia::Polar)
                 mass(r, c) += w * (i1 + i2);
+            if (isLumped)
+                continue;
             mass(r + 1, c + 1) += w * i2;
             mass(r + 2, c + 2) += w * i1;
             mass(r + 1, c + 2) -= w * i12;

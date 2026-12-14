@@ -181,11 +181,17 @@ function criterion(theory, [s1, s2, t12], [e1, e2, g12]) {
       return (1 / xt - 1 / xc) * s1 + (1 / yt - 1 / yc) * s2 + s1 ** 2 / (xt * xc) + s2 ** 2 / (yt * yc) +
         (t12 / s) ** 2 + 2 * f12 * s1 * s2;
     case "StrainTheory":
-      return Math.max(e1 >= 0 ? e1 / (xt / young1) : -e1 / (xc / young1),
-        e2 >= 0 ? e2 / (yt / young2) : -e2 / (yc / young2), Math.abs(g12) / (s / shear));
+      return Math.max(...strainRatios([e1, e2, g12]));
     default:
       throw new Error(`no criterion ${theory}`);
   }
+}
+
+// The ratios of StrainTheory: each strain over its allowable, the strength of its side over the modulus.
+function strainRatios([e1, e2, g12]) {
+  const { xt, xc, yt, yc, s, young1, young2, shear } = PLY;
+  return [e1 >= 0 ? e1 / (xt / young1) : -e1 / (xc / young1), e2 >= 0 ? e2 / (yt / young2) : -e2 / (yc / young2),
+    Math.abs(g12) / (s / shear)];
 }
 
 for (const theory of ["Hill", "Hoffman", "TsaiWu", "StrainTheory"])
@@ -206,12 +212,16 @@ for (const theory of ["Hill", "Hoffman", "TsaiWu", "StrainTheory"])
       const strain = [strains[k].e11, strains[k].e22, strains[k].e12];
       const index = criterion(theory, stress, strain);
       assertRatio(indices[k].failureIndex, index, 1e-9, `${theory}, ply ${k + 1}: failure index`);
+      // The failure mode: the strain whose ratio is the index of StrainTheory (1, 2, 3), 0 for another theory.
+      const ratiosOfStrain = strainRatios(strain);
+      const mode = theory === "StrainTheory" ? ratiosOfStrain.indexOf(Math.max(...ratiosOfStrain)) + 1 : 0;
+      assert.equal(indices[k].failureMode, mode, `${theory}, ply ${k + 1}: failure mode`);
       // The criterion at λ times the stresses and strains of the ply is one.
       const ratio = ratios[k].strengthRatio;
       assert.ok(ratio > 0 && ratio < 1e19, `${theory}, ply ${k + 1}: a loaded ply has a ratio`);
       assertRatio(criterion(theory, stress.map((v) => ratio * v), strain.map((v) => ratio * v)), 1, 1e-9,
         `${theory}, ply ${k + 1}: the criterion at the strength ratio`);
-      largest = Math.max(largest, indices[k].failureIndex);
+      largest = Math.max(largest, Math.abs(indices[k].failureIndex));
       smallest = Math.min(smallest, ratio);
       if (k < 3) {
         assertRatio(ratios[k].bondStrengthRatio, 1 / indices[k].bondFailureIndex, 1e-12, `bond above ply ${k + 1}`);
@@ -222,7 +232,9 @@ for (const theory of ["Hill", "Hoffman", "TsaiWu", "StrainTheory"])
       }
     }
     assert.ok(Number.isNaN(ratios[3].bondStrengthRatio), "the top ply has no bond above it");
-    assertRatio(indices[3].elementFailureIndex, largest, 1e-12, "the element index is the largest index");
+    if (theory === "StrainTheory")
+      assert.ok(new Set(indices.map((row) => row.failureMode)).size >= 2, "the plies of the stack fail in several modes");
+    assertRatio(indices[3].elementFailureIndex, largest, 1e-12, "the element index is the largest magnitude of an index");
     assertRatio(ratios[3].elementStrengthRatio, smallest, 1e-12, "the element ratio is the smallest ratio");
   });
 

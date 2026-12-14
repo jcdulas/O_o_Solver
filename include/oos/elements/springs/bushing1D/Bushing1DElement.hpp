@@ -17,6 +17,10 @@
 // stress SA·f, axial strain SE·e, plastic strain 0, failed 0; BushProp1D: SA, SE the stress and strain recovery
 // coefficients). C, the viscous damping, plays no part in SOL 101, 103, 105. The data contract has no force table of
 // Bushing1D (the stress table holds the force).
+//
+// Volume (computeVolumes, the strain energy density of the ESE output): the length L from GA to GB times the area that
+// the stress coefficient gives, the stress SA·f being that of the force f on an area 1/|SA|: V = L/|SA|. None (0, no
+// density) without SA, for a grounded bush or one of zero length.
 // The stiffness, mass and recovery rates of K, M, SA and SE are closed form.
 //
 // Not supported, refused by check(): the nonlinear groups of BushProp1D (SHOCKA, SPRING, DAMPER, GENER: field groups
@@ -70,6 +74,8 @@ public:
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
+    [[nodiscard]] bool computeVolumes(const ElementBatchView& view, ElementRange range,
+                                      std::span<double> volumes) const override;
     [[nodiscard]] std::vector<std::string> outputColumns(ElementOutput output) const override;
     void recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                  const NodalDisplacements& displacements, ElementResultBlock& block) const override;

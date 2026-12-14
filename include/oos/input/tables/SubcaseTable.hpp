@@ -51,6 +51,11 @@ public:
     // std::invalid_argument for a row out of range.
     [[nodiscard]] std::optional<std::int32_t> deformationSetAtRow(std::int64_t row) const;
 
+    // The number of modes a subcase of normal modes takes with ModeRepetition (effective, the global section's
+    // inherited), or nothing when it gives none or the table has no modeRepetition column (an O_o_Model before
+    // contract 76). Throws std::invalid_argument for a subcase that does not exist.
+    [[nodiscard]] std::optional<std::int32_t> modeRepetition(std::int32_t subcase) const;
+
     // The row of a subcase, or -1 when there is none.
     [[nodiscard]] std::int64_t findRow(std::int32_t subcase) const;
 

@@ -26,8 +26,11 @@ namespace oos::assembly
 //   terms of each direction's centre of gravity,
 //   Irr − [[m2 z2² + m3 y3², −m3 x3 y3, −m2 x2 z2], [., m1 z1² + m3 x3², −m1 y1 z1], [., ., m1 y1² + m2 x2²]],
 //   printed with the products of inertia as +Σ m·x·y (the opposite sign of the tensor terms of MO);
-// - I(Q), its principal moments, and Q, the principal axes (row i the axis of I(Q)_i in the S axes), each axis placed
-//   at the S axis it is closest to and oriented with that component positive.
+// - I(Q), the principal moments, and Q, the principal axes of the tensor (column k the axis of I(Q)_k in the S axes):
+//   one cyclic sweep of Jacobi rotations of the tensor over the pairs (1,2), (1,3), (2,3), each rotation of positive
+//   tangent t = 1/(θ + √(θ² + 1)), θ = (I_qq − I_pp)/(2·I_pq), so that a rotation may exchange two axes; I(Q) the
+//   diagonal the sweep leaves. This is the order, the orientation and the precision of the table of the format (the
+//   products the sweep leaves are of the order of a product squared over a difference of moments).
 //
 // Thread-safety: an immutable value.
 struct GridPointWeight

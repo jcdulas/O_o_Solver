@@ -86,7 +86,8 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
   combined displacements, which keeps every column exact without a per-family rule.
 - `StiffnessRecovery`: the outputs that come from the element stiffness matrices: GPFORCE (`−(K_e·u_e − f_e,T)` per
   element and grid point) and ESE (energy, percentage of the total, density, and a subtotal row of element ID
-  100000000 per element type). The element matrices are computed a wave of ranges at a time on the pool and their
+  100000000 per element type; under a thermal load the energy is the element's share of the potential energy,
+  `½·u_eᵀ·K_e·u_e − u_eᵀ·f_e,T`, negative for an element free to expand). The element matrices are computed a wave of ranges at a time on the pool and their
   forces used in element order; `strainEnergies` computes the energies of many vectors (the modes) with each element's
   stiffness computed once for a group of them.
 - `QuantityMap`: a linear map from element table values to declared quantities, with `combineUnitValues` to combine

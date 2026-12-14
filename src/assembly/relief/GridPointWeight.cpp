@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <utility>
 
 namespace oos::assembly
 {
@@ -22,6 +24,68 @@ base::Mat3 blockOf(const base::MatN<6>& m, std::size_t row, std::size_t column)
         for (std::size_t j = 0; j < 3; ++j)
             block(i, j) = m(row + i, column + j);
     return block;
+}
+
+// A product of inertia at most this fraction of the larger of its two moments is zero for the principal axes: it is
+// round-off of a model whose axes are already principal, and a rotation by it could exchange two axes (see below).
+constexpr double ZERO_PRODUCT_TOLERANCE = 1.0e-12;
+
+// The pairs of axes of one cyclic sweep, in the order the rotations are made.
+constexpr std::array<std::pair<std::size_t, std::size_t>, 3> SWEEP_PAIRS = {{{0, 1}, {0, 2}, {1, 2}}};
+
+// One rotation of the cyclic Jacobi method that zeroes m(p, q): m ← Jᵀ·m·J, axes ← axes·J, J the identity but for
+// J(p,p) = J(q,q) = c, J(p,q) = s, J(q,p) = −s. Its tangent is t = 1/(θ + √(θ² + 1)) with θ = (m(q,q) − m(p,p)) /
+// (2·m(p,q)), always positive: the rotation of Numerical Recipes (Press et al., 3rd ed., §11.1) without its sign of θ,
+// which keeps the angle under 45°. Here a negative θ turns the pair by more than 45°, and the two axes change places.
+void rotatePositively(base::Mat3& m, base::Mat3& axes, std::size_t p, std::size_t q)
+{
+    const double apq = m(p, q);
+    if (std::abs(apq) <= ZERO_PRODUCT_TOLERANCE * std::max(std::abs(m(p, p)), std::abs(m(q, q))))
+        return;
+    const double theta = (m(q, q) - m(p, p)) / (2.0 * apq);
+    // √(θ² + 1) − θ for a negative θ is the same tangent without the cancellation of θ + √(θ² + 1).
+    const double root = std::hypot(theta, 1.0);
+    const double t = theta >= 0.0 ? 1.0 / (theta + root) : root - theta;
+    const double r = std::hypot(t, 1.0);
+    const double c = 1.0 / r;
+    const double s = std::isinf(t) ? 1.0 : t / r;
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        const double mkp = m(k, p);
+        const double mkq = m(k, q);
+        m(k, p) = c * mkp - s * mkq;
+        m(k, q) = s * mkp + c * mkq;
+    }
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        const double mpk = m(p, k);
+        const double mqk = m(q, k);
+        m(p, k) = c * mpk - s * mqk;
+        m(q, k) = s * mpk + c * mqk;
+    }
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        const double vkp = axes(k, p);
+        const double vkq = axes(k, q);
+        axes(k, p) = c * vkp - s * vkq;
+        axes(k, q) = s * vkp + c * vkq;
+    }
+}
+
+// The principal axes of an inertia tensor (its products of inertia −Σ m·x·y, the sign of MO) as the table of the
+// grid point weight generator gives them: one cyclic sweep of the rotations above over the pairs (1,2), (1,3), (2,3)
+// of the tensor, starting from the S axes. Column k of `axes` is the axis of `values[k]`, the diagonal term the sweep
+// leaves at k. The sweep sets the order and the orientation of the axes the table holds; the products it leaves are
+// of the order of the square of a product over the difference of two moments, and are not swept again (the table
+// holds the result of one sweep: a second one, with these rotations, could exchange axes again).
+void tablePrincipalAxes(const base::Mat3& tensor, base::Mat3& axes, std::array<double, 3>& values)
+{
+    base::Mat3 m = tensor;
+    axes = base::Mat3::identity();
+    for (const auto& [p, q] : SWEEP_PAIRS)
+        rotatePositively(m, axes, p, q);
+    for (std::size_t k = 0; k < 3; ++k)
+        values[k] = m(k, k);
 }
 
 // The eigenvectors of a symmetric 3 × 3 matrix as the rows of a rotation, each placed at the axis of its largest
@@ -101,16 +165,17 @@ GridPointWeight GridPointWeight::fromRigidBodyMass(const base::MatN<6>& rigidBod
     transfer(0, 1) = transfer(1, 0) = -m3 * c3[0] * c3[1];
     transfer(0, 2) = transfer(2, 0) = -m2 * c2[0] * c2[2];
     transfer(1, 2) = transfer(2, 1) = -m1 * c1[1] * c1[2];
-    weight.inertia = mrr;
-    weight.inertia -= transfer;
+    base::Mat3 tensor = mrr;
+    tensor -= transfer;
+    // The principal axes Q are those of the tensor, the products of inertia with the sign of MO.
+    tablePrincipalAxes(tensor, weight.principalAxes, weight.principalInertia);
     // The grid point weight generator's convention: I(S) holds the products of inertia as Σ m·x·y, the opposite sign
-    // of the tensor terms of MO (MO(4,5) = −Σ m·x·y while I(S)(2,3) = +Σ m·y·z about the centre of gravity), and its
-    // principal axes Q come from that matrix.
+    // of the tensor terms of MO (MO(4,5) = −Σ m·x·y while I(S)(2,3) = +Σ m·y·z about the centre of gravity).
+    weight.inertia = tensor;
     for (std::size_t i = 0; i < 3; ++i)
         for (std::size_t j = 0; j < 3; ++j)
             if (i != j)
                 weight.inertia(i, j) = -weight.inertia(i, j);
-    principalRows(weight.inertia, weight.principalAxes, weight.principalInertia);
     return weight;
 }
 

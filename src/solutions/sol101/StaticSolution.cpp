@@ -1851,7 +1851,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         if (plan.of(output::OutputKind::StrainEnergy).isRequested)
             stiffnessRecovery.strainEnergy(subcase.label, state.elementDisplacementsOrAll(),
                                            plan.of(output::OutputKind::StrainEnergy), budget, elementTables,
-                                           cancellation);
+                                           cancellation, temperatureView);
         // The stabilisation of the elements against the strain energy of the case, ½ uᵀ K u = ½ u·(p + q) with the
         // applied loads p and the support forces q (the forces of the relations do no work). Not for a case with
         // temperatures, whose loads are not all in p, nor for a model with entities or a vector that is not the whole

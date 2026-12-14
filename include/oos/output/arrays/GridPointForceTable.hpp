@@ -21,7 +21,9 @@ namespace oos::output
 //                           set ID, the rows of a point summing to the single row;
 //                           StiffnessRecovery::NodalState::mpcRelations),
 //   one row per element connected, the force the element exerts on the grid point, −(K_e·u_e − f_e,thermal),
-//   total                   their sum, zero to round-off (the equilibrium of the grid point).
+//   total                   their sum, zero to round-off (the equilibrium of the grid point); for a mode of an
+//                           eigenvalue solution (analysis "modes", its step and eigenvalue), the mass of the grid
+//                           point times its acceleration, −λ·M·φ, which no row lists.
 // The row labels: the grid point (ids), the element (elementIds, 0 for the other rows) and its name (texts
 // "elementName": the fixed rows above, or the result element type of the element's family, "Bar2", "ShellQuad4");
 // names index a small dictionary whose first entries are FIXED_ROW_NAMES.
@@ -36,6 +38,8 @@ struct GridPointForceTable
 
     std::int32_t subcase = 1;
     std::string analysis = "static";
+    std::int32_t step = 0;   // the mode of a table of an eigenvalue solution (1, 2, ...), 0 in statics
+    double eigenvalue = 0.0; // the eigenvalue of that mode
     std::vector<std::string> names;             // the dictionary of element names, bounded by the element types
     base::BudgetedBuffer<std::int32_t> nodeIds; // one per row
     base::BudgetedBuffer<std::int32_t> elementIds;

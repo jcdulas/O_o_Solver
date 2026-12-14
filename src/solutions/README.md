@@ -131,10 +131,12 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   the analysis set is assembled, and the outputs that need Kgg or Mgg (the constraint forces, the modal effective
   mass, the grid point weight) are not produced, which an information diagnostic says.
 - `common/ModeRecovery`: the tables of one mode (eigenvectors, SinglePointConstr and MultiPointConstr forces from the residual
-  Kgg·φ − λ·Mgg·φ, or Kgg·φ + λ·K_d·φ for a buckling shape, element stresses, strains, forces, ESE), stamped with the
-  analysis, the mode number (`step`) and the eigenvalue.
+  Kgg·φ − λ·Mgg·φ, or Kgg·φ + λ·K_d·φ for a buckling shape, element stresses, strains, forces, ESE, and with the full
+  path's constrained system the grid point forces, whose total at a grid point is its mass times its acceleration,
+  −λ·M·φ), stamped with the analysis, the mode number (`step`) and the eigenvalue.
 - `sol103/ModesSolution` (its class comment lists the steps): the subcases grouped by constraints and method, one
-  block Lanczos solve per group (`linalg::SparsePencil`, `BlockLanczos`), the eigenvalue table (λ, radians, cycles,
+  block Lanczos solve per group, whose subcases share its modes in turn (the k-th subcase the k-th mode, the last
+  every mode left; the eigenvalue table and MEFFMASS on the first subcase of the group) (`linalg::SparsePencil`, `BlockLanczos`), the eigenvalue table (λ, radians, cycles,
   generalised mass s², generalised stiffness s²·λ), MEFFMASS (participation factors, effective masses, effective
   weights and fractions about the Node= point, the effective mass matrix Σ pᵢᵀ·pᵢ / mᵢ), Parameter WeightReferenceNode, the output volume checked before the recovery. FreeBodySupport is not separated as an r
   set (a warning: the rigid-body modes come from the free stiffness). The element stiffness matrices of the

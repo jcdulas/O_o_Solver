@@ -99,6 +99,18 @@ std::optional<std::int32_t> SubcaseTable::contactTableAtRow(std::int64_t row) co
     return m_reader.values<std::int32_t>("contactSelection", base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
 }
 
+std::optional<std::int32_t> SubcaseTable::modeRepetition(std::int32_t subcase) const
+{
+    const std::int64_t row = findRow(subcase);
+    if (row < 0)
+        throw std::invalid_argument(
+            base::concatenate({"subcase ", std::to_string(subcase),
+                               " is not in the Case Control of the model; give a subcase of the model"}));
+    if (!m_reader.hasColumn("modeRepetition") || !m_reader.validity("modeRepetition").isValid(row))
+        return std::nullopt;
+    return m_reader.values<std::int32_t>("modeRepetition", base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
+}
+
 std::optional<std::int32_t> SubcaseTable::deformationSetAtRow(std::int64_t row) const
 {
     if (row < 0 || row >= rowCount())

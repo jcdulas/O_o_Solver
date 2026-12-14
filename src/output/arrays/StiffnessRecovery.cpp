@@ -209,6 +209,7 @@ void forEachElementForce(const assembly::ElementSet& set, const assembly::DofMap
 struct RangeEnergies
 {
     elements::ElementMatrixBlock block;
+    elements::ElementVectorBlock thermal; // the thermal loads of the range, when the energies have temperatures
     std::vector<double> energies;  // bounded by the range × the columns of a group
     std::vector<double> force;     // one element's K_e·u_e
     std::vector<std::size_t> dofs; // one element's g-set DOFs
@@ -216,10 +217,15 @@ struct RangeEnergies
 
 void computeRangeEnergies(const elements::ElementFamily& family, const elements::ElementBatchView& view,
                           elements::ElementRange range, const assembly::DofMap& dofMap,
-                          linalg::ConstDenseMatrixView vectors, RangeEnergies& out)
+                          linalg::ConstDenseMatrixView vectors, const elements::ElementTemperatures* temperatures,
+                          RangeEnergies& out)
 {
     out.block.clear();
     family.computeStiffness(view, range, out.block);
+    out.thermal.clear();
+    if (temperatures != nullptr && !family.isThermallyInert())
+        family.computeThermalLoads(view, range, *temperatures, out.thermal);
+    std::size_t nextThermal = 0;
     const std::size_t columns = vectors.columns;
     out.energies.assign(out.block.size() * columns, 0.0);
     for (std::size_t i = 0; i < out.block.size(); ++i)
@@ -247,16 +253,34 @@ void computeRangeEnergies(const elements::ElementFamily& family, const elements:
                 energy += u[out.dofs[r]] * out.force[r];
             out.energies[i * columns + j] = 0.5 * energy;
         }
+        // With a thermal load: E = ½·uᵀ·K_e·u − uᵀ·f_e,T (StiffnessRecovery.hpp).
+        while (nextThermal < out.thermal.size() && out.thermal.elementRow(nextThermal) < out.block.elementRow(i))
+            ++nextThermal;
+        while (nextThermal < out.thermal.size() && out.thermal.elementRow(nextThermal) == out.block.elementRow(i))
+        {
+            const std::span<const elements::ElementDof> thermalDofs = out.thermal.dofs(nextThermal);
+            const std::span<const double> loads = out.thermal.values(nextThermal);
+            for (std::size_t j = 0; j < columns; ++j)
+            {
+                const double* u = vectors.pointer(0, j);
+                double work = 0.0;
+                for (std::size_t t = 0; t < thermalDofs.size(); ++t)
+                    work += u[static_cast<std::size_t>(dofMap.dofOf(thermalDofs[t]))] * loads[t];
+                out.energies[i * columns + j] -= work;
+            }
+            ++nextThermal;
+        }
     }
 }
 
 // Calls visit(batchIndex, row, energies) for each element with a stiffness, in batch and row order, energies[j] its
-// strain energy ½·u_jᵀ·K_e·u_j under column j of `vectors` (g × columns): each element's stiffness computed once for
-// every column, the ranges of a wave on the pool (as forEachElementForce), visited in order.
+// strain energy ½·u_jᵀ·K_e·u_j under column j of `vectors` (g × columns), less u_jᵀ·f_e,T with `temperatures`: each
+// element's stiffness computed once for every column, the ranges of a wave on the pool (as forEachElementForce),
+// visited in order.
 template <typename Visit>
 void forEachElementEnergies(const assembly::ElementSet& set, const assembly::DofMap& dofMap,
-                            linalg::ConstDenseMatrixView vectors, const base::CancellationToken* cancellation,
-                            base::ThreadPool* pool, Visit&& visit)
+                            linalg::ConstDenseMatrixView vectors, const elements::ElementTemperatures* temperatures,
+                            const base::CancellationToken* cancellation, base::ThreadPool* pool, Visit&& visit)
 {
     const std::size_t threads = pool != nullptr ? pool->threadCount() : 1;
     const std::size_t columns = vectors.columns;
@@ -284,7 +308,7 @@ void forEachElementEnergies(const assembly::ElementSet& set, const assembly::Dof
             {
                 const std::int64_t begin = first + static_cast<std::int64_t>(r) * length;
                 computeRangeEnergies(family, batch.view, {begin, std::min(rows, begin + length)}, dofMap, vectors,
-                                     wave[r]);
+                                     temperatures, wave[r]);
             };
             if (pool != nullptr && ranges > 1)
                 pool->runBatch(ranges, compute);
@@ -870,13 +894,14 @@ GridPointForceTable StiffnessRecovery::pointForceTable(std::int32_t subcase, con
 void StiffnessRecovery::strainEnergy(std::int32_t subcase, std::span<const double> displacements,
                                      const OutputRequestPlan& request, base::MemoryBudget& budget,
                                      std::vector<ElementResultTable>& tables,
-                                     const base::CancellationToken* cancellation) const
+                                     const base::CancellationToken* cancellation,
+                                     const elements::ElementTemperatures* temperatures) const
 {
     requireGSize(displacements, static_cast<std::size_t>(m_dofMap->gSetSize()), "displacements");
     std::vector<std::vector<ElementResultTable>> ofVector;
     strainEnergies(subcase,
                    {displacements.data(), displacements.size(), 1, std::max<std::size_t>(1, displacements.size())},
-                   request, budget, ofVector, cancellation);
+                   request, budget, ofVector, cancellation, 0, temperatures);
     for (ElementResultTable& table : ofVector.front())
         tables.push_back(std::move(table));
 }
@@ -884,7 +909,8 @@ void StiffnessRecovery::strainEnergy(std::int32_t subcase, std::span<const doubl
 void StiffnessRecovery::strainEnergies(std::int32_t subcase, linalg::ConstDenseMatrixView vectors,
                                        const OutputRequestPlan& request, base::MemoryBudget& budget,
                                        std::vector<std::vector<ElementResultTable>>& tables,
-                                       const base::CancellationToken* cancellation, std::size_t largestGroup) const
+                                       const base::CancellationToken* cancellation, std::size_t largestGroup,
+                                       const elements::ElementTemperatures* temperatures) const
 {
     const auto gSize = static_cast<std::size_t>(m_dofMap->gSetSize());
     if (vectors.columns > 0 && vectors.rows != gSize)
@@ -921,7 +947,7 @@ void StiffnessRecovery::strainEnergies(std::int32_t subcase, linalg::ConstDenseM
         base::BudgetedBuffer<double> energies(budget, elementCount * width, "element strain energies");
         std::vector<double> totals(width, 0.0); // bounded by the group
         forEachElementEnergies(
-            *m_set, *m_dofMap, vectors.block(0, firstVector, vectors.rows, width), cancellation, m_pool,
+            *m_set, *m_dofMap, vectors.block(0, firstVector, vectors.rows, width), temperatures, cancellation, m_pool,
             [&](std::size_t batchIndex, std::int64_t row, std::span<const double> energy)
             {
                 const std::size_t at = (firstOfBatch[batchIndex] + static_cast<std::size_t>(row)) * width;

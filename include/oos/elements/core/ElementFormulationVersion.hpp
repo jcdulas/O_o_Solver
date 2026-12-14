@@ -59,7 +59,10 @@ namespace oos::elements
 //   transverse shear in a direction only when every one of its plies is, a ply with a blank G1Z or G2Z adding no
 //   shear flexibility (one such ply made the laminate rigid before); a ShellQuad8 or ShellTria6 without shear
 //   material on the in-plane shear modulus of its bending material in the material axes (the term of the element
-//   axes before, which turned with the element).
-inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 12;
+//   axes before, which turned with the element);
+// - 13: the lumped mass of a Bar2 is two point masses, without the rotary inertia ρ·I1, ρ·I2 of its section, and that
+//   of a Beam2 two point masses with the polar inertia ρ·(I1 + I2) of its section alone (both inertias kept in the
+//   coupled masses).
+inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 13;
 
 } // namespace oos::elements
