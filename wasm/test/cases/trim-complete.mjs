@@ -213,15 +213,20 @@ test("a control surface scheduled on the angle of attack and the Mach number tak
   assert.ok(Math.abs(both.value - 0.3 * ANGLE / 0.1) < 1e-15, `${both.value}`);
 });
 
-test("a trim with control surfaces refuses a dynamic table, which may give their limits; another ignores it", () => {
+test("a trim answers the request of the monitor points with its own loads, and says nothing of it", () => {
+  const run = withRun(plateWing({ caseLines: ["MonitorPointOutput;All"] }), (r) => r);
+  assert.ok(!run.diagnostics.some((d) => d.code === "output-not-produced" && /MonitorPointOutput/.test(d.message)),
+    JSON.stringify(run.diagnostics));
+  assert.ok(run.aeroelastic.subcases[0].monitorLoads.length > 0);
+});
+
+test("a dynamic table no control surface names is ignored by a trim, with or without control surfaces", () => {
   const table = "TableDynamic1;10;;;0.;0.3;100.;0.3;EndTable";
-  // No control surface: the table acts on nothing the trim reads.
-  const ignored = withRun(plateWing({ extra: [table] }), (run) => run);
-  const warning = ignored.diagnostics.find((d) => d.code === "ignored-card" && d.card === "TableDynamic1");
-  assert.ok(warning, JSON.stringify(ignored.diagnostics));
-  // A flap: its deflection limits may be that table against the dynamic pressure, which the trim does not follow.
-  assert.throws(() => withRun(plateWing({ extra: [...FLAP, table] }), () => null),
-    /TableDynamic1 may give the deflection limits of an AeroControlSurface/);
+  for (const extra of [[table], [...FLAP, table]]) {
+    const ignored = withRun(plateWing({ extra }), (run) => run);
+    const warning = ignored.diagnostics.find((d) => d.code === "ignored-card" && d.card === "TableDynamic1");
+    assert.ok(warning, JSON.stringify(ignored.diagnostics));
+  }
 });
 
 test("a schedule whose table is not one deflection per angle and Mach number is refused, naming its list", () => {
@@ -306,6 +311,22 @@ test("with TrimRedundantRule RollMoment the free flaps share the lift along thei
   const least = withRun(slidingWing(LIMITED_FLAPS), (r) => r.aeroelastic.subcases[0]);
   const leastIn = least.variables.find((variable) => variable.label === "In").value;
   assert.ok(Math.abs(leastIn - valueOf("In")) > 1e-3 * Math.abs(leastIn));
+});
+
+test("the position limits of a flap may be tables against the dynamic pressure, taken at that of the trim", () => {
+  // At the dynamic pressure of the trim, 10, the tables of the inboard flap give -0.4 and 0.4, halfway between their
+  // points: the trim of the constant limits -0.4 and 0.4.
+  const tables = ["TableDynamic1;20;;;0.;-0.6;20.;-0.2;EndTable", "TableDynamic1;21;;;0.;0.6;20.;0.2;EndTable"];
+  const fromTables = ["AeroControlSurface;80;In;7;24;;;;;;;;;;;20;21", LIMITED_FLAPS[1], ...tables];
+  const run = withRun(rollMomentWing(fromTables), (r) => r);
+  assert.ok(!run.diagnostics.some((d) => d.card === "TableDynamic1"), JSON.stringify(run.diagnostics));
+  const [trim] = run.aeroelastic.subcases;
+  assert.deepEqual(Array.from(trim.positionLimits), [-0.4, 0.4, -0.2, 0.2]);
+  const constant = withRun(rollMomentWing(LIMITED_FLAPS), (r) => r.aeroelastic.subcases[0]);
+  const valueOf = (subcase, label) => subcase.variables.find((variable) => variable.label === label).value;
+  for (const label of ["In", "Out"])
+    assert.ok(Math.abs(valueOf(trim, label) - valueOf(constant, label)) < 1e-12 * Math.abs(valueOf(constant, label)),
+      `${label}: ${valueOf(trim, label)} against ${valueOf(constant, label)}`);
 });
 
 test("with TrimRedundantRule RollMoment a limit the flaps pass is reported, not held", () => {

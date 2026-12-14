@@ -3,6 +3,7 @@
 #include "oos/aero/trim/TrimCase.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
+#include "oos/base/math/TableInterpolation.hpp"
 #include "oos/input/contract/TableRole.hpp"
 
 #include <algorithm>
@@ -49,6 +50,37 @@ std::optional<std::vector<std::int32_t>> boxListItems(const input::ModelSnapshot
     return items;
 }
 
+// The card of the tables of the position limits, and the code of a logarithmic axis on it (TableAxis of O_o_Model).
+constexpr const char* LIMIT_TABLE_CARD = "TableDynamic1";
+constexpr std::uint8_t LOG_AXIS = 1;
+
+// The table of a position limit of the AeroControlSurface `label`: the TableDynamic1 `tableId` of the snapshot
+// (`field` names the limit in the messages). Throws SolverError when the snapshot has no such table: this version
+// reads the limits of a TableDynamic1 only.
+TrimVariables::LimitTable limitTableOf(const input::ModelSnapshot& snapshot, std::int32_t tableId,
+                                       const std::string& label, const char* field)
+{
+    const input::CardTable* table = snapshot.findAeroCardTable(LIMIT_TABLE_CARD);
+    const std::span<const std::int32_t> ids = table != nullptr ? table->ids() : std::span<const std::int32_t>{};
+    const auto found = std::find(ids.begin(), ids.end(), tableId);
+    if (found == ids.end())
+        throw base::SolverError(base::concatenate(
+            {"AeroControlSurface ", label, ": expected the TableDynamic1 ", std::to_string(tableId), " of its ", field,
+             " among the card tables of the model, found none; a table of a position limit is a "
+             "TableDynamic1 in this version: add the card, or give the limit as a value"}));
+    const auto row = static_cast<std::size_t>(found - ids.begin());
+    const base::ContractReader& reader = table->reader();
+    TrimVariables::LimitTable limit;
+    limit.id = tableId;
+    const std::span<const double> pressures = reader.lists<double>("x")[static_cast<std::int64_t>(row)];
+    const std::span<const double> limits = reader.lists<double>("y")[static_cast<std::int64_t>(row)];
+    limit.pressures.assign(pressures.begin(), pressures.end());
+    limit.limits.assign(limits.begin(), limits.end());
+    limit.isLogPressure = reader.values<std::uint8_t>("xAxisKind", base::NullPolicy::Allow)[row] == LOG_AXIS;
+    limit.isLogLimit = reader.values<std::uint8_t>("yAxisKind", base::NullPolicy::Allow)[row] == LOG_AXIS;
+    return limit;
+}
+
 // The hinge line of a component of an AeroControlSurface: the y axis of its rectangular system `frameId` (`field`
 // names it in the messages), in the aerodynamic frame, and its origin.
 struct HingeLine
@@ -78,6 +110,26 @@ bool isAerodynamicRigidBody(std::string_view label)
 }
 
 } // namespace
+
+std::pair<double, double> TrimVariables::ControlSurface::positionLimitsAt(double dynamicPressure) const
+{
+    const auto valueOf = [&](const std::optional<LimitTable>& limitTable, double constant)
+    {
+        if (!limitTable)
+            return constant;
+        std::string problem;
+        const std::optional<double> value =
+            base::interpolatedTable(limitTable->pressures, limitTable->limits, dynamicPressure,
+                                    limitTable->isLogPressure, limitTable->isLogLimit, problem);
+        if (!value)
+            throw base::SolverError(
+                base::concatenate({"AeroControlSurface ", label, ": the TableDynamic1 ", std::to_string(limitTable->id),
+                                   " of a position limit has no value at the dynamic pressure ",
+                                   std::to_string(dynamicPressure), ": ", problem}));
+        return *value;
+    };
+    return {valueOf(positionLowerTable, positionLower), valueOf(positionUpperTable, positionUpper)};
+}
 
 TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroReference& reference,
                              const AeroBoxes& boxes)
@@ -114,6 +166,13 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
         const base::ValidityView hasUpperPosition = limitValidity("positionUpper");
         const base::ValidityView hasLowerMoment = limitValidity("hingeMomentLower");
         const base::ValidityView hasUpperMoment = limitValidity("hingeMomentUpper");
+        // The IDs of the tables of the position limits (TQLLIM, TQULIM), in the tables that give them; 0 for none.
+        const auto tableIdOf = [&](const char* name, std::int64_t row) -> std::int32_t
+        {
+            if (!table.hasColumn(name) || !table.validity(name).isValid(row))
+                return 0;
+            return table.values<std::int32_t>(name, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
+        };
         // A value of a limit column when the row has one (a NaN, O_o_Model's blank real, counts as none).
         const auto limitOf = [](std::span<const double> column, const base::ValidityView& validity,
                                 std::int64_t row) -> std::optional<double>
@@ -150,6 +209,12 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
             surface.positionUpper = limitOf(upperPositions, hasUpperPosition, row).value_or(DEFAULT_POSITION_LIMIT);
             surface.hingeMomentLower = limitOf(lowerMoments, hasLowerMoment, row);
             surface.hingeMomentUpper = limitOf(upperMoments, hasUpperMoment, row);
+            if (const std::int32_t tableId = tableIdOf("positionLowerTableId", row); tableId != 0)
+                surface.positionLowerTable =
+                    limitTableOf(snapshot, tableId, surface.label, "lower position limit (lowerLimitTableId)");
+            if (const std::int32_t tableId = tableIdOf("positionUpperTableId", row); tableId != 0)
+                surface.positionUpperTable =
+                    limitTableOf(snapshot, tableId, surface.label, "upper position limit (upperLimitTableId)");
             const HingeLine firstLine = hingeLineOf(snapshot, reference, frameIds[index], surface.label, "frameId1");
             surface.hinge = firstLine.direction;
             surface.hingeOrigin = firstLine.origin;

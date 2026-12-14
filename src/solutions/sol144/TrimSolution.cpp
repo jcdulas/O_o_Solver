@@ -44,6 +44,10 @@ std::size_t TrimResults::loadIndex(base::EntityId id, bool hinge) const
 namespace
 {
 
+// The output requests a trim answers in results of its own: the monitor points of integrated loads, whose loads every
+// subcase gives (TrimSubcaseResult::monitorLoads).
+constexpr std::array<std::string_view, 1> GIVEN_BY_TRIM = {"MonitorPointOutput"};
+
 // The counter of a new stage of the run ("assembly", "aerodynamics", "condensation", "factorisation", "flexibility",
 // "trim"), or null without a monitor.
 base::ProgressCounter* beginStage(ProgressMonitor* monitor, const char* stage, std::uint64_t total)
@@ -58,10 +62,11 @@ void advance(base::ProgressCounter* counter) noexcept
 }
 
 // The limits of the trim of a subcase and the weights of its objective when its control surfaces are redundant
-// (aero::TrimLimits): the position limits of each AeroControlSurface, its weight 1 / δ_max² (δ_max the larger of its
-// two limits in magnitude), and a row per surface with a hinge moment limit: its moment for a unit value of each
-// variable (`momentsOfVariable`: the hinge moments of every surface for the variable of an index of the case) and the
-// part of it that does not depend on the variables (`fixedMoments`, one per surface).
+// (aero::TrimLimits): the position limits of each AeroControlSurface at the dynamic pressure of the case (those of its
+// tables, ControlSurface::positionLimitsAt), its weight 1 / δ_max² (δ_max the larger of its two limits in magnitude),
+// and a row per surface with a hinge moment limit: its moment for a unit value of each variable (`momentsOfVariable`:
+// the hinge moments of every surface for the variable of an index of the case) and the part of it that does not depend
+// on the variables (`fixedMoments`, one per surface).
 aero::TrimLimits limitsOf(const aero::TrimCase& trimCase, const aero::TrimVariables& variables,
                           const std::function<std::vector<double>(std::size_t)>& momentsOfVariable,
                           std::span<const double> fixedMoments, base::MemoryBudget& budget)
@@ -78,9 +83,10 @@ aero::TrimLimits limitsOf(const aero::TrimCase& trimCase, const aero::TrimVariab
         const std::optional<std::size_t> x = trimCase.find(surfaces[s].label);
         if (!x)
             continue;
-        limits.lower[*x] = surfaces[s].positionLower;
-        limits.upper[*x] = surfaces[s].positionUpper;
-        const double largest = std::max(std::abs(surfaces[s].positionLower), std::abs(surfaces[s].positionUpper));
+        const auto [lower, upper] = surfaces[s].positionLimitsAt(trimCase.dynamicPressure);
+        limits.lower[*x] = lower;
+        limits.upper[*x] = upper;
+        const double largest = std::max(std::abs(lower), std::abs(upper));
         limits.weights[*x] = largest > 0.0 ? 1.0 / (largest * largest) : 1.0;
         if (surfaces[s].hingeMomentLower || surfaces[s].hingeMomentUpper)
             limited.push_back(s);
@@ -364,8 +370,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             trimCases.emplace_back();
             divergenceCases.emplace_back();
             controlSchedules.emplace_back();
-            plans.push_back(
-                output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink, m_options.cornerResults));
+            plans.push_back(output::OutputPlan::forSubcase(snapshot, subcase.tableId, caseSink, m_options.cornerResults,
+                                                           GIVEN_BY_TRIM));
             plans.back().addRequired(m_options.requiredOutputs);
             if (subcase.isCombination)
             {
@@ -1766,6 +1772,11 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                             trimCase.settings[x].kind, trimCase.settings[x].state, values[x]});
             result.isRedundant = trimSolution.isRedundant;
             result.limitsReached = trimSolution.atLimit;
+            for (const aero::TrimVariables::ControlSurface& surface : variables.controlSurfaces())
+            {
+                const auto [lower, upper] = surface.positionLimitsAt(trimCase.dynamicPressure);
+                result.positionLimits.push_back({lower, upper});
+            }
             result.printsPressures = plans[s].isAeroPressureRequested();
             result.printsForces = plans[s].isAeroForceRequested();
             // The trimmed pressures of the lattice (`latticePressures`: with those given beside them, unless they are

@@ -211,7 +211,8 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
         for card in ("AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroController",
                      "AeroTrimLink", "AeroDivergence", "AeroControlSchedule", "AeroFactorList", "AeroDownwash",
                      "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation3",
-                     "AeroRigidSpline", "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2"):
+                     "AeroRigidSpline", "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2",
+                     "TableDynamic1"):
             if counts.get(card):
                 builder.card("aero", card, deck.card_table(card))
         # The monitor points the model declares, with what each one sums or follows resolved.

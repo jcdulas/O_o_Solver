@@ -119,7 +119,10 @@ one of **least control surface deflection**: it minimises the sum of the squares
 surfaces, each divided by its largest allowed deflection (the larger of its two position limits in magnitude, π/2
 by default), within
 
-- the position limits of the control surfaces (`deflectionLowerLimit`, `deflectionUpperLimit`), and
+- the position limits of the control surfaces (`deflectionLowerLimit`, `deflectionUpperLimit`, or the
+  `TableDynamic1` of `lowerLimitTableId` and `upperLimitTableId` in their place: the limit at the dynamic pressure of
+  the subcase, linear between two points of the table and along its first or last two points beyond them; another
+  form of table is refused, naming the surface), and
 - their hinge moment limits (`hingeMomentLowerLimit`, `hingeMomentUpperLimit`).
 
 The free variables that are not control surfaces (an angle of attack, an acceleration) cost nothing and are found
@@ -587,6 +590,7 @@ of the air alone. A surface whose list is missing is left out with a warning (`m
 | `pressures`, `boxForces`, `boxMoments` | `pressures`, `box_forces`, `box_moments` | The trimmed pressure coefficient, normal force and moment of each box |
 | `supportAccelerations` | | The accelerations of the supported degrees of freedom |
 | `isRedundant`, `limitsReached` | `is_redundant`, `limits_reached` | A redundant trim and the limits it sits on |
+| `positionLimits` | `position_limits` | The position limits of each control surface at the dynamic pressure of the subcase, lower and upper |
 | `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points |
 | `monitorDisplacements` | `monitor_displacements` | The six displacements of each `MonitorDisplacement` |
 | `chordCoefficients` | `chord_coefficients` | Cn and Cm of each strip of each `MonitorChordNormalCoeffs`, rigid and elastic restrained |

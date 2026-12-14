@@ -313,7 +313,8 @@ OutputPlan OutputPlan::everything()
 }
 
 OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int32_t subcase,
-                                  base::DiagnosticSink& sink, std::optional<bool> cornerResults)
+                                  base::DiagnosticSink& sink, std::optional<bool> cornerResults,
+                                  std::span<const std::string_view> givenByAnalysis)
 {
     constexpr std::array<OutputKind, 3> ELEMENT_KINDS{OutputKind::Stress, OutputKind::Strain, OutputKind::Force};
     // A Case Control without any output request (a model built in memory, a snapshot without the table) gives every
@@ -403,6 +404,9 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
             continue;
         }
         const std::optional<OutputKind> kind = kindOf(request.request);
+        if (!kind &&
+            std::find(givenByAnalysis.begin(), givenByAnalysis.end(), request.request) != givenByAnalysis.end())
+            continue; // the analysis answers it in results of its own
         if (!kind)
         {
             sink.report(requestProblem(base::Severity::Warning, "output-not-produced", subcase,

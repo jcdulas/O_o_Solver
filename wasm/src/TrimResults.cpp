@@ -182,6 +182,10 @@ val trimResultsObject(const solutions::TrimResults& results)
         for (const std::string& name : source.limitsReached)
             limitsReached.call<void>("push", name);
         item.set("limitsReached", limitsReached);
+        std::vector<double> limits;
+        for (const auto& surfaceLimits : source.positionLimits)
+            limits.insert(limits.end(), surfaceLimits.begin(), surfaceLimits.end());
+        item.set("positionLimits", numbers(limits));
         auto monitors = val::array();
         for (std::size_t i = 0; i < source.monitorLoads.size(); ++i)
         {

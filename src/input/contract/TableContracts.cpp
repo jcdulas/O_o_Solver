@@ -353,14 +353,17 @@ TableContract contractOf(TableRole role)
         // O_o_Model controlSurfacesTable: one row per AeroControlSurface; frameId1 the system whose y axis is the
         // hinge line of its first component, boxes the boxes of its AeroBoxList cards; effectiveness EFF; refChord and
         // refArea CREFC and CREFS, the reference values of its hinge moment coefficient; the position and hinge moment
-        // limits PLLIM, PULIM, HMLLIM, HMULIM (null for none); structureNodes1 and structureNodes2 the grid points of
-        // its components (AeroControlSurfaceNodes), structureNodeCount null when a list of theirs is missing.
+        // limits PLLIM, PULIM, HMLLIM, HMULIM (null for none); positionLowerTableId and positionUpperTableId the tables
+        // of the position limits against the dynamic pressure, TQLLIM and TQULIM (null for none; data contract 77);
+        // structureNodes1 and structureNodes2 the grid points of its components (AeroControlSurfaceNodes),
+        // structureNodeCount null when a list of theirs is missing.
         return tableOf(
             role,
             {required("id", INT32), required("label", UTF8), required("frameId1", INT32), required("frameId2", INT32),
              required("aeroListId2", INT32), required("effectiveness", FLOAT64), optional("refChord", FLOAT64),
              optional("refArea", FLOAT64), optional("positionLower", FLOAT64), optional("positionUpper", FLOAT64),
              optional("hingeMomentLower", FLOAT64), optional("hingeMomentUpper", FLOAT64),
+             optional("positionLowerTableId", INT32), optional("positionUpperTableId", INT32),
              optional("aeroListId1", INT32), required("boxes", INT32_LIST), optional("structureNodeCount", INT64),
              optional("structureNodes1", INT32_LIST), optional("structureNodes2", INT32_LIST)});
     case TableRole::TrimCases:

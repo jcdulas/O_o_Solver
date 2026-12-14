@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace oos::aero
@@ -46,11 +47,22 @@ public:
         bool isControlSurface = false;
     };
 
+    // A table of a position limit against the dynamic pressure (a TableDynamic1 of AeroControlSurface TQLLIM or
+    // TQULIM): its ID, its points (the dynamic pressure, the limit in radians) and whether each axis is logarithmic.
+    struct LimitTable
+    {
+        std::int32_t id = 0;
+        std::vector<double> pressures;
+        std::vector<double> limits;
+        bool isLogPressure = false;
+        bool isLogLimit = false;
+    };
+
     // An AeroControlSurface: its ID and label, its hinge line (the y axis of CID1 through its origin, in the
     // aerodynamic frame), its effectiveness, the reference chord and area of its hinge moment coefficient (CREFC,
-    // CREFS), its position and hinge moment limits (PLLIM, PULIM default to ±π/2; no hinge moment limit by default) and
-    // its boxes: those of its first component (ALID1), then those of its second (ALID2) when it has one, which turn
-    // about the hinge line of CID2.
+    // CREFS), its position and hinge moment limits (PLLIM, PULIM default to ±π/2, or the tables TQLLIM and TQULIM in
+    // their place; no hinge moment limit by default) and its boxes: those of its first component (ALID1), then those of
+    // its second (ALID2) when it has one, which turn about the hinge line of CID2.
     struct ControlSurface
     {
         std::int32_t id = 0;
@@ -64,6 +76,9 @@ public:
         double referenceArea = 1.0;
         double positionLower = -DEFAULT_POSITION_LIMIT;
         double positionUpper = DEFAULT_POSITION_LIMIT;
+        // The tables of the position limits, which replace positionLower and positionUpper where the card gives them.
+        std::optional<LimitTable> positionLowerTable;
+        std::optional<LimitTable> positionUpperTable;
         std::optional<double> hingeMomentLower;
         std::optional<double> hingeMomentUpper;
         std::vector<std::size_t> boxes; // bounded by the boxes of the surface's AeroBoxList
@@ -82,6 +97,10 @@ public:
         bool hasAllStructureNodes = true;
 
         [[nodiscard]] bool hasSecondComponent() const noexcept { return secondBegin < boxes.size(); }
+        // The position limits at a dynamic pressure: lower, upper. A table gives its value there, linear between two
+        // points and along its first or last two points beyond them (base::interpolatedTable). Throws SolverError for a
+        // table that has no value there (a logarithmic axis at a dynamic pressure not above zero).
+        [[nodiscard]] std::pair<double, double> positionLimitsAt(double dynamicPressure) const;
         // The hinge line the box at `position` of `boxes` turns about, and a point of it.
         [[nodiscard]] const base::Vec3& hingeAt(std::size_t position) const noexcept
         {

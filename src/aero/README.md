@@ -88,7 +88,8 @@ the folders in that order, which is the order in which the pieces depend on one 
 ## `trim/`
 
 - `TrimVariables`: the normalwash of a unit value of AngleOfAttack, SideSlip, RollRate, PitchRate, YawRate and of each AeroControlSurface (linear
-  downwash; the boxes of a second component turn about the hinge line of its own system).
+  downwash; the boxes of a second component turn about the hinge line of its own system), and the limits of each
+  control surface, its position limits at a dynamic pressure from the TableDynamic1 of TQLLIM and TQULIM.
 - `RigidStabilityDerivatives`: the rigid, unsplined stability and control derivatives of the trim listing, in the
   reference frame.
 - `TrimCase`: the trim case of a subcase from `aeroTrimCasesTable` (Mach, Q, AEQR, the variables and their states) and

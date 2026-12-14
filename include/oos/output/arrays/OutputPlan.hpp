@@ -99,10 +99,13 @@ public:
     // The plan of the subcase `subcase` (its ID in the Case Control tables; 0 the global section of a deck without
     // SUBCASE). cornerResults: the corner rows of the shells asked by the caller of the analysis, whatever the
     // requests write (true: with them; false: the centre rows only); not given, the requests decide, and a model in
-    // MixedHybridFormulation writes them unless a request says CENTER.
+    // MixedHybridFormulation writes them unless a request says CENTER. `givenByAnalysis`: the requests (by their
+    // neutral names) the analysis answers in results of its own, which the plan takes without a warning (the monitor
+    // points of a trim); another request with no table of the plan is reported (output-not-produced).
     [[nodiscard]] static OutputPlan forSubcase(const input::ModelSnapshot& snapshot, std::int32_t subcase,
                                                base::DiagnosticSink& sink,
-                                               std::optional<bool> cornerResults = std::nullopt);
+                                               std::optional<bool> cornerResults = std::nullopt,
+                                               std::span<const std::string_view> givenByAnalysis = {});
     // The plan used without a requests table.
     [[nodiscard]] static OutputPlan everything();
 

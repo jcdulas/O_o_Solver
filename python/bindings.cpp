@@ -524,8 +524,10 @@ py::dict results(api::AnalysisOutput&& run)
                          "box_forces"_a = view(s.boxForces, owner), "box_moments"_a = view(s.boxMoments, owner),
                          // A trim with redundant control surfaces, and what sits on one of its limits.
                          "is_redundant"_a = s.isRedundant, "limits_reached"_a = s.limitsReached,
-                         "monitor_loads"_a = monitorLoads, "monitor3_loads"_a = monitor3Loads,
-                         "monitor_displacements"_a = displacements, "chord_coefficients"_a = coefficients));
+                         // The position limits of each control surface at the dynamic pressure of the subcase.
+                         "position_limits"_a = s.positionLimits, "monitor_loads"_a = monitorLoads,
+                         "monitor3_loads"_a = monitor3Loads, "monitor_displacements"_a = displacements,
+                         "chord_coefficients"_a = coefficients));
         }
         // The strips of each MonitorChordNormalCoeffs: their boxes from the leading edge, the middle of the leading
         // edge in the aerodynamic frame, the chord and the area.

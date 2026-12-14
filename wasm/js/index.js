@@ -116,7 +116,7 @@ const AERO_TABLES = ["aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", 
   "aeroTrimCasesTable", "splinesTable", "splineNodes"];
 const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroSplineEquation3: "id", AeroRigidSpline: "id",
   AeroSurfaceSpline1: "id", AeroSurfaceSpline4: "id", AeroBodyProp2: "id",
-  AeroBoxList: "id",
+  AeroBoxList: "id", TableDynamic1: "id",
   AeroRigidTrimVariable: "id", AeroController: "id", AeroTrimLink: "id", AeroDivergence: "id",
   AeroControlSchedule: "id", AeroFactorList: "id", AeroControlVector: "id", AeroDownwash: "controlVectorId",
   AeroPressureVector: "controlVectorId", AeroForceVector: "controlVectorId" };

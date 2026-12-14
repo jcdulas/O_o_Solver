@@ -433,6 +433,9 @@ export interface TrimSubcaseResult {
   // A trim with more free variables than supported DOFs: the smallest control surface deflections within the limits,
   // and what sits on a limit (the labels of the variables, "the hinge moment of <label>").
   isRedundant: boolean; limitsReached: string[];
+  // The position limits of each control surface at the dynamic pressure of the subcase, lower then upper (those of
+  // its tables against the dynamic pressure, or its constant limits).
+  positionLimits: Float64Array;
   monitorLoads: { name: string; loads: Float64Array }[];
   monitor3Loads: { name: string; loads: Float64Array }[];
   // Each MonitorDisplacement: T1, T2, T3, R1, R2, R3 along and about the axes of its CD, relative to the supports;

@@ -5,6 +5,7 @@
 #include "oos/elements/fasteners/PiercingInterpolation.hpp"
 #include "oos/elements/shells/Laminate.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
+#include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/ConstraintTable.hpp"
 #include "oos/input/tables/ParamTable.hpp"
 #include "oos/solutions/common/MaterialTemperatures.hpp"
@@ -28,9 +29,9 @@ namespace
 //
 // The tables of one variable (TableDynamic1 to 5, TableMaterial1 to 4) are definitions: they act through the cards
 // that name them, the dynamic loads, the frequency-dependent properties and the temperature-dependent materials,
-// which a linear analysis ignores or refuses card by card. The fields of the cards it reads that may name one are
-// refused where they are read (isTableOfControlSurfaceLimits, the bounds of a DesignConstr, a DesignConstants
-// constant).
+// which a linear analysis ignores or refuses card by card. The fields of the cards it reads that may name one are read
+// or refused where they are read (the position limits of a control surface, aero::TrimVariables; the bounds of a
+// DesignConstr, a DesignConstants constant).
 constexpr std::array<std::string_view, 34> IGNORED_CARDS{
     "AeroLabelList",        "BucklingEigenMethod", "BushPropFreq",   "ComplexEigenMethod", "ComplexEigenPoles",
     "DamperDofInline",      "DamperDofProperty",   "DamperProp",     "DamperPropFreq",     "DamperScalarInline",
@@ -44,6 +45,7 @@ static_assert(std::is_sorted(IGNORED_CARDS.begin(), IGNORED_CARDS.end()));
 constexpr std::string_view DYNAMIC_TABLE_PREFIX = "TableDynamic";
 constexpr std::string_view MATERIAL_TABLE_PREFIX = "TableMaterial";
 constexpr std::string_view CONTROL_SURFACE_CARD = "AeroControlSurface";
+constexpr std::string_view LIMIT_TABLE_CARD = "TableDynamic1"; // the form of the tables of position limits read
 
 bool isTableOfOneVariable(std::string_view card) noexcept
 {
@@ -58,12 +60,39 @@ bool holdsCard(const input::ModelSnapshot& snapshot, std::string_view card)
                        [&](const input::SourceCard& source) { return source.card == card && source.count > 0; });
 }
 
-// A dynamic table may give the deflection limits of a control surface against the dynamic pressure. The table of
-// the control surfaces O_o_Model gives has no limit for such a surface, as for one with blank limits, so the trim
-// cannot tell them apart: with control surfaces in the model the dynamic tables are refused, not ignored.
+// A dynamic table may give the deflection limits of a control surface against the dynamic pressure (TQLLIM, TQULIM).
+// The table of the control surfaces names them (data contract 77) and the trim reads them, TableDynamic1 alone
+// (aero::TrimVariables). Of an earlier contract that table has no limit for such a surface, as for one with blank
+// limits, so the trim cannot tell them apart: there the dynamic tables are refused, not ignored, with control surfaces
+// in the model.
+bool namesLimitTables(const input::ModelSnapshot& snapshot)
+{
+    if (!snapshot.hasTable(input::TableRole::ControlSurfaces))
+        return false;
+    const base::ContractReader& table = snapshot.aeroTable(input::TableRole::ControlSurfaces);
+    return table.hasColumn("positionLowerTableId") && table.hasColumn("positionUpperTableId");
+}
+
 bool isTableOfControlSurfaceLimits(const input::ModelSnapshot& snapshot, std::string_view card, bool readsAeroCards)
 {
-    return readsAeroCards && card.starts_with(DYNAMIC_TABLE_PREFIX) && holdsCard(snapshot, CONTROL_SURFACE_CARD);
+    return readsAeroCards && card.starts_with(DYNAMIC_TABLE_PREFIX) && holdsCard(snapshot, CONTROL_SURFACE_CARD) &&
+           !namesLimitTables(snapshot);
+}
+
+// Whether a TableDynamic1 of the model is a table of a position limit the trim reads: it is then no ignored card.
+bool isReadLimitTable(const input::ModelSnapshot& snapshot, std::string_view card, bool readsAeroCards)
+{
+    if (!readsAeroCards || card != LIMIT_TABLE_CARD || !namesLimitTables(snapshot))
+        return false;
+    const base::ContractReader& table = snapshot.aeroTable(input::TableRole::ControlSurfaces);
+    for (const char* column : {"positionLowerTableId", "positionUpperTableId"})
+    {
+        const base::ValidityView valid = table.validity(column);
+        for (std::int64_t row = 0; row < table.rowCount(); ++row)
+            if (valid.isValid(row))
+                return true;
+    }
+    return false;
 }
 
 // A PARAM the input format defines but that changes nothing in this version (by its neutral name), with the reason
@@ -273,6 +302,8 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             refusals.push_back(std::move(diagnostic));
             continue;
         }
+        if (isReadLimitTable(snapshot, diagnostic.card, readsAeroCards))
+            continue;
         if (isTableOfControlSurfaceLimits(snapshot, diagnostic.card, readsAeroCards))
         {
             diagnostic.message =

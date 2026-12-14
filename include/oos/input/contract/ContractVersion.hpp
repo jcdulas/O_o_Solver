@@ -11,8 +11,9 @@ namespace oos::input
 {
 
 // The reader contracts this solver has been built and tested against. Contract 76 uses descriptive element types,
-// identical in model records and result containers, and gives the ModeRepetition of each subcase.
-inline constexpr std::array<std::int64_t, 1> ACCEPTED_DATA_CONTRACT_VERSIONS{76};
+// identical in model records and result containers, and gives the ModeRepetition of each subcase; contract 77 adds the
+// tables of the position limits of the control surfaces.
+inline constexpr std::array<std::int64_t, 2> ACCEPTED_DATA_CONTRACT_VERSIONS{76, 77};
 
 // The first contract whose grid point force tables may carry a multipoint constraint force row per relation and grid
 // point: a reader of an earlier contract would take a split row for an element's row and drop its force from a cut, so

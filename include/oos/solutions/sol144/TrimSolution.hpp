@@ -153,6 +153,9 @@ struct TrimSubcaseResult
     std::vector<double> boxForces;            // q·Δcp·A of each box along its normal, at its center (AEROF T3)
     std::vector<double> boxMoments;           // its moment about the spanwise axis of the box at its center (AEROF R2)
     std::vector<double> hingeMoments;         // the trimmed hinge moment of each AeroControlSurface
+    // The position limits of each AeroControlSurface at the dynamic pressure of the subcase: lower, upper (those of its
+    // tables, or its constant limits; TrimResults::surfaces order).
+    std::vector<std::array<double, 2>> positionLimits;
     std::vector<double> supportAccelerations; // ü_r of each FreeBodySupport DOF, in model units
     // A trim with more free variables than supported DOFs (redundant control surfaces): the values are those of the
     // smallest weighted deflections within the limits (aero::TrimSystem), and `limitsReached` names what sits on a
