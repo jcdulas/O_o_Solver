@@ -601,6 +601,15 @@ two inertial columns beside the three of the air: restrained, the inertia of the
 supports (an acceleration variable alone), over q; unrestrained, that of the acceleration its loads give the free
 body. A surface whose list is missing is left out with a warning (`monitor-unresolved`).
 
+In a design, the derivative of such a hinge moment is that of its two parts. With H = H_air − L(M·D_r·ü_r), L the
+hinge moment of a load on the grid points of the list, M the mass, D_r the support modes and ü_r the support
+accelerations, a design variable v gives dH/dv = dH_air/dv − L(∂M/∂v·D_r·ü_r) − Σ_k L(M·D_r·e_k)·dü_k/dv: the change of
+the mass at the trimmed accelerations, and the change of the accelerations the trim derivative gives (zero for an
+acceleration the trim case fixes). Along the dynamic pressure q only the air's part is a product of q: its derivative
+adds H_air/q, and the inertia changes through dü_r/dq alone. The Hessian-vector products of a design that weights
+such a hinge moment difference the native gradients (`usesTrimTangents` false): the second derivatives of the
+inertial part are not taken.
+
 ## Results of a trim subcase
 
 | JavaScript | Python | Meaning |
@@ -653,8 +662,7 @@ solved for, the one `appliedLoads` gives in a trim). Another analysis reports th
 - `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`.
 - On the condensed path: the force vectors of a trim whose design derivatives are asked for, or beside the
   `EnforcedMotionConstr` of its load set.
-- In a design: the derivatives of a redundant trim, and of a trim whose control surfaces have the inertia of their grid
-  points (`AeroControlSurfaceNodes`) in their hinge moments; along a shape, those of a free trim, of a trim with
-  applied or thermal loads or force vectors, and of a divergence pressure; a repeated divergence root.
+- In a design: the derivatives of a redundant trim; along a shape, those of a free trim, of a trim with applied or
+  thermal loads or force vectors, and of a divergence pressure; a repeated divergence root.
 
 Each is refused with a message that names the card or the subcase.

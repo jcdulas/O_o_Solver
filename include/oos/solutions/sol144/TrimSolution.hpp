@@ -157,8 +157,9 @@ struct TrimSubcaseResult
     std::vector<double> boxForces;            // q·Δcp·A of each box along its normal, at its center (AEROF T3)
     std::vector<double> boxMoments;           // its moment about the spanwise axis of the box at its center (AEROF R2)
     // The trimmed hinge moment of each AeroControlSurface: of the air on its boxes, less that of the inertia of the
-    // grid points of its AeroControlSurfaceNodes lists.
+    // grid points of its AeroControlSurfaceNodes lists, which `inertialHingeMoments` gives (zero without them).
     std::vector<double> hingeMoments;
+    std::vector<double> inertialHingeMoments;
     // The position limits of each AeroControlSurface at the dynamic pressure of the subcase: lower, upper (those of its
     // tables, or its constant limits; TrimResults::surfaces order).
     std::vector<std::array<double, 2>> positionLimits;
@@ -241,6 +242,9 @@ struct TrimResults
     std::vector<TrimSubcaseResult> subcases; // the subcases with a trim (TrimSelection), in the order solved
     // The subcases with a divergence analysis (DivergenceSelection), in the order solved.
     std::vector<DivergenceSubcaseResult> divergence;
+    // Whether a control surface has the grid points of an AeroControlSurfaceNodes, whose inertia its hinge moment
+    // takes away.
+    bool hasSurfaceStructure = false;
     std::vector<std::int32_t> boxIds;        // the boxes of `pressures`, in that order
     std::vector<std::string> surfaces;       // the AeroControlSurface labels of the hinge moments, in that order
     // The AeroControlSurface of `surfaces`: their hinge reference values and limits (the results report them).

@@ -59,6 +59,10 @@ std::optional<std::map<std::size_t, CaseWeights>> trimWeights(
         const auto type = definition->definition().type;
         if (isTrimLoadType(type))
         {
+            // The second derivatives of the inertia of the structural grid points of the control surfaces are not
+            // taken: such a hinge moment takes the differences of the native gradients.
+            if (type == ResponseType::HingeMoment && evaluation.analysis.trim->hasSurfaceStructure)
+                return false;
             const auto index = evaluation.analysis.trim->loadIndex(label.entity, type == ResponseType::HingeMoment);
             selected.loads.push_back({type, index, weight});
             return true;

@@ -160,6 +160,9 @@ void TrimItems::prepare()
         direction.motions = vectors.motions;
         direction.stiffnessLoad = base::BudgetedBuffer<double>(*m_in.budget, gSize, "trim stiffness pseudo-loads");
         direction.inertialLoad = base::BudgetedBuffer<double>(*m_in.budget, gSize, "trim inertial pseudo-loads");
+        if (direction.isState && m_linearisation->hasInertialHinges())
+            direction.hingeMassLoad =
+                base::BudgetedBuffer<double>(*m_in.budget, gSize, "trim hinge inertial pseudo-loads");
     }
 }
 
@@ -241,15 +244,19 @@ void TrimItems::addElement(std::size_t quantity, const elements::ElementFamily& 
             for (std::size_t i = 0; i < n; ++i)
             {
                 double product = 0.0;
+                double ofMotion = 0.0; // of the motion alone, for the hinge moments
                 for (std::size_t j = 0; j < n; ++j)
                 {
                     const auto dof = static_cast<std::size_t>(dofs[j]);
                     double motion = direction.motions[dof];
+                    ofMotion += mass.values[i * n + j] * motion;
                     if (direction.isState && !m_appliedAccelerations[s].empty())
                         motion -= m_appliedAccelerations[s][dof];
                     product += mass.values[i * n + j] * motion;
                 }
                 direction.inertialLoad[static_cast<std::size_t>(dofs[i])] -= m_weightToMass[s] * product;
+                if (!direction.hingeMassLoad.empty())
+                    direction.hingeMassLoad[static_cast<std::size_t>(dofs[i])] -= m_weightToMass[s] * ofMotion;
             }
             direction.isTouched = true;
         }
@@ -341,8 +348,14 @@ void TrimItems::finishQuantity(std::size_t quantity, const LinearisedItems& line
                                        item.type != ResponseType::AeroPressureCoefficient &&
                                        item.type != ResponseType::AeroPressure;
                             }))
+            {
                 m_linearisation->recoverLoadDerivative(direction.subcase, derivative,
                                                        m_in.trim->subcases[direction.subcase].dynamicPressure);
+                // the hinge moments less the inertia of the structural grid points of the control surfaces
+                if (!direction.hingeMassLoad.empty())
+                    m_linearisation->addInertialHingeDerivative(direction.subcase, derivative,
+                                                                direction.hingeMassLoad.span());
+            }
             if (preload != m_preloadRates.end())
                 preload->second(quantity, derivative.displacements);
             m_solves += hasStatic ? 2 : 1;
@@ -359,9 +372,12 @@ void TrimItems::finishQuantity(std::size_t quantity, const LinearisedItems& line
                         item.type != ResponseType::AeroPressureCoefficient)
                     {
                         const auto& base = m_in.trim->subcases[direction.subcase];
-                        // d(q Cp)/dq = Cp + q dCp/dq. The same product rule holds for every resultant.
-                        m_byQuantity[{k, quantity}] +=
-                            trimLoadValue(item.type, base, item.component, base.dynamicPressure) / base.dynamicPressure;
+                        // d(q Cp)/dq = Cp + q dCp/dq. The same product rule holds for every resultant of the air: a
+                        // hinge moment less its inertia, which is no product of q (its change is in the derivative).
+                        double value = trimLoadValue(item.type, base, item.component, base.dynamicPressure);
+                        if (item.type == ResponseType::HingeMoment && item.component < base.inertialHingeMoments.size())
+                            value += base.inertialHingeMoments[item.component];
+                        m_byQuantity[{k, quantity}] += value / base.dynamicPressure;
                     }
                 }
             for (std::size_t k = 0; k < m_staticItems.size(); ++k)
@@ -386,6 +402,7 @@ void TrimItems::finishQuantity(std::size_t quantity, const LinearisedItems& line
         }
         std::fill(direction.stiffnessLoad.data(), direction.stiffnessLoad.data() + direction.stiffnessLoad.size(), 0.0);
         std::fill(direction.inertialLoad.data(), direction.inertialLoad.data() + direction.inertialLoad.size(), 0.0);
+        std::fill(direction.hingeMassLoad.data(), direction.hingeMassLoad.data() + direction.hingeMassLoad.size(), 0.0);
         direction.isTouched = false;
         direction.changesPressure = false;
         direction.transfer.reset();

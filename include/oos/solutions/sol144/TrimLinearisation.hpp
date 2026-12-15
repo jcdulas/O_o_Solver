@@ -121,6 +121,16 @@ public:
                                                           bool unrestrained) const;
     void recoverLoadDerivative(std::size_t subcase, StateDerivative& derivative, double dynamicPressure) const;
 
+    // Whether a control surface has structural grid points (AeroControlSurfaceNodes), whose inertia its hinge moment
+    // takes away: H = H_air − L(M·D_r·ü_r), L the hinge moment of a load on those points.
+    [[nodiscard]] bool hasInertialHinges() const noexcept;
+    // Adds to the hinge moments of `derivative` (those of the air, recoverLoadDerivative) the derivative of their
+    // inertial part, dH = L(−∂M·D_r·ü_r) − Σ_k L(M·D_r·e_k)·dü_k: `massLoad` −∂M·D_r·ü_r, the change of the inertial
+    // loads of the trimmed accelerations alone (no applied load, no gravity), and the support accelerations of the
+    // derivative. Nothing without structural grid points.
+    void addInertialHingeDerivative(std::size_t subcase, StateDerivative& derivative,
+                                    std::span<const double> massLoad) const;
+
     struct CoefficientDerivative
     {
         std::array<double, 6> coefficients{};

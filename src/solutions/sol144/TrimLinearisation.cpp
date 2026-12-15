@@ -455,6 +455,34 @@ void TrimLinearisation::recoverLoadDerivative(std::size_t subcase, StateDerivati
         derivative.hingeMoments[s] += hinges[s];
 }
 
+bool TrimLinearisation::hasInertialHinges() const noexcept
+{
+    return std::any_of(m_state->surfaceStructurePoints.begin(), m_state->surfaceStructurePoints.end(),
+                       [](const std::vector<std::size_t>& points) { return !points.empty(); });
+}
+
+void TrimLinearisation::addInertialHingeDerivative(std::size_t subcase, StateDerivative& derivative,
+                                                   std::span<const double> massLoad) const
+{
+    constexpr std::size_t HINGE_MOMENT_AXIS = 4; // the moment about the hinge line, y of the component's system
+    const trim::TrimSubcaseState& state = m_state->subcases.at(subcase);
+    const trim::AeroSide& side = *m_state->sides[state.side];
+    const std::size_t r = derivative.supportAccelerations.size();
+    const std::size_t surfaces = m_state->surfaceStructurePoints.size();
+    if (derivative.hingeMoments.size() < surfaces || state.inertialHinges.size() < surfaces * r)
+        return;
+    for (std::size_t surface = 0; surface < surfaces; ++surface)
+    {
+        double moment = 0.0;
+        if (!massLoad.empty())
+            for (const std::size_t point : m_state->surfaceStructurePoints[surface])
+                moment += side.monitors[point].loadsOfStructure(massLoad)[HINGE_MOMENT_AXIS];
+        for (std::size_t k = 0; k < r; ++k)
+            moment -= state.inertialHinges[surface * r + k] * derivative.supportAccelerations[k];
+        derivative.hingeMoments[surface] += moment;
+    }
+}
+
 TrimLinearisation::StateDerivative TrimLinearisation::stateDerivative(
     std::size_t subcase, std::span<const double> stiffnessLoad, std::span<const double> inertialLoad,
     bool withDisplacements, base::MemoryBudget& budget, const TransferRate* transfer)

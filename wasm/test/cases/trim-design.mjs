@@ -259,6 +259,33 @@ test("the design derivatives of a trim move a scheduled control surface along th
   [1, 2, 3, 7, 8].forEach((id) => assertMoves(gradients, id));
 });
 
+// The trailing edge grid points as the structure of the flap (with the mass at the tip among them): its hinge moment
+// is that of the air on its boxes less that of their inertia, whose mass moves with the thickness and the density.
+const FLAP_NODES = Array.from({ length: SPAN_CELLS + 1 }, (_, j) => nodeOf(CHORD_CELLS, j));
+const FLAP_STRUCTURE = [`IdListSet1;61;${FLAP_NODES.join(";")}`, "AeroControlSurfaceNodes;5;Flap;61"];
+// The sliding wing with its flap structure, the acceleration given (the angle of attack free) or free (the angle
+// given): the second moves the acceleration, and the inertia of the flap with it, along the design.
+const flapWing = (freeAcceleration) => {
+  const text = slidingWing({ trim: ["Flap", 0.05], extra: [...FLAP, ...FLAP_STRUCTURE] });
+  return freeAcceleration ? text.replace("RigidAccelZ;1;Flap;0.05", "AngleOfAttack;0.05;Flap;0.05") : text;
+};
+const HINGE_RESPONSES = [{ id: 7, type: "HingeMoment", attributeA: 80 },
+  { id: 8, type: "Displacement", attributeA: 3, targets: [TIP_NODE] }];
+
+test("the design derivatives of a hinge moment take away the inertia of the structure of its control surface", () => {
+  for (const freeAcceleration of [false, true]) {
+    const gradients = checkGradients(flapWing(freeAcceleration), { ...WING, responses: HINGE_RESPONSES });
+    [7, 8].forEach((id) => assertMoves(gradients, id));
+  }
+  // Along the dynamic pressure the air's part is a product of q, the inertia's is not.
+  checkGradients(flapWing(true), {
+    variables: [WING_VARIABLES[0], { id: 2, initialValue: PRESSURE, lower: 5, upper: 20 }],
+    relations: [THICKNESS, { id: 2, targetKind: "trim", targetCard: "AeroTrim", targetId: 5,
+      field: "dynamicPressure", terms: [{ variableId: 2, coefficient: 1 }] }],
+    responses: HINGE_RESPONSES,
+  });
+});
+
 // A king post under the trailing edge: two rods from the root and from the tip to a grid point below the middle of the
 // span, and the post from there up to the wing, of a material that expands. The three make the truss statically
 // indeterminate (two rods alone would let their joint move freely): heated, they bend the wing, by forces E·A·α·ΔT
@@ -485,6 +512,9 @@ const SECOND_DERIVATIVE_CASES = [
       `${TIP_NODE};10.`] }),
   { variables: [WING_VARIABLES[0], { id: 2, initialValue: 0.01, lower: 0.005, upper: 0.02 }],
     relations: [THICKNESS, ROD_AREA], responses: wingResponses() }, WING_WEIGHTS, false],
+  // The inertia of the structure of a control surface in its hinge moment: not in the trim tangents either.
+  ["the structure of a control surface", () => flapWing(true), { ...WING_THICKNESS, responses: HINGE_RESPONSES },
+    { 7: [1], 8: [10] }, false],
   ["enforced displacements", () => slidingWing({ caseLines: ["StaticLoadSelection;9"],
     extra: [0, 1, 2].map((i) => `EnforcedMotionConstr;9;${nodeOf(i, 0)};5;0.01`) }),
   { ...WING_THICKNESS, responses: wingResponses() }, WING_WEIGHTS, true],

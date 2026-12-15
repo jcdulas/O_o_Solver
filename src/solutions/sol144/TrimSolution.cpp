@@ -550,14 +550,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             surfaceStructurePoints[s].push_back(results.monitorPoints.size());
             results.monitorPoints.push_back(std::move(hinge));
         }
-        // The design derivatives of the hinge moments take the air on the boxes alone.
-        if (m_options.keepsLinearisation && !surfaceStructurePoints[s].empty())
-            throw base::SolverError(base::concatenate(
-                {"AeroControlSurfaceNodes of the control surface ", surface.label,
-                 ": the design derivatives of a trim whose control surfaces have the inertia of their grid points in "
-                 "their hinge moments are not supported by this version; remove the card, or leave the trim subcases "
-                 "out of the design"}));
+        results.hasSurfaceStructure = results.hasSurfaceStructure || !surfaceStructurePoints[s].empty();
     }
+    kept->surfaceStructurePoints = surfaceStructurePoints;
     // The MonitorDisplacement and the strips of the MonitorChordNormalCoeffs.
     results.monitorDisplacements = m_options.monitorDisplacements;
     for (const std::unique_ptr<AeroSide>& side : kept->sides)
@@ -1924,6 +1919,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 const std::vector<double> inertia = inertialHingesOf(result.supportAccelerations);
                 for (std::size_t surface = 0; surface < inertia.size(); ++surface)
                     result.hingeMoments[surface] -= inertia[surface];
+                result.inertialHingeMoments = inertia;
             }
             {
                 std::vector<double> boxForces(n, 0.0); // bounded by the boxes
@@ -2195,6 +2191,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 for (std::size_t k = 0; k < r; ++k)
                     for (std::size_t dof = 0; dof < gSize; ++dof)
                         state.supportMotion[dof] += structure->supportModes()(dof, k) * result.supportAccelerations[k];
+                state.inertialHinges = inertialHinges;
                 kept->subcases.push_back(std::move(state));
             }
             results.subcases.push_back(std::move(result));

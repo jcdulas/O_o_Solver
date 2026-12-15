@@ -1124,6 +1124,9 @@ struct TrimSubcaseState
     std::vector<double> supportAccelerations;          // ü_r of the trimmed state
     std::vector<double> displacements;                 // u_g of the trimmed state
     std::vector<double> supportMotion;                 // D_r·ü_r
+    // The hinge moment of the inertial loads M·D_r of a unit acceleration of each support DOF on the structural grid
+    // points of each control surface (surfaces × r, zero without them): what the hinge moments take away.
+    std::vector<double> inertialHinges;
     // The vectors of the elastic coefficients of a variable (TrimLinearisation::coefficientState), by
     // (variable, unrestrained), made at the first call.
     std::map<std::pair<std::size_t, bool>, std::pair<std::vector<double>, std::vector<double>>> coefficientStates;
@@ -1166,6 +1169,8 @@ struct TrimLinearisation::State
     std::vector<std::unique_ptr<trim::TrimGroup>> groups;
     std::vector<trim::TrimSubcaseState> subcases;
     std::vector<trim::DivergenceSubcaseState> divergences;
+    // The structural hinge moment points of each control surface, by their place among the monitor points of a side.
+    std::vector<std::vector<std::size_t>> surfaceStructurePoints;
 };
 
 } // namespace oos::solutions

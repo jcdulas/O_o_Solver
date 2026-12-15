@@ -121,6 +121,9 @@ private:
         std::span<const double> motions;            // w
         base::BudgetedBuffer<double> stiffnessLoad; // −∂K/∂v·u of the current quantity (g set)
         base::BudgetedBuffer<double> inertialLoad;  // −∂M/∂v·w
+        // −∂M/∂v·w alone, for the inertial part of the hinge moments (a state direction of a model whose control
+        // surfaces have structural grid points; empty otherwise): w less no applied acceleration, no other load.
+        base::BudgetedBuffer<double> hingeMassLoad;
         bool isTouched = false;
         bool changesPressure = false;
         std::optional<solutions::TrimLinearisation::TransferRate> transfer;
