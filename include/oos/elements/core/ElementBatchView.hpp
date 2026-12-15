@@ -73,8 +73,9 @@ public:
     {
         return input::carriesLoadsOnOffsets(snapshot().offsetDefinition());
     }
-    // Whether the differential stiffness of an offset element is formed (LoadRecoveryOffsets, ElemOffsetZ); under
-    // ElemOffsetsOnly it is not and an offset element is refused in a buckling analysis: input::OffsetDefinition.
+    // Whether the differential stiffness of an offset shell is formed (LoadRecoveryOffsets, ElemOffsetZ); under
+    // ElemOffsetsOnly it is not and an offset shell is refused in a buckling analysis: input::OffsetDefinition. The
+    // bars and beams form theirs either way (ElementFamily::turnsOffsetsInDifferentialStiffness).
     [[nodiscard]] bool hasOffsetDifferentialStiffness() const noexcept
     {
         return input::carriesLoadsOnOffsets(snapshot().offsetDefinition());

@@ -124,7 +124,8 @@ coupling derivatives that would disappear if the zero-valued off-diagonal entry 
 
 For released end DOFs r and retained DOFs a, the completion map is `C_ra = -inverse(K_rr) K_ra`. Its first and
 mixed derivatives are carried through the condensation, rather than freezing the release map at the base section.
-The geometric stiffness uses `C^T Kd(N) C`, so it includes both the axial-force rate and the release-map rates.
+The geometric stiffness uses `C^T Kd(f) C`, f the six forces of the preload at each end, so it includes the rates of
+the axial force, of the shear forces, of both bending moments and of the torque, and the release-map rates.
 Fixed grid rotations and offsets are applied with the ordinary element transforms.
 
 Mass is affine in the station section values at fixed density. Unit-density structural matrices and zero-density

@@ -777,11 +777,44 @@ std::array<double, ShellTria3::DOFS> ShellTria3::thermalLoads(const Geometry& ge
     return loads;
 }
 
+template <typename T>
+ShellTria3::PreloadForces<T> ShellTria3::preloadForces(const Geometry& geometry,
+                                                       const PlateConstitutive<T>& constitutive,
+                                                       const std::array<T, NODES>& thickness,
+                                                       const PlateThermalStrain& thermal,
+                                                       const std::array<double, DOFS>& d)
+{
+    // The fibres enter the stresses only.
+    const CentreRecoveryOperator<T, DOFS> centre =
+        recovery(geometry, constitutive, thickness, std::array<T, 2>{}, thermal);
+    PreloadForces<T> forces{};
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        forces[0][i] = centre(centre_row::MEMBRANE_FORCE + i, DOFS);
+        for (std::size_t k = 0; k < DOFS; ++k)
+            forces[0][i] += centre(centre_row::MEMBRANE_FORCE + i, k) * d[k];
+    }
+    return forces;
+}
+
+template ShellTria3::PreloadForces<double> ShellTria3::preloadForces(const Geometry&, const PlateConstitutive<double>&,
+                                                                     const std::array<double, NODES>&,
+                                                                     const PlateThermalStrain&,
+                                                                     const std::array<double, DOFS>&);
+template ShellTria3::PreloadForces<Complex> ShellTria3::preloadForces(const Geometry&,
+                                                                      const PlateConstitutive<Complex>&,
+                                                                      const std::array<Complex, NODES>&,
+                                                                      const PlateThermalStrain&,
+                                                                      const std::array<double, DOFS>&);
+template ShellTria3::PreloadForces<SecondOrderScalar> ShellTria3::preloadForces(
+    const Geometry&, const PlateConstitutive<SecondOrderScalar>&, const std::array<SecondOrderScalar, NODES>&,
+    const PlateThermalStrain&, const std::array<double, DOFS>&);
+
 base::MatN<ShellTria3::DOFS> ShellTria3::differentialStiffness(const Geometry& geometry,
-                                                               const std::array<double, 3>& membraneForce)
+                                                               const PreloadForces<double>& forces)
 {
     base::MatN<DOFS> k;
-    addMembraneDifferentialStiffness<NODES, 6>(k, geometry.dX, geometry.dY, 0.5 * geometry.determinant, membraneForce);
+    addMembraneDifferentialStiffness<NODES, 6>(k, geometry.dX, geometry.dY, 0.5 * geometry.determinant, forces[0]);
     return k;
 }
 

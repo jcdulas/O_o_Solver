@@ -223,7 +223,10 @@ Document 34, section 8.1.
 - For a shear-flexible or eccentric beam, the section rotation interpolates the hybrid end rotations and the
   integral of the recovered section curvature between them. The same rotation drives rotary inertia, translation
   of eccentric mass, and the virtual work of applied couples and offset line loads. The geometric stiffness uses
-  the recovered axial force.
+  the recovered axial force, and the moments and the shear forces of the preload on the rotations of the section
+  (lateral buckling): the second-order work of a moment **M** on a rotation **θ** that varies along the axis is
+  −½ **M** · (**θ** × d**θ**/ds), that of a shear force **V** across the tangent **t** is −½ (**θ** · **V**)(**θ** · **t**).
+  A rotation vector gives both, so that lines meeting at an angle share it.
 
 ### 3.3 Solids
 

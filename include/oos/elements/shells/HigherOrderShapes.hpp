@@ -39,6 +39,12 @@ struct SerendipityQuadShape
     static constexpr double CENTRE_ETA = 0.0;
 
     [[nodiscard]] static ShapeValues<8> at(double xi, double eta);
+    // The bilinear functions of the corners.
+    [[nodiscard]] static constexpr std::array<double, CORNERS> cornerFunctions(double xi, double eta) noexcept
+    {
+        return {0.25 * (1.0 - xi) * (1.0 - eta), 0.25 * (1.0 + xi) * (1.0 - eta), 0.25 * (1.0 + xi) * (1.0 + eta),
+                0.25 * (1.0 - xi) * (1.0 + eta)};
+    }
     [[nodiscard]] static std::array<QuadraturePoint, 4> rule() { return gaussRule2x2(); }
     [[nodiscard]] static std::array<QuadraturePoint, 9> massRule();
     // The parent area of the element (the weights of its rule sum to it): 4.
@@ -63,6 +69,11 @@ struct QuadraticTriangleShape
     static constexpr double CENTRE_ETA = 1.0 / 3.0;
 
     [[nodiscard]] static ShapeValues<6> at(double xi, double eta);
+    // The linear functions of the corners, the area coordinates.
+    [[nodiscard]] static constexpr std::array<double, CORNERS> cornerFunctions(double xi, double eta) noexcept
+    {
+        return {1.0 - xi - eta, xi, eta};
+    }
     [[nodiscard]] static std::array<QuadraturePoint, 7> rule() { return massRule(); }
     [[nodiscard]] static std::array<QuadraturePoint, 7> massRule();
     static constexpr double PARENT_AREA = 0.5;

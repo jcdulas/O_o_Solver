@@ -222,12 +222,25 @@ std::array<MixedScalar, 12> Kernel::endForces(std::span<const double> grid, cons
 
 Matrix<12> Kernel::differential(std::span<const double> grid, const FreeStrains& freeStrains) const
 {
-    const auto force = endForces(grid, freeStrains)[6];
+    const auto ends = endForces(grid, freeStrains);
+    BeamPreloadForces<MixedScalar> forces = beamPreloadForcesOf(ends);
+    for (std::size_t station = 0; station < BEAM_PRELOAD_STATIONS.size(); ++station)
+    {
+        const double position = BEAM_PRELOAD_STATIONS[station];
+        const Station section = at(position);
+        if (section.area.value > 0.0)
+            forces.wagner[station] = wagnerResultant(forces, position, section.area, section.inertia1,
+                                                     section.inertia2, section.neutral);
+    }
     const auto unit = beamEndDifferentialStiffness(1.0, m_beam.geometry.length);
     Matrix<12> result;
     for (std::size_t k = 0; k < result.values.size(); ++k)
-        result.values[k] = force * unit.values[k];
-    return congruence(congruence(result, m_completion), constant(m_beam.geometry.endTransform()));
+        result.values[k] = forces.axial * unit.values[k];
+    addBeamPreloadStiffness(result, forces, m_beam.geometry.length);
+    auto onGrids = congruence(congruence(result, m_completion), constant(m_beam.geometry.endTransform()));
+    addOffsetRotationStiffness(onGrids, m_beam.geometry,
+                               [&ends](std::size_t end, std::size_t i) { return ends[6 * end + i]; });
+    return onGrids;
 }
 
 Station Kernel::at(double position) const

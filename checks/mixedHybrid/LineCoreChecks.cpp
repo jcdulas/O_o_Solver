@@ -423,3 +423,68 @@ CHECK_CASE("line: geometric stiffness of a stretched bar")
                        "second-order energy of a rotation about axis " + std::to_string(c));
     }
 }
+
+CHECK_CASE("line: a rigid rotation turns the end forces of a preload of every resultant, the moments semitangential")
+{
+    const LineSection bar = LineSection::bar(2.0e11, 8.0e10, 3.0e-3, 4.0e-6, 9.0e-6, 1.0e-6, 5.0e-6, 0.0);
+    // With an offset of the axis, so that the moments about the edge include those of the axial force.
+    const std::optional<AloneLine> built =
+        buildAloneLine(runner, SKEW_A, SKEW_B,
+                       LineElement::between(0, 1, 0).oriented(ORIENTATION).withOffsets({0.02, -0.03, 0.05}, {0.04, 0.01, -0.02}),
+                       bar, 4);
+    if (!built)
+        return;
+    const mh::LineData& data = built->data;
+    const std::size_t n = data.dofs.size();
+    const std::size_t nx = n - 6;
+    // The solution of forces and moments at grid B, grid A held: the preload has every resultant.
+    std::vector<std::size_t> free;
+    for (std::size_t i = 3; i < n; ++i)
+        if (i < nx || i >= nx + 3)
+            free.push_back(i);
+    mh::Matrix kept(free.size(), free.size());
+    for (std::size_t i = 0; i < free.size(); ++i)
+        for (std::size_t j = 0; j < free.size(); ++j)
+            kept(i, j) = data.stiffness(free[i], free[j]);
+    const Vec3 force{900.0, -400.0, 250.0};
+    const Vec3 moment{70.0, 120.0, -60.0};
+    mh::Vector load(n, 0.0);
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        load[3 + c] = force[c];
+        load[nx + 3 + c] = moment[c];
+    }
+    mh::Vector reduced(free.size());
+    for (std::size_t i = 0; i < free.size(); ++i)
+        reduced[i] = load[free[i]];
+    const auto factor = mh::Cholesky::factor(kept);
+    runner.expect(factor.has_value(), "the held stiffness is positive definite");
+    if (!factor)
+        return;
+    mh::Matrix rightHandSide(free.size(), 1);
+    for (std::size_t i = 0; i < free.size(); ++i)
+        rightHandSide(i, 0) = reduced[i];
+    const mh::Matrix solution = factor->solve(rightHandSide);
+    mh::Vector x(n, 0.0);
+    for (std::size_t i = 0; i < free.size(); ++i)
+        x[free[i]] = solution(i, 0);
+    mh::Matrix kg = mh::lineGeometricStiffness(data, x, {});
+    kg += mh::lineMomentStiffness(data, x, {});
+    for (std::size_t axis = 0; axis < 3; ++axis)
+    {
+        Vec3 omega{};
+        omega[axis] = 1.0;
+        const mh::Vector turned = kg * mh::aloneLineRigidMotion(built->edge, {}, omega);
+        const Vec3 atForce = mh::cross3(omega, force);
+        const Vec3 atMoment = mh::cross3(omega, moment);
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            const std::string where = "axis " + std::to_string(axis) + ", component " + std::to_string(c);
+            runner.expect(std::fabs(turned[3 + c] - atForce[c]) <= 1e-8 * 1000.0, where + ", force at B");
+            runner.expect(std::fabs(turned[nx + 3 + c] - 0.5 * atMoment[c]) <= 1e-8 * 1000.0, where + ", moment at B");
+        }
+        // Nothing on the functions of the edge between its grids.
+        for (std::size_t i = 6; i < nx; ++i)
+            runner.expect(std::fabs(turned[i]) <= 1e-8 * 1000.0, "no force inside the edge, axis " + std::to_string(axis));
+    }
+}

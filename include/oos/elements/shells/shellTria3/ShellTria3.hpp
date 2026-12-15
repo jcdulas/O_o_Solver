@@ -134,9 +134,22 @@ struct ShellTria3
                                                                const std::array<double, NODES>& thickness,
                                                                const PlateThermalStrain& thermal);
 
-    // The differential stiffness of constant membrane forces (element frame; ShellDifferential).
+    // The membrane forces (N11, N22, N12) of the differential stiffness, in the element frame: those of the centre. The
+    // gradients of the linear shape functions are constant, so the matrix reads the mean of the forces over the
+    // element alone, the value of the centre for forces that vary linearly.
+    static constexpr std::size_t PRELOAD_POINTS = 1;
+    template <typename T>
+    using PreloadForces = std::array<std::array<T, 3>, PRELOAD_POINTS>;
+    template <typename T>
+    [[nodiscard]] static PreloadForces<T> preloadForces(const Geometry& geometry,
+                                                        const PlateConstitutive<T>& constitutive,
+                                                        const std::array<T, NODES>& thickness,
+                                                        const PlateThermalStrain& thermal,
+                                                        const std::array<double, DOFS>& d);
+
+    // The differential stiffness of these forces (ShellDifferential).
     [[nodiscard]] static base::MatN<DOFS> differentialStiffness(const Geometry& geometry,
-                                                                const std::array<double, 3>& membraneForce);
+                                                                const PreloadForces<double>& forces);
 };
 
 } // namespace oos::elements

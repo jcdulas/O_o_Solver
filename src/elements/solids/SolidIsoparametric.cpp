@@ -201,15 +201,18 @@ int solidJacobianSign(SolidShape shape, std::span<const base::Vec3> positions, c
     return 0;
 }
 
-void buildInitialStressStiffness(SolidShape shape, std::span<const base::Vec3> positions, const Voigt6& stress,
-                                 const SolidRule& rule, SolidMatrix& differential)
+void buildInitialStressStiffness(SolidShape shape, std::span<const base::Vec3> positions,
+                                 std::span<const Voigt6> stresses, const SolidRule& rule, SolidMatrix& differential)
 {
     const std::size_t n = solidNodeCount(shape);
     differential.reset(3 * n);
-    const base::Mat3 sigma = base::matrixFromRows({stress[0], stress[3], stress[5]}, {stress[3], stress[1], stress[4]},
-                                                  {stress[5], stress[4], stress[2]});
-    for (const SolidQuadraturePoint& point : rule.all())
+    for (std::size_t p = 0; p < rule.count; ++p)
     {
+        const SolidQuadraturePoint& point = rule.points[p];
+        const Voigt6& stress = stresses[p];
+        const base::Mat3 sigma = base::matrixFromRows({stress[0], stress[3], stress[5]},
+                                                      {stress[3], stress[1], stress[4]},
+                                                      {stress[5], stress[4], stress[2]});
         const ShapeGradients gradients = shapeGradientsAt(shape, positions, point.point);
         const double weight = std::abs(gradients.determinant) * point.weight;
         for (std::size_t a = 0; a < n; ++a)
@@ -223,6 +226,14 @@ void buildInitialStressStiffness(SolidShape shape, std::span<const base::Vec3> p
             }
         }
     }
+}
+
+Voigt6 isoparametricStrainAt(SolidShape shape, std::span<const base::Vec3> positions, const ParentPoint& point,
+                             std::span<const double> u)
+{
+    SolidOperator b;
+    fillStrainOperator(shapeGradientsAt(shape, positions, point), b);
+    return b.apply(u);
 }
 
 } // namespace oos::elements

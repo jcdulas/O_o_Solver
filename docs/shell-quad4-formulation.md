@@ -340,12 +340,14 @@ $$
   element: the moment of a grid differs from the moment of the centre only by what the
   enhanced strains and the variation across that direction give, the linear part of the moment
   under a shear force being carried by the factors of section 7.
-- **Differential stiffness** of the membrane forces $\mathbf N=(N_{11},N_{22},N_{12})$: with
+- **Differential stiffness** of the membrane forces $\mathbf N=(N_{11},N_{22},N_{12})$ of the preload, taken at each
+  integration point p (an element in bending in its plane has no force at its centre, and its whole preload in
+  their variation): with
   $G_a$ (3 × 24) the local gradient $\partial\mathbf U/\partial x_a$ of the translations of the
   reference surface (the part of L at ζ = 0 that multiplies the $\mathbf u_i$),
 
 $$
-K_\sigma=\mathsf T^{\mathsf T}\Big[\sum_pj_p\big(N_{11}G_1^{\mathsf T}G_1+N_{22}G_2^{\mathsf T}G_2+N_{12}(G_1^{\mathsf T}G_2+G_2^{\mathsf T}G_1)\big)\Big]\mathsf T .
+K_\sigma=\mathsf T^{\mathsf T}\Big[\sum_pj_p\big(N_{11}^pG_1^{\mathsf T}G_1+N_{22}^pG_2^{\mathsf T}G_2+N_{12}^p(G_1^{\mathsf T}G_2+G_2^{\mathsf T}G_1)\big)\Big]\mathsf T .
 $$
 
 ## 13. Constants

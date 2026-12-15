@@ -425,9 +425,18 @@ std::variant<LineData, std::string> lineCore(const LineSource& source, std::span
                 transverse(r, col) = across[r];
         }
         const std::array<double, 2> freeCurvatureAxial{mu * law.axial.moment[1], mu * law.axial.moment[2]};
+        Matrix rotation(3, nl);
+        for (std::size_t r = 0; r < 3; ++r)
+            for (std::size_t col = 0; col < nxk; ++col)
+                rotation(r, col) = kin.rotation(r, col);
+        const auto between = [lam](const std::array<double, 2>& ends) { return (1.0 - lam) * ends[0] + lam * ends[1]; };
+        const double area = between(section.area);
+        const double polarRatio = area > 0.0 ? (between(section.i1) + between(section.i2)) / area : 0.0;
+        const Vec3Of<double> centroid =
+            add3(law.offset, add3(scl3(axes[1], law.neutral[0]), scl3(axes[2], law.neutral[1])));
         axial.push_back({std::move(gx), law.membrane, std::move(transverse), w, std::move(momentRow), lam,
                          std::move(freeCurvatureRows), freeCurvatureAxial, mu * law.axial.force[0],
-                         std::move(freeAxialRow)});
+                         std::move(freeAxialRow), std::move(rotation), tl, kin.fractionRate, centroid, polarRatio});
         laws.push_back(law);
         axisPoints.push_back(add3(kin.point, law.offset));
     }

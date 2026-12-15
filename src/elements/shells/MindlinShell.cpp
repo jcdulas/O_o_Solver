@@ -1087,15 +1087,21 @@ auto MindlinShell<Shape>::placeStateSectionRates(const std::array<ShellPlaceStat
 }
 
 template <typename Shape>
-auto MindlinShell<Shape>::differentialStiffness(const std::array<double, 3>& membraneForce) const -> base::MatN<DOFS>
+auto MindlinShell<Shape>::differentialStiffness(const std::array<ShellPlaceState, C + 1>& states) const
+    -> base::MatN<DOFS>
 {
     // ShellDifferential on the derivatives along the tangent axes of each point: u_k,s_i·u_k,s_j summed over the three
     // translations of the element frame is the same in any Cartesian frame, so the matrix is that of a flat element
-    // laid on the tangent plane, the resultants of the centre taken in each point's tangent frame.
+    // laid on the tangent plane, the resultants taken in each point's tangent frame.
     base::MatN<DOFS> k;
     for (const QuadraturePoint& point : Shape::rule())
     {
         const SurfacePoint p = pointAt(point.xi, point.eta);
+        const std::array<double, C> corners = Shape::cornerFunctions(point.xi, point.eta);
+        std::array<double, 3> membraneForce{};
+        for (std::size_t c = 0; c < C; ++c)
+            for (std::size_t i = 0; i < 3; ++i)
+                membraneForce[i] += corners[c] * states[1 + c].membraneForce[i];
         addMembraneDifferentialStiffness<N, 6>(k, p.dX, p.dY, point.weight * p.determinant, membraneForce);
     }
     return k;

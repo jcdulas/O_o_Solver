@@ -18,8 +18,9 @@ namespace oos::elements
 // fixed prestress (Zienkiewicz & Taylor, The Finite Element Method, vol. 2, §"initial stress" of plates and shells;
 // Cook, Malkus, Plesha & Witt, Concepts and Applications of FEA, 4th ed., §18.4). The w terms are the plate buckling
 // stiffness; the u, v terms make K_d turn the prestress correctly under a rigid rotation about the normal
-// (K_d·u_rot = ω × f, the element's internal forces f rotated). Simplifications of this project: the resultants are
-// those of the element centre (constant over the element), the bending moments and the transverse shear forces of the
+// (K_d·u_rot = ω × f, the element's internal forces f rotated). The resultants are those of each integration point:
+// a preload that bends the structure in the plane of an element varies across it, and the value of the centre alone
+// would miss it. Simplifications of this project: the bending moments and the transverse shear forces of the
 // preload give no differential stiffness, and the rotations take none (no t³/12 term): a differential stiffness formed
 // from the membrane forces only, the usual one of thin plates.
 //

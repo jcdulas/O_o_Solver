@@ -219,7 +219,7 @@ $$
   forces conjugate to the mean shear in the energy of the element,
   $\mathbf Q=\mathsf S H\mathsf S\,\bar{\boldsymbol\gamma}$ with $\mathsf S=\operatorname{diag}(\sqrt{s_{x0}},\sqrt{s_{y0}})$.
 - **Differential stiffness** of the membrane forces: as section 12 of the quadrilateral document, with the constant
-  gradients of the translations and the area j/2.
+  gradients of the translations and the area j/2: one value of the forces is exact.
 
 ## 6. Two triangles against one quadrilateral
 

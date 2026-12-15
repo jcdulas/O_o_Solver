@@ -424,6 +424,10 @@ public:
     // a scalar or local spring whose force does not turn with the structure (CELASi, Bushing, Bushing1D, Gap2, and
     // the fasteners Fastener, Weld, springs between the elements they pierce).
     [[nodiscard]] virtual bool isDifferentiallyInert() const noexcept;
+    // Whether the differential stiffness of an element with an offset holds the turning of that offset
+    // (BeamDifferential): it is then formed whatever ModelParams OffsetDefinition. Without it an offset element is
+    // refused in a buckling analysis under ElemOffsetsOnly, the default.
+    [[nodiscard]] virtual bool turnsOffsetsInDifferentialStiffness() const noexcept { return false; }
 
     // The columns of an output kind for the elements recovered under line loads (recoverUnderLineLoads), which may be
     // written in another layout (a Bar2 under BeamDistributedLoad: the layout of its stations); by default those

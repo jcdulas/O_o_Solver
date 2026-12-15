@@ -38,9 +38,26 @@ base::MatN<12> beamEndDifferentialStiffness(double axialForce, double length)
     return result;
 }
 
-base::MatN<12> beamDifferentialStiffness(const BeamData& beam, double axialForce)
+base::MatN<12> beamEndDifferentialStiffness(const BeamSection& section, double length,
+                                            const std::array<double, 12>& endForces)
 {
-    base::MatN<12> endDifferential = beamEndDifferentialStiffness(axialForce, beam.geometry.length);
+    BeamPreloadForces<double> forces = beamPreloadForcesOf(endForces);
+    for (std::size_t station = 0; station < BEAM_PRELOAD_STATIONS.size(); ++station)
+    {
+        const double position = BEAM_PRELOAD_STATIONS[station];
+        const BeamStation at = section.at(position);
+        if (at.area > 0.0)
+            forces.wagner[station] =
+                wagnerResultant(forces, position, at.area, at.inertia1, at.inertia2, at.neutralAxis);
+    }
+    base::MatN<12> result = beamEndDifferentialStiffness(forces.axial, length);
+    addBeamPreloadStiffness(result, forces, length);
+    return result;
+}
+
+base::MatN<12> beamDifferentialStiffness(const BeamData& beam, const std::array<double, 12>& endForces)
+{
+    base::MatN<12> endDifferential = beamEndDifferentialStiffness(beam.section, beam.geometry.length, endForces);
     if (beam.geometry.hasPinFlags())
     {
         const BeamFlexibility flexibility(beam.section, beam.material, beam.geometry.length);
@@ -64,16 +81,16 @@ base::MatN<12> beamDifferentialStiffness(const BeamData& beam, double axialForce
         }
         endDifferential = base::congruence(endDifferential, map);
     }
-    return base::congruence(endDifferential, beam.geometry.endTransform());
+    base::MatN<12> result = base::congruence(endDifferential, beam.geometry.endTransform());
+    addOffsetRotationStiffness(result, beam.geometry,
+                               [&endForces](std::size_t end, std::size_t i) { return endForces[6 * end + i]; });
+    return result;
 }
 
-double beamPreloadAxialForce(const ElementBatchView& view, std::int64_t row, const BeamData& beam,
-                             const NodalDisplacements& preload)
+std::array<double, 12> beamPreloadEndForces(const ElementBatchView& view, std::int64_t row, const BeamData& beam,
+                                            const NodalDisplacements& preload)
 {
-    // The end force at B along the element x axis: the force the grid point exerts on the element, positive in
-    // tension.
-    constexpr std::size_t AXIAL_AT_B = 6;
-    return BeamResponse(beam, preload, {}, beamFreeStrains(view, row, beam, preload)).endForces()[AXIAL_AT_B];
+    return BeamResponse(beam, preload, {}, beamFreeStrains(view, row, beam, preload)).endForces();
 }
 
 } // namespace oos::elements

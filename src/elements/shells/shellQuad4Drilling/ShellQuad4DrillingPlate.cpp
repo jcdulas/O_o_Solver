@@ -1,4 +1,5 @@
 #include "oos/elements/shells/shellQuad4Drilling/ShellQuad4DrillingPlate.hpp"
+#include "oos/elements/shells/HigherOrderShapes.hpp"
 
 #include "oos/elements/core/IntegrationRules.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
@@ -603,12 +604,18 @@ std::array<ShellPlaceState, 5> ShellQuad4DrillingPlate::placeStateSectionRates(c
     return rates;
 }
 
-base::MatN<24> ShellQuad4DrillingPlate::differentialStiffness(const std::array<double, 3>& membraneForce) const
+base::MatN<24> ShellQuad4DrillingPlate::differentialStiffness(const std::array<ShellPlaceState, 5>& states) const
 {
     base::MatN<24> k;
     for (const QuadraturePoint& point : gaussRule2x2())
     {
         const PlaneJacobian jacobian = m_geometry.jacobianAt(point.xi, point.eta);
+        // The forces of the corners interpolated at the point by the bilinear functions.
+        const std::array<double, 4> corners = SerendipityQuadShape::cornerFunctions(point.xi, point.eta);
+        std::array<double, 3> membraneForce{};
+        for (std::size_t c = 0; c < 4; ++c)
+            for (std::size_t i = 0; i < 3; ++i)
+                membraneForce[i] += corners[c] * states[1 + c].membraneForce[i];
         addMembraneDifferentialStiffness<4, 6>(k, jacobian.dX, jacobian.dY, point.weight * jacobian.determinant,
                                                membraneForce);
     }

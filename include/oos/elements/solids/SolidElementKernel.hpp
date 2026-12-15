@@ -102,9 +102,12 @@ public:
     // the solids do not give.
     bool recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
                                  std::span<const RecoveryOutput> outputs, std::span<RecoverySlopes> slopes) const;
-    // The initial-stress stiffness of the preload's stress at the centre of each element (the recovery operator of
-    // the formulation, in the material system; buildInitialStressStiffness with the mass rule of the shape), carried
-    // to the displacement systems.
+    // The initial-stress stiffness of the preload's stresses at the points of the mass rule of the shape
+    // (buildInitialStressStiffness, in the material system), carried to the displacement systems. The stresses are
+    // those of the formulation: of its displacements at each point for an isoparametric solid, of its 2 × 2 × 2 Gauss
+    // points (and their linear variation) for the incompatible modes and the reduced rule. One stress for the element,
+    // that of its centre, missed the bending of a preload across an element and, on the fully integrated 20-node
+    // SolidHexa, read a transverse shear that does not balance the load.
     void computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
                                       const NodalDisplacements& preload, ElementMatrixBlock& block) const;
     void checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,

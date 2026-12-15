@@ -107,7 +107,8 @@ public:
     [[nodiscard]] std::vector<std::string> outputColumnsUnderLineLoads(ElementOutput output) const override;
     // One element type for the ordinary layout, another under line loads (the station layout).
     [[nodiscard]] std::string resultElementType(bool underLineLoads) const override;
-    // SOL 105: bars_beams/BeamDifferential.
+    // SOL 105: bars_beams/BeamDifferential, the offsets included.
+    [[nodiscard]] bool turnsOffsetsInDifferentialStiffness() const noexcept override { return true; }
     void computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
                                       const NodalDisplacements& preload, ElementMatrixBlock& block) const override;
     void recoverUnderLineLoads(const ElementBatchView& view, std::span<const ElementLineLoad> loads,

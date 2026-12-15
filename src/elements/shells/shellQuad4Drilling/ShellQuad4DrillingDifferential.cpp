@@ -5,7 +5,7 @@
 namespace oos::elements
 {
 
-// The membrane resultants of the preload at the centre (ShellQuad4DrillingPlate::placeStates, the thermal resultant subtracted),
+// The membrane resultants of the preload at the corners (ShellQuad4DrillingPlate::placeStates, the thermal resultant subtracted),
 // then ShellQuad4DrillingPlate::differentialStiffness in the element frame, carried to the displacement systems of G1-G4 through
 // the ZOFFS offset (ShellNodeFrames). The ShellQuad4Drilling takes the same matrix (its membrane gives the resultants).
 void ShellQuad4DrillingElement::computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
@@ -22,9 +22,8 @@ void ShellQuad4DrillingElement::computeDifferentialStiffness(const ElementBatchV
                 ? ShellTemperatureChange{}
                 : resolveShellTemperature(view, row, *preload.temperatures, data.frames.gridRows, data.section)
                       .required();
-        const ShellPlaceState centre = plate.placeStates(q, data.gridIds, temperature)[0];
         appendMatrix(block, row, data.frames.dofs(),
-                     data.frames.toDisplacementSystems(plate.differentialStiffness(centre.membraneForce)));
+                     data.frames.toDisplacementSystems(plate.differentialStiffness(plate.placeStates(q, data.gridIds, temperature))));
     }
 }
 

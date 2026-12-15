@@ -88,6 +88,14 @@ struct LineAxialPoint
     std::array<double, 2> freeCurvatureAxial{};
     double freeAxialScale = 1.0;
     Vector freeAxialRow;
+    // What the moments, the shear forces and the torque of a preload take of the point (lineMomentStiffness; not in
+    // the reference): the rotation θ of the edge (3 × n_l), its unit tangent, dλ/ds, the centroid of the section from
+    // the edge and (I1 + I2)/A.
+    Matrix rotation;
+    Vec3Of<double> tangent{};
+    double fractionRate = 0.0;
+    Vec3Of<double> centroid{};
+    double polarRatio = 0.0;
 };
 
 // A line element: its stiffness on the unknowns of its kinematics (with their signs) and the rotations of its two

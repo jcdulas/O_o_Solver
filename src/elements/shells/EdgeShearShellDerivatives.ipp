@@ -216,16 +216,14 @@ bool EdgeShearShellFamily<Shell>::differentialStiffnessFieldDerivative(const Ele
     if (!direction)
         return false;
     const std::array<Complex, NODES> thickness = steppedThickness(data.thickness, direction->thickness);
-    const CentreRecoveryOperator<Complex, DOFS> recovery =
-        Shell::recovery(data.geometry, steppedConstitutive(data, *direction), thickness,
-                        fibresOf(data.section, thickness), PlateThermalStrain{});
-    const std::array<Complex, CENTRE_RECOVERY_ROWS> values =
-        centreValuesOf(recovery, data.frames.localDisplacements(preload));
-    std::array<double, 3> forceRate{};
-    for (std::size_t k = 0; k < 3; ++k)
-        forceRate[k] = complexStepDerivative(values[centre_row::MEMBRANE_FORCE + k]);
+    const auto forces = Shell::preloadForces(data.geometry, steppedConstitutive(data, *direction), thickness,
+                                             PlateThermalStrain{}, data.frames.localDisplacements(preload));
+    typename Shell::template PreloadForces<double> forceRates{};
+    for (std::size_t p = 0; p < Shell::PRELOAD_POINTS; ++p)
+        for (std::size_t k = 0; k < 3; ++k)
+            forceRates[p][k] = complexStepDerivative(forces[p][k]);
     appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forceRate)));
+                 data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forceRates)));
     return true;
 }
 
@@ -243,14 +241,14 @@ bool EdgeShearShellFamily<Shell>::differentialStiffnessFieldMixedDerivative(
     if (!direction)
         return false;
     const auto thickness = secondOrderThickness(data.thickness, direction->thickness);
-    const auto recovery = Shell::recovery(data.geometry, constantConstitutive(data.constitutive), thickness,
-                                          fibresOf(data.section, thickness), PlateThermalStrain{});
-    const auto values = centreValuesOf(recovery, data.frames.localDisplacements(preload));
-    std::array<double, 3> forceRate{};
-    for (std::size_t k = 0; k < forceRate.size(); ++k)
-        forceRate[k] = values[centre_row::MEMBRANE_FORCE + k].second;
+    const auto forces = Shell::preloadForces(data.geometry, constantConstitutive(data.constitutive), thickness,
+                                             PlateThermalStrain{}, data.frames.localDisplacements(preload));
+    typename Shell::template PreloadForces<double> forceRates{};
+    for (std::size_t p = 0; p < Shell::PRELOAD_POINTS; ++p)
+        for (std::size_t k = 0; k < 3; ++k)
+            forceRates[p][k] = forces[p][k].second;
     appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forceRate)));
+                 data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forceRates)));
     return true;
 }
 

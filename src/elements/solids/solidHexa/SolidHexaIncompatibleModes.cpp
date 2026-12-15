@@ -231,6 +231,47 @@ void buildSolidHexaIncompatibleModesResponse(std::span<const base::Vec3> positio
         fillRecovery(positions, elasticity, points, condensation, response);
 }
 
+void incompatibleHexaStrainRates(std::span<const base::Vec3> positions, const Mat6& elasticity, const Voigt6& expansion,
+                                 const Mat6& rate, SolidResponse& rates)
+{
+    const std::array<GaussPoint, GAUSS_POINTS> points = gaussPointsOf(positions);
+    const Condensation condensation = condense(points, elasticity, expansion);
+    ModeMatrix kaa;
+    ModeDisplacements ofU;
+    ModeTemperatures ofT;
+    for (const GaussPoint& point : points)
+    {
+        kaa += point.weight * (point.modes.transposed() * (elasticity * point.modes));
+        // The mechanical strain of the point: of the displacements, and of the temperatures less the free strain.
+        const Mat6x24 strainOfU = point.compatible - point.modes * condensation.modesOfU;
+        Mat6x8 strainOfT = point.modes * condensation.modesOfT;
+        for (std::size_t r = 0; r < 6; ++r)
+            for (std::size_t a = 0; a < CORNERS; ++a)
+                strainOfT(r, a) -= expansion[r] * point.shape[a];
+        ofU += point.weight * (point.modes.transposed() * (rate * strainOfU));
+        ofT += point.weight * (point.modes.transposed() * (rate * strainOfT));
+    }
+    const ModeMatrix inverse = inverted(kaa);
+    const ModeDisplacements modesOfU = inverse * ofU;
+    const ModeTemperatures modesOfT = inverse * ofT;
+    const std::span<const ParentPoint> corners = solidCornerPoints(SHAPE);
+    rates.pointCount = 1 + corners.size();
+    rates.hasThermalModes = true;
+    for (std::size_t c = 0; c < corners.size(); ++c)
+    {
+        Mat6x24 strain;
+        Mat6x8 thermal;
+        for (const GaussPoint& point : points)
+        {
+            const double weight = -hexaGaussExtrapolationWeight(point.point, corners[c]);
+            strain += weight * (point.modes * modesOfU);
+            thermal += weight * (point.modes * modesOfT);
+        }
+        copyOperator(strain, rates.strain[1 + c]);
+        copyOperator(thermal, rates.thermalStrain[1 + c]);
+    }
+}
+
 void incompatibleHexaStiffnessRate(std::span<const base::Vec3> positions, const Mat6& elasticity, const Mat6& rate,
                                    SolidMatrix& stiffness)
 {

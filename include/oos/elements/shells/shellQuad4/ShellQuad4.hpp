@@ -137,10 +137,24 @@ struct ShellQuad4
                                                                const std::array<double, NODES>& thickness,
                                                                const PlateThermalStrain& thermal);
 
-    // The differential stiffness of the membrane forces `membraneForce` (element frame), constant over the element
-    // (ShellDifferential; document section 12), with the 2 × 2 rule.
+    // The membrane forces (N11, N22, N12) at the points of the differential stiffness: here the 2 × 2 points.
+    static constexpr std::size_t PRELOAD_POINTS = 4;
+    template <typename T>
+    using PreloadForces = std::array<std::array<T, 3>, PRELOAD_POINTS>;
+
+    // Those of the local displacements `d`, each in the local frame of its point, with the enhanced strains (document
+    // section 12) and the free thermal strain subtracted (the departures of the grid points included).
+    template <typename T>
+    [[nodiscard]] static PreloadForces<T> preloadForces(const Geometry& geometry,
+                                                        const PlateConstitutive<T>& constitutive,
+                                                        const std::array<T, NODES>& thickness,
+                                                        const PlateThermalStrain& thermal,
+                                                        const std::array<double, DOFS>& d);
+
+    // The differential stiffness of the membrane forces `forces` of the 2 × 2 points (ShellDifferential; document
+    // section 12).
     [[nodiscard]] static base::MatN<DOFS> differentialStiffness(const Geometry& geometry,
-                                                                const std::array<double, 3>& membraneForce);
+                                                                const PreloadForces<double>& forces);
 };
 
 } // namespace oos::elements

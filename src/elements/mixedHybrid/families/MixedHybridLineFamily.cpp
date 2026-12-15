@@ -658,13 +658,16 @@ void MixedHybridLineFamily::computeDifferentialStiffness(const ElementBatchView&
         if (freeStrain.hasCurvatures())
         {
             const KernelFreeStrains at = kernelFreeStrains(line, data, freeStrain);
-            block.append(row, map.dofs,
-                         congruent(lineGeometricStiffness(data, x, at.axial, at.curvatures), map));
+            Matrix differential = lineGeometricStiffness(data, x, at.axial, at.curvatures);
+            differential += lineMomentStiffness(data, x, at.axial, at.curvatures);
+            block.append(row, map.dofs, congruent(differential, map));
             continue;
         }
         const std::vector<double> freeStrains =
             lineFreeStrains(data, unitExpansion(line.section), uniformField(freeStrain.axial));
-        block.append(row, map.dofs, congruent(lineGeometricStiffness(data, x, freeStrains), map));
+        Matrix differential = lineGeometricStiffness(data, x, freeStrains);
+        differential += lineMomentStiffness(data, x, freeStrains);
+        block.append(row, map.dofs, congruent(differential, map));
     }
 }
 

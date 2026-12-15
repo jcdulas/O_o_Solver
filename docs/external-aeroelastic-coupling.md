@@ -102,7 +102,7 @@ int main() {
 | Quantity | Expected value, rounded |
 | --- | ---: |
 | Normal displacement at the centre of box 100 | 0.0024797 |
-| First natural frequency, cycles per unit time | 10.2596 |
-| First buckling factor for this preload | 455.816 |
+| First natural frequency, cycles per unit time | 10.2605 |
+| First buckling factor for this preload | 150.112 |
 
 The [coupling regression tests](../wasm/test/validation/aero-transfer.test.mjs) also compare these paths with an independently loaded structural deck, rotate the displacement frame of a dependent attachment, check inverse load scaling in mixed Auto buckling, and recover the restrained SOL 144 displacements by applying its equilibrated box forces in SOL 101.

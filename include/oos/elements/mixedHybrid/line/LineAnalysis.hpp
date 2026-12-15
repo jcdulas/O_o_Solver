@@ -116,6 +116,19 @@ using EdgeTractionField = std::function<std::array<double, 6>(double)>;
                                             std::span<const double> freeStrains,
                                             std::span<const LineFreeCurvature> freeCurvatures = {});
 
+// The part of the geometric stiffness that the moments M, the shear forces F⊥ = t × dM/ds and the Wagner effect of the
+// preload give (not in the reference, whose lines have that of the axial force alone). With ω = θ the rotation of the
+// edge, a rotation vector, and the second-order motion ½ ω̂² of the section (elements/bars_beams/BeamPreloadStiffness.hpp
+// derives the same terms in the axes of a bar), the second-order energy is
+//   −½ ∫ M · (ω × dω/ds) ds − ½ ∫ (ω · F⊥)(ω · t) ds − ∫ (t · du/ds)(F⊥ · du/ds) ds + ½ ∫ W (t · dω/ds)² ds,
+// W = N (I1 + I2)/A − N |c|² − 2 c · (M × t) the resultant ∫ σ r² dA about the edge, c the centroid from it. The
+// rotation of the edge may differ from the rotation Λ of a grid: the first integral then has the jumps there,
+// −½ M(B) · (ω(B) × Λ_B) − ½ M(A) · (Λ_A × ω(A)), as the form b(M; θ, Λ) has them (LineCore.hpp). The end moments
+// are semitangential: those of lines that meet at a grid stay in equilibrium as it turns, whatever their angles.
+[[nodiscard]] Matrix lineMomentStiffness(const LineData& data, std::span<const double> x,
+                                         std::span<const double> freeStrains,
+                                         std::span<const LineFreeCurvature> freeCurvatures = {});
+
 // The axial force N at each point of the rule of a line (the factor of its geometric stiffness).
 [[nodiscard]] Vector lineAxialForces(const LineData& data, std::span<const double> x,
                                      std::span<const double> freeStrains,

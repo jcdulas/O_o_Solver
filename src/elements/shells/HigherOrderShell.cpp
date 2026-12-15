@@ -550,8 +550,8 @@ template <typename Shape>
 
 } // namespace
 
-// The membrane resultants of the preload at the centre (MindlinShell::placeStates, the thermal resultant
-// subtracted), then MindlinShell::differentialStiffness, carried to the displacement systems through ZOFFS.
+// The membrane resultants of the preload at the places of the element (MindlinShell::placeStates, the thermal
+// resultant subtracted), then MindlinShell::differentialStiffness, carried to the displacement systems through ZOFFS.
 template <typename Shape>
 void appendHigherOrderShellDifferential(const ElementBatchView& view, ElementRange range,
                                         const NodalDisplacements& preload, ElementMatrixBlock& block)
@@ -562,8 +562,9 @@ void appendHigherOrderShellDifferential(const ElementBatchView& view, ElementRan
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         const MindlinShell<Shape> shell = data.shell();
         const auto q = localDisplacementsOf(data, preload);
-        const ShellPlaceState centre = shell.placeStates(q, data.gridIds, temperatureOf(view, row, data, preload))[0];
-        appendLocalMatrix(block, row, data, shell.differentialStiffness(centre.membraneForce));
+        appendLocalMatrix(block, row, data,
+                          shell.differentialStiffness(
+                              shell.placeStates(q, data.gridIds, temperatureOf(view, row, data, preload))));
     }
 }
 
@@ -749,8 +750,8 @@ bool higherOrderShellDifferentialRate(const ElementBatchView& view, std::int64_t
     const MindlinShell<Shape> shell = data.shell();
     const auto q = localDisplacementsOf(data, preload);
     const auto states = shell.placeStates(q, data.gridIds);
-    const ShellPlaceState centre = shell.placeStateSectionRates(states, q, *rate)[0];
-    appendLocalMatrix(block, row, data, shell.differentialStiffness(centre.membraneForce));
+    appendLocalMatrix(block, row, data,
+                      shell.differentialStiffness(shell.placeStateSectionRates(states, q, *rate)));
     return true;
 }
 

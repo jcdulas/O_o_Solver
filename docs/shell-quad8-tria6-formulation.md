@@ -191,8 +191,8 @@ apart from the solver, whose eigenvalues section 8 gives.
   element with an offset is free of stress under that rise only when the model puts the loads on the offset; by
   default its loads are taken at the grids, without the moments of its forces about them, and it bends (section 12
   of that document).
-- **Differential stiffness:** that of the membrane forces of the centre on the gradients of the translations, with
-  the rule of the stiffness.
+- **Differential stiffness:** that of the membrane forces of the preload on the gradients of the translations, both
+  at the points of the rule of the stiffness.
 - **Resultants:** at the centre and at the corners, in the local frame of the place. For the triangle, from its tied
   strains at the place. For the quadrilateral, from the strains at the four points of its 2 × 2 rule, where the
   strains of a reduced integration are the most accurate (Barlow), carried to the place by the bilinear functions

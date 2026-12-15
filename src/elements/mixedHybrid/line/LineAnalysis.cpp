@@ -118,6 +118,168 @@ Vector aloneEdgeTraction(const AloneEdge& edge, bool fromLowerGrid, const EdgeTr
     return load;
 }
 
+namespace
+{
+
+// The moment coefficients of a solution (LineData::moments), less their free part.
+Vector momentCoefficients(const LineData& data, std::span<const double> x, std::span<const double> freeStrains,
+                          std::span<const LineFreeCurvature> freeCurvatures)
+{
+    Vector coefficients = data.moments * x;
+    if (freeStrains.empty() && freeCurvatures.empty())
+        return coefficients;
+    const Vector thermal =
+        data.complianceInverse * std::span<const double>(freeCurvatures.empty()
+                                                             ? data.thermalMoments(freeStrains)
+                                                             : data.thermalMoments(freeStrains, freeCurvatures));
+    for (std::size_t i = 0; i < coefficients.size(); ++i)
+        coefficients[i] -= thermal[i];
+    return coefficients;
+}
+
+// The moment Σ_l Σ_c m_(3 l + c) P_l(2 λ − 1) basis_c, or its derivative along the line with `rate` = dλ/ds.
+Vec3Of<double> momentAt(const LineData& data, const Vector& coefficients, double fraction, bool isDerivative,
+                        double rate)
+{
+    Vec3Of<double> moment{};
+    for (std::size_t l = 0; l <= data.momentDegree; ++l)
+    {
+        const auto [value, derivative] = legendreWithDerivative(l, 2.0 * fraction - 1.0);
+        const double factor = isDerivative ? 2.0 * rate * derivative : value;
+        for (std::size_t c = 0; c < 3; ++c)
+            moment = add3(moment, scl3(data.basis[c], coefficients[3 * l + c] * factor));
+    }
+    return moment;
+}
+
+// The weights of the values at `nodes` in the polynomial through them, or in its derivative, at `at`.
+std::vector<double> interpolationWeights(const std::vector<double>& nodes, double at, bool isDerivative)
+{
+    const std::size_t n = nodes.size();
+    std::vector<double> weights(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        double scale = 1.0;
+        for (std::size_t j = 0; j < n; ++j)
+            if (j != i)
+                scale /= nodes[i] - nodes[j];
+        if (!isDerivative)
+        {
+            for (std::size_t j = 0; j < n; ++j)
+                if (j != i)
+                    scale *= at - nodes[j];
+            weights[i] = scale;
+            continue;
+        }
+        double sum = 0.0;
+        for (std::size_t skipped = 0; skipped < n; ++skipped)
+        {
+            if (skipped == i)
+                continue;
+            double product = 1.0;
+            for (std::size_t j = 0; j < n; ++j)
+                if (j != i && j != skipped)
+                    product *= at - nodes[j];
+            sum += product;
+        }
+        weights[i] = scale * sum;
+    }
+    return weights;
+}
+
+// Σ_q weights_q · rotation of the edge at point q.
+Matrix combinedRotation(const LineData& data, const std::vector<double>& weights)
+{
+    Matrix result(3, data.dofs.size());
+    for (std::size_t q = 0; q < data.axial.size(); ++q)
+        result += data.axial[q].rotation * weights[q];
+    return result;
+}
+
+// The matrix of v → a × v.
+Matrix crossMatrix(const Vec3Of<double>& a)
+{
+    Matrix m(3, 3);
+    m(0, 1) = -a[2];
+    m(0, 2) = a[1];
+    m(1, 0) = a[2];
+    m(1, 2) = -a[0];
+    m(2, 0) = -a[1];
+    m(2, 1) = a[0];
+    return m;
+}
+
+// Adds the second variation of factor · aᵀ · form · b to k: factor · (Aᵀ form B + Bᵀ formᵀ A).
+void addForm(Matrix& k, double factor, const Matrix& a, const Matrix& form, const Matrix& b)
+{
+    const Matrix half = transposeTimes(a, form * b) * factor;
+    k += half;
+    k += half.transposed();
+}
+
+} // namespace
+
+Matrix lineMomentStiffness(const LineData& data, std::span<const double> x, std::span<const double> freeStrains,
+                           std::span<const LineFreeCurvature> freeCurvatures)
+{
+    const std::size_t n = data.dofs.size();
+    Matrix kg(n, n);
+    if (data.axial.empty() || data.moments.rows() == 0)
+        return kg;
+    const Vector coefficients = momentCoefficients(data, x, freeStrains, freeCurvatures);
+    const Vector forces = lineAxialForces(data, x, freeStrains, freeCurvatures);
+    std::vector<double> fractions; // bounded by the points of the rule
+    for (const LineAxialPoint& p : data.axial)
+        fractions.push_back(p.fraction);
+    for (std::size_t q = 0; q < data.axial.size(); ++q)
+    {
+        const LineAxialPoint& p = data.axial[q];
+        const Vec3Of<double> moment = momentAt(data, coefficients, p.fraction, false, p.fractionRate);
+        const Vec3Of<double> shear =
+            cross3(p.tangent, momentAt(data, coefficients, p.fraction, true, p.fractionRate));
+        const Matrix rotationRate =
+            combinedRotation(data, interpolationWeights(fractions, p.fraction, true)) * p.fractionRate;
+        // −½ M · (ω × ω') = ½ ω · (M × ω').
+        addForm(kg, 0.5 * p.weight, p.rotation, crossMatrix(moment), rotationRate);
+        // −½ (ω · F)(ω · t), −(t · u')(F · u').
+        Matrix alongShear(1, n);
+        Matrix twist(1, n);
+        Matrix twistRate(1, n);
+        Matrix slope(1, n);
+        Matrix stretch(1, n);
+        for (std::size_t j = 0; j < n; ++j)
+        {
+            for (std::size_t r = 0; r < 3; ++r)
+            {
+                alongShear(0, j) += shear[r] * p.rotation(r, j);
+                twist(0, j) += p.tangent[r] * p.rotation(r, j);
+                twistRate(0, j) += p.tangent[r] * rotationRate(r, j);
+                slope(0, j) += shear[r] * p.transverseRate(r, j);
+            }
+            stretch(0, j) = p.strainRow[j];
+        }
+        Matrix one(1, 1);
+        one(0, 0) = 1.0;
+        addForm(kg, -0.5 * p.weight, alongShear, one, twist);
+        addForm(kg, -p.weight, stretch, one, slope);
+        const double wagner = forces[q] * (p.polarRatio - dot3(p.centroid, p.centroid)) -
+                              2.0 * dot3(p.centroid, cross3(moment, p.tangent));
+        addForm(kg, 0.5 * p.weight * wagner, twistRate, one, twistRate);
+    }
+    // The jumps between the rotation of the edge and that of the grids: ½ ω(B) · (M(B) × Λ_B), ½ Λ_A · (M(A) × ω(A)).
+    for (std::size_t end = 0; end < 2; ++end)
+    {
+        const double fraction = static_cast<double>(end);
+        const Matrix edge = combinedRotation(data, interpolationWeights(fractions, fraction, false));
+        Matrix grid(3, n);
+        for (std::size_t r = 0; r < 3; ++r)
+            grid(r, n - 6 + 3 * end + r) = 1.0;
+        const Matrix moment = crossMatrix(momentAt(data, coefficients, fraction, false, 0.0));
+        addForm(kg, 0.5, end == 0 ? grid : edge, moment, end == 0 ? edge : grid);
+    }
+    return kg;
+}
+
 Vector lineAxialForces(const LineData& data, std::span<const double> x, std::span<const double> freeStrains,
                        std::span<const LineFreeCurvature> freeCurvatures)
 {

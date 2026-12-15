@@ -11,6 +11,46 @@ namespace oos::elements
 namespace
 {
 
+using namespace quad4_detail;
+
+// The free strain (e0, κ) of a point in its local frame (at `angle` from the element frame: ε_element = U3(angle)
+// ε_local) less the dilatation, which the element takes apart as its homothety.
+[[nodiscard]] std::array<double, 6> freeStrainsAt(double xi, double eta, double angle,
+                                                  const PlateThermalStrain& thermal)
+{
+    const bool isTurned = std::abs(angle) > NO_ROTATION;
+    const auto inLocalFrame = [&](const std::array<double, 3>& inElementFrame)
+    { return isTurned ? productOf(engineeringStrainRotation(-angle), inElementFrame) : inElementFrame; };
+    const std::array<double, 3> membrane = inLocalFrame(thermal.membrane);
+    const std::array<double, 3> gradient = inLocalFrame(thermal.gradient);
+    std::array<double, 6> strain{};
+    for (std::size_t r = 0; r < 3; ++r)
+    {
+        strain[r] = membrane[r];
+        strain[3 + r] = gradient[r];
+    }
+    strain[0] -= dilatationOf(thermal);
+    strain[1] -= dilatationOf(thermal);
+    if (thermal.hasDeparture)
+    {
+        // The temperature of each grid point: the strain of its departure from the mean, interpolated here.
+        const double departure = interpolated(shapeAt(xi, eta), thermal.departure);
+        const std::array<double, 3> membranePerDegree = inLocalFrame(thermal.membranePerDegree);
+        const std::array<double, 3> gradientPerDegree = inLocalFrame(thermal.gradientPerDegree);
+        for (std::size_t r = 0; r < 3; ++r)
+        {
+            strain[r] += departure * membranePerDegree[r];
+            strain[3 + r] += departure * gradientPerDegree[r];
+        }
+    }
+    return strain;
+}
+
+} // namespace
+
+namespace
+{
+
 using quad4_detail::GAUSS_POINTS;
 using quad4_detail::Shape;
 using quad4_detail::shapeAt;
@@ -150,33 +190,7 @@ std::array<double, ShellQuad4::DOFS> ShellQuad4::thermalLoads(const Geometry& ge
     ScalarMatrix<double, ENHANCED, 1> onParameters;
     for (const PlanePoint<double>& point : points)
     {
-        // A strain given in the element frame, in the local frame of the point: ε_element = U3(angle) ε_local.
-        const bool isTurned = std::abs(point.angle) > NO_ROTATION;
-        const auto inLocalFrame = [&](const std::array<double, 3>& inElementFrame)
-        { return isTurned ? productOf(engineeringStrainRotation(-point.angle), inElementFrame) : inElementFrame; };
-        const std::array<double, 3> membrane = inLocalFrame(thermal.membrane);
-        const std::array<double, 3> gradient = inLocalFrame(thermal.gradient);
-        std::array<double, 6> strain{};
-        for (std::size_t r = 0; r < 3; ++r)
-        {
-            strain[r] = membrane[r];
-            strain[3 + r] = gradient[r];
-        }
-        // the dilatation is taken apart (below)
-        strain[0] -= dilatationOf(thermal);
-        strain[1] -= dilatationOf(thermal);
-        if (thermal.hasDeparture)
-        {
-            // The temperature of each grid point: the strain of its departure from the mean, interpolated here.
-            const double departure = interpolated(shapeAt(point.xi, point.eta), thermal.departure);
-            const std::array<double, 3> membranePerDegree = inLocalFrame(thermal.membranePerDegree);
-            const std::array<double, 3> gradientPerDegree = inLocalFrame(thermal.gradientPerDegree);
-            for (std::size_t r = 0; r < 3; ++r)
-            {
-                strain[r] += departure * membranePerDegree[r];
-                strain[3 + r] += departure * gradientPerDegree[r];
-            }
-        }
+        const std::array<double, 6> strain = freeStrainsAt(point.xi, point.eta, point.angle, thermal);
         const std::array<double, 6> resultants = productOf(planeMatrixOf(point.section), strain);
         for (std::size_t dof = 0; dof < DOFS; ++dof)
             for (std::size_t r = 0; r < 6; ++r)
@@ -198,17 +212,87 @@ std::array<double, ShellQuad4::DOFS> ShellQuad4::thermalLoads(const Geometry& ge
     return loads;
 }
 
-// Document section 12: the differential stiffness of the membrane forces (N11, N22, N12), constant over the element
-// (ShellDifferential), with the local gradients of the translations of the reference surface at the 2 × 2 points,
+// Document section 12: N = A (e0 − ε_th) + B (κ_d − κ_th) at the 2 × 2 points, (e0, κ_d) = B d + G α the strains with the
+// enhanced ones, α = K_αα⁻¹ (f_α − K_dαᵀ d). The dilatation ε of the free strain is the homothety ε x of the element, as
+// in its thermal loads: it is taken off the displacements.
+template <typename T>
+ShellQuad4::PreloadForces<T> ShellQuad4::preloadForces(const Geometry& geometry,
+                                                       const PlateConstitutive<T>& constitutive,
+                                                       const std::array<T, NODES>& thickness,
+                                                       const PlateThermalStrain& thermal,
+                                                       const std::array<double, DOFS>& d)
+{
+    using namespace quad4_detail;
+    const std::array<PlanePoint<T>, POINT_COUNT> points = planePointsOf(geometry, constitutive, thickness);
+    std::array<double, DOFS> mechanical = d;
+    if (!thermal.isZero)
+    {
+        const std::array<double, DOFS> homothety = director_shell::homothetyOf(geometry.position);
+        for (std::size_t k = 0; k < DOFS; ++k)
+            mechanical[k] -= dilatationOf(thermal) * homothety[k];
+    }
+    // The strains of the displacements less the free strains, per point, and what they leave on the parameters.
+    std::array<std::array<T, 6>, POINT_COUNT> strains{};
+    ScalarMatrix<T, ENHANCED, 1> onParameters;
+    for (std::size_t p = 0; p < POINT_COUNT; ++p)
+    {
+        const PlanePoint<T>& point = points[p];
+        const std::array<double, 6> freeStrain = freeStrainsAt(point.xi, point.eta, point.angle, thermal);
+        for (std::size_t r = 0; r < 6; ++r)
+        {
+            strains[p][r] = T(-freeStrain[r]);
+            for (std::size_t k = 0; k < DOFS; ++k)
+                strains[p][r] += point.rows(r, k) * mechanical[k];
+        }
+        const std::array<T, 6> resultants = productOf(planeMatrixOf(point.section), strains[p]);
+        for (std::size_t q = 0; q < ENHANCED; ++q)
+        {
+            const std::size_t part = q < ENHANCED_PER_PART ? 0 : 3;
+            for (std::size_t r = 0; r < 3; ++r)
+                onParameters(q, 0) -= point.weight * point.enhanced(r, q % ENHANCED_PER_PART) * resultants[part + r];
+        }
+    }
+    const ScalarMatrix<T, ENHANCED, 1> parameters =
+        solvedEnhanced(enhancedPartOf(constitutive, points), onParameters);
+    PreloadForces<T> forces{};
+    for (std::size_t p = 0; p < POINT_COUNT; ++p)
+    {
+        const PlanePoint<T>& point = points[p];
+        for (std::size_t r = 0; r < 6; ++r)
+            for (std::size_t q = 0; q < ENHANCED_PER_PART; ++q)
+                strains[p][r] +=
+                    point.enhanced(r % 3, q) * parameters((r < 3 ? 0 : ENHANCED_PER_PART) + q, 0);
+        const std::array<T, 6> resultants = productOf(planeMatrixOf(point.section), strains[p]);
+        forces[p] = {resultants[0], resultants[1], resultants[2]};
+    }
+    return forces;
+}
+
+template ShellQuad4::PreloadForces<double> ShellQuad4::preloadForces(const Geometry&, const PlateConstitutive<double>&,
+                                                                     const std::array<double, NODES>&,
+                                                                     const PlateThermalStrain&,
+                                                                     const std::array<double, DOFS>&);
+template ShellQuad4::PreloadForces<Complex> ShellQuad4::preloadForces(const Geometry&,
+                                                                      const PlateConstitutive<Complex>&,
+                                                                      const std::array<Complex, NODES>&,
+                                                                      const PlateThermalStrain&,
+                                                                      const std::array<double, DOFS>&);
+template ShellQuad4::PreloadForces<SecondOrderScalar> ShellQuad4::preloadForces(
+    const Geometry&, const PlateConstitutive<SecondOrderScalar>&, const std::array<SecondOrderScalar, NODES>&,
+    const PlateThermalStrain&, const std::array<double, DOFS>&);
+
+// Document section 12: the differential stiffness of the membrane forces (N11, N22, N12) of the 2 × 2 points
+// (ShellDifferential), with the local gradients of the translations of the reference surface there,
 //   K_σ = Σ j (N11 G1ᵀ G1 + N22 G2ᵀ G2 + N12 (G1ᵀ G2 + G2ᵀ G1)).
 // The gradient along local axis a is Σ_k (e_a · g^k) ∂N/∂ξ_k, g^k the contravariant vectors of (g1, g2, the director):
 // only the direction of the director enters, taken as Σ N_i n_i (the corner thicknesses being equal).
 base::MatN<ShellQuad4::DOFS> ShellQuad4::differentialStiffness(const Geometry& geometry,
-                                                               const std::array<double, 3>& membraneForce)
+                                                               const PreloadForces<double>& forces)
 {
     using namespace quad4_detail;
     const std::array<double, NODES> unitThickness{2.0, 2.0, 2.0, 2.0};
     base::MatN<DOFS> k;
+    std::size_t p = 0; // the order of planePointsOf
     for (const double xi : GAUSS_POINTS)
         for (const double eta : GAUSS_POINTS)
         {
@@ -224,7 +308,7 @@ base::MatN<ShellQuad4::DOFS> ShellQuad4::differentialStiffness(const Geometry& g
                     dX[a] += frame.axis[0][m] * alongNatural;
                     dY[a] += frame.axis[1][m] * alongNatural;
                 }
-            addMembraneDifferentialStiffness<NODES, 6>(k, dX, dY, frame.area, membraneForce);
+            addMembraneDifferentialStiffness<NODES, 6>(k, dX, dY, frame.area, forces[p++]);
         }
     return k;
 }

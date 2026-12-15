@@ -225,6 +225,79 @@ using NodeTemperatureChanges = std::array<double, MAX_SOLID_NODES>;
     return stresses;
 }
 
+// The stresses of a preload at the points of the rule of the differential stiffness (solidMassRule), in the material
+// system.
+using PreloadStresses = std::array<Voigt6, std::tuple_size_v<decltype(SolidRule::points)>>;
+
+// Whether the stresses of a formulation are those of its 2 × 2 × 2 Gauss points, which its corner values extrapolate
+// (hexaGaussExtrapolationWeight): the 8-node SolidHexa with its incompatible modes, and the 20-node one with the
+// reduced rule, whose strains away from these points show its zero-energy modes. The trilinear functions of the corners
+// then give them back at the Gauss points, and their linear variation anywhere else.
+bool takesPreloadStressFromCorners(const SolidElementData& data) noexcept
+{
+    return (data.nodes.shape == SolidShape::Hexa8 && data.section.integration == SolidIntegration::Standard) ||
+           (data.nodes.shape == SolidShape::Hexa20 && data.section.integration == SolidIntegration::ReducedGauss);
+}
+
+// The preload stresses from the corner values of the recovery, D·(ε_c + ε_modes,c − a·ΔT_c), D the elasticity of the
+// section (that of the element, or its rate for a designed constant). Without `hasFreeStrain` the strains are rates,
+// which the free strain a·ΔT does not enter.
+PreloadStresses preloadStressesFromCorners(const SolidElementData& data, const SolidResponse& response,
+                                           std::span<const double> displacement,
+                                           const std::optional<NodeTemperatureChanges>& changes, const SolidRule& rule,
+                                           bool hasFreeStrain = true)
+{
+    constexpr std::size_t CORNERS = 8;
+    std::array<Voigt6, CORNERS> atCorners{};
+    for (std::size_t c = 0; c < CORNERS; ++c)
+    {
+        Voigt6 strain = response.strain[1 + c].apply(displacement);
+        if (changes)
+        {
+            for (std::size_t k = 0; k < 6 && hasFreeStrain; ++k)
+                strain[k] -= data.section.expansion[k] * (*changes)[c];
+            if (response.hasThermalModes)
+            {
+                const Voigt6 modes = response.thermalStrain[1 + c].apply(
+                    std::span<const double>(changes->data(), data.nodes.count));
+                for (std::size_t k = 0; k < 6; ++k)
+                    strain[k] += modes[k];
+            }
+        }
+        atCorners[c] = stressOf(data.section, strain);
+    }
+    PreloadStresses stresses{};
+    for (std::size_t p = 0; p < rule.count; ++p)
+    {
+        const SolidShapeValues corners = solidShapeAt(SolidShape::Hexa8, rule.points[p].point);
+        for (std::size_t c = 0; c < CORNERS; ++c)
+            for (std::size_t k = 0; k < 6; ++k)
+                stresses[p][k] += corners.n[c] * atCorners[c][k];
+    }
+    return stresses;
+}
+
+// The preload stresses D·(B(p)·u − a·ΔT(p)) of an isoparametric solid at each point.
+PreloadStresses preloadStressesAtPoints(const SolidElementData& data, std::span<const double> displacement,
+                                        const std::optional<NodeTemperatureChanges>& changes, const SolidRule& rule)
+{
+    PreloadStresses stresses{};
+    for (std::size_t p = 0; p < rule.count; ++p)
+    {
+        const ParentPoint& point = rule.points[p].point;
+        Voigt6 strain =
+            isoparametricStrainAt(data.nodes.shape, data.positionsInMaterialSystem(), point, displacement);
+        if (changes)
+        {
+            const double change = changeAt(data, *changes, point);
+            for (std::size_t k = 0; k < 6; ++k)
+                strain[k] -= data.section.expansion[k] * change;
+        }
+        stresses[p] = stressOf(data.section, strain);
+    }
+    return stresses;
+}
+
 [[nodiscard]] std::string unsupportedPressure(const ElementBatchView& view, const ElementPressure& pressure,
                                               const SolidElementData* data, const char*& field)
 {
@@ -582,9 +655,13 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
         if (field != nullptr && (field->card == "IsoMat" || field->card == "AnisoMat3D") &&
             field->column == "density" && field->id == data.section.materialId)
             continue;
-        // The enhanced strains of HEXA8 vanish at the centre, including the thermal mode. The
-        // recovered centre strain is independent of the elastic constants for all classic solids.
-        formulate(m_formulation, data, SolidResponseParts::Recovery, *response);
+        // The recovery of the formulation, made before a designed constant replaces the elasticity below: its strains
+        // do not depend on Young's modulus (those of the incompatible modes depend on Poisson's ratio).
+        const bool isFromCorners = takesPreloadStressFromCorners(data);
+        std::unique_ptr<SolidResponse> strainRates;
+        Mat6 elasticityOfRates;
+        if (isFromCorners)
+            formulate(m_formulation, data, SolidResponseParts::Recovery, *response);
         if (field != nullptr)
         {
             if (field->id != data.section.materialId || field->card != "IsoMat" || !(data.section.youngModulus > 0.0))
@@ -592,7 +669,18 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
             if (field->column == "youngsModulus")
                 data.section.elasticity = isotropicSolidMatrix(1.0, data.section.poissonRatio);
             else if (field->column == "poissonRatio")
-                data.section.elasticity = poissonElasticityRate(data.section.youngModulus, data.section.poissonRatio);
+            {
+                const Mat6 rate = poissonElasticityRate(data.section.youngModulus, data.section.poissonRatio);
+                // The strains of the incompatible modes move with Poisson's ratio too.
+                if (data.nodes.shape == SolidShape::Hexa8 && isFromCorners)
+                {
+                    strainRates = std::make_unique<SolidResponse>();
+                    incompatibleHexaStrainRates(data.positionsInMaterialSystem(), data.section.elasticity,
+                                                data.section.expansion, rate, *strainRates);
+                }
+                elasticityOfRates = data.section.elasticity;
+                data.section.elasticity = rate;
+            }
             else
                 return false;
         }
@@ -605,30 +693,25 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
             for (std::size_t i = 0; i < 3; ++i)
                 u[3 * a + i] = material[i];
         }
-        // Point 0 of the recovery is the centre (SolidResponse); the thermal stress of a preload with temperatures
-        // subtracted, as the recovery does.
         const auto displacement = std::span<const double>(u.data(), 3 * data.nodes.count);
-        Voigt6 stress = field ? stressOf(data.section, response->strain[0].apply(displacement))
-                              : response->stress[0].apply(displacement);
+        std::optional<NodeTemperatureChanges> changes;
         if (preload.temperatures != nullptr)
+            changes = resolveTemperatureChanges(view, row, data, *preload.temperatures).required();
+        const SolidRule& rule = solidMassRule(data.nodes.shape);
+        PreloadStresses stresses = isFromCorners
+                                       ? preloadStressesFromCorners(data, *response, displacement, changes, rule)
+                                       : preloadStressesAtPoints(data, displacement, changes, rule);
+        if (strainRates != nullptr)
         {
-            const NodeTemperatureChanges changes =
-                resolveTemperatureChanges(view, row, data, *preload.temperatures).required();
-            const Voigt6 thermal =
-                thermalStressOf(data.section, changeAt(data, changes, solidCentre(data.nodes.shape)));
-            for (std::size_t k = 0; k < 6; ++k)
-                stress[k] -= thermal[k];
-            if (response->hasThermalModes)
-            {
-                const Voigt6 modeStress = stressOf(
-                    data.section,
-                    response->thermalStrain[0].apply(std::span<const double>(changes.data(), data.nodes.count)));
+            data.section.elasticity = elasticityOfRates;
+            const PreloadStresses moved =
+                preloadStressesFromCorners(data, *strainRates, displacement, changes, rule, false);
+            for (std::size_t p = 0; p < rule.count; ++p)
                 for (std::size_t k = 0; k < 6; ++k)
-                    stress[k] += modeStress[k];
-            }
+                    stresses[p][k] += moved[p][k];
         }
-        buildInitialStressStiffness(data.nodes.shape, data.positionsInMaterialSystem(), stress,
-                                    solidMassRule(data.nodes.shape), *differential);
+        buildInitialStressStiffness(data.nodes.shape, data.positionsInMaterialSystem(),
+                                    std::span<const Voigt6>(stresses.data(), rule.count), rule, *differential);
         toDisplacementSystems(data, *differential, values);
         block.append(row, translationDofs(data.nodes), values);
     }

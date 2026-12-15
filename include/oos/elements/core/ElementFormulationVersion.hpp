@@ -62,7 +62,11 @@ namespace oos::elements
 //   axes before, which turned with the element);
 // - 13: the lumped mass of a Bar2 is two point masses, without the rotary inertia ρ·I1, ρ·I2 of its section, and that
 //   of a Beam2 two point masses with the polar inertia ρ·(I1 + I2) of its section alone (both inertias kept in the
-//   coupled masses).
-inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 13;
+//   coupled masses);
+// - 14: the stiffness of the 10-node SolidTetra with the eight-point rule of positive weights (another matrix with
+//   curved edges); the differential stiffness of the bars and beams with the moments, the shear forces, the torque
+//   and the Wagner effect of the preload and with their offsets, and that of the solids and of the quadrilateral and
+//   six-node shells with the stresses of their integration points in place of those of their centre.
+inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 14;
 
 } // namespace oos::elements

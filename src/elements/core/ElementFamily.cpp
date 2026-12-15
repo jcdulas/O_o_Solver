@@ -172,8 +172,9 @@ bool ElementFamily::isDifferentiallyInert() const noexcept
 void ElementFamily::checkDifferentialStiffness(const ElementBatchView& view, base::DiagnosticSink& sink) const
 {
     // Under ModelParams OffsetDefinition ElemOffsetsOnly, the default, the offsets take no part in the differential
-    // stiffness, so an offset element is refused in a linear buckling analysis (SOL 105).
-    if (view.rowCount() > 0 && !view.hasOffsetDifferentialStiffness())
+    // stiffness, so an offset element is refused in a linear buckling analysis (SOL 105), unless its family takes the
+    // turning of the offset (the bars and beams).
+    if (view.rowCount() > 0 && !view.hasOffsetDifferentialStiffness() && !turnsOffsetsInDifferentialStiffness())
         if (const OffsetUse use = offsetUseOf(view, card()); use.count > 0)
         {
             base::Diagnostic diagnostic;

@@ -120,7 +120,8 @@ public:
                              ElementVectorBlock& block) const override;
     void computeLineLoads(const ElementBatchView& view, std::span<const ElementLineLoad> loads,
                           ElementVectorBlock& block) const override;
-    // SOL 105: bars_beams/BeamDifferential.
+    // SOL 105: bars_beams/BeamDifferential, the offsets included.
+    [[nodiscard]] bool turnsOffsetsInDifferentialStiffness() const noexcept override { return true; }
     void computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
                                       const NodalDisplacements& preload, ElementMatrixBlock& block) const override;
     void recoverUnderLineLoads(const ElementBatchView& view, std::span<const ElementLineLoad> loads,

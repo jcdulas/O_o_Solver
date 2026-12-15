@@ -222,23 +222,21 @@ bool ShellQuad4DrillingElement::differentialStiffnessFieldDerivative(const Eleme
     const ShellQuad4DrillingPlate plate(data.geometry, data.section, data.thickness);
     const std::array<double, 24> q = data.frames.localDisplacements(preload);
     const std::array<ShellPlaceState, 5> states = plate.placeStates(q, data.gridIds);
-    std::array<double, 3> forceRate{};
+    std::array<ShellPlaceState, 5> rates{};
     if (isPly)
     {
         const std::optional<LaminateSectionRate> rate =
             laminateSectionRate(data.section, field, data.materialAngle, takesCoupling());
         if (!rate)
             return false;
-        forceRate =
-            plyThicknessStates(plate, states, q, *rate, plate.placeStateRates(states, q, data.section.thickness))[0]
-                .membraneForce;
+        rates = plyThicknessStates(plate, states, q, *rate, plate.placeStateRates(states, q, data.section.thickness));
     }
     else if (isThickness)
     {
         if (!cornersFollowThickness(data.section, columns.thicknessFlag[static_cast<std::size_t>(row)],
                                     columns.cornerThickness[row]))
             return false;
-        forceRate = plate.placeStateRates(states, q, data.section.thickness)[0].membraneForce;
+        rates = plate.placeStateRates(states, q, data.section.thickness);
     }
     else
     {
@@ -246,10 +244,10 @@ bool ShellQuad4DrillingElement::differentialStiffnessFieldDerivative(const Eleme
             shellSectionRate(data.section, field, data.materialAngle, takesCoupling());
         if (!rate)
             return false;
-        forceRate = plate.placeStateSectionRates(states, q, *rate, plate.sectionRate(*rate, false))[0].membraneForce;
+        rates = plate.placeStateSectionRates(states, q, *rate, plate.sectionRate(*rate, false));
     }
     appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(plate.differentialStiffness(forceRate)));
+                 data.frames.toDisplacementSystems(plate.differentialStiffness(rates)));
     return true;
 }
 
@@ -270,7 +268,7 @@ bool ShellQuad4DrillingElement::differentialStiffnessFieldMixedDerivative(
     const auto states = plate.placeStates(q, data.gridIds);
     const auto secondRates = plate.placeStateSecondRates(states, q, data.section.thickness);
     appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(plate.differentialStiffness(secondRates[0].membraneForce)));
+                 data.frames.toDisplacementSystems(plate.differentialStiffness(secondRates)));
     return true;
 }
 

@@ -17,11 +17,12 @@ namespace oos::input
 //   element loads (thermal; pressure: ShellPressureLoad, FacePressureLoad; and the distributed loads
 //   BeamDistributedLoad of a bar or beam, applied at the grid points' positions) are computed as on the offset (a
 //   bar's between its offset ends, a shell's on its reference plane) and carried to the grid points by the rotation of
-//   the frames alone, without the rigid offset. No differential stiffness is formed for an offset element, so one in
-//   a buckling analysis is refused, naming ElemOffsetZ.
+//   the frames alone, without the rigid offset. The differential stiffness of an offset bar or beam goes through its
+//   offsets, as the stiffness does, with the turning of the offsets (elements/bars_beams/BeamDifferential); none is
+//   formed for an offset shell, so one in a buckling analysis is refused, naming ElemOffsetZ.
 // - LargeRotationOffsets (LoadRecoveryOffsets): the mass, the loads and the differential stiffness go through the rigid
-//   offset, as the stiffness does (the differential stiffness of an offset element is the element's carried through the
-//   offset; no extra term for the offset itself). The offset direction of a shell under this value would come from the
+//   offset, as the stiffness does (the differential stiffness of an offset shell is the element's carried through the
+//   offset, without a term for the offset itself; that of a bar or beam has the term of its offsets). The offset direction of a shell under this value would come from the
 //   shell normals at its grid points rather than from the element normal, which O_o_Solver does not form: it takes
 //   LoadRecoveryOffsets for the offsets of bars and beams only (whose WA and WB give the offset direction) and refuses
 //   it on a shell with a ZOFFS, naming ElemOffsetZ.
@@ -46,8 +47,8 @@ enum class OffsetDefinition : std::uint8_t
 
 // Whether the element loads of an offset element (thermal, pressure: ShellPressureLoad, FacePressureLoad;
 // BeamDistributedLoad on a bar or beam) act through its offset (LoadRecoveryOffsets, ElemOffsetZ) rather than at its
-// grid points (ElemOffsetsOnly), and whether its differential stiffness is formed (under ElemOffsetsOnly it is
-// refused).
+// grid points (ElemOffsetsOnly), and whether the differential stiffness of an offset shell is formed (under
+// ElemOffsetsOnly it is refused).
 [[nodiscard]] constexpr bool carriesLoadsOnOffsets(OffsetDefinition definition) noexcept
 {
     return definition != OffsetDefinition::ElementOffsets;

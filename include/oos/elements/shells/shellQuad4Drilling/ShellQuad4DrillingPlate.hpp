@@ -59,7 +59,7 @@ public:
     [[nodiscard]] base::MatN<24> stiffness() const;
     // The differential stiffness on the local DOFs of the membrane resultants (Nx, Ny, Nxy) of the preload, constant
     // over the element (ShellDifferential: the 2 × 2 Gauss rule on the plane coordinates, exact for a parallelogram).
-    [[nodiscard]] base::MatN<24> differentialStiffness(const std::array<double, 3>& membraneForce) const;
+    [[nodiscard]] base::MatN<24> differentialStiffness(const std::array<ShellPlaceState, 5>& states) const;
     // dK24/dT with respect to the ShellProp thickness T when every corner thickness is proportional to it (t_i = r_i·T:
     // a blank corner, or TFLAG = 1), in closed form: the membrane (∫ t Bᵀ G1 B and its rotation penalty ∫ t γ hᵀ h) ∝
     // T, the bending of ShellQuad4DrillingBending::thicknessRate (the curvatures ∝ T³, the saturated edge shear):

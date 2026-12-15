@@ -480,10 +480,10 @@ preloads buckling subcase 2. At thickness 0.1 and dynamic pressure 10 the two re
 
 | Variable | Hinge moment derivative | First buckling factor derivative | Extra coupled analyses before → after | Gradient time before → after (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Thickness | 0.72621246 | 14453.7648 | 0 → 0 | 2.39 → 1.61 |
-| Dynamic pressure | −0.09393312 | −117.64074 | 0 → 0 | 1.85 → 1.81 |
-| Attachment 6, X | −0.05032213 | −35.537126 | 2 → 0 | 14.80 → 2.60 |
-| Shell node 4, Y | −0.02791353 | 415.59990 | 0 after | 4.23 after |
+| Thickness | 0.72621246 | 2479.6700 | 0 → 0 | 2.39 → 1.61 |
+| Dynamic pressure | −0.09393312 | −35.472989 | 0 → 0 | 1.85 → 1.81 |
+| Attachment 6, X | −0.05032213 | −44.408869 | 2 → 0 | 14.80 → 2.60 |
+| Shell node 4, Y | −0.02791353 | −110.77302 | 0 after | 4.23 after |
 
 The two responses together took 14.8 ms before and 2.6 ms after for attachment X on a local single-threaded
 WASM64 run (median of five gradient calls after one warm-up, primal evaluation excluded). The new route used two

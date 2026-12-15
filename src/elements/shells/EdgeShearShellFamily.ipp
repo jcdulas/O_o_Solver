@@ -403,7 +403,7 @@ void EdgeShearShellFamily<Shell>::computeThermalLoads(const ElementBatchView& vi
     }
 }
 
-// The membrane forces of the preload recovered by the kernel (element frame, the thermal force removed), then the
+// The membrane forces of the preload at the points of the kernel (the thermal force removed), then the
 // kernel's membrane-stress differential stiffness, carried to the displacement systems through ZOFFS.
 template <typename Shell>
 void EdgeShearShellFamily<Shell>::computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
@@ -419,15 +419,12 @@ void EdgeShearShellFamily<Shell>::computeDifferentialStiffness(const ElementBatc
                 ? ShellTemperatureChange{}
                 : resolveShellTemperature(view, row, *preload.temperatures, data.frames.gridRows, data.section)
                       .required();
-        const CentreRecoveryOperator<double, DOFS> recovery = Shell::recovery(
-            data.geometry, data.constitutive, data.thickness, edge_shear_detail::fibresOf(data.section, data.thickness),
-            edge_shear_detail::thermalStrainOf(data, temperature));
-        const std::array<double, CENTRE_RECOVERY_ROWS> values =
-            edge_shear_detail::centreValuesOf(recovery, data.frames.localDisplacements(preload));
-        const std::array<double, 3> force{values[centre_row::MEMBRANE_FORCE], values[centre_row::MEMBRANE_FORCE + 1],
-                                          values[centre_row::MEMBRANE_FORCE + 2]};
+        const auto forces =
+            Shell::preloadForces(data.geometry, data.constitutive, data.thickness,
+                                 edge_shear_detail::loadedThermalStrainOf(data, temperature),
+                                 data.frames.localDisplacements(preload));
         appendMatrix(block, row, data.frames.dofs(),
-                     data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, force)));
+                     data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forces)));
     }
 }
 

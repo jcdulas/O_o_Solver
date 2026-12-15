@@ -23,6 +23,12 @@ namespace oos::elements
 void buildSolidHexaIncompatibleModesResponse(std::span<const base::Vec3> positions, const Mat6& elasticity,
                                             const Voigt6& expansion, SolidResponseParts parts, SolidResponse& response);
 
+// The rates of the corner strains of the Recovery part for the constitutive matrix rate dD, at fixed displacements and
+// temperatures, in the strain operators 1 to 8 of `rates` (strain, thermalStrain). The modes keep their equation
+// Σ Gᵀ·D·(B·u + G·α − a·ΔT) = 0, so that dα = −K_αα⁻¹·Σ Gᵀ·dD·(B·u + G·α − a·ΔT), and the strain follows by G·dα.
+void incompatibleHexaStrainRates(std::span<const base::Vec3> positions, const Mat6& elasticity, const Voigt6& expansion,
+                                 const Mat6& rate, SolidResponse& rates);
+
 // Stationary energy derivative of the condensed brick for a constitutive matrix rate in material axes.
 void incompatibleHexaStiffnessRate(std::span<const base::Vec3> positions, const Mat6& elasticity,
                                    const Mat6& rate, SolidMatrix& stiffness);

@@ -185,9 +185,12 @@ public:
     [[nodiscard]] static double smallestNormalCosine(const std::array<base::Vec3, N>& position);
 
     [[nodiscard]] base::MatN<DOFS> stiffness() const;
-    // The differential stiffness of the membrane resultants (Nx, Ny, Nxy) of the preload, constant over the element
-    // and taken in the tangent frame of each point (ShellDifferential), with the rule of the shape.
-    [[nodiscard]] base::MatN<DOFS> differentialStiffness(const std::array<double, 3>& membraneForce) const;
+    // The differential stiffness of the membrane resultants (Nx, Ny, Nxy) of the preload at the centre and the corners
+    // (`states`, as placeStates gives them, or their rates), with the rule of the shape: at each point the values of
+    // the corners interpolated by the corner functions, in the tangent frame of the point (ShellDifferential). The
+    // corner values are those of the 2 × 2 points of the ShellQuad8 carried to the corners by the same functions, and
+    // the linear tied strains of the ShellTria6: the interpolation gives both back.
+    [[nodiscard]] base::MatN<DOFS> differentialStiffness(const std::array<ShellPlaceState, C + 1>& states) const;
     [[nodiscard]] base::MatN<DOFS> mass(MassFormulation formulation, double areaMass) const;
     // The loads of the corner pressures along the normal of the surface at each point, or along `direction` (element
     // frame, unit) when given.
