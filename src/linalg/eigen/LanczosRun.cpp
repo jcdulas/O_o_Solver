@@ -174,7 +174,8 @@ std::size_t LanczosRun::factoriseBlock(DenseMatrixView block, std::vector<double
     for (std::size_t c = 0; c < width; ++c)
     {
         subtractEarlierColumns(c, true);
-        const double norm = normalise(c, DEFLATION_FACTOR * EPSILON * rootDimension * m_referenceNorms[c]);
+        const double norm =
+            normalise(c, std::max(DEFLATION_FACTOR * EPSILON * rootDimension * m_referenceNorms[c], m_deflationFloor));
         if (norm > 0.0)
         {
             if (triangle != nullptr)
@@ -195,7 +196,8 @@ std::size_t LanczosRun::factoriseBlock(DenseMatrixView block, std::vector<double
                 m_orthogonalizer.projectOut(column, store.locked(), basisView(m_basisInUse), nullptr,
                                             pass == 0 ? std::span<double>(&referenceNorm, 1) : std::span<double>());
             subtractEarlierColumns(c, false);
-            isReplaced = normalise(c, DEFLATION_FACTOR * EPSILON * rootDimension * referenceNorm) > 0.0;
+            isReplaced = normalise(c, std::max(DEFLATION_FACTOR * EPSILON * rootDimension * referenceNorm,
+                                               m_deflationFloor)) > 0.0;
         }
         if (!isReplaced)
         {
@@ -437,7 +439,56 @@ void LanczosRun::extractConverged(const RitzPairs& ritz, double shift, Eigenvect
             m_orthogonalizer.scale(&columns(0, j), nullptr, inverse, m_dimension);
         }
     }
+    if (m_pencil.transform() == SpectralTransform::Buckling)
+        dropSpuriousPairs(out, values, bounds);
+    result.convergedCount = values.size();
     store.commit(values, bounds);
+}
+
+void LanczosRun::raiseDeflationFloor(std::span<const double> first, std::span<const double> second, std::size_t p)
+{
+    const std::size_t b = m_settings.blockSize;
+    const std::size_t rows = p + b;
+    double asymmetry = 0.0;
+    for (std::size_t c = 0; c < b; ++c)
+    {
+        const auto projected = [&](std::size_t row, std::size_t column)
+        { return first[row + column * rows] + second[row + column * rows]; };
+        for (std::size_t r = 0; r < p; ++r)
+            asymmetry = std::max(asymmetry, std::abs(projected(r, c) - m_projected[r + (p + c) * m_settings.basisColumns]));
+        for (std::size_t r = 0; r < c; ++r)
+            asymmetry = std::max(asymmetry, std::abs(projected(p + r, c) - projected(p + c, r)));
+    }
+    m_deflationFloor = std::max(m_deflationFloor, NOISE_FACTOR * asymmetry);
+}
+
+void LanczosRun::dropSpuriousPairs(DenseMatrixView vectors, std::vector<double>& values, std::vector<double>& bounds)
+{
+    const DenseMatrixView image = m_workspace.product.view();
+    const std::size_t b = m_settings.blockSize;
+    const std::size_t count = values.size();
+    std::size_t kept = 0;
+    for (std::size_t first = 0; first < count; first += b)
+    {
+        const std::size_t width = std::min(b, count - first);
+        m_pencil.multiplyMass(vectors.block(0, first, m_dimension, width), image.block(0, 0, m_dimension, width));
+        for (std::size_t j = 0; j < width; ++j)
+        {
+            // φᵀ·K·φ = 1, so that φᵀ·B·φ = 1/λ for a root.
+            const double quotient = values[first + j] * m_orthogonalizer.dot(&vectors(0, first + j), &image(0, j), m_dimension);
+            if (!(std::abs(quotient - 1.0) <= SPURIOUS_QUOTIENT_TOLERANCE))
+                continue;
+            if (kept != first + j)
+            {
+                std::copy_n(&vectors(0, first + j), m_dimension, &vectors(0, kept));
+                values[kept] = values[first + j];
+                bounds[kept] = bounds[first + j];
+            }
+            ++kept;
+        }
+    }
+    values.resize(kept);
+    bounds.resize(kept);
 }
 
 LanczosRunResult LanczosRun::run(double shift, EigenvectorStore& store)
@@ -450,6 +501,7 @@ LanczosRunResult LanczosRun::run(double shift, EigenvectorStore& store)
     m_coupling.assign(b * ld, 0.0);
     m_columns = 0;
     m_operatorNorm = 0.0;
+    m_deflationFloor = 0.0;
     startBlock(store);
     if (m_nextColumnCount == 0)
     {
@@ -501,6 +553,8 @@ LanczosRunResult LanczosRun::run(double shift, EigenvectorStore& store)
             m_operatorNorm = std::max(m_operatorNorm, norm);
         // A_j = V_jᵀ·M·W from both passes, made exactly symmetric (T is symmetric in exact arithmetic).
         const std::size_t rows = p + b;
+        if (m_pencil.transform() == SpectralTransform::Buckling)
+            raiseDeflationFloor(coefficients, secondCoefficients, p);
         for (std::size_t c = 0; c < b; ++c)
         {
             for (std::size_t r = 0; r <= c; ++r)

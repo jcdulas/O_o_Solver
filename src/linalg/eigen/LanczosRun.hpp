@@ -113,6 +113,12 @@ public:
     // 2·10⁻¹³ relative in θ, and is left to a later shift where it is nearer. Measured: with the rigid-body roots of a
     // free truss in the same basis (θ ratio 3·10⁻⁶) the flexible roots came out 10⁻⁹ wrong without this rule.
     static constexpr double ACCURATE_RITZ_RATIO = 1.0e-3;
+    // How far from 1 the Rayleigh quotient of a converged pair of a buckling pencil, over its eigenvalue, may be
+    // (dropSpuriousPairs). That of a root is 1 to the square of the error of its vector; that of a spurious pair is
+    // any number.
+    static constexpr double SPURIOUS_QUOTIENT_TOLERANCE = 1.0e-4;
+    // The deflation threshold of a buckling pencil over the asymmetry of its projected matrix (raiseDeflationFloor).
+    static constexpr double NOISE_FACTOR = 100.0;
 
     LanczosRun(ShiftedPencil& pencil, const DenseKernels& kernels, LanczosWorkspace& workspace,
                base::MemoryBudget& budget, const LanczosRunSettings& settings, const base::OperationControl& control);
@@ -144,6 +150,19 @@ private:
     [[nodiscard]] RitzPairs computeRitzPairs() const;
     void restart(const RitzPairs& ritz);
     void extractConverged(const RitzPairs& ritz, double shift, EigenvectorStore& store, LanczosRunResult& result);
+    // The deflation threshold of a buckling pencil from the rounding its operator shows. B = −K_d is singular, and of
+    // small rank when the preload loads few members or gives few kinds of terms (the bending moments of a frame): the
+    // basis then exhausts the range of Op, and what is left of a new block is the rounding of Op and of the projections
+    // in the K-inner product. With a K of bad conditioning (a bar stiffer along its axis than across it by 10⁸) that
+    // rounding is far above DEFLATION_FACTOR·ε·√n, and columns of noise entered the basis: the projected matrix then
+    // had Ritz values that are no root of the pencil (a right-angle frame of 28 bars under end moments: a first load
+    // factor 56.0 for −176.4, and counts above those of Sturm on most of the other meshes). T being symmetric in exact
+    // arithmetic, the differences of its two triangles, the coefficients of the new block on the basis (`first` and
+    // `second`, of the two passes) against those kept from the steps before, measure that rounding.
+    void raiseDeflationFloor(std::span<const double> first, std::span<const double> second, std::size_t p);
+    // Takes the spurious pairs of a buckling pencil that remain out of the converged ones (`vectors` K-normalised):
+    // those whose Rayleigh quotient φᵀ·B·φ is not 1/λ.
+    void dropSpuriousPairs(DenseMatrixView vectors, std::vector<double>& values, std::vector<double>& bounds);
     [[nodiscard]] bool hasConvergedTarget(const RitzPairs& ritz) const;
     [[nodiscard]] ConstDenseMatrixView basisView(std::size_t columns) const;
 
@@ -158,6 +177,7 @@ private:
     std::size_t m_columns = 0;   // columns of the basis in use (p)
     std::size_t m_capacity = 0;  // usable basis columns
     double m_operatorNorm = 0.0; // the largest ‖Op·v‖_M seen: the scale of the deflation test
+    double m_deflationFloor = 0.0; // the rounding of the operator (raiseDeflationFloor)
     std::uint64_t m_randomState = 0;
     std::vector<double> m_projected; // T, capacity × capacity, column-major: bounded by the basis
     std::vector<double> m_coupling;  // G, blockSize × capacity, column-major
