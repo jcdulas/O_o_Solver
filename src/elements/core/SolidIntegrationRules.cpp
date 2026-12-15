@@ -16,6 +16,17 @@ namespace
 constexpr double TETRA_FOUR_POINT_A = 0.58541019662496845446;
 constexpr double TETRA_FOUR_POINT_B = 0.13819660112501051518;
 
+// Four points of a tetrahedron at L = 1 − 3 g for one corner and g for the three others, each of the same weight (the
+// weights of a rule summing to 1).
+struct TetrahedronOrbit
+{
+    double position = 0.0;
+    double weight = 0.0;
+};
+// The eight-point rule of degree 3, four points near the corners and four near the middles of the faces.
+constexpr std::array<TetrahedronOrbit, 2> TETRA_EIGHT_POINT_ORBITS{{{0.10695227393293449168, 0.11147203348814578008},
+                                                                    {0.328054696711427, 0.13852796651185421992}}};
+
 [[noreturn]] void refuseRule(const char* rule, std::size_t value, const char* expected)
 {
     throw std::invalid_argument(base::concatenate({"solid integration rule: ", rule, " expected ", expected, ", found ",
@@ -115,14 +126,23 @@ struct TriangleRule
     }
     if (degree == 3)
     {
-        // Five points: the centroid with the weight −4/5 of the volume, and L = ½ at one corner, ⅙ at the others
-        // with 9/20 each (Keast, CMAME 55, 1986, rule 2; exact for degree 3, one weight negative).
-        rule.count = 5;
-        rule.points[0] = {{0.25, 0.25, 0.25}, -4.0 / 5.0 / 6.0};
-        rule.points[1] = {{1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0}, 9.0 / 20.0 / 6.0};
-        rule.points[2] = {{0.5, 1.0 / 6.0, 1.0 / 6.0}, 9.0 / 20.0 / 6.0};
-        rule.points[3] = {{1.0 / 6.0, 0.5, 1.0 / 6.0}, 9.0 / 20.0 / 6.0};
-        rule.points[4] = {{1.0 / 6.0, 1.0 / 6.0, 0.5}, 9.0 / 20.0 / 6.0};
+        // Eight points, every weight positive: four near the corners and four near the middles of the faces, at
+        // L = 1 − 3 g for one corner and g for the three others (C. A. Felippa, A compendium of FEM integration
+        // formulas for symbolic work, Engineering Computations 21, 2004, the tetrahedra; the published position of the
+        // second group, and the values that then solve the moment equations of 1, L1² and L1³). The five-point rule of the same degree (Keast, CMAME 55, 1986, rule 2) weighs its
+        // centroid by −4/5: the stiffness of a nearly incompressible element with curved edges then lost its
+        // positive definiteness.
+        rule.count = 0;
+        for (const TetrahedronOrbit& orbit : TETRA_EIGHT_POINT_ORBITS)
+        {
+            const double g = orbit.position;
+            const double corner = 1.0 - 3.0 * g;
+            const double weight = orbit.weight / 6.0;
+            rule.points[rule.count++] = {{g, g, g}, weight};
+            rule.points[rule.count++] = {{corner, g, g}, weight};
+            rule.points[rule.count++] = {{g, corner, g}, weight};
+            rule.points[rule.count++] = {{g, g, corner}, weight};
+        }
         return rule;
     }
     // Collapsed cube: L2 = a, L3 = b (1 − a), L4 = c (1 − a)(1 − b), dV = (1 − a)² (1 − b) da db dc; degree p becomes

@@ -27,7 +27,7 @@ namespace oos::elements
 //   - the SolidPenta: the isoparametric wedge with the rule exact on a straight prism (6 nodes: 3 triangle points × 2;
 //     15 nodes: a degree-4 triangle rule × 3; CalculiX C3D6 and C3D15, Code_Aster's PENTA6 and PENTA15 are the same
 //     isoparametric elements);
-//   - the SolidTetra: one point for 4 nodes (the constant strain tetrahedron), five points of degree 3 for 10 nodes;
+//   - the SolidTetra: one point for 4 nodes (the constant strain tetrahedron), eight points of degree 3 for 10 nodes;
 //   - the SolidPyramid: the collapsed hexahedron, 2 × 2 × 2 (5 nodes) or 3 × 3 × 3 (13 nodes) points;
 // - FullGauss: the plain isoparametric element with its full Gauss rule (ISOP = FULL): the trilinear 8-node SolidHexa
 //   with 2 × 2 × 2 points (CalculiX C3D8); for the other shapes the same element as Standard;

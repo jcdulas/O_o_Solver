@@ -8,7 +8,7 @@
 // The mid-side nodes G5-G10 on the edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4 (SolidShapeFunctions).
 //
 // Formulation: the isoparametric tetrahedron (Zienkiewicz & Taylor vol. 1 §8.8): with 4 nodes the constant strain
-// element (one point), with 10 nodes the quadratic element (Keast's five points, degree 3, one more than the degree 2
+// element (one point), with 10 nodes the quadratic element (eight points, degree 3, one more than the degree 2
 // the stiffness of a straight-edged element needs: the patch test with curved edges). SolidProp IN and ISOP: blank,
 // ISOP also FULL; with 4 nodes also IN = TWO and ISOP = REDUCED (every rule gives the constant strain element), and
 // STRESS = GAUSS, whose one Gauss point is the centroid (the values at the centre and the corners are equal). The

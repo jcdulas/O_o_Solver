@@ -9,7 +9,9 @@ namespace
 
 // The degree of the tetrahedron rules: the 4-node element has constant strains (one point); the 10-node element
 // linear strains, whose stiffness the four-point rule (degree 2) integrates exactly with straight edges, but the patch
-// test of curved edges needs ∫∇N dV = ∫ adj(J)ᵀ∇_ξN exactly, a cubic: the five-point rule of degree 3.
+// test of curved edges needs ∫∇N dV = ∫ adj(J)ᵀ∇_ξN exactly, a cubic: the eight-point rule of degree 3, whose
+// weights are all positive (a negative one takes the stiffness of a nearly incompressible curved element out of the
+// positive definite matrices).
 constexpr std::size_t RULE_DEGREE_LINEAR = 1;
 constexpr std::size_t RULE_DEGREE_QUADRATIC = 3;
 
