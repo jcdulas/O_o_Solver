@@ -249,6 +249,8 @@ public:
     {
         std::vector<bool> isTaken;
         std::vector<bool> isConcentrated;
+        // The same for a force at a grid point of a solid of the formulation that no shell nor line element has.
+        std::vector<bool> isConcentratedOnSolid;
         std::vector<FormulationRelationTerm> loads;
         std::size_t edgeCount = 0;
     };
@@ -257,6 +259,7 @@ public:
         EdgeForceReading reading;
         reading.isTaken.assign(forces.size(), false);
         reading.isConcentrated.assign(forces.size(), false);
+        reading.isConcentratedOnSolid.assign(forces.size(), false);
         return reading;
     }
 

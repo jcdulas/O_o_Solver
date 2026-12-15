@@ -2,6 +2,7 @@
 
 #include "oos/aero/trim/RedundantTrimRule.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/bars_beams/BarTorsionalInertia.hpp"
 #include "oos/elements/fasteners/PiercingInterpolation.hpp"
 #include "oos/elements/shells/Laminate.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
@@ -103,9 +104,140 @@ struct IgnoredParameter
     std::string_view reason;
 };
 
-// None in this version (ShellDrillingStiffness is the drilling factor of the ShellQuad4, ShellTria3, ShellQuad8 and
-// ShellTria6: elements::ShellDirectors).
-constexpr std::array<IgnoredParameter, 0> IGNORED_PARAMETERS{};
+// Those that would change the results of a linear analysis: each is a warning of its own.
+constexpr std::array<IgnoredParameter, 9> IGNORED_PARAMETERS{{
+    {"StiffnessScale1", "the stiffness is not scaled"},
+    {"MassScale1", "the mass is not scaled (WeightToMass is)"},
+    {"LoadScale1", "the loads are not scaled"},
+    {"LargeDisplacements", "the analysis is linear"},
+    {"CompositeMatTemperature", "the plies of a laminate take the constants of their cards"},
+    {"ExpansionFactorParam", "the expansion coefficients are not scaled"},
+    {"MidNodeAdjust", "the mid-side grid points stay where the model has them"},
+    {"RigidInterpolation", "a RigidInterpolation element takes the weights of its card"},
+    {"InertiaReliefMethod", "InertiaRelief alone chooses the inertia relief"},
+}};
+
+// Every parameter an analysis of the solver reads, by its neutral name. A name missing here is told to the user as not
+// read (reportUnreadParameters): add the name of a parameter with the code that reads it.
+constexpr std::array<std::string_view, 30> READ_PARAMETERS{
+    "AccelUnitsFactor",
+    "AutoSingularityConstr",
+    "Bar2TorsionalInertia",
+    "CoupledMass",
+    "DofSetPrint",
+    "ElementFormulation",
+    "FastenerAuxiliaryPoints",
+    "FastenerSheetRotation",
+    "FollowerStiffness",
+    "GeometryDeclarations",
+    "InertiaRelief",
+    "LaminateTransverseShear",
+    "MaxDiagonalRatio",
+    "MixedHybridDegree",
+    "MixedHybridDegreeAdaptation",
+    "NoCompositeStress",
+    "PivotZeroThreshold",
+    "PrintSingularities",
+    "ShellDrillingRule",
+    "ShellDrillingStiffness",
+    "ShellNormalAngle",
+    "ShellTemperatureField",
+    "SingularityBailOut",
+    "StrengthRatioCompositeStress",
+    "TrimRedundantRule",
+    "WeightReferenceNode",
+    "WeightToMass",
+    // The requests of result files, which the programs that write them read.
+    "PostprocessorVersion",
+    "PostprocessorPlus",
+    "GeometryUnit"};
+static_assert(std::is_sorted(READ_PARAMETERS.begin(), READ_PARAMETERS.end() - 3));
+// The parameter that chooses the formulation of one card: <card>Formulation.
+constexpr std::string_view FORMULATION_SUFFIX = "Formulation";
+// The names of the unread parameters a message lists.
+constexpr std::size_t MAX_LISTED_PARAMETERS = 20;
+
+// One information that names the parameters of the model no analysis reads: most ask for tables or for the steps of
+// other analyses, but one the user counts on must not be dropped without a word.
+void reportUnreadParameters(const base::DictionaryView& names, std::vector<base::Diagnostic>& ignored)
+{
+    std::vector<std::string> unread; // bounded by the parameters of the model
+    for (std::int64_t row = 0; row < names.size(); ++row)
+    {
+        const std::string_view name = names[row];
+        const bool isRead = std::find(READ_PARAMETERS.begin(), READ_PARAMETERS.end(), name) != READ_PARAMETERS.end() ||
+                            std::any_of(IGNORED_PARAMETERS.begin(), IGNORED_PARAMETERS.end(),
+                                        [name](const IgnoredParameter& parameter) { return parameter.name == name; }) ||
+                            name.ends_with(FORMULATION_SUFFIX);
+        if (!isRead && std::find(unread.begin(), unread.end(), name) == unread.end())
+            unread.emplace_back(name);
+    }
+    if (unread.empty())
+        return;
+    std::string list;
+    for (std::size_t k = 0; k < unread.size() && k < MAX_LISTED_PARAMETERS; ++k)
+        list.append(k == 0 ? "" : ", ").append(unread[k]);
+    if (unread.size() > MAX_LISTED_PARAMETERS)
+        list.append(", ...");
+    base::Diagnostic diagnostic;
+    diagnostic.severity = base::Severity::Information;
+    diagnostic.code = "parameter-not-read";
+    diagnostic.card = "Parameter";
+    diagnostic.message = base::concatenate({"no analysis reads these parameters of the model, which change nothing (",
+                                            std::to_string(unread.size()), "): ", list, "; check that the results do not count on one of them"});
+    ignored.push_back(std::move(diagnostic));
+}
+
+// A selection of subcasesTable that only some analyses read.
+struct AnalysisSelection
+{
+    const char* column;
+    std::string_view command;
+    std::string_view readers;
+    bool (*isRead)(AnalysisKind);
+};
+
+constexpr bool isBucklingAnalysis(AnalysisKind analysis) noexcept
+{
+    return analysis == AnalysisKind::Buckling || analysis == AnalysisKind::TrimPreloadedBuckling;
+}
+
+constexpr std::array<AnalysisSelection, 4> ANALYSIS_SELECTIONS{{
+    {"staticSubcaseSelection", "StaticSubcaseSelection", "normal modes and buckling",
+     [](AnalysisKind analysis) { return analysis == AnalysisKind::Modes || isBucklingAnalysis(analysis); }},
+    {"divergenceSelection", "DivergenceSelection", "the static aeroelastic analysis",
+     [](AnalysisKind analysis) { return analysis == AnalysisKind::StaticAeroelastic; }},
+    {"controlScheduleSelection", "ControlScheduleSelection", "the static aeroelastic analysis",
+     [](AnalysisKind analysis) { return analysis == AnalysisKind::StaticAeroelastic; }},
+    {"complexMethod", "ComplexEigenMethodSelection", "the static aeroelastic analysis",
+     [](AnalysisKind analysis) { return analysis == AnalysisKind::StaticAeroelastic; }},
+}};
+
+// One information per selection of the subcases that this analysis does not read.
+void reportUnreadSelections(const base::ContractReader& subcases, AnalysisKind analysis, const char* analysisName,
+                            std::vector<base::Diagnostic>& ignored)
+{
+    for (const AnalysisSelection& selection : ANALYSIS_SELECTIONS)
+    {
+        if (selection.isRead(analysis) || !subcases.hasColumn(selection.column))
+            continue;
+        const base::ValidityView valid = subcases.validity(selection.column);
+        bool isGiven = false;
+        for (std::int64_t row = 0; row < subcases.rowCount() && !isGiven; ++row)
+            isGiven = valid.isValid(row);
+        if (!isGiven)
+            continue;
+        base::Diagnostic diagnostic;
+        diagnostic.severity = base::Severity::Information;
+        diagnostic.code = "selection-not-read";
+        diagnostic.card = "SubcaseStart";
+        diagnostic.field = selection.column;
+        diagnostic.message =
+            base::concatenate({"the selection ", selection.command, " changes nothing in ", analysisName, ": only ",
+                               selection.readers, " read it"});
+        ignored.push_back(std::move(diagnostic));
+    }
+}
 
 // One warning per ignored PARAM the model gives, in the Bulk Data or in any Case Control section.
 void reportIgnoredParameters(const input::ModelSnapshot& snapshot, std::vector<base::Diagnostic>& ignored)
@@ -113,6 +245,7 @@ void reportIgnoredParameters(const input::ModelSnapshot& snapshot, std::vector<b
     if (!snapshot.hasTable(input::TableRole::Params))
         return;
     const base::DictionaryView names = snapshot.params().reader().dictionaryTexts("name");
+    reportUnreadParameters(names, ignored);
     for (const IgnoredParameter& parameter : IGNORED_PARAMETERS)
     {
         bool isGiven = false;
@@ -383,10 +516,20 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }
+    // The same for the torsional inertia of the Bar2.
+    if (std::optional<std::string> problem = elements::barTorsionalInertiaProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(elements::BAR_TORSIONAL_INERTIA_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
     report.refusals = std::move(refusals);
     if (snapshot.hasTable(input::TableRole::Subcases))
     {
         const auto& table = snapshot.subcases().reader();
+        reportUnreadSelections(table, analysis, analysisName, report.ignored);
         if (table.hasColumn("analysis"))
         {
             const auto kinds = table.dictionaryTexts("analysis", base::NullPolicy::Allow);

@@ -54,6 +54,8 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Bar and beam derivatives](../wasm/test/cases/beam-derivatives.mjs) | Section/material first and mixed rates, release maps, lumped/coupled mass, thermal sources, span loads, loaded end results and mixed loaded/unloaded batches |
 | [Modal derivatives](../wasm/test/cases/modal-derivatives.mjs) | Mode-selected fields, normalization, bordered derivatives and root/field Hessian products |
 | [Buckling derivatives](../wasm/test/cases/buckling-derivatives.mjs) | Mechanical preload tangents, load sharing, simple-root curvature and shell geometric stiffness |
+| [Buckling under the whole preload](../wasm/test/cases/preload-stiffness.mjs) | Lateral buckling of strips, eccentric columns and frames of bars, shells and solids against closed forms |
+| [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |
 | [Trim design](../wasm/test/cases/trim-design.mjs) | Trims with a weighting of the forces, given pressures, controller vectors (forces on the structure or on the aerodynamic mesh), schedules, thermal loads, enforced displacements and slender bodies below and above Mach 1 (below, also with a weighting of their forces); divergence pressures (analytic spring case and differences); Hessian products of each |
 

@@ -295,6 +295,12 @@ std::shared_ptr<const LoadVectorBuilder::EdgeForces> LoadVectorBuilder::edgeForc
         {
             if (reading.isTaken[i])
                 read->rows.push_back(forceRows[i]);
+            if (i < reading.isConcentratedOnSolid.size() && reading.isConcentratedOnSolid[i])
+            {
+                if (read->onSolidCount == 0 || forceRows[i] < read->firstOnSolidRow)
+                    read->firstOnSolidRow = forceRows[i];
+                ++read->onSolidCount;
+            }
             if (i >= reading.isConcentrated.size() || !reading.isConcentrated[i])
                 continue;
             if (read->concentratedCount == 0 || forceRows[i] < read->firstConcentratedRow)
@@ -412,6 +418,19 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
                     visit(m_dofMap->gridDof(point->row, k + 1), force[static_cast<std::size_t>(k)], row, term);
                 visit(m_dofMap->gridDof(point->row, k + 4), moment[static_cast<std::size_t>(k)], row, term);
             }
+        }
+        if (edgeForces->onSolidCount > 0)
+        {
+            base::Diagnostic note = loadProblem(
+                "point-forces-on-solids", cards[edgeForces->firstOnSolidRow], setId,
+                base::concatenate(
+                    {"load set ", std::to_string(setId), ": ", std::to_string(edgeForces->onSolidCount),
+                     " forces at grid points of the solids are concentrated forces (the formulation of the model takes "
+                     "a force at a point as it is, also when the forces of a face stand for a load spread over it: the "
+                     "loaded grid points move more than the section around them); read the displacements away from "
+                     "these grid points, or give the load of the face itself: FacePressureLoad"}));
+            note.severity = base::Severity::Information;
+            sink.report(std::move(note));
         }
         if (edgeForces->concentratedCount > 0)
         {

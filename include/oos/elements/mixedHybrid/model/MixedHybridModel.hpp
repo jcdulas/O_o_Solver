@@ -440,6 +440,7 @@ private:
     std::vector<base::Mat3> m_gridFrames;                  // the CD-to-basic rotation of each grid of the model
     std::set<std::int32_t> m_lineGrids;                    // the grid indices of the line elements
     std::set<std::int32_t> m_shellGrids;                   // those of the shells, corners and mid-side grid points
+    std::set<std::int32_t> m_solidGrids;                   // those of the solids, likewise
     std::vector<MixedLine> m_lines;
     std::map<std::string, std::vector<std::int32_t>, std::less<>> m_lineOfRow; // per line card: per batch row, or −1
     std::vector<MixedEdge> m_edges;

@@ -123,7 +123,11 @@ warnings.simplefilter("ignore", oo_solver.SolverInformation)   # or oo_solver.So
 
 The analysis names are `statics`, `modes`, `buckling` and `aeroelastic`. Result groups
 include `nodal_tables`, `element_tables`, `grid_point_forces`, `eigenvalues`, `envelopes` and
-`diagnostics`. Trim runs also expose pressures, box forces, box moments and trim variables, and, for the subcases
+`diagnostics`. Normal modes give `modal_effective_masses`, one entry per subcase that asks for
+`ModalEffectiveMassOutput`: the `rows` of its modes (`participation`, `effective_mass`, `effective_weight`, `fraction`
+and `fraction_sum`, each for T1, T2, T3, R1, R2, R3), their totals, and the 6 × 6 arrays `rigid_body_mass` and
+`effective_mass_matrix`. `grid_point_weight` holds the mass, the centres of gravity and the inertia of the model when
+`Parameter;WeightReferenceNode` is given, and `None` otherwise. Trim runs also expose pressures, box forces, box moments and trim variables, and, for the subcases
 that ask for them, the divergence dynamic pressures (`run["aeroelastic"]["divergence"]`: see
 [Static aeroelasticity](static-aeroelasticity.md)).
 

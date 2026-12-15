@@ -96,7 +96,28 @@ PointForceLoad;2;3;;0.5;0.;0.;1.
         five_sixths = oo_solver.model_from_reader(oo_model.read_model(strip)).run("statics")
     np.testing.assert_allclose(five_sixths["report"]["laminate_shear"][0]["factor"], (5 / 6, 5 / 6), rtol=1e-12)
     assert all(d["code"] != "laminate-shear-factor" for d in five_sixths["diagnostics"])
+    assert five_sixths["modal_effective_masses"] == [] and five_sixths["grid_point_weight"] is None
     del model, run, five_sixths
+
+    # The modal effective masses and the weight of the strip, on request: every mode of the analysis set together has
+    # the mass of its free degrees of freedom.
+    modes_text = (laminate_text.replace("SolutionSequence;101", "SolutionSequence;103")
+                  .replace("StaticLoadSelection;2\nDisplacementOutput;All", "EigenMethodSelection;4\n"
+                           "ModalEffectiveMassOutput;Yes") +
+                  "LanczosEigenMethod;4;;;100\nParameter;CoupledMass;1\nParameter;WeightReferenceNode;0\n")
+    strip.write_text(modes_text, encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", oo_solver.SolverWarning)
+        run = oo_solver.model_from_reader(oo_model.read_model(strip)).run("modes")
+    (table,) = run["modal_effective_masses"]
+    np.testing.assert_allclose(table["effective_mass_matrix"], table["rigid_body_mass"],
+                               atol=1e-6 * np.abs(table["rigid_body_mass"]).max())
+    np.testing.assert_allclose(table["total_effective_mass"], np.diag(table["effective_mass_matrix"]), rtol=1e-9,
+                               atol=1e-12)
+    np.testing.assert_allclose(sum(row["effective_mass"] for row in table["rows"]), table["total_effective_mass"])
+    weight = run["grid_point_weight"]
+    np.testing.assert_allclose(weight["masses"], 200. * 50. * 1. * 1.6e-9, rtol=1e-9)
+    np.testing.assert_allclose(weight["centres_of_gravity"][2][:2], (100., 25.), rtol=1e-9)
 
     bar = directory / "axial.oos"
     bar.write_text("""[executive]
@@ -326,7 +347,7 @@ assert 0. < supersonic_pressures[0] < supersonic_pressures[1]
 # Physical coordinate gradients are available even when the model has no design variables.
 wing_point = oo_solver.prepare_optimization(oo_model.read_model(wing.with_name("trim-rbe3-wing.oos")),
     analysis={"aeroelastic": [1], "buckling": [2]}).evaluate([])
-for response, expected in [(4, -0.05032213), (5, -35.537126)]:
+for response, expected in [(4, -0.05032213), (5, -44.408869)]:
     xyz = wing_point.nodal_coordinate_gradient(response, [6])
     np.testing.assert_array_equal(xyz["node_ids"], [6])
     assert xyz["values"].shape == (1, 3)

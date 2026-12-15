@@ -478,6 +478,10 @@ void MixedHybridModel::buildSolidPart(const SnapshotIndex& index, base::ThreadPo
         for (const std::int32_t row : solid.midRows)
             solid.part.midSideGrids.push_back(row >= 0 ? static_cast<std::size_t>(m_gridIndexOfRow.at(row))
                                                        : NO_MID_SIDE_GRID);
+        m_solidGrids.insert(solid.part.corners.begin(), solid.part.corners.end());
+        for (const std::size_t grid : solid.part.midSideGrids)
+            if (grid != NO_MID_SIDE_GRID)
+                m_solidGrids.insert(static_cast<std::int32_t>(grid));
         input.solids.push_back(solid.part);
     }
     declareSkinGeometry(index, input);

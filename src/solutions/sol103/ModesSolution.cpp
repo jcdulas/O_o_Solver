@@ -10,9 +10,11 @@
 #include "oos/assembly/relief/RigidBodyModes.hpp"
 #include "oos/assembly/singularities/GridPointSingularities.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/bars_beams/BarTorsionalInertia.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
 #include "oos/linalg/sparse/OriginalMatrix.hpp"
+#include "oos/linalg/sparse/OwnedBlocks.hpp"
 #include "oos/linalg/sparse/SavedBlocks.hpp"
 #include "oos/linalg/sparse/SymmetricCsc.hpp"
 #include "oos/output/arrays/OutputPlan.hpp"
@@ -202,6 +204,94 @@ base::Diagnostic incompleteProblem(base::EntityId subcase, const EigenMethod& me
              std::to_string(method.setId), " was met: ", std::to_string(solution.eigenvalues.size()), " roots found, ",
              std::to_string(solution.verifiedCount),
              " confirmed by the Sturm counts; narrow the range or lower LanczosEigenMethod.desiredModeCount"}));
+}
+
+// The eigenvalue of a mode over the strain energy its displacements would have on the diagonal of the stiffness, below
+// which a negative one is the rounding of a zero (a rigid-body mode).
+constexpr double NEGATIVE_EIGENVALUE_RATIO = 1.0e-6;
+
+// The negative eigenvalues that are no rounding of a zero. With φ normalised by the mass, λ = φᵀ·K·φ: that of a
+// rigid-body mode is the rounding of the terms that cancel in this product, of the order of ε·Σ K_ii·φ_i²; that of a
+// stiffness that is not positive semi-definite is a share of them.
+std::size_t negativeEigenvaluesOf(const linalg::EigenSolution& solution, std::span<const double> stiffnessDiagonal)
+{
+    std::size_t count = 0;
+    for (std::size_t mode = 0; mode < solution.eigenvalues.size(); ++mode)
+    {
+        if (!(solution.eigenvalues[mode] < 0.0))
+            continue;
+        double energy = 0.0;
+        for (std::size_t e = 0; e < stiffnessDiagonal.size(); ++e)
+            energy += stiffnessDiagonal[e] * solution.eigenvectors(e, mode) * solution.eigenvectors(e, mode);
+        count += solution.eigenvalues[mode] < -NEGATIVE_EIGENVALUE_RATIO * energy ? 1 : 0;
+    }
+    return count;
+}
+
+base::Diagnostic negativeEigenvaluesProblem(base::EntityId subcase, std::size_t count, double lowest)
+{
+    return subcaseProblem(
+        subcase, base::Severity::Warning, "negative-eigenvalue",
+        base::concatenate({"the lowest eigenvalue is ", std::to_string(lowest), " (", std::to_string(count),
+                           " below zero): the stiffness is not positive semi-definite and their frequencies have no meaning; "
+                           "check the springs of negative stiffness, the direct matrices and the shape of the "
+                           "elements"}));
+}
+
+// The Bar2 with a torsional stiffness at a grid point that other Bar2 alone reach: their twist has no inertia there.
+// One information for the run.
+void reportBarsWithoutTorsionalInertia(const AnalysisModel& model, base::DiagnosticSink& sink)
+{
+    constexpr std::string_view BAR_CARD = "Bar2";
+    if (model.formulation() != nullptr ||
+        elements::barTorsionalInertiaOf(model.snapshot()) == elements::TorsionalInertia::Polar)
+        return;
+    const input::ElementBatch* bars = model.snapshot().findElementBatch(BAR_CARD);
+    if (bars == nullptr || bars->rowCount() == 0)
+        return;
+    const std::span<const std::int32_t> ids = bars->ids();
+    std::vector<std::int32_t> barIds(ids.begin(), ids.end());
+    std::sort(barIds.begin(), barIds.end());
+    const linalg::NodeGroupList groups = model.connectivity().groups();
+    const std::span<const std::int32_t> elementIds = model.connectivity().groupElementIds();
+    std::vector<std::uint8_t> isReachedByOthers(model.nodeDofCounts().size(), 0);
+    const auto isBar = [&](std::size_t group)
+    { return std::binary_search(barIds.begin(), barIds.end(), elementIds[group]); };
+    const auto forNodes = [&](std::size_t group, const auto& visit)
+    {
+        for (std::int64_t k = groups.offsets[group]; k < groups.offsets[group + 1]; ++k)
+            visit(static_cast<std::size_t>(groups.nodes[static_cast<std::size_t>(k)]));
+    };
+    for (std::size_t group = 0; group < elementIds.size(); ++group)
+        if (!isBar(group))
+            forNodes(group, [&](std::size_t node) { isReachedByOthers[node] = 1; });
+    std::size_t count = 0;
+    std::int32_t first = 0;
+    for (std::size_t group = 0; group < elementIds.size(); ++group)
+    {
+        if (!isBar(group))
+            continue;
+        bool isAlone = true;
+        forNodes(group, [&](std::size_t node) { isAlone = isAlone && isReachedByOthers[node] == 0; });
+        if (!isAlone)
+            continue;
+        first = count == 0 ? elementIds[group] : first;
+        ++count;
+    }
+    if (count == 0)
+        return;
+    base::Diagnostic diagnostic;
+    diagnostic.severity = base::Severity::Information;
+    diagnostic.code = "bar-without-torsional-inertia";
+    diagnostic.card = std::string(BAR_CARD);
+    diagnostic.id = first;
+    diagnostic.message = base::concatenate(
+        {std::to_string(count), " Bar2 (", std::to_string(first),
+         " first) are joined to other Bar2 alone: a Bar2 has no inertia about its own axis, the convention of the input "
+         "format, so the modes of their twist are missing; give Parameter;",
+         elements::BAR_TORSIONAL_INERTIA_PARAMETER, ";", elements::BAR_TORSIONAL_INERTIA_POLAR,
+         " for that of their sections, or use Beam2"});
+    sink.report(std::move(diagnostic));
 }
 
 // The modes one subcase of a group takes: [first, first + count).
@@ -537,6 +627,8 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                    sink);
     stopOnErrors(sink, "the eigenvalue solution");
 
+    reportBarsWithoutTorsionalInertia(model, sink);
+
     // 2. The solves: one per constraint set and method.
     std::vector<std::vector<std::size_t>> groups; // bounded by the subcases
     for (std::size_t s = 0; s < subcases.size(); ++s)
@@ -853,6 +945,13 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             solve.isComplete = solution.isComplete;
             if (!solution.isComplete)
                 sink.report(incompleteProblem(first.subcase.label, method, solution));
+            if (!isFromElements && !solution.eigenvalues.empty() && solution.eigenvalues.front() < 0.0)
+            {
+                const base::BudgetedBuffer<double> diagonal =
+                    linalg::OwnedBlocks(system.knn().pattern(), dofs, budget).diagonalOf(system.knn(), budget);
+                if (const std::size_t count = negativeEigenvaluesOf(solution, diagonal.span()); count > 0)
+                    sink.report(negativeEigenvaluesProblem(first.subcase.label, count, solution.eigenvalues.front()));
+            }
             const std::size_t modes = solution.eigenvalues.size();
             const std::vector<ModeShare> shares = modeSharesOf(subcases, group, modes);
             output::OutputVolumeEstimate estimate(model.elementSet(), dofMap);

@@ -10,7 +10,7 @@ namespace oos::elements
 // Whether the mass of a bar or beam carries the torsional inertia of its section about its axis.
 enum class TorsionalInertia
 {
-    None,  // Bar2: no centroidal torsional inertia
+    None,  // Bar2 by default: no centroidal torsional inertia (BarTorsionalInertia.hpp)
     Polar, // Beam2: ρ·(I1 + I2) per unit length on θx
 };
 

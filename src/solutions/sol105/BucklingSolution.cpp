@@ -144,6 +144,19 @@ base::Diagnostic incompleteProblem(base::EntityId subcase, const EigenMethod& me
              " confirmed by the Sturm counts; narrow the range or lower LanczosEigenMethod.desiredModeCount"}));
 }
 
+// A buckling analysis that found no load factor: said, since an empty table alone reads as a run that failed. A warning
+// for a search without bounds, an information for a range, where none is an answer like another.
+base::Diagnostic noRootProblem(base::EntityId subcase, base::EntityId preload, const EigenMethod& method)
+{
+    const bool isRange = method.lower.has_value() || method.upper.has_value();
+    return subcaseProblem(
+        subcase, isRange ? base::Severity::Information : base::Severity::Warning, "no-buckling-mode",
+        base::concatenate({"no load factor was found in the request of ", method.card, " ",
+                           std::to_string(method.setId), ": under the preload of subcase ", std::to_string(preload),
+                           " the structure does not buckle there. Check the preload (its loads, its temperatures) and "
+                           "the bounds of the method; springs, bushings and fasteners have no differential stiffness"}));
+}
+
 // What the condensed buckling solves read and write.
 struct CondensedBucklingContext
 {
@@ -326,6 +339,8 @@ void solveCondensed(const CondensedBucklingContext& context)
         results.largestAnalysisSetSize = std::max(results.largestAnalysisSetSize, solve.analysisSetSize);
         if (!solution.isComplete)
             sink.report(incompleteProblem(subcase.label, item.method, solution));
+        else if (solution.eigenvalues.empty())
+            sink.report(noRootProblem(subcase.label, preloadSubcase.label, item.method));
         CondensedStatics::ModeVectors vectors = condensed.recoverModes(solvedGroup, budget);
         solve.scales = scaleEigenvectorsOnSet(vectors.vectors, vectors.isAnalysisSet.span(), item.method, dofMap, sink);
         solve.shifts = solution.shifts;
@@ -770,6 +785,8 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         solve.isComplete = solution.isComplete;
         if (!solution.isComplete)
             sink.report(incompleteProblem(subcase.label, item.method, solution));
+        else if (solution.eigenvalues.empty())
+            sink.report(noRootProblem(subcase.label, preloadSubcase.label, item.method));
         const std::size_t modes = solution.eigenvalues.size();
         fillEigenvalueRows(solve, solution.eigenvalues);
         solve.eigenvalues.solveSummary = eigenSolveSummaryOf(solution);

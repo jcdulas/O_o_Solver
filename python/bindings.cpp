@@ -456,6 +456,48 @@ py::list envelopeTables(const std::vector<output::EnvelopeTable>& tables, const 
     return envelopes;
 }
 
+// The modal effective masses of each subcase that asks for them (ModalEffectiveMassOutput): per mode six components in
+// the order T1, T2, T3, R1, R2, R3, the 6 × 6 matrices as arrays.
+py::list modalEffectiveMassTables(const std::vector<output::ModalEffectiveMassTable>& tables, const py::object& owner)
+{
+    py::list list;
+    for (const output::ModalEffectiveMassTable& table : tables)
+    {
+        py::list rows;
+        for (const output::ModalEffectiveMassRow& row : table.rows)
+            rows.append(py::dict("mode"_a = row.mode, "cycles"_a = row.cycles,
+                                 "participation"_a = view(row.participation, owner),
+                                 "effective_mass"_a = view(row.effectiveMass, owner),
+                                 "effective_weight"_a = view(row.effectiveWeight, owner),
+                                 "fraction"_a = view(row.fraction, owner),
+                                 "fraction_sum"_a = view(row.fractionSum, owner)));
+        list.append(py::dict("subcase"_a = table.subcase, "reference_point"_a = table.referencePoint,
+                             "rigid_body_mass"_a = view(table.rigidBodyMass, owner, {6, 6}),
+                             "effective_mass_matrix"_a = view(table.effectiveMassMatrix, owner, {6, 6}),
+                             "total_participation"_a = view(table.totalParticipation, owner),
+                             "total_effective_mass"_a = view(table.totalEffectiveMass, owner),
+                             "total_effective_weight"_a = view(table.totalEffectiveWeight, owner), "rows"_a = rows));
+    }
+    return list;
+}
+
+// The grid point weight generator (WeightReferenceNode): the matrices MO (6 × 6), S, I(S) and Q (3 × 3) as arrays, one
+// centre of gravity per mass axis.
+py::dict gridPointWeightDict(const assembly::GridPointWeight& weight, const py::object& owner)
+{
+    py::list centres;
+    for (const base::Vec3& centre : weight.centresOfGravity)
+        centres.append(view(centre.components, owner));
+    return py::dict("reference_point"_a = weight.referencePoint,
+                    "reference_position"_a = view(weight.referencePosition.components, owner),
+                    "rigid_body_mass"_a = view(weight.rigidBodyMass.values, owner, {6, 6}),
+                    "mass_axes"_a = view(weight.massAxes.values, owner, {3, 3}),
+                    "masses"_a = view(weight.masses, owner), "centres_of_gravity"_a = centres,
+                    "inertia"_a = view(weight.inertia.values, owner, {3, 3}),
+                    "principal_inertia"_a = view(weight.principalInertia, owner),
+                    "principal_axes"_a = view(weight.principalAxes.values, owner, {3, 3}));
+}
+
 py::dict results(api::AnalysisOutput&& run)
 {
     auto owner = py::cast(std::make_shared<api::AnalysisOutput>(std::move(run)));
@@ -486,6 +528,10 @@ py::dict results(api::AnalysisOutput&& run)
                  "grid_point_forces"_a = forces, "eigenvalues"_a = eigenvalueTables(r.eigenvalues, owner),
                  "envelopes"_a = envelopeTables(r.envelopes, owner), "diagnostics"_a = diagnosticList(r.diagnostics),
                  "report"_a = report);
+    out["modal_effective_masses"] = modalEffectiveMassTables(r.modalEffectiveMasses, owner);
+    // None without WeightReferenceNode, and on the condensed path, which says so.
+    out["grid_point_weight"] = r.gridPointWeight ? py::object(gridPointWeightDict(*r.gridPointWeight, owner))
+                                                 : py::none();
     // What the plan of a condensed analysis decided; None on the full path.
     out["condensation"] = r.condensation ? py::object(condensationDict(*r.condensation)) : py::none();
     if (r.selectedQuarticShells)

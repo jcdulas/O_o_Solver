@@ -88,6 +88,10 @@ integer: `1` asks for the coupled mass), a number outside the range of the param
 `WeightReferenceNode` that is no grid point of the model. The value is never replaced by the default: correct it, or
 remove the parameter to take the default.
 
+A `Parameter` that no analysis of this solver reads changes nothing, and the run says so once with the information
+`parameter-not-read`, which names it; a selection of a subcase that the analysis does not read is named the same way by
+`selection-not-read`. Neither stops the run: check that the results do not count on one of them.
+
 ## Stiffness pivots
 
 The factorisation of the stiffness tests each pivot, and lists every degree of freedom that fails with its grid or

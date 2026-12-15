@@ -213,13 +213,25 @@ point). The classic elements take these forces as the load vector of the pressur
 as a concentrated force: the plate dimples at every loaded grid point, and the displacement there grows as the mesh is
 refined instead of converging. The run says so once per load set with the information `point-forces-on-shells`, which
 counts the forces left at grid points of the shells. Give the load itself: `ShellPressureLoad` for a load per unit
-area, forces at both grid points of each loaded outline edge for a load along it.
+area, forces at both grid points of each loaded outline edge for a load along it. Solids have the same message,
+`point-forces-on-solids`: a force at a point of a solid moves that point without limit as the mesh is refined, so give
+`FacePressureLoad`, or spread the force with a rigid or an averaging element.
 
 Buckling loads given as forces along an edge are thus read as the edge compression they describe: the critical load of a
 simply supported plate (hard support) is exact with shear on 2 × 2 elements.
 
 ## Eigenvalues
 
+- The twist of `Bar2`: a `Bar2` has no inertia about its own axis, the convention of the input format, so a line of
+  `Bar2` alone has no torsional mode. The run says so with the information `bar-without-torsional-inertia`.
+  `Parameter;Bar2TorsionalInertia;Polar` gives them that of their section, ρ·(I1 + I2) per unit length, as `Beam2` has.
+- An eigenvalue of normal modes below zero, beyond the rounding of a rigid-body mode, gives the warning
+  `negative-eigenvalue`: the stiffness is not positive semi-definite (a spring of negative stiffness, a direct matrix).
+- Buckling of bars and beams: the differential stiffness takes every force of the preload, so a beam loaded in bending
+  buckles sideways and a shaft under torque buckles too. A moment applied at a grid point is a semi-tangential one,
+  which is what makes the members of a frame that meet at an angle exchange it without a spurious term. Programs that
+  leave out the torque or the bending moments give other factors for frames in space.
+- Buckling without a load factor: the warning `no-buckling-mode` (an information when the method gives a range).
 - Mass: the classic elements use a lumped mass unless the model sets `Parameter;CoupledMass;1`; consistent and lumped
   masses give frequencies that bracket the converged one differently. The mixed formulation always uses its consistent
   mass (and reports it with an information message when a lumped mass is requested).

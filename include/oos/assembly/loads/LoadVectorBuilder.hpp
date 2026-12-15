@@ -251,6 +251,9 @@ private:
         std::size_t edgeCount = 0;
         std::size_t concentratedCount = 0;
         std::int64_t firstConcentratedRow = -1;
+        // The forces at grid points of the solids.
+        std::size_t onSolidCount = 0;
+        std::int64_t firstOnSolidRow = -1;
     };
     // Empty without a formulation that reads forces along edges.
     [[nodiscard]] std::shared_ptr<const EdgeForces> edgeForcesOf(base::EntityId setId) const;
