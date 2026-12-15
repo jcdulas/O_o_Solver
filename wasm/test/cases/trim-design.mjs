@@ -415,7 +415,8 @@ const PIVOTED = {
   variables: [{ id: 1, initialValue: SPRING, lower: 500, upper: 2000 }], relations: [SPRING_STIFFNESS],
   responses: [{ id: 1, type: "Divergence", attributeA: 1 },
     { id: 2, type: "Divergence", attributeA: 1, attributeB: 1.5 },
-    { id: 3, type: "StabilityDerivative", attributeA: 70, attributeB: 1, targets: [3] }],
+    // The pitching moment: the lift goes into the held plunge of the pivot, no load of the structure.
+    { id: 3, type: "StabilityDerivative", attributeA: 70, attributeB: 1, targets: [5] }],
 };
 
 test("the derivative of a divergence pressure along a pitch spring is the pressure over the spring", () => {

@@ -9,8 +9,10 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace oos::linalg
 {
@@ -124,17 +126,62 @@ Selection select(const std::vector<RitzValue>& ritz, std::size_t count)
     return selection;
 }
 
-} // namespace
-
-PositiveEigenvalues ArnoldiEigenSolver::largestPositive(std::size_t order, const Operator& apply, std::size_t count,
-                                                        base::MemoryBudget& budget)
+// What a set of Ritz values says of the eigenvalues of largest modulus.
+struct ModulusSelection
 {
-    if (count == 0)
-        throw std::invalid_argument("ArnoldiEigenSolver: expected a positive count of eigenvalues, found 0");
-    PositiveEigenvalues found;
+    std::vector<std::complex<double>> values; // the converged ones, decreasing modulus
+    bool isSettled = false;
+};
+
+ModulusSelection selectByModulus(const std::vector<RitzValue>& ritz, std::size_t count)
+{
+    double largestModulus = 0.0;
+    for (const RitzValue& item : ritz)
+        largestModulus = std::max(largestModulus, std::abs(item.value));
+    const double floor = ArnoldiEigenSolver::FLOOR_RATIO * largestModulus;
+
+    std::vector<const RitzValue*> candidates;
+    for (const RitzValue& item : ritz)
+        if (std::abs(item.value) > floor)
+            candidates.push_back(&item);
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const RitzValue* a, const RitzValue* b) { return std::abs(a->value) > std::abs(b->value); });
+    // The modulus of the last one wanted, less the tolerance of a real part: the conjugate of a complex one, of the
+    // same modulus to rounding, is kept with it.
+    const double threshold = candidates.size() >= count ? std::abs(candidates[count - 1]->value) *
+                                                              (1.0 - ArnoldiEigenSolver::REAL_PART_TOLERANCE)
+                                                        : floor;
+    ModulusSelection selection;
+    selection.isSettled = true;
+    for (const RitzValue* item : candidates)
+    {
+        if (std::abs(item->value) < threshold)
+            break;
+        if (!item->hasConverged())
+            selection.isSettled = false;
+        else
+            selection.values.push_back(item->value);
+    }
+    return selection;
+}
+
+// The Ritz values of the last check of the Arnoldi iteration, which grows the space until `isSettled` says the
+// values looked for have converged, the space is invariant or it is as large as allowed.
+struct KrylovSearch
+{
+    std::vector<RitzValue> ritz;
+    bool isComplete = true;
+    std::size_t krylovSize = 0;
+};
+
+KrylovSearch searchKrylov(std::size_t order, const ArnoldiEigenSolver::Operator& apply, std::size_t count,
+                          base::MemoryBudget& budget,
+                          const std::function<bool(const std::vector<RitzValue>&)>& isSettled)
+{
+    KrylovSearch found;
     if (order == 0)
         return found;
-    const std::size_t largestSize = std::min(order, MAX_KRYLOV_SIZE);
+    const std::size_t largestSize = std::min(order, ArnoldiEigenSolver::MAX_KRYLOV_SIZE);
     DenseMatrix basis(budget, order, largestSize + 1, "Arnoldi basis");
     DenseMatrix projected(budget, largestSize + 1, largestSize, "Arnoldi projected matrix");
     fillStartVector(&basis(0, 0), order);
@@ -167,12 +214,13 @@ PositiveEigenvalues ArnoldiEigenSolver::largestPositive(std::size_t order, const
         found.krylovSize = size;
         if (isInvariant || size == nextCheck || size == largestSize)
         {
-            Selection selection = select(ritzValuesOf(projected, size, projected(j + 1, j)), count);
-            if (selection.isSettled || isInvariant || size == largestSize)
+            std::vector<RitzValue> ritz = ritzValuesOf(projected, size, projected(j + 1, j));
+            const bool settled = isSettled(ritz);
+            if (settled || isInvariant || size == largestSize)
             {
-                found.values = std::move(selection.values);
+                found.ritz = std::move(ritz);
                 // At the order of the operator the basis spans everything: the Ritz values are its eigenvalues.
-                found.isComplete = selection.isSettled || isInvariant || size == order;
+                found.isComplete = settled || isInvariant || size == order;
                 return found;
             }
             nextCheck = std::min(largestSize, size + size / 2);
@@ -180,6 +228,40 @@ PositiveEigenvalues ArnoldiEigenSolver::largestPositive(std::size_t order, const
         for (std::size_t row = 0; row < order; ++row)
             w[row] /= outside;
     }
+    return found;
+}
+
+void checkCount(std::size_t count)
+{
+    if (count == 0)
+        throw std::invalid_argument("ArnoldiEigenSolver: expected a positive count of eigenvalues, found 0");
+}
+
+} // namespace
+
+PositiveEigenvalues ArnoldiEigenSolver::largestPositive(std::size_t order, const Operator& apply, std::size_t count,
+                                                        base::MemoryBudget& budget)
+{
+    checkCount(count);
+    const KrylovSearch search = searchKrylov(order, apply, count, budget, [count](const std::vector<RitzValue>& ritz)
+                                             { return select(ritz, count).isSettled; });
+    PositiveEigenvalues found;
+    found.values = select(search.ritz, count).values;
+    found.isComplete = search.isComplete;
+    found.krylovSize = search.krylovSize;
+    return found;
+}
+
+LargestEigenvalues ArnoldiEigenSolver::largestModulus(std::size_t order, const Operator& apply, std::size_t count,
+                                                      base::MemoryBudget& budget)
+{
+    checkCount(count);
+    const KrylovSearch search = searchKrylov(order, apply, count, budget, [count](const std::vector<RitzValue>& ritz)
+                                             { return selectByModulus(ritz, count).isSettled; });
+    LargestEigenvalues found;
+    found.values = selectByModulus(search.ritz, count).values;
+    found.isComplete = search.isComplete;
+    found.krylovSize = search.krylovSize;
     return found;
 }
 

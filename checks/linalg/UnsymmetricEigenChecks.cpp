@@ -22,6 +22,7 @@ using oos::linalg::ArnoldiEigenSolver;
 using oos::linalg::DenseMatrix;
 using oos::linalg::HessenbergEigenpairs;
 using oos::linalg::HessenbergEigenSolver;
+using oos::linalg::LargestEigenvalues;
 using oos::linalg::PositiveEigenvalues;
 
 namespace
@@ -229,6 +230,23 @@ CHECK_CASE("unsymmetric eigen: the Arnoldi iteration finds the largest positive 
     // The same call gives the same bits.
     const PositiveEigenvalues again = ArnoldiEigenSolver::largestPositive(ORDER, apply, 5, budget);
     runner.expect(again.values == five.values, "the same operator gives the same bits");
+
+    // The eigenvalues of largest modulus, of every kind: −8, the pair 6 ± 2i (modulus 6.32), 5.
+    const LargestEigenvalues three = ArnoldiEigenSolver::largestModulus(ORDER, apply, 3, budget);
+    runner.expect(three.isComplete, "the search of the largest moduli ends by itself");
+    runner.expect(three.values.size() == 3, "three asked for, three found: " + std::to_string(three.values.size()));
+    if (three.values.size() == 3)
+    {
+        runner.expectNear(three.values[0].real(), -8.0, 1.0e-8, "the largest modulus, a negative eigenvalue");
+        runner.expectNear(std::abs(three.values[1].imag()), 2.0, 1.0e-8, "then the pair");
+        runner.expect(std::abs(three.values[2] - std::conj(three.values[1])) < 1.0e-8, "with its conjugate");
+    }
+    // Two asked for cut the pair: its conjugate comes with it, one more than asked for.
+    const LargestEigenvalues cut = ArnoldiEigenSolver::largestModulus(ORDER, apply, 2, budget);
+    runner.expect(cut.values.size() == 3, "a pair is not cut: found " + std::to_string(cut.values.size()));
+    const LargestEigenvalues four = ArnoldiEigenSolver::largestModulus(ORDER, apply, 4, budget);
+    runner.expect(four.values.size() == 4 && std::abs(four.values[3] - Complex{5.0, 0.0}) < 1.0e-8,
+                  "the fourth is the largest positive real eigenvalue");
 }
 
 CHECK_CASE("unsymmetric eigen: an operator smaller than the Krylov space gives all its positive real eigenvalues")

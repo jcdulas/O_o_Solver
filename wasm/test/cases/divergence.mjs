@@ -83,8 +83,10 @@ test("the divergence pressure of a rigid wing on a pitch spring is the spring ov
     const [, , cz, , cmy] = alpha.rigidSplined;
     const momentSlope = AREA * (CHORD * cmy + PIVOT * cz);
     near(pressure, SPRING / momentSlope, 1e-9, "q_D = k / m");
-    // The elastic derivative of the same trim: the rigid one over 1 − q / q_D.
-    near(alpha.elasticRestrained[2] / cz, 1 / (1 - TRIM_PRESSURE / pressure), 1e-9, "the elastic lift slope");
+    // The elastic derivative of the same trim: the rigid one over 1 − q / q_D. The lift goes into the held plunge of
+    // the pivot (no load of the structure, CZ = 0); the pitching moment, on the spring, shows it.
+    assert.ok(Math.abs(cz) < 1e-12 * Math.abs(cmy), `${cz}: the lift of a held DOF is no load of the structure`);
+    near(alpha.elasticRestrained[4] / cmy, 1 / (1 - TRIM_PRESSURE / pressure), 1e-9, "the elastic moment slope");
     // The run reports its divergence stage.
     assert.ok(run.report.stages.divergence >= 0);
   });
@@ -116,7 +118,7 @@ test("above Mach 1 the divergence pressure of the pivoted wing is still the spri
     const alpha = subcases[0].derivatives.find((row) => row.label === "AngleOfAttack");
     const [, , cz, , cmy] = alpha.rigidSplined;
     near(pressure, SPRING / (AREA * (CHORD * cmy + PIVOT * cz)), 1e-9, "q_D = k / m");
-    near(alpha.elasticRestrained[2] / cz, 1 / (1 - TRIM_PRESSURE / pressure), 1e-9, "the elastic lift slope");
+    near(alpha.elasticRestrained[4] / cmy, 1 / (1 - TRIM_PRESSURE / pressure), 1e-9, "the elastic moment slope");
   });
 });
 
@@ -213,25 +215,39 @@ test("the divergence pressures of a plate wing are proportional to its modulus a
 });
 
 test("the method of complex eigenvalues of the subcase asks for more roots, the divergence keeps its own", () => {
-  // The AeroDivergence asks for three roots, the ComplexEigenMethod its subcase selects for five: the analysis finds
-  // five, the first three the divergence pressures of a run without the method.
+  // The AeroDivergence asks for three roots, the ComplexEigenMethod its subcase selects for five: the analysis gives
+  // the five roots of smallest modulus, real or complex, beside the three divergence pressures of a run without it.
   const withMethod = (card) => cantilever().replace("DivergenceSelection;7", "DivergenceSelection;7\n" +
     "ComplexEigenMethodSelection;101") + `${card}\n`;
   const [plain] = rootsOf(cantilever());
-  withModel(withMethod("ComplexEigenMethod;101;HessenbergMethod;;;;;5"), (model) => {
+  const rootsWith = (card) => withModel(withMethod(card), (model) => {
     const run = solver.run(model, "aeroelastic");
     assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
-    const [divergence] = run.aeroelastic.divergence;
-    assert.equal(divergence.extractedCount, 5);
-    assert.equal(divergence.methodId, 101);
-    assert.equal(divergence.methodName, "HessenbergMethod");
-    const [atMach] = divergence.machs;
-    assert.equal(atMach.rootPressures.length, 5);
-    assert.deepEqual(Array.from(atMach.dynamicPressures), Array.from(atMach.rootPressures).slice(0, 3));
-    for (let root = 0; root < 3; ++root) near(atMach.dynamicPressures[root], plain[root], 1e-9, `root ${root + 1}`);
-    assert.ok(atMach.rootPressures[3] > atMach.rootPressures[2] && atMach.rootPressures[4] > atMach.rootPressures[3]);
     assert.ok(!run.diagnostics.some((d) => d.code === "ignored-card" && d.card === "ComplexEigenMethod"));
+    return run.aeroelastic.divergence[0];
   });
+  const divergence = rootsWith("ComplexEigenMethod;101;HessenbergMethod;;;;;5");
+  assert.equal(divergence.extractedCount, 5);
+  assert.equal(divergence.methodId, 101);
+  assert.equal(divergence.methodName, "HessenbergMethod");
+  const [atMach] = divergence.machs;
+  for (let root = 0; root < 3; ++root) near(atMach.dynamicPressures[root], plain[root], 1e-9, `root ${root + 1}`);
+  // Five complex dynamic pressures (real and imaginary parts), of increasing modulus; every divergence pressure below
+  // the largest of them is among them, as a real root.
+  assert.equal(atMach.roots.length, 10);
+  const moduli = [0, 1, 2, 3, 4].map((k) => Math.hypot(atMach.roots[2 * k], atMach.roots[2 * k + 1]));
+  for (let k = 1; k < 5; ++k) assert.ok(moduli[k] >= moduli[k - 1] * (1 - 1e-9), JSON.stringify(moduli));
+  const real = [0, 1, 2, 3, 4].filter((k) => Math.abs(atMach.roots[2 * k + 1]) <= 1e-6 * moduli[k] &&
+    atMach.roots[2 * k] > 0).map((k) => atMach.roots[2 * k]);
+  for (const pressure of atMach.dynamicPressures)
+    if (pressure <= moduli[4]) assert.ok(real.some((value) => Math.abs(value - pressure) <= 1e-8 * pressure),
+      `${pressure} among ${JSON.stringify(real)}`);
+  // The block Lanczos method gives its number of roots on its search region (NDj), not in ND0.
+  const lanczos = rootsWith("ComplexEigenMethod;101;ComplexLanczos;;;;;;0.;0.;;;;;4");
+  assert.equal(lanczos.extractedCount, 4);
+  assert.equal(lanczos.methodName, "ComplexLanczos");
+  assert.equal(lanczos.machs[0].roots.length, 8);
+  assert.deepEqual(Array.from(lanczos.machs[0].roots), Array.from(atMach.roots).slice(0, 8));
   // A method that asks for fewer roots changes nothing; one the model does not have is refused by name.
   assert.deepEqual(rootsOf(withMethod("ComplexEigenMethod;101;HessenbergMethod;;;;;1")), [plain]);
   withModel(withMethod("ComplexEigenMethod;102;HessenbergMethod;;;;;5"), (model) => {

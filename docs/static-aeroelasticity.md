@@ -516,22 +516,24 @@ infinite plate minimises), are choices of this solver. Like the others, it carri
 A structure held at its supports diverges at the dynamic pressure where the air loads of a deformation hold that
 deformation with no other load. For each Mach number of its `AeroDivergence` card, a subcase gives the lowest of
 these pressures, as many as the card asks for (`rootCount`). When the subcase also selects a `ComplexEigenMethod`
-(`ComplexEigenMethodSelection`, data contract 79) whose number of roots wanted (ND0) is larger, the analysis finds
-that many roots (`rootPressures`), the divergence pressures being the first `rootCount` of them; the method of the
-card is given back by its neutral name (`methodName`, `HessenbergMethod`), the roots are found the same way whatever
-it is.
+(`ComplexEigenMethodSelection`, data contract 79) whose number of roots wanted is larger (ND0, or with search regions
+the sum of their NDj, where the block Lanczos method gives it), the analysis gives that many roots of the eigenvalue
+problem (`roots`), those of smallest modulus whatever their kind; the method of the card is given back by its neutral
+name (`methodName`, `HessenbergMethod`), the roots are found the same way whatever it is.
 
-They are the reciprocals of the largest positive real eigenvalues of the matrix that turns the pressures of the boxes
-into the pressures their deformation of the structure induces at a unit dynamic pressure. Only positive real
-eigenvalues are divergences; the eigenvalues below a millionth of the largest are taken as zero.
+The roots are the reciprocals of the eigenvalues of the matrix that turns the pressures of the boxes into the
+pressures their deformation of the structure induces at a unit dynamic pressure. That matrix is not symmetric: its
+eigenvalues are real or in conjugate pairs. Only the positive real ones are divergences, the lowest pressures the
+largest of them; a complex root, or a negative one, is no static equilibrium, and is given among the `roots` only.
+The eigenvalues below a millionth of the largest are taken as zero.
 
 | Result | Meaning |
 | --- | --- |
 | `machs[].dynamicPressures` | The divergence dynamic pressures at that Mach number, increasing; empty: none |
-| `machs[].rootPressures` | The roots found at that Mach number, increasing: `extractedCount` of them at most |
+| `machs[].roots` | The roots of smallest modulus at that Mach number as complex dynamic pressures, increasing modulus (a conjugate pair with its root of negative imaginary part first): `extractedCount` of them at most |
 | `machs[].isComplete` | False when the search stopped before every root was settled |
 | `rootCount` | The roots the card asks for |
-| `extractedCount`, `methodId`, `methodName` | The roots found (the ND0 of the method when it asks for more), the method and its word |
+| `extractedCount`, `methodId`, `methodName` | The roots found (those the method asks for when more), the method and its word |
 
 A Mach number without a divergence gives an information (`divergence-none`), fewer roots than asked for another
 (`divergence-fewer-roots`). The divergence reads neither the loads nor the trim variables of the subcase.
@@ -562,10 +564,34 @@ A model can ask for the loads of a part of the vehicle at a point:
   nodal loads its last field does not exclude: with the letter `S`, for instance, the load a section carries without
   the forces of its supports.
 
-Each trim subcase gives their six loads, per contribution (the air on the rigid and on the elastic vehicle, the
-inertia, the applied loads), beside the points the trim adds itself: the whole vehicle on the boxes and on the
-structure, and the hinge moment of each control surface. A point whose component, list or set does not exist is
-left out with a warning (`monitor-unresolved`).
+Each trim subcase gives their six loads, per contribution, beside the points the trim adds itself: the whole vehicle
+on the boxes and on the structure, and the hinge moment of each control surface. A point whose component, list or set
+does not exist is left out with a warning (`monitor-unresolved`). The contributions split the trimmed loads by
+superposition, the structure held at its supports:
+
+- the rigid air: the pressures of the rigid vehicle at the trimmed variables;
+- the elastic restrained air: the pressures of the variables on the elastic vehicle, the deformation the inertia of
+  their accelerations gives it included;
+- the inertia: the mass times the acceleration (with the sign of a load the air balances);
+- the rigid applied: the applied loads alone (none on the boxes);
+- the restrained applied: the applied loads with the air the deformation of the fixed loads brings (u_0 of the loads,
+  temperatures and enforced displacements of the subcase, whose pressures Δcp_P are those of [the trim](#loads-beside-the-air-and-the-inertia));
+  on the boxes, that air alone.
+
+The trimmed state is then the elastic restrained air, less the inertia, plus the restrained applied. A structural
+point leaves out the loads the held degrees of freedom take (the s set of SPC and AutoSingularityConstr, the supports
+not among them): a load on a held DOF goes straight into the reaction of its constraint and loads no part of the
+structure, and so does the part of the load of a dependent DOF its relation carries to a held one (a rigid element
+hung on a held point). The structural coefficients of the derivatives (splined, elastic restrained and unrestrained)
+leave them out the same way: a wing clamped at grid points of the spline loses, on the structure, the air the spline
+puts on them. The inertia is zero there already.
+
+A `MonitorNodeForceSum3` gives its loads in the trimmed state (`monitor3Loads`) and per contribution as well, each one
+the loads of its grid points under that part of the loads alone (one solve each on the structure held at its
+supports: the rigid air, the elastic restrained air, the inertia as a load, the applied loads); its restrained applied
+is the rest of the trimmed state, so that the three add up exactly. Across a cut whose last field is blank, each part
+gives minus the resultant of what it puts beyond the cut. The condensed path solves no load inside its units apart:
+it gives the trimmed state only, with an information (`trim-free-body-contributions`).
 
 A `MonitorDisplacement` gives, in each trim subcase, the displacement of a point that follows a component: the rigid
 motion that fits best, in the least-squares sense, the displacements its components (`COMP`, 123 when blank) sample
@@ -621,7 +647,7 @@ inertial part are not taken.
 | `supportAccelerations` | | The accelerations of the supported degrees of freedom |
 | `isRedundant`, `limitsReached` | `is_redundant`, `limits_reached` | A redundant trim and the limits it sits on |
 | `positionLimits` | `position_limits` | The position limits of each control surface at the dynamic pressure of the subcase, lower and upper |
-| `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points |
+| `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points, per contribution (a `MonitorNodeForceSum3`: `loads` in the trimmed state, `contributions` per contribution where given) |
 | `monitorDisplacements` | `monitor_displacements` | The six displacements of each `MonitorDisplacement` |
 | `chordCoefficients` | `chord_coefficients` | Cn and Cm of each strip of each `MonitorChordNormalCoeffs`, rigid and elastic restrained |
 

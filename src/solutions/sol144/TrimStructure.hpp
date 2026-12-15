@@ -594,6 +594,35 @@ public:
     [[nodiscard]] const linalg::DenseMatrix& supportModes() const noexcept { return m_supports.modes; }
     [[nodiscard]] const linalg::DenseMatrix& massModes() const noexcept { return m_massModes; }
     [[nodiscard]] const linalg::DenseMatrix& referenceMotion() const noexcept { return m_referenceMotion; }
+    // Per g-set DOF, 1 on the s set (the DOFs held by SPC or AutoSingularityConstr, the supports not among them). A
+    // load on a held DOF goes straight into the reaction of its constraint and loads no part of the structure, and so
+    // does what a dependent DOF carries to one (Gmᵀ·P_m, a rigid element hung on a held point): the integrated loads
+    // of the structure (the splined and elastic resultants of the derivatives, the structural monitor points) leave
+    // them out, as the inertia M·D_r, zero there, already does.
+    [[nodiscard]] std::span<const std::uint8_t> isHeld() const noexcept { return m_isHeld.span(); }
+    // Takes out of `loads` (a g-set vector) what the held DOFs take (isHeld): their own loads are zeroed, and the part
+    // of the loads of the dependent DOFs their relations carry to a held DOF is taken off there (the load stays on its
+    // dependent DOF, so that the resultant of the vector loses exactly what the constraints take).
+    void dropHeldLoads(std::span<double> loads) const noexcept
+    {
+        const std::span<const std::uint8_t> held = m_isHeld.span();
+        if (held.size() != loads.size())
+            return;
+        // The s and m sets are exclusive: zeroing the held DOFs leaves the loads of the dependent ones as they are.
+        for (std::size_t dof = 0; dof < held.size(); ++dof)
+            if (held[dof] != 0)
+                loads[dof] = 0.0;
+        const assembly::RigidElimination& relations = gm();
+        for (std::size_t i = 0; i < relations.rowCount(); ++i)
+        {
+            const double load = loads[static_cast<std::size_t>(relations.mDofs()[i])];
+            if (load == 0.0)
+                continue;
+            for (const assembly::ConstraintTerm& term : relations.row(i))
+                if (held[static_cast<std::size_t>(term.dof)] != 0)
+                    loads[static_cast<std::size_t>(term.dof)] -= term.coefficient * load;
+        }
+    }
 
     // u (g × k) = K_ll⁻¹·(P − M·D_r·ü_r) of loads P (g × k) and support accelerations ü_r (r × k, or no column:
     // none): u_r = 0, the s set zero, the m set from Gm. `isForOutputs`: every DOF the outputs read (the condensed
@@ -624,9 +653,21 @@ public:
     virtual void rebind(const linalg::DenseKernels& kernels) = 0;
 
 protected:
+    // Fills isHeld from the s and r sets (`isConstrained`) less the supports.
+    void markHeld(std::span<const std::uint8_t> isConstrained, std::span<const base::DofIndex> supports,
+                  base::MemoryBudget& budget)
+    {
+        m_isHeld = base::BudgetedBuffer<std::uint8_t>(budget, isConstrained.size(), "trim held DOFs");
+        for (std::size_t dof = 0; dof < isConstrained.size(); ++dof)
+            m_isHeld[dof] = isConstrained[dof];
+        for (const base::DofIndex support : supports)
+            m_isHeld[static_cast<std::size_t>(support)] = 0;
+    }
+
     SupportModes m_supports;
     linalg::DenseMatrix m_massModes;
     linalg::DenseMatrix m_referenceMotion;
+    base::BudgetedBuffer<std::uint8_t> m_isHeld;
 };
 
 // The full path: the l set factorised (FsetSolver), M·D_r from Mgg.
@@ -642,6 +683,7 @@ public:
         const std::size_t r = system.supportDofs().size();
         m_referenceMotion = linalg::DenseMatrix(budget, r, 6, "reference motion of the supports");
         m_massModes = linalg::DenseMatrix(budget, gSize, r, "mass support modes");
+        markHeld(system.isConstrained(), system.supportDofs(), budget);
         if (r == 0)
             return;
         m_supports = geometricSupportModes(system.supportDofs(), system.isConstrained(), system.gm(), rigidModes, axes,
@@ -765,16 +807,12 @@ public:
         const std::size_t r = supports.size();
         m_referenceMotion = linalg::DenseMatrix(budget, r, 6, "reference motion of the supports");
         m_massModes = linalg::DenseMatrix(budget, gSize, r, "mass support modes");
+        markHeld(m_group.isConstrained.span(), supports, budget);
         if (r == 0)
             return;
         m_supports = geometricSupportModes(supports, m_group.isConstrained.span(), *m_group.gm, rigidModes, axes,
                                            m_referenceMotion, budget);
         // Zero on the s set as the full path's (whose D_r is zero there); the supports themselves move (D_r = I).
-        base::BudgetedBuffer<std::uint8_t> isStill(budget, gSize, "trim held DOFs but the supports");
-        for (std::size_t dof = 0; dof < gSize; ++dof)
-            isStill[dof] = m_group.isConstrained[dof];
-        for (const base::DofIndex support : supports)
-            isStill[static_cast<std::size_t>(support)] = 0;
         base::BudgetedBuffer<double> column(budget, gSize, "trim support inertial loads");
         for (std::size_t k = 0; k < r; ++k)
         {
@@ -782,7 +820,7 @@ public:
             const std::array<double, 6> motion = motionOf(k);
             m_statics->addInertialLoads(m_group, motion, column.span());
             for (std::size_t dof = 0; dof < gSize; ++dof)
-                m_massModes(dof, k) = isStill[dof] != 0 ? 0.0 : -column[dof];
+                m_massModes(dof, k) = m_isHeld[dof] != 0 ? 0.0 : -column[dof];
         }
     }
 
@@ -881,8 +919,8 @@ inline BoxFlexibility flexibilityOf(TrimStructure& structure, const assembly::Do
     const linalg::DenseMatrix noAccelerations(budget, r, 0, "no support accelerations");
 
     // E, Ψᵀ·T and D_rᵀ·T: the structural loads of a unit pressure on each box (its force A_j along the normal at
-    // its force point, weighted when the model weights the theoretical forces, through the splines),
-    // FLEXIBILITY_BLOCK boxes per solve.
+    // its force point, weighted when the model weights the theoretical forces, through the splines, those of the held
+    // DOFs left out: TrimStructure::isHeld), FLEXIBILITY_BLOCK boxes per solve.
     std::vector<double> boxForces(n, 0.0); // bounded by the boxes, as the matrices above
     for (std::size_t first = 0; first < n; first += FLEXIBILITY_BLOCK)
     {
@@ -897,6 +935,7 @@ inline BoxFlexibility flexibilityOf(TrimStructure& structure, const assembly::Do
             boxForces[j] = boxes[j].area;
             addPointLoads(structuralLoadsOf(splines, weighting, boxForces), dofMap, column);
             boxForces[j] = 0.0;
+            structure.dropHeldLoads(column);
             storeResultant(resultantOf(rigidModes, reference, column), flexibility.structuralResultant, j);
             for (std::size_t k = 0; k < r; ++k)
             {

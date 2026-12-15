@@ -115,6 +115,9 @@ export function aeroNamedResults(aero, analysisIndex = 0) {
       if (!point) return;
       monitor.loads.forEach((value, i) => monitorRows.push({ ...point, side: "structural", value, component: i + 1,
         contribution: "resultant", card: "MonitorNodeForceSum3" }));
+      const contributions = ["rigidAir", "elasticRestrained", "inertial", "rigidApplied", "restrainedApplied"];
+      monitor.contributions?.forEach((value, i) => monitorRows.push({ ...point, side: "structural", value,
+        component: i % 6 + 1, contribution: contributions[Math.floor(i / 6)], card: "MonitorNodeForceSum3" }));
     });
     if (monitorRows.length) {
       const integers = name => array(Int32Array.from(monitorRows, row => row[name]), undefined, "int32");

@@ -62,8 +62,14 @@ function compare(other, reference) {
   const [b] = reference.subcases;
   for (let j = 0; j < BOX_COUNT; ++j)
     assert.ok(Math.abs(a.pressures[j] - b.pressures[j]) < SAME * Math.abs(b.pressures[0]), `box ${j}`);
-  const lift = (trim) => trim.derivatives[0].elasticRestrained[2];
-  assert.ok(Math.abs(lift(a) / lift(b) - 1) < SAME);
+  // The coefficients on the structure: the lift goes into the held plunge of the pivot (no load of the structure,
+  // whichever writing carries it there), the pitching moment onto its spring.
+  const coefficients = (trim) => trim.derivatives[0].elasticRestrained;
+  const largest = Math.max(...Array.from(coefficients(b), Math.abs));
+  assert.ok(largest > 0);
+  for (let c = 0; c < 6; ++c)
+    assert.ok(Math.abs(coefficients(a)[c] - coefficients(b)[c]) < SAME * largest, `coefficient ${c + 1}`);
+  assert.ok(Math.abs(coefficients(b)[2]) < SAME * largest, "no lift on the structure");
   const root = (aeroelastic) => aeroelastic.divergence[0].machs[0].dynamicPressures[0];
   assert.ok(root(reference) > 0);
   assert.ok(Math.abs(root(other) / root(reference) - 1) < SAME, `${root(other)} for ${root(reference)}`);

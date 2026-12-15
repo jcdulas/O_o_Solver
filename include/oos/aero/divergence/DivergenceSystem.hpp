@@ -4,6 +4,7 @@
 #include "oos/linalg/dense/DenseLu.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 
+#include <complex>
 #include <cstddef>
 #include <vector>
 
@@ -14,7 +15,11 @@ namespace oos::aero
 struct DivergenceRoots
 {
     std::vector<double> dynamicPressures; // increasing; empty when the structure does not diverge
-    // False when the search stopped before every root it was after was settled (linalg::ArnoldiEigenSolver): the
+    // The roots of the eigenvalue problem of smallest modulus as complex dynamic pressures q = 1/μ, increasing modulus
+    // (a conjugate pair, of the same modulus, the root of negative imaginary part first): real positive ones are
+    // divergences, the others no static equilibrium. Empty when none were asked for.
+    std::vector<std::complex<double>> roots;
+    // False when a search stopped before every root it was after was settled (linalg::ArnoldiEigenSolver): the
     // pressures given are roots, and some may be missing.
     bool isComplete = true;
 };
@@ -38,11 +43,12 @@ class DivergenceSystem
 {
 public:
     // The `rootCount` lowest divergence dynamic pressures: `normalwashFactor` the factor of D at the Mach number,
-    // `slopes` E (n × n, per unit dynamic pressure). Throws std::invalid_argument when the sizes differ, SolverError,
-    // MemoryBudgetError.
+    // `slopes` E (n × n, per unit dynamic pressure); with them the `extractedCount` roots of smallest modulus, real or
+    // complex (the eigenvalues μ of largest modulus; none for 0). Throws std::invalid_argument when the sizes differ,
+    // SolverError, MemoryBudgetError.
     [[nodiscard]] static DivergenceRoots solve(const linalg::DenseLu& normalwashFactor,
                                                const linalg::DenseMatrix& slopes, std::size_t rootCount,
-                                               base::MemoryBudget& budget);
+                                               std::size_t extractedCount, base::MemoryBudget& budget);
 };
 
 } // namespace oos::aero

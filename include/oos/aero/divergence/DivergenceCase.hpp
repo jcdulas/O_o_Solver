@@ -17,14 +17,15 @@ namespace oos::aero
 // The divergence analysis of a subcase of a static aeroelastic analysis: the AeroDivergence card its Case Control
 // selects (DivergenceSelection = n), which gives the Mach numbers to analyse and how many of the lowest divergence
 // dynamic pressures to give at each (rootCount, NROOT); and the ComplexEigenMethod its ComplexEigenMethodSelection
-// selects, when it has one, whose number of roots wanted (ND0) the analysis finds when it asks for more: the
-// eigenvalue problem gives that many roots, the divergence the first rootCount of them.
+// selects, when it has one, whose number of roots wanted (ND0, or on its search regions the NDj) the analysis finds
+// when it asks for more: the eigenvalue problem gives that many roots of smallest modulus, real or complex, beside the
+// rootCount lowest divergences.
 struct DivergenceCase
 {
     std::int32_t setId = 0;
     base::EntityId subcase = 1;
     std::size_t rootCount = 1;
-    std::size_t extractedCount = 1; // the roots found at each Mach number: rootCount, or the ND0 of the method
+    std::size_t extractedCount = 1; // the roots found at each Mach number: rootCount, or those the method asks for
     std::vector<double> machs;      // in the order of the card
     std::int32_t methodId = 0;      // the ComplexEigenMethod; 0 without one
     std::string methodName; // its method by its neutral name (HessenbergMethod...); the roots are found the same way

@@ -172,7 +172,8 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
                  std::to_string(factor.singularColumn()),
                  ": two boxes are at the same place or a box has no area; check the AeroLiftingPanel1 panels for "
                  "overlaps"}));
-        aero::DivergenceRoots roots = aero::DivergenceSystem::solve(factor, slopes, divergence.extractedCount, budget);
+        aero::DivergenceRoots roots =
+            aero::DivergenceSystem::solve(factor, slopes, divergence.rootCount, divergence.extractedCount, budget);
         const std::size_t found = std::min(roots.dynamicPressures.size(), divergence.rootCount);
         if (!roots.isComplete)
             sink.report(subcaseProblem(
@@ -195,8 +196,7 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
         // the divergence pressures: the first rootCount roots
         std::vector<double> divergencePressures(roots.dynamicPressures.begin(),
                                                 roots.dynamicPressures.begin() + static_cast<std::ptrdiff_t>(found));
-        result.machs.push_back(
-            {mach, std::move(divergencePressures), std::move(roots.dynamicPressures), roots.isComplete});
+        result.machs.push_back({mach, std::move(divergencePressures), std::move(roots.roots), roots.isComplete});
     }
     return result;
 }
@@ -602,11 +602,28 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         std::any_of(kept->sides.begin(), kept->sides.end(),
                     [](const std::unique_ptr<AeroSide>& side) { return side && !side->userAerodynamics->isEmpty(); });
 
+    // The SPC forces (K·u − P − the MPC forces on the s and r sets: the reactions of the SPCs, zero at the supports to
+    // round-off) and the MPC forces of the element forces K·u and of the loads P acting at the grid points; the
+    // element formulation's supports reported at their grid points, its relations left out of the MPC forces (they
+    // are no card of the model).
+    const auto constraintForcesOf = [&](const TrimStructure& structure, std::span<const double> elementForces,
+                                        std::span<const double> acting, std::span<double> spcForces,
+                                        std::span<double> mpcForces)
+    {
+        structure.gm().computeMpcForces(elementForces, acting, mpcForces);
+        const std::span<const std::uint8_t> isConstrained = structure.isConstrained();
+        for (std::size_t dof = 0; dof < gSize; ++dof)
+            spcForces[dof] = isConstrained[dof] != 0 ? elementForces[dof] - acting[dof] - mpcForces[dof] : 0.0;
+        structure.carryDerivedReactions(spcForces);
+        if (structure.gm().hasFormulationRows())
+            structure.gm().computeMpcForces(elementForces, acting, mpcForces,
+                                            assembly::RigidElimination::Rows::OfCards);
+    };
+
     // The structural results of a trimmed state (the tables its output plan asks for): the displacements, the applied
     // loads (the aerodynamic loads on the structure and the inertial loads, whose resultant is
-    // zero in the supported directions), the SPC forces (K·u − P − the MPC forces on the s and r sets: the reactions of
-    // the SPCs, zero at the supports to round-off), the MPC forces, the element results, the grid point forces and the
-    // strain energy.
+    // zero in the supported directions), the SPC forces, the MPC forces, the element results, the grid point forces
+    // and the strain energy.
     const auto recoverStructure =
         [&](base::EntityId subcase, const output::OutputPlan& plan, std::span<const double> displacements,
             std::span<const double> applied, std::span<const double> thermalLoads,
@@ -627,17 +644,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             withThermal[dof] = applied[dof] + thermalLoads[dof];
         const std::span<const double> acting = thermalLoads.empty() ? applied : withThermal.span();
         base::BudgetedBuffer<double> mpcForces(recoveryBudget, gSize, "trimmed MPC forces");
-        structure.gm().computeMpcForces(elementForces.span(), acting, mpcForces.span());
         base::BudgetedBuffer<double> spcForces(recoveryBudget, gSize, "trimmed SPC forces");
+        constraintForcesOf(structure, elementForces.span(), acting, spcForces.span(), mpcForces.span());
         const std::span<const std::uint8_t> isConstrained = structure.isConstrained();
-        for (std::size_t dof = 0; dof < gSize; ++dof)
-            spcForces[dof] = isConstrained[dof] != 0 ? elementForces[dof] - acting[dof] - mpcForces[dof] : 0.0;
-        // The element formulation: its supports of edges and faces reported at their grid points, and its relations
-        // left out of the multipoint constraint forces (they are no card of the model).
-        structure.carryDerivedReactions(spcForces.span());
-        if (structure.gm().hasFormulationRows())
-            structure.gm().computeMpcForces(elementForces.span(), acting, mpcForces.span(),
-                                            assembly::RigidElimination::Rows::OfCards);
         const bool hasMset = structure.gm().rowCount() > 0;
         // The MonitorNodeForceSum3 sum the rows appliedLoad, singlePointConstrForce and multiPointConstrForce of the
         // grid point forces with the element rows.
@@ -687,6 +696,47 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 units ? stiffnessRecovery.gridPointForces(subcase, nodal, request, *units, recoveryBudget, cancellation)
                       : stiffnessRecovery.gridPointForces(subcase, nodal, request, recoveryBudget, cancellation));
         }
+    };
+    // The loads of each MonitorNodeForceSum3 under one part of the trimmed loads alone: the loads P (g set; empty:
+    // none) and the support accelerations a (r; empty: none) on the structure held at its supports,
+    // u = K_ll⁻¹·(P − M·D_r·a), the loads acting at the grid points P − M·D_r·a and the constraint forces of u. The
+    // full path only: the condensed one solves loads at its interface points, not those inside its units.
+    const auto freeBodyLoadsOf = [&](TrimStructure& structure, std::span<const double> loads,
+                                     std::span<const double> accelerations, base::MemoryBudget& solveBudget)
+    {
+        const std::size_t r = structure.supportCount();
+        const bool isAccelerated = !accelerations.empty() && r > 0;
+        linalg::DenseMatrix column(solveBudget, gSize, 1, "free body loads");
+        for (std::size_t dof = 0; dof < loads.size(); ++dof)
+            column(dof, 0) = loads[dof];
+        linalg::DenseMatrix motion(solveBudget, r, isAccelerated ? 1 : 0, "free body accelerations");
+        base::BudgetedBuffer<double> acting(solveBudget, gSize, "free body acting loads");
+        for (std::size_t dof = 0; dof < gSize; ++dof)
+            acting[dof] = column(dof, 0);
+        if (isAccelerated)
+            for (std::size_t k = 0; k < r; ++k)
+            {
+                motion(k, 0) = accelerations[k];
+                for (std::size_t dof = 0; dof < gSize; ++dof)
+                    acting[dof] -= structure.massModes()(dof, k) * accelerations[k];
+            }
+        linalg::DenseMatrix displacements(solveBudget, gSize, 1, "free body displacements");
+        structure.solve(column.view(), motion.view(), displacements.view(), true, solveBudget);
+        const std::span<const double> solved(&displacements(0, 0), gSize);
+        base::BudgetedBuffer<double> elementForces(solveBudget, gSize, "free body K u");
+        std::vector<output::StiffnessRecovery::UnitRow> unitRows; // none on the full path
+        structure.elementForces(solved, isAccelerated ? accelerations : std::span<const double>(), {},
+                                elementForces.span(), unitRows, solveBudget);
+        base::BudgetedBuffer<double> mpcForces(solveBudget, gSize, "free body MPC forces");
+        base::BudgetedBuffer<double> spcForces(solveBudget, gSize, "free body SPC forces");
+        constraintForcesOf(structure, elementForces.span(), acting.span(), spcForces.span(), mpcForces.span());
+        const output::MonitorNodalLoads nodal{
+            acting.span(), spcForces.span(),
+            structure.gm().rowCount() > 0 ? std::span<const double>(mpcForces.span()) : std::span<const double>()};
+        std::vector<std::array<double, 6>> sums; // bounded by the monitor points
+        for (const output::MonitorPoint3& monitor : monitors3)
+            sums.push_back(monitor.loadsOf(elementSet, solved, nodal, nullptr));
+        return sums;
     };
 
     const base::Vec3 origin = reference.referenceOriginInAeroFrame();
@@ -1644,14 +1694,15 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 }
                 return row;
             };
-            // The user loads of a column are aerodynamic forces: their resultant over q joins the coefficients on the
-            // structure, and their part of the inertia of the free body.
+            // The user loads of a column are aerodynamic forces: their resultant over q (those of the held DOFs left
+            // out, TrimStructure::isHeld) joins the coefficients on the structure, and their part of the inertia of the
+            // free body.
             const auto addLoadCoefficients = [&](StabilityDerivativeRow& row, std::size_t column)
             {
+                std::vector<double> columnLoads(&userLoads(0, column), &userLoads(0, column) + gSize); // bounded by g
+                structure->dropHeldLoads(columnLoads);
                 const std::array<double, 6> loadCoefficients = aero::ReferenceCoefficients::of(
-                    reference,
-                    scaled(resultantOf(rigidModes, reference, std::span<const double>(&userLoads(0, column), gSize)),
-                           1.0 / q));
+                    reference, scaled(resultantOf(rigidModes, reference, columnLoads), 1.0 / q));
                 std::vector<double> relieved(r, 0.0);
                 for (std::size_t k = 0; k < r; ++k)
                     relieved[k] = userSupportAccelerations(k, column) / q;
@@ -2037,7 +2088,15 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                                               ? point.displacementsOf(motion)
                                                               : point.displacementsOf(result.displacements.span()));
             }
-            if (!monitors.empty())
+            // The contributions of the MonitorNodeForceSum3 on the full path (freeBodyLoadsOf).
+            const bool givesFreeBodies = !monitors3.empty() && !condensed;
+            if (!monitors3.empty() && condensed)
+                sink.report(subcaseProblem(
+                    subcases[s].label, base::Severity::Information, "trim-free-body-contributions",
+                    "the loads of the MonitorNodeForceSum3 are given in the trimmed state only, not per contribution "
+                    "(rigid air, elastic restrained, inertial, applied): the condensed path does not solve the loads "
+                    "inside its units apart"));
+            if (!monitors.empty() || givesFreeBodies)
             {
                 // The rigid air: the pressures of the rigid configuration at the trimmed variables; the elastic
                 // restrained: the trimmed pressures; their loads on the structure through the splines; the inertia
@@ -2080,6 +2139,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                             {strips.coefficientsOf(rigidCenter.forces, rigidCenter.moments, q),
                              strips.coefficientsOf(result.boxForces, result.boxMoments, q)});
                 }
+                // The g-set loads of forces of the boxes through the splines.
                 const auto structuralLoadsOf = [&](std::span<const double> boxForces)
                 {
                     base::BudgetedBuffer<double> loads(budget, gSize, "monitor point loads");
@@ -2087,28 +2147,44 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     addPointLoads(trim::structuralLoadsOf(splines, weighting, boxForces), dofMap, loads.span());
                     return loads;
                 };
-                // The loads of the boxes on an aerodynamic monitor point: their forces at their force points, or
-                // with a weighting the weighted loads at their centers and the forces of the pressures kept apart;
-                // and the loads given at the centers (those kept apart and those given do not depend on the
-                // structure: the same on the rigid and on the elastic configuration).
+                // The loads of forces of the lattice on an aerodynamic monitor point: at their force points, or with
+                // a weighting the weighted loads at their centers.
+                const auto latticeLoadsOn = [&](const output::MonitorPoint1& monitor, std::span<const double> boxForces)
+                {
+                    if (weighting.isIdentity())
+                        return monitor.loadsOfBoxes(boxForces);
+                    const aero::CenterLoads weighted = weighting.centerLoadsOf(boxForces);
+                    return monitor.loadsOfCenterLoads(weighted.forces, weighted.moments);
+                };
+                // The loads of the boxes on an aerodynamic monitor point: those of the lattice, the forces of the
+                // pressures kept apart and the loads given at the centers (these two do not depend on the structure:
+                // the same on the rigid and on the elastic configuration).
                 const auto boxLoadsOn = [&](const output::MonitorPoint1& monitor, std::span<const double> boxForces)
                 {
-                    std::array<double, 6> loads{};
-                    if (weighting.isIdentity())
-                        loads = monitor.loadsOfBoxes(boxForces);
-                    else
-                    {
-                        const aero::CenterLoads weighted = weighting.centerLoadsOf(boxForces);
-                        loads = monitor.loadsOfCenterLoads(weighted.forces, weighted.moments);
-                    }
+                    std::array<double, 6> loads = latticeLoadsOn(monitor, boxForces);
                     if (!givenForces.empty())
                         addTo(loads, monitor.loadsOfBoxes(givenForces));
                     if (!centerLoads.forces.empty())
                         addTo(loads, monitor.loadsOfCenterLoads(centerLoads.forces, centerLoads.moments));
                     return loads;
                 };
+                // The trimmed forces of the lattice split by what deforms the structure, by superposition: those of
+                // the pressures Δcp_P of the deformation u_0 of the fixed loads (`appliedForces`: the restrained
+                // increment of the applied loads, empty without fixed loads), and the rest (`variableForces`: the
+                // elastic restrained air of the variables, the intercept and the inertia of their accelerations).
+                std::vector<double> variableForces = theoreticalForces; // bounded by the boxes
+                std::vector<double> appliedForces;                      // bounded by the boxes
+                if (!appliedPressures.empty())
+                {
+                    appliedForces.resize(n);
+                    for (std::size_t j = 0; j < n; ++j)
+                    {
+                        appliedForces[j] = q * appliedPressures[j] * boxes[j].area;
+                        variableForces[j] -= appliedForces[j];
+                    }
+                }
                 base::BudgetedBuffer<double> rigidLoads = structuralLoadsOf(rigidForces);
-                base::BudgetedBuffer<double> elasticLoads = structuralLoadsOf(theoreticalForces);
+                base::BudgetedBuffer<double> elasticLoads = structuralLoadsOf(variableForces);
                 // The user loads of the variables at their trimmed values, and those of the intercept's pressures
                 // kept apart (of value 1).
                 const auto addUserLoads = [&](std::size_t column, double value)
@@ -2130,6 +2206,52 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 for (std::size_t k = 0; k < r; ++k)
                     for (std::size_t dof = 0; dof < gSize; ++dof)
                         inertialLoads[dof] += structure->massModes()(dof, k) * result.supportAccelerations[k];
+                // The applied loads alone (rigid applied) and with the loads of their restrained increment
+                // (restrained applied).
+                const bool hasRestrainedApplied = hasApplied || !appliedForces.empty();
+                base::BudgetedBuffer<double> rigidApplied(budget, hasApplied ? gSize : 0, "monitor applied loads");
+                for (std::size_t dof = 0; dof < rigidApplied.size(); ++dof)
+                    rigidApplied[dof] = applied[dof];
+                base::BudgetedBuffer<double> restrainedApplied =
+                    appliedForces.empty() ? base::BudgetedBuffer<double>(budget, hasApplied ? gSize : 0,
+                                                                         "monitor restrained applied loads")
+                                          : structuralLoadsOf(appliedForces);
+                for (std::size_t dof = 0; dof < rigidApplied.size(); ++dof)
+                    restrainedApplied[dof] += rigidApplied[dof];
+                // Each MonitorNodeForceSum3 under each part of the trimmed loads alone, by superposition: the rigid
+                // air, the elastic restrained air, the inertia (the mass times the acceleration, as a load: the
+                // response to the support accelerations −ü_r), the applied loads; the restrained applied is what
+                // the trimmed state has beyond the elastic air and the inertial loads (it holds the restrained
+                // increment of the fixed loads, and their temperatures and enforced displacements).
+                if (givesFreeBodies)
+                {
+                    using Contributions = std::array<std::array<double, 6>, output::MONITOR_CONTRIBUTION_COUNT>;
+                    std::vector<Contributions> contributions(monitors3.size()); // bounded by the monitor points
+                    const auto take =
+                        [&](output::MonitorContribution contribution, const std::vector<std::array<double, 6>>& sums)
+                    {
+                        for (std::size_t i = 0; i < sums.size(); ++i)
+                            contributions[i][contribution] = sums[i];
+                    };
+                    take(output::RigidAir, freeBodyLoadsOf(*structure, rigidLoads.span(), {}, budget));
+                    take(output::ElasticRestrained, freeBodyLoadsOf(*structure, elasticLoads.span(), {}, budget));
+                    std::vector<double> deceleration(r, 0.0); // bounded by the supports
+                    for (std::size_t k = 0; k < r; ++k)
+                        deceleration[k] = -result.supportAccelerations[k];
+                    take(output::Inertial, freeBodyLoadsOf(*structure, {}, deceleration, budget));
+                    if (hasApplied)
+                        take(output::RigidApplied, freeBodyLoadsOf(*structure, rigidApplied.span(), {}, budget));
+                    for (std::size_t i = 0; i < contributions.size(); ++i)
+                        for (std::size_t c = 0; c < 6; ++c)
+                            contributions[i][output::RestrainedApplied][c] =
+                                result.monitor3Loads[i][c] - contributions[i][output::ElasticRestrained][c] +
+                                contributions[i][output::Inertial][c];
+                    result.monitor3Contributions = std::move(contributions);
+                }
+                // A load on a held DOF is no load of the structure (TrimStructure::isHeld); the inertia is zero there.
+                for (base::BudgetedBuffer<double>* loads :
+                     {&rigidLoads, &elasticLoads, &rigidApplied, &restrainedApplied})
+                    structure->dropHeldLoads(loads->span());
                 for (const output::MonitorPoint1& monitor : monitors)
                 {
                     std::array<std::array<double, 6>, output::MONITOR_CONTRIBUTION_COUNT> loads{};
@@ -2138,20 +2260,20 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     loads[output::Inertial] = monitor.inertialLoadsOf(inertialLoads.span());
                     if (monitor.definition().isAerodynamic)
                     {
+                        // The applied loads are no aerodynamic loads: their restrained increment only.
                         loads[output::RigidAir] = boxLoadsOn(monitor, rigidForces);
-                        loads[output::ElasticRestrained] = boxLoadsOn(monitor, theoreticalForces);
+                        loads[output::ElasticRestrained] = boxLoadsOn(monitor, variableForces);
+                        if (!appliedForces.empty())
+                            loads[output::RestrainedApplied] = latticeLoadsOn(monitor, appliedForces);
                     }
                     else
                     {
                         loads[output::RigidAir] = monitor.loadsOfStructure(rigidLoads.span());
                         loads[output::ElasticRestrained] = monitor.loadsOfStructure(elasticLoads.span());
                         if (hasApplied)
-                        {
-                            // The applied loads (rigid and restrained: the same loads, not
-                            // aerodynamic).
-                            loads[output::RigidApplied] = monitor.loadsOfStructure(applied.span());
-                            loads[output::RestrainedApplied] = loads[output::RigidApplied];
-                        }
+                            loads[output::RigidApplied] = monitor.loadsOfStructure(rigidApplied.span());
+                        if (hasRestrainedApplied)
+                            loads[output::RestrainedApplied] = monitor.loadsOfStructure(restrainedApplied.span());
                     }
                     result.monitorLoads.push_back(loads);
                 }

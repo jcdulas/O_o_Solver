@@ -440,7 +440,9 @@ export interface TrimSubcaseResult {
   // its tables against the dynamic pressure, or its constant limits).
   positionLimits: Float64Array;
   monitorLoads: { name: string; loads: Float64Array }[];
-  monitor3Loads: { name: string; loads: Float64Array }[];
+  // Each MonitorNodeForceSum3: its six loads in the trimmed state, and (not on the condensed path) the same per
+  // contribution, as monitorLoads: rigid air, elastic restrained, inertial, rigid applied, restrained applied.
+  monitor3Loads: { name: string; loads: Float64Array; contributions?: Float64Array }[];
   // Each MonitorDisplacement: T1, T2, T3, R1, R2, R3 along and about the axes of its CD, relative to the supports;
   // NaN on a component its points do not fix.
   monitorDisplacements: { name: string; displacements: Float64Array }[];
@@ -450,13 +452,15 @@ export interface TrimSubcaseResult {
 // The divergence analysis of a subcase (DivergenceSelection): at each Mach number of its AeroDivergence card, the
 // lowest dynamic pressures at which the structure held at its supports diverges, increasing (empty: it does not
 // diverge); isComplete is false when the search stopped before every root was settled (a warning says so). The roots
-// found (rootPressures) are as many as extractedCount: the ND0 of the ComplexEigenMethod of the subcase (methodId, and
-// methodName its method by its neutral name, 0 and empty without one) when it asks for more than rootCount;
-// dynamicPressures are the first of them.
+// of smallest modulus of the eigenvalue problem (roots: the real and imaginary parts of each complex dynamic pressure,
+// increasing modulus, a conjugate pair with its root of negative imaginary part first) are as many as extractedCount:
+// the roots the ComplexEigenMethod of the subcase asks for (ND0, or the NDj of its search regions; methodId, and
+// methodName its method by its neutral name, 0 and empty without one) when more than rootCount. The real positive
+// ones are the divergences.
 export interface DivergenceSubcaseResult {
   subcase: number; divergenceSet: number; rootCount: number; extractedCount: number;
   methodId: number; methodName: string;
-  machs: { mach: number; dynamicPressures: Float64Array; rootPressures: Float64Array; isComplete: boolean }[];
+  machs: { mach: number; dynamicPressures: Float64Array; roots: Float64Array; isComplete: boolean }[];
 }
 export interface AeroelasticResult {
   boxIds: Int32Array; surfaces: string[]; referenceChord: number; referenceSpan: number; referenceArea: number;

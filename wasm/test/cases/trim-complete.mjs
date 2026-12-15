@@ -678,6 +678,84 @@ test("a node force monitor point at the root of a clamped wing carries the lift 
   assert.ok(Math.abs(Math.abs(shear) - Math.abs(lift)) < 1e-8 * Math.abs(lift), `${shear} for ${lift}`);
 });
 
+const CONTRIBUTIONS = { rigidAir: 0, elastic: 1, inertial: 2, rigidApplied: 3, restrainedApplied: 4 };
+const sumOf = (values) => values.reduce((sum, value) => sum + value, 0);
+function near(actual, expected, tolerance, what) {
+  assert.ok(Math.abs(actual - expected) <= tolerance * Math.abs(expected), `${what}: ${actual} differs from ${expected}`);
+}
+// The loads of contribution `contribution` of the point the trim adds for the whole vehicle, on the boxes or on the
+// structure.
+function vehicleLoads(run, isAerodynamic, contribution) {
+  const points = run.aeroelastic.monitorPoints;
+  const index = points.findIndex((point) => point.pointClass === "vehicleCoefficients" &&
+    point.isAerodynamic === isAerodynamic);
+  assert.ok(index >= 0);
+  return Array.from(run.aeroelastic.subcases[0].monitorLoads[index].loads.subarray(6 * contribution,
+    6 * contribution + 6));
+}
+
+test("the air loads the spline puts on the held grid points of a clamped root are no load of the structure", () => {
+  const run = withRun(plateWing({ caseLines: ["TrimLoadOutput;All"] }), (r) => r);
+  // The lift on the root grid points (component 3 of each), which goes straight into the clamp.
+  const rootLift = sumOf(nodalValues(run, "trimLoads", ROOT_NODES).filter((_, k) => k % 6 === 2));
+  const onBoxes = vehicleLoads(run, true, CONTRIBUTIONS.elastic)[2];
+  const onStructure = vehicleLoads(run, false, CONTRIBUTIONS.elastic)[2];
+  assert.ok(Math.abs(rootLift) > 1e-3 * Math.abs(onBoxes), `${rootLift} of ${onBoxes}`);
+  assert.ok(Math.abs(onStructure - (onBoxes - rootLift)) < SAME * Math.abs(onBoxes), `${onStructure}`);
+  // The stability derivatives on the structure lose it too: the splined lift below the unsplined one, and the elastic
+  // restrained lift of the angle of attack (q = 10, S = 2, 0.03 rad) that of the structural monitor point.
+  const alpha = run.aeroelastic.subcases[0].derivatives.find((row) => row.label === "AngleOfAttack");
+  assert.ok(alpha.rigidSplined[2] < alpha.rigidUnsplined[2]);
+  near(alpha.elasticRestrained[2] * 10 * CHORD * SPAN * ANGLE, onStructure, SAME, "the elastic lift on the structure");
+});
+
+test("the air of the deformation of an applied load is its restrained increment, apart from the air of the variables",
+  () => {
+    const force = 5;
+    const plain = withRun(plateWing(), (r) => r);
+    const loaded = withRun(plateWing({ caseLines: ["StaticLoadSelection;8"],
+      extra: [`PointForceLoad;8;${TIP_NODE};;${force}.;0.;0.;1.`] }), (r) => r);
+    // The angle of attack is given: the air of the variable is the same with and without the load.
+    const elastic = (run, isAerodynamic) => vehicleLoads(run, isAerodynamic, CONTRIBUTIONS.elastic);
+    assert.ok(largestDifference(elastic(loaded, true), elastic(plain, true)) < SAME);
+    assert.ok(largestDifference(elastic(loaded, false), elastic(plain, false)) < SAME);
+    // On the boxes, the restrained applied is the rest of the lift: the air the deformation of the load brings.
+    const lift = sumOf(Array.from(loaded.aeroelastic.subcases[0].boxForces));
+    const increment = vehicleLoads(loaded, true, CONTRIBUTIONS.restrainedApplied)[2];
+    assert.ok(Math.abs(increment) > 1e-6 * Math.abs(lift));
+    near(elastic(loaded, true)[2] + increment, lift, SAME, "the lift of the boxes");
+    assert.deepEqual(vehicleLoads(loaded, true, CONTRIBUTIONS.rigidApplied), [0, 0, 0, 0, 0, 0]);
+    // On the structure, the applied force alone (rigid applied), and with the air it brings (restrained applied).
+    near(vehicleLoads(loaded, false, CONTRIBUTIONS.rigidApplied)[2], force, SAME, "the rigid applied lift");
+    const restrained = vehicleLoads(loaded, false, CONTRIBUTIONS.restrainedApplied)[2];
+    assert.ok(Math.abs(restrained - force) > 0 && Math.abs(restrained - force) <= Math.abs(increment) * (1 + SAME));
+  });
+
+test("a free body of a cut gives each part of the trimmed loads apart: what each one brings across the cut", () => {
+  const force = 2;
+  // The wing on a vertical slide, its acceleration free: the inertia balances the lift.
+  const cut = [`IdListSet1;63;${Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, 1)).join(";")}`,
+    `IdListSet1;64;${Array.from({ length: CHORD_CELLS }, (_, i) => 1 + i).join(";")}`,
+    "MonitorNodeForceSum3;CUT;the section above the root;123456;63;64;0;0.5;0.5;0.",
+    `PointForceLoad;8;${TIP_NODE};;${force}.;0.;0.;1.`, "AeroRigidTrimVariable;71;RigidAccelZ", "FreeBodySupport;1;3"];
+  const run = withRun(plateWing({ caseLines: ["StaticLoadSelection;8"], extra: cut })
+    .replace(/SinglePointConstrList;1;123456;/, "SinglePointConstrList;1;12456;"), (r) => r);
+  const [trim] = run.aeroelastic.subcases;
+  const [point] = trim.monitor3Loads;
+  assert.equal(point.contributions.length, 30);
+  const part = (contribution) => Array.from(point.contributions.subarray(6 * contribution, 6 * contribution + 6));
+  // The trimmed state is their sum: the elastic air, less the inertia (as a load: the mass times the acceleration),
+  // plus the restrained applied.
+  const sum = part(CONTRIBUTIONS.elastic).map((load, k) =>
+    load - part(CONTRIBUTIONS.inertial)[k] + part(CONTRIBUTIONS.restrainedApplied)[k]);
+  assert.ok(largestDifference(sum, Array.from(point.loads)) < SAME);
+  // Across the cut, each part brings minus what it puts beyond it: the tip force, and the inertia of the grid points
+  // of the rows beyond the first (the plate of mass 0.04 lumped at the corners of its elements: 0.025 there).
+  near(part(CONTRIBUTIONS.rigidApplied)[2], -force, SAME, "the applied force beyond the cut");
+  near(part(CONTRIBUTIONS.inertial)[2], -0.025 * trim.supportAccelerations[0], 1e-9, "the inertia beyond the cut");
+  assert.ok(Math.abs(part(CONTRIBUTIONS.rigidAir)[2]) > 0);
+});
+
 test("a monitor point whose component does not exist is left out with a warning, and the trim runs", () => {
   const run = withRun(plateWing({ extra: [pointOn("LOST", "NOWHERE")] }), (r) => r);
   assert.ok(run.diagnostics.some((d) => d.code === "monitor-unresolved" && /LOST/.test(d.message)),

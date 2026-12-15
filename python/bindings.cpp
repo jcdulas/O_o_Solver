@@ -10,6 +10,7 @@
 #include "oos/input/snapshot/SnapshotBuilder.hpp"
 #include "oos/output/sections/ZoneDefinition.hpp"
 
+#include <pybind11/complex.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -501,7 +502,8 @@ py::dict results(api::AnalysisOutput&& run)
             // The monitor points by name: the loads of a MonitorIntegratedLoad1 (and of the points the trim adds) per
             // contribution (rigid air, elastic restrained, inertial, rigid applied, restrained applied), the
             // resultant of a MonitorNodeForceSum3, the displacement of a MonitorDisplacement (six values each, along
-            // and about the axes of CD), the Cn and Cm of each strip of a MonitorChordNormalCoeffs.
+            // and about the axes of CD; with the same five contributions where the analysis gives them, None
+            // otherwise), the Cn and Cm of each strip of a MonitorChordNormalCoeffs.
             py::list monitorLoads;
             // A hinge moment point is named after its control surface: the component tells its points apart.
             for (std::size_t i = 0; i < s.monitorLoads.size(); ++i)
@@ -510,8 +512,10 @@ py::dict results(api::AnalysisOutput&& run)
                     "is_aerodynamic"_a = trim.monitorPoints.at(i).isAerodynamic, "loads"_a = s.monitorLoads[i]));
             py::list monitor3Loads;
             for (std::size_t i = 0; i < s.monitor3Loads.size(); ++i)
-                monitor3Loads.append(
-                    py::dict("name"_a = trim.monitorPoints3.at(i).name, "loads"_a = s.monitor3Loads[i]));
+                monitor3Loads.append(py::dict("name"_a = trim.monitorPoints3.at(i).name, "loads"_a = s.monitor3Loads[i],
+                                              "contributions"_a = i < s.monitor3Contributions.size()
+                                                                      ? py::cast(s.monitor3Contributions[i])
+                                                                      : py::object(py::none())));
             py::list displacements;
             for (std::size_t i = 0; i < s.monitorDisplacements.size(); ++i)
                 displacements.append(py::dict("name"_a = trim.monitorDisplacements.at(i).name,
@@ -546,15 +550,15 @@ py::dict results(api::AnalysisOutput&& run)
                                         "strips"_a = strips));
         }
         // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures and the roots
-        // found (as many as the method of complex eigenvalues of the subcase asks for when it asks for more).
+        // of smallest modulus as complex dynamic pressures (as many as the method of complex eigenvalues of the
+        // subcase asks for when it asks for more).
         py::list divergence;
         for (const auto& s : r.aeroelastic->divergence)
         {
             py::list machs;
             for (const auto& m : s.machs)
                 machs.append(py::dict("mach"_a = m.mach, "dynamic_pressures"_a = view(m.dynamicPressures, owner),
-                                      "root_pressures"_a = view(m.rootPressures, owner),
-                                      "is_complete"_a = m.isComplete));
+                                      "roots"_a = m.roots, "is_complete"_a = m.isComplete));
             divergence.append(py::dict("subcase"_a = s.subcase, "divergence_set"_a = s.divergenceSet,
                                        "root_count"_a = s.rootCount, "extracted_count"_a = s.extractedCount,
                                        "method_id"_a = s.methodId, "method_name"_a = s.methodName, "machs"_a = machs));

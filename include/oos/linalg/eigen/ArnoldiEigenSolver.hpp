@@ -2,6 +2,7 @@
 
 #include "oos/base/memory/MemoryBudget.hpp"
 
+#include <complex>
 #include <cstddef>
 #include <functional>
 #include <span>
@@ -17,6 +18,16 @@ struct PositiveEigenvalues
     // Whether the search ended by itself: false when it stopped at the largest Krylov space allowed before every
     // eigenvalue it was after had converged (`values` then holds those that had, and may miss some).
     bool isComplete = true;
+    std::size_t krylovSize = 0; // the vectors of the Krylov space at the end
+};
+
+// The eigenvalues of largest modulus of an operator, real or complex, as ArnoldiEigenSolver finds them.
+struct LargestEigenvalues
+{
+    // Decreasing modulus, those that had converged; the conjugate of the last one is among them when it is complex,
+    // so that there may be one more than asked for.
+    std::vector<std::complex<double>> values;
+    bool isComplete = true;     // as PositiveEigenvalues::isComplete
     std::size_t krylovSize = 0; // the vectors of the Krylov space at the end
 };
 
@@ -69,6 +80,10 @@ public:
     // a zero count, SolverError when a product is not finite, MemoryBudgetError.
     [[nodiscard]] static PositiveEigenvalues largestPositive(std::size_t order, const Operator& apply,
                                                              std::size_t count, base::MemoryBudget& budget);
+    // The `count` eigenvalues of largest modulus of the operator, real or complex, those below the floor left out; the
+    // search stops when they have converged with every Ritz value of a modulus as large. Throws as largestPositive.
+    [[nodiscard]] static LargestEigenvalues largestModulus(std::size_t order, const Operator& apply, std::size_t count,
+                                                           base::MemoryBudget& budget);
 };
 
 } // namespace oos::linalg

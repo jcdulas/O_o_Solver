@@ -43,8 +43,32 @@ std::string methodNameAt(const base::ContractReader& reader, std::int64_t row)
     return code < METHOD_NAMES.size() ? std::string(METHOD_NAMES[code]) : std::string();
 }
 
+// The number of roots a row of the ComplexEigenMethod table asks for: the sum of those of its search regions (NDj, the
+// lines after the first: the block Lanczos method gives its number there) when it has regions, otherwise ND0; 0 when
+// blank.
+std::int32_t wantedRootsAt(const base::ContractReader& reader, std::int64_t row)
+{
+    constexpr const char* REGION_WANTED = "desiredModeCount";
+    if (reader.hasColumn(REGION_WANTED))
+    {
+        const std::span<const std::int32_t> regions =
+            reader.lists<std::int32_t>(REGION_WANTED, base::NullPolicy::Allow)[row];
+        if (!regions.empty())
+        {
+            std::int32_t sum = 0;
+            for (const std::int32_t wanted : regions)
+                sum += std::max(wanted, 0);
+            return sum;
+        }
+    }
+    constexpr const char* WANTED = "desiredModeCount0";
+    if (reader.hasColumn(WANTED) && reader.validity(WANTED).isValid(row))
+        return reader.values<std::int32_t>(WANTED, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
+    return 0;
+}
+
 // The ComplexEigenMethod `methodId` of the snapshot into `divergence`: its method and its number of roots wanted
-// (ND0; blank or 0 asks for none more than the AeroDivergence). False, reported, when the model has no such card.
+// (wantedRootsAt; 0 asks for none more than the AeroDivergence). False, reported, when the model has no such card.
 bool takeMethod(const input::ModelSnapshot& snapshot, std::int32_t methodId, DivergenceCase& divergence,
                 base::DiagnosticSink& sink)
 {
@@ -68,13 +92,8 @@ bool takeMethod(const input::ModelSnapshot& snapshot, std::int32_t methodId, Div
     const auto row = static_cast<std::int64_t>(found - ids.begin());
     divergence.methodId = methodId;
     divergence.methodName = methodNameAt(reader, row);
-    constexpr const char* WANTED = "desiredModeCount0";
-    if (reader.hasColumn(WANTED) && reader.validity(WANTED).isValid(row))
-    {
-        const std::int32_t wanted =
-            reader.values<std::int32_t>(WANTED, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
-        divergence.extractedCount = std::max(divergence.rootCount, static_cast<std::size_t>(std::max(wanted, 0)));
-    }
+    const std::int32_t wanted = wantedRootsAt(reader, row);
+    divergence.extractedCount = std::max(divergence.rootCount, static_cast<std::size_t>(std::max(wanted, 0)));
     return true;
 }
 

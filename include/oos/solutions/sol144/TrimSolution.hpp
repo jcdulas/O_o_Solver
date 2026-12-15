@@ -27,6 +27,7 @@
 #include "oos/solutions/sol144/TrimLinearisation.hpp"
 
 #include <array>
+#include <complex>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -172,11 +173,21 @@ struct TrimSubcaseResult
     bool printsPressures = false;             // the Case Control asks for APRESSURE
     bool printsForces = false;                // and for AEROF
     // The loads of each monitor point (TrimResults::monitorPoints, in that order): per contribution
-    // (output::MonitorContribution) the six loads along and about the axes of its CD.
+    // (output::MonitorContribution) the six loads along and about the axes of its CD. The aerodynamic loads split by
+    // superposition: the elastic restrained air is that of the variables (and of the inertia of their accelerations),
+    // the restrained applied the applied loads with the air of the deformation of the fixed loads (aerodynamic monitor
+    // points: that air alone). A structural monitor point leaves out the loads of the held DOFs (the s set: a load
+    // there goes straight into its reaction).
     std::vector<std::array<std::array<double, 6>, output::MONITOR_CONTRIBUTION_COUNT>> monitorLoads;
     // The resultant of each MonitorNodeForceSum3 (TrimResults::monitorPoints3, in that order) in the trimmed state: the
     // six loads along and about the axes of its CD.
     std::vector<std::array<double, 6>> monitor3Loads;
+    // The same per contribution (output::MonitorContribution, as monitorLoads): each MonitorNodeForceSum3 under the
+    // rigid air, the elastic restrained air, the inertia (the mass times the acceleration, as a load) and the applied
+    // loads alone, on the structure held at its supports; the restrained applied is the rest of the trimmed state, so
+    // that elastic restrained − inertial + restrained applied = monitor3Loads. Empty on the condensed path, which gives
+    // the trimmed state only (an Information diagnostic says so).
+    std::vector<std::array<std::array<double, 6>, output::MONITOR_CONTRIBUTION_COUNT>> monitor3Contributions;
     // The displacement of each MonitorDisplacement (TrimResults::monitorDisplacements, in that order) in the trimmed
     // state, relative to the supports: the translations along and the rotations about the axes of its CD, NaN on a
     // component its points do not fix.
@@ -200,10 +211,11 @@ struct DivergenceMachResult
 {
     double mach = 0.0;
     std::vector<double> dynamicPressures; // the lowest divergence dynamic pressures, increasing; empty: none
-    // The roots the analysis finds, the dynamic pressures increasing: as many as the subcase's extractedCount (the
-    // ND0 of its ComplexEigenMethod when that asks for more than the AeroDivergence), dynamicPressures the first of
-    // them.
-    std::vector<double> rootPressures;
+    // The roots of the eigenvalue problem of smallest modulus, as complex dynamic pressures (aero::DivergenceRoots):
+    // as many as the subcase's extractedCount (the roots its ComplexEigenMethod asks for when more than the
+    // AeroDivergence), increasing modulus, a conjugate pair with the root of negative imaginary part first. The real
+    // positive ones are the divergences; the others are no static equilibrium.
+    std::vector<std::complex<double>> roots;
     // False when the search stopped before every root it was after was settled (aero::DivergenceRoots): the pressures
     // given are roots, and some may be missing (a warning says so).
     bool isComplete = true;
@@ -215,7 +227,7 @@ struct DivergenceSubcaseResult
     base::EntityId subcase = 1;
     std::int32_t divergenceSet = 0;
     std::size_t rootCount = 1;               // the roots asked for at each Mach number
-    std::size_t extractedCount = 1;          // the roots found at each: rootCount, or the ND0 of the method
+    std::size_t extractedCount = 1;          // the roots found at each: rootCount, or those the method asks for
     std::int32_t methodId = 0;               // the ComplexEigenMethod of the subcase; 0 without one
     std::string methodName;                  // its method by its neutral name (HessenbergMethod, ...)
     std::vector<DivergenceMachResult> machs; // in the order of the card

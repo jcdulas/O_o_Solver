@@ -2,6 +2,7 @@
 
 #include <emscripten/bind.h>
 
+#include <complex>
 #include <span>
 
 namespace oos::wasm
@@ -209,6 +210,13 @@ val trimResultsObject(const solutions::TrimResults& results)
             auto value = val::object();
             value.set("name", results.monitorPoints3.at(i).name);
             value.set("loads", numbers(source.monitor3Loads[i]));
+            if (i < source.monitor3Contributions.size())
+            {
+                std::vector<double> contributions;
+                for (const auto& row : source.monitor3Contributions[i])
+                    contributions.insert(contributions.end(), row.begin(), row.end());
+                value.set("contributions", numbers(contributions));
+            }
             monitor3.call<void>("push", value);
         }
         item.set("monitor3Loads", monitor3);
@@ -251,7 +259,14 @@ val trimResultsObject(const solutions::TrimResults& results)
             auto value = val::object();
             value.set("mach", atMach.mach);
             value.set("dynamicPressures", numbers(atMach.dynamicPressures));
-            value.set("rootPressures", numbers(atMach.rootPressures));
+            // The roots of smallest modulus as complex dynamic pressures, the real and imaginary parts of each.
+            std::vector<double> roots;
+            for (const std::complex<double>& root : atMach.roots)
+            {
+                roots.push_back(root.real());
+                roots.push_back(root.imag());
+            }
+            value.set("roots", numbers(roots));
             value.set("isComplete", atMach.isComplete);
             machs.call<void>("push", value);
         }
