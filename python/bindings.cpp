@@ -503,8 +503,11 @@ py::dict results(api::AnalysisOutput&& run)
             // resultant of a MonitorNodeForceSum3, the displacement of a MonitorDisplacement (six values each, along
             // and about the axes of CD), the Cn and Cm of each strip of a MonitorChordNormalCoeffs.
             py::list monitorLoads;
+            // A hinge moment point is named after its control surface: the component tells its points apart.
             for (std::size_t i = 0; i < s.monitorLoads.size(); ++i)
-                monitorLoads.append(py::dict("name"_a = trim.monitorPoints.at(i).name, "loads"_a = s.monitorLoads[i]));
+                monitorLoads.append(py::dict(
+                    "name"_a = trim.monitorPoints.at(i).name, "component"_a = trim.monitorPoints.at(i).component,
+                    "is_aerodynamic"_a = trim.monitorPoints.at(i).isAerodynamic, "loads"_a = s.monitorLoads[i]));
             py::list monitor3Loads;
             for (std::size_t i = 0; i < s.monitor3Loads.size(); ++i)
                 monitor3Loads.append(

@@ -427,8 +427,11 @@ export interface TrimSubcaseResult {
   variables: { id: number; label: string; kind: "rigidBody" | "controlSurface" | "user" | "undefined";
     state: "fixed" | "free" | "linked" | "scheduled"; value: number }[];
   derivatives: StabilityDerivative[]; reference: StabilityDerivative;
+  // Per control surface, five coefficients per variable (rigid, elastic restrained and unrestrained, inertial restrained
+  // and unrestrained: the inertia of the grid points of its AeroControlSurfaceNodes lists), and five at the reference.
   hingeMomentDerivatives: { surface: string; atReference: Float64Array; perVariable: Float64Array }[];
   pressures: Float64Array; boxForces: Float64Array; boxMoments: Float64Array;
+  // The hinge moment of each control surface: the air on its boxes less the inertia of its grid points.
   hingeMoments: Float64Array; supportAccelerations: Float64Array;
   // A trim with more free variables than supported DOFs: the smallest control surface deflections within the limits,
   // and what sits on a limit (the labels of the variables, "the hinge moment of <label>").
@@ -459,9 +462,14 @@ export interface AeroelasticResult {
   basicToReference: Float64Array; referenceOffset: Float64Array;
   surfaceDefinitions: { id: number; label: string; referenceChord: number; referenceArea: number;
     positionLower: number; positionUpper: number; hingeMomentLower: number | null; hingeMomentUpper: number | null }[];
+  // A hinge moment point ("hingeMoment") is named after its control surface: the point of the boxes of a component
+  // (isAerodynamic) and that of the grid points of its AeroControlSurfaceNodes list; surfaceComponent is 1 or 2 on
+  // them, 0 on the others.
   monitorPoints: { name: string; label: string; positionFrameId: number; displacementFrameId: number;
-    point: Float64Array; component: string; pointClass: string }[];
-  monitorPoints3: { name: string; label: string; positionFrameId: number; displacementFrameId: number; point: Float64Array }[];
+    point: Float64Array; component: string; isAerodynamic: boolean; pointClass: string; surfaceComponent: number }[];
+  // The sets of grid points and of elements of each MonitorNodeForceSum3 (0: not given).
+  monitorPoints3: { name: string; label: string; positionFrameId: number; displacementFrameId: number; point: Float64Array;
+    gridSetId: number; elementSetId: number }[];
   monitorDisplacements: { name: string; label: string; positionFrameId: number; displacementFrameId: number;
     point: Float64Array; component: string; isAerodynamic: boolean; axes: number; sampledComponents: number }[];
   // The strips of each MonitorChordNormalCoeffs: their boxes from the leading edge, the middle of the leading edge in

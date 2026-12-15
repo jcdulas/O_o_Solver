@@ -64,21 +64,16 @@ MonitorPoint1::MonitorPoint1(const MonitorPoint1Definition& definition, const in
         }
         else if (const std::optional<std::int32_t> row = dofMap.points().findGrid(id))
             m_rows.push_back(*row);
+        else if (definition.surfaceComponent != 0)
+            throw base::SolverError(
+                base::concatenate({"AeroControlSurfaceNodes of the control surface ", definition.name, ": its list ",
+                                   definition.component, " names the grid point ", std::to_string(id),
+                                   ", which the model does not have; correct the IdListSet1 of the card"}));
         else
             throw base::SolverError(
                 base::concatenate({"MonitorIntegratedLoad1 ", definition.name, ": its component ", definition.component,
                                    " names the grid point ", std::to_string(id),
                                    ", which the model does not have; correct the IdListSet1 of the AeroComponent"}));
-    }
-    for (const std::int32_t id : definition.inertiaGrids)
-    {
-        const std::optional<std::int32_t> row = dofMap.points().findGrid(id);
-        if (!row)
-            throw base::SolverError(base::concatenate(
-                {"AeroControlSurfaceNodes of the control surface ", definition.name,
-                 ": its list names the grid point ", std::to_string(id),
-                 ", which the model does not have; correct the IdListSet1 of the card"}));
-        m_inertiaRows.push_back(*row);
     }
 }
 
@@ -89,7 +84,9 @@ std::array<double, 6> MonitorPoint1::loadsOfStructure(std::span<const double> lo
 
 std::array<double, 6> MonitorPoint1::inertialLoadsOf(std::span<const double> loadsG) const
 {
-    return loadsOfRows(m_definition.isAerodynamic ? m_inertiaRows : m_rows, loadsG);
+    if (m_definition.isAerodynamic)
+        return {};
+    return loadsOfRows(m_rows, loadsG);
 }
 
 std::array<double, 6> MonitorPoint1::loadsOfRows(std::span<const std::int32_t> rows,

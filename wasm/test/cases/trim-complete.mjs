@@ -111,10 +111,11 @@ test("a control surface of two components on one hinge line is the surface of al
   assert.ok(largestDifference(a.pressures, b.pressures) < SAME);
   assert.ok(Math.abs(b.hingeMoments[0]) > 0);
   assert.ok(Math.abs(a.hingeMoments[0] - b.hingeMoments[0]) < SAME * Math.abs(b.hingeMoments[0]));
-  // Each component has its hinge moment point: the second is named after the surface with the suffix "-2".
-  const names = two.aeroelastic.monitorPoints.filter((point) => point.pointClass === "hingeMoment")
-    .map((point) => point.name);
-  assert.deepEqual(names, ["Flap", "Flap-2"]);
+  // Each component has its hinge moment point of its boxes, both named after the surface, told apart by their
+  // component.
+  const points = two.aeroelastic.monitorPoints.filter((point) => point.pointClass === "hingeMoment")
+    .map((point) => [point.name, point.component, point.surfaceComponent, point.isAerodynamic]);
+  assert.deepEqual(points, [["Flap", "24", 1, true], ["Flap", "25", 2, true]]);
 });
 
 test("a second component whose hinge system is turned over deflects the other way, as two surfaces would", () => {
@@ -291,16 +292,20 @@ const rollMomentWing = (surfaces) => slidingWing(surfaces).replace("FreeBodySupp
   "FreeBodySupport;1;3\nParameter;TrimRedundantRule;RollMoment");
 const LIMITED_FLAPS = ["AeroControlSurface;80;In;7;24;;;;;;;-0.4;0.4", "AeroControlSurface;81;Out;7;25;;;;;;;-0.2;0.2"];
 
+// Limits in the same ratio as LIMITED_FLAPS, wide enough that the flaps stay within them.
+const WIDE_FLAPS = ["AeroControlSurface;80;In;7;24;;;;;;;-4;4", "AeroControlSurface;81;Out;7;25;;;;;;;-2;2"];
+
 test("with TrimRedundantRule RollMoment the free flaps share the lift along their roll moment and their limits", () => {
-  const run = withRun(rollMomentWing(LIMITED_FLAPS), (r) => r);
+  const run = withRun(rollMomentWing(WIDE_FLAPS), (r) => r);
   const [trim] = run.aeroelastic.subcases;
   assert.equal(trim.isRedundant, true);
   assert.ok(run.diagnostics.some((d) => d.code === "trim-redundant" && /RollMoment/.test(d.message)),
     JSON.stringify(run.diagnostics));
   const valueOf = (label) => trim.variables.find((variable) => variable.label === label).value;
   const rowOf = (label) => trim.derivatives.find((row) => row.label === label).elasticRestrained;
-  // In / Out = (0.4² · CMX_In) / (0.2² · CMX_Out)
-  const expected = (0.4 * 0.4 * rowOf("In")[ROLL]) / (0.2 * 0.2 * rowOf("Out")[ROLL]);
+  // In / Out = (4² · CMX_In) / (2² · CMX_Out), nothing at a limit
+  assert.deepEqual(trim.limitsReached, []);
+  const expected = (4 * 4 * rowOf("In")[ROLL]) / (2 * 2 * rowOf("Out")[ROLL]);
   assert.ok(Math.abs(valueOf("In")) > 1e-3);
   assert.ok(Math.abs(valueOf("In") / valueOf("Out") / expected - 1) < 1e-10, `${valueOf("In") / valueOf("Out")}`);
   // The lift is cancelled all the same.
@@ -308,7 +313,7 @@ test("with TrimRedundantRule RollMoment the free flaps share the lift along thei
     rowOf("Out")[LIFT] * valueOf("Out");
   assert.ok(Math.abs(lift) < 1e-10 * Math.abs(rowOf("AngleOfAttack")[LIFT] * ANGLE), `${lift}`);
   // Not the least deflection trim, whose ratio is that of the lift slopes over the weights.
-  const least = withRun(slidingWing(LIMITED_FLAPS), (r) => r.aeroelastic.subcases[0]);
+  const least = withRun(slidingWing(WIDE_FLAPS), (r) => r.aeroelastic.subcases[0]);
   const leastIn = least.variables.find((variable) => variable.label === "In").value;
   assert.ok(Math.abs(leastIn - valueOf("In")) > 1e-3 * Math.abs(leastIn));
 });
@@ -329,15 +334,46 @@ test("the position limits of a flap may be tables against the dynamic pressure, 
       `${label}: ${valueOf(trim, label)} against ${valueOf(constant, label)}`);
 });
 
-test("with TrimRedundantRule RollMoment a limit the flaps pass is reported, not held", () => {
-  // Limits far below the deflections the lift needs.
-  const tight = ["AeroControlSurface;80;In;7;24;;;;;;;-1e-4;1e-4", "AeroControlSurface;81;Out;7;25;;;;;;;-1e-4;1e-4"];
-  const run = withRun(rollMomentWing(tight), (r) => r);
-  const passed = run.diagnostics.find((d) => d.code === "trim-redundant-beyond-limit");
-  assert.ok(passed, JSON.stringify(run.diagnostics));
-  assert.equal(passed.severity, "warning");
-  assert.match(passed.message, /the position of In/);
-  assert.match(passed.message, /the position of Out/);
+// The flaps of the rule with the same limits, ±limit: their deflections do not depend on it (each along limit² · CMX,
+// one factor).
+const sameLimits = (limit, hinge = "") => [`AeroControlSurface;80;In;7;24;;;;;;;${-limit};${limit};${hinge}`,
+  `AeroControlSurface;81;Out;7;25;;;;;;;${-limit};${limit}`];
+
+test("with TrimRedundantRule RollMoment a flap beyond its position limit is held there, and the other gives the rest", () => {
+  const free = withRun(rollMomentWing(sameLimits(1)), (r) => r.aeroelastic.subcases[0]);
+  const valueOf = (trim, label) => trim.variables.find((variable) => variable.label === label).value;
+  // The flap that deflects the most, a little beyond a limit the other is well within.
+  const [large, small] = Math.abs(valueOf(free, "In")) > Math.abs(valueOf(free, "Out")) ? ["In", "Out"] : ["Out", "In"];
+  const limit = 0.9 * Math.abs(valueOf(free, large));
+  const run = withRun(rollMomentWing(sameLimits(limit)), (r) => r);
+  const [held] = run.aeroelastic.subcases;
+  assert.deepEqual(held.limitsReached, [large]);
+  assert.ok(Math.abs(Math.abs(valueOf(held, large)) - limit) < 1e-12 * limit, `${valueOf(held, large)}`);
+  // The other one moves to keep the lift balanced (below), within its limit.
+  assert.ok(Math.abs(valueOf(held, small) - valueOf(free, small)) > 1e-3 * Math.abs(valueOf(free, small)));
+  assert.ok(Math.abs(valueOf(held, small)) < limit, `${valueOf(held, small)}`);
+  assert.ok(run.diagnostics.some((d) => d.code === "trim-redundant" && new RegExp(`held at a limit: ${large}`).test(d.message)),
+    JSON.stringify(run.diagnostics));
+  const liftOf = (label) => held.derivatives.find((row) => row.label === label).elasticRestrained[LIFT];
+  const lift = liftOf("AngleOfAttack") * ANGLE + liftOf("In") * valueOf(held, "In") + liftOf("Out") * valueOf(held, "Out");
+  assert.ok(Math.abs(lift) < 1e-10 * Math.abs(liftOf("AngleOfAttack") * ANGLE), `${lift}`);
+});
+
+test("with TrimRedundantRule RollMoment a hinge moment beyond its limit is held there, the lift balanced", () => {
+  const free = withRun(rollMomentWing(sameLimits(1)), (r) => r.aeroelastic.subcases[0]);
+  const allowed = 0.5 * Math.abs(free.hingeMoments[0]);
+  const held = withRun(rollMomentWing(sameLimits(1, `${-allowed};${allowed}`)), (r) => r.aeroelastic.subcases[0]);
+  assert.deepEqual(held.limitsReached, ["the hinge moment of In"]);
+  assert.ok(Math.abs(Math.abs(held.hingeMoments[0]) - allowed) < 1e-8 * allowed, `${held.hingeMoments[0]}`);
+  const valueOf = (label) => held.variables.find((variable) => variable.label === label).value;
+  const liftOf = (label) => held.derivatives.find((row) => row.label === label).elasticRestrained[LIFT];
+  const lift = liftOf("AngleOfAttack") * ANGLE + liftOf("In") * valueOf("In") + liftOf("Out") * valueOf("Out");
+  assert.ok(Math.abs(lift) < 1e-10 * Math.abs(liftOf("AngleOfAttack") * ANGLE), `${lift}`);
+});
+
+test("with TrimRedundantRule RollMoment limits that leave no flap to balance the lift are refused", () => {
+  // Limits far below the deflections the lift needs: both flaps held, nothing left.
+  assert.throws(() => withRun(rollMomentWing(sameLimits(1e-4)), () => null), /within the limits/);
 });
 
 test("with TrimRedundantRule RollMoment a free variable that takes the one equation leaves the flaps none: refused", () => {
@@ -748,7 +784,7 @@ test("a displacement point on boxes moves as the mean plunge of their centres, a
 const INERTIAL = 2; // the inertial contribution among those of a monitor point
 const ABOUT_HINGE = 4; // the moment about the y axis of the hinge system
 
-test("the structure of a control surface adds its inertia to its hinge moment, as a point on it would", () => {
+test("the structure of a control surface has a hinge moment point of its own with its inertia, which the hinge moment takes away", () => {
   // The wing on its vertical slide, the flap deflected: the acceleration that balances the lift is free. The trailing
   // edge grid points are the structure of the flap; a monitor point on them at the hinge, in the hinge system.
   const flapNodes = Array.from({ length: SPAN_CELLS + 1 }, (_, j) => nodeOf(CHORD_CELLS, j));
@@ -757,22 +793,51 @@ test("the structure of a control surface adds its inertia to its hinge moment, a
     "FreeBodySupport;1;3", `IdListSet1;61;${flapNodes.join(";")}`, "AeroComponent;FLAPS;IdListSet1;61",
     "MonitorIntegratedLoad1;MFLAP;the flap structure;5;FLAPS;7;0.;0.;0.", ...extra] })
     .replace(/SinglePointConstrList;1;123456;/, "SinglePointConstrList;1;12456;");
-  const loadsOf = (run, name) => {
-    const index = run.aeroelastic.monitorPoints.findIndex((point) => point.name === name);
+  const loadsOf = (run, name, isAerodynamic = false) => {
+    const index = run.aeroelastic.monitorPoints.findIndex((point) => point.name === name &&
+      point.isAerodynamic === isAerodynamic);
     assert.ok(index >= 0, `the monitor point ${name}`);
     return Array.from(run.aeroelastic.subcases[0].monitorLoads[index].loads);
   };
   const withNodes = withRun(sliding(["AeroControlSurfaceNodes;5;Flap;61"]), (r) => r);
   const without = withRun(sliding([]), (r) => r);
   assert.ok(Math.abs(withNodes.aeroelastic.subcases[0].supportAccelerations[0]) > 0);
-  const hinge = loadsOf(withNodes, "Flap");
-  const moment = hinge[6 * INERTIAL + ABOUT_HINGE];
-  assert.ok(Math.abs(moment) > 0);
-  assert.ok(Math.abs(moment - loadsOf(withNodes, "MFLAP")[6 * INERTIAL + ABOUT_HINGE]) <= 1e-12 * Math.abs(moment));
-  // Without the card the hinge moment point has no inertia, and the air on the flap is the same with it.
-  const plain = loadsOf(without, "Flap");
-  assert.ok(plain.slice(6 * INERTIAL, 6 * INERTIAL + 6).every((value) => value === 0));
-  assert.ok(largestDifference(hinge.slice(0, 6 * INERTIAL), plain.slice(0, 6 * INERTIAL)) < SAME);
+  // The point of the structure, named after the surface, its component the list: the loads of a point on its grid
+  // points at the hinge, inertia included.
+  const point = withNodes.aeroelastic.monitorPoints.find((p) => p.name === "Flap" && !p.isAerodynamic);
+  assert.equal(point.component, "61");
+  assert.equal(point.surfaceComponent, 1);
+  const structure = loadsOf(withNodes, "Flap");
+  const inertia = structure[6 * INERTIAL + ABOUT_HINGE];
+  assert.ok(Math.abs(inertia) > 0);
+  assert.ok(largestDifference(structure, loadsOf(withNodes, "MFLAP")) <= 1e-12 * Math.abs(inertia));
+  // The point of the boxes has no inertia, with the card or without; the air on the flap is the same.
+  const boxes = loadsOf(withNodes, "Flap", true);
+  assert.ok(boxes.slice(6 * INERTIAL, 6 * INERTIAL + 6).every((value) => value === 0));
+  assert.ok(largestDifference(boxes, loadsOf(without, "Flap", true)) < SAME);
+  assert.ok(!without.aeroelastic.monitorPoints.some((p) => p.name === "Flap" && !p.isAerodynamic));
+  // The hinge moment of the flap is the air's on its boxes less the inertia's.
+  const air = boxes[6 + ABOUT_HINGE];
+  assert.ok(Math.abs(withNodes.aeroelastic.subcases[0].hingeMoments[0] - (air - inertia)) <= 1e-9 * Math.abs(inertia));
+  assert.ok(Math.abs(without.aeroelastic.subcases[0].hingeMoments[0] - air) <= 1e-9 * Math.abs(air));
+  // Its inertial hinge moment derivatives (the fourth and fifth of five per variable, over q·CREFC·CREFS, here q):
+  // restrained, that of a unit acceleration for the acceleration alone; unrestrained, that of the acceleration the
+  // loads of the flap give the free body for the flap, none for the acceleration.
+  const trim = withNodes.aeroelastic.subcases[0];
+  const [hinge] = trim.hingeMomentDerivatives;
+  const columnsOf = (label) => {
+    const x = trim.variables.findIndex((variable) => variable.label === label);
+    return Array.from(hinge.perVariable).slice(5 * x, 5 * x + 5);
+  };
+  const acceleration = columnsOf("RigidAccelZ");
+  assert.ok(Math.abs(acceleration[3] * trim.dynamicPressure * trim.supportAccelerations[0] - inertia) <=
+    1e-9 * Math.abs(inertia), `${acceleration}`);
+  assert.equal(acceleration[4], 0);
+  const flap = columnsOf("Flap");
+  assert.equal(flap[3], 0);
+  assert.ok(Math.abs(flap[4]) > 0, `${flap}`);
+  const [plainHinge] = without.aeroelastic.subcases[0].hingeMomentDerivatives;
+  assert.ok(Array.from(plainHinge.perVariable).every((value, i) => i % 5 < 3 || value === 0));
 });
 
 // Cn and Cm of strip s of a MonitorChordNormalCoeffs: Σ F/(q·A) and Σ (F·(x_m − x_c) + M)/(q·A·c) of the box loads of
@@ -1003,7 +1068,7 @@ function assertSameAsPressures(onMesh, asPressures, label) {
     assert.ok(largestDifference(camberOf(a)[field], camberOf(b)[field]) < SAME, `${label}: Camber ${field}`);
   // Three hinge moment coefficients a variable: rigid, restrained, unrestrained.
   const camber = a.variables.findIndex((variable) => variable.label === "Camber");
-  const ofCamber = (hinge) => Array.from(hinge.perVariable).slice(3 * camber, 3 * camber + 3);
+  const ofCamber = (hinge) => Array.from(hinge.perVariable).slice(5 * camber, 5 * camber + 5);
   for (let surface = 0; surface < a.hingeMomentDerivatives.length; ++surface)
     assert.ok(largestDifference(ofCamber(a.hingeMomentDerivatives[surface]),
       ofCamber(b.hingeMomentDerivatives[surface])) < SAME, `${label}: hinge derivatives`);

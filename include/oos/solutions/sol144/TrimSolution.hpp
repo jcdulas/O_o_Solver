@@ -116,13 +116,17 @@ struct StabilityDerivativeRow
 };
 
 // The non-dimensional hinge moment coefficients of one control surface for a unit value of each variable of the trim
-// case: rigid, elastic restrained and unrestrained.
+// case, over q·CREFC·CREFS: rigid, elastic restrained and unrestrained (the air on its boxes), then inertial
+// restrained and unrestrained (the inertial loads, the mass times the acceleration, on the structural grid points of
+// its AeroControlSurfaceNodes lists: of the accelerations the variable gives the supports, of the acceleration its
+// loads give the free body; zero without the card). Its hinge moment is the air's less the inertia's.
 struct HingeMomentDerivatives
 {
+    static constexpr std::size_t COLUMN_COUNT = 5;
     std::string surface;
-    std::vector<std::array<double, 3>> perVariable; // in the order of the trim case's variables
-    std::array<double, 3>
-        atReference{}; // at the reference: the intercept's (DownwashMatrix, AeroPressureMatrix), zero without
+    std::vector<std::array<double, COLUMN_COUNT>> perVariable; // in the order of the trim case's variables
+    // At the reference: the intercept's (DownwashMatrix, AeroPressureMatrix), zero without.
+    std::array<double, COLUMN_COUNT> atReference{};
 };
 
 // A trim variable of the trimmed state.
@@ -152,7 +156,9 @@ struct TrimSubcaseResult
     std::vector<double> pressures;                              // the trimmed Δcp of each box
     std::vector<double> boxForces;            // q·Δcp·A of each box along its normal, at its center (AEROF T3)
     std::vector<double> boxMoments;           // its moment about the spanwise axis of the box at its center (AEROF R2)
-    std::vector<double> hingeMoments;         // the trimmed hinge moment of each AeroControlSurface
+    // The trimmed hinge moment of each AeroControlSurface: of the air on its boxes, less that of the inertia of the
+    // grid points of its AeroControlSurfaceNodes lists.
+    std::vector<double> hingeMoments;
     // The position limits of each AeroControlSurface at the dynamic pressure of the subcase: lower, upper (those of its
     // tables, or its constant limits; TrimResults::surfaces order).
     std::vector<std::array<double, 2>> positionLimits;

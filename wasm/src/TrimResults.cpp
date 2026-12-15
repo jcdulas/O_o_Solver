@@ -89,14 +89,19 @@ val trimResultsObject(const solutions::TrimResults& results)
         item.set("component", point.component);
         item.set("isAerodynamic", point.isAerodynamic);
         item.set("pointClass", point.pointClass);
+        item.set("surfaceComponent", point.surfaceComponent);
         monitorDefinitions.call<void>("push", item);
     }
     result.set("monitorPoints", monitorDefinitions);
     auto monitorDefinitions3 = val::array();
     for (const auto& point : results.monitorPoints3)
-        monitorDefinitions3.call<void>(
-            "push", monitorDefinition(point.name, point.label, point.positionFrameId, point.displacementFrameId,
-                                      point.pointInPositionFrame));
+    {
+        auto item = monitorDefinition(point.name, point.label, point.positionFrameId, point.displacementFrameId,
+                                      point.pointInPositionFrame);
+        item.set("gridSetId", point.gridSetId);
+        item.set("elementSetId", point.elementSetId);
+        monitorDefinitions3.call<void>("push", item);
+    }
     result.set("monitorPoints3", monitorDefinitions3);
     auto displacementDefinitions = val::array();
     for (const auto& point : results.monitorDisplacements)

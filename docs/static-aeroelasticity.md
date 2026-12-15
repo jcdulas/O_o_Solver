@@ -95,7 +95,9 @@ A control surface turns its boxes about the y axis of its hinge system. A surfac
 angle: the two halves of an elevator on one hinge line, or two ailerons whose hinge systems are turned opposite ways
 so that one variable deflects them opposite ways. A box may be in one list only. The hinge moment of the surface is
 the sum of the moments of its components, each about its own hinge line, and each component has its hinge moment
-monitor point (the second one is named after the surface with the suffix `-2`).
+monitor points, named after the surface: one of its boxes, and one of the grid points of its
+`AeroControlSurfaceNodes` list when it has one (see [monitor points](#monitor-points)); `surfaceComponent`, 1 or 2,
+tells the components apart.
 
 ### Scheduled control surfaces
 
@@ -148,8 +150,15 @@ gives them in the ratio of the lift coefficients over the weights instead. With 
 - the free variables that are not control surfaces must be one fewer than the supported degrees of freedom, so that
   one equation is left to the surfaces; a trim where they take every equation, or leave more than one, is refused
   (the other solver refuses the first too);
-- the limits are not held: a position or hinge moment limit the deflections pass is reported with a warning
-  (`trim-redundant-beyond-limit`), and the deflections stay those of the rule;
+- the limits are held, one at a time, the one the deflections pass the most first (by the fraction of the width of
+  its range): a surface beyond a position limit is fixed at it and the others move again along their directions; a
+  hinge moment beyond its limit is held at it by one more equation, the surfaces moving along one more direction with
+  a factor of its own, $W^{-1} h$, $h$ the rates of that hinge moment and $W$ the weights $1/\delta_{\max}^2$ (of the
+  deflections of smallest weighted size, the direction that changes that hinge moment). Each limit held takes one
+  degree of freedom from the surfaces; when none is left, the trim is refused (no trim within the limits). What is
+  held is in `limitsReached`, in the order it was held. With two free surfaces, where one limit held leaves a square
+  system, the other solver was measured to give the same deflections, for a position and for a hinge moment limit;
+  with more surfaces the direction $W^{-1} h$ is this solver's;
 - a half model whose symmetry cancels the roll moment (`SYMXZ = +1`) has no direction, and the trim is refused as
   singular.
 
@@ -576,9 +585,15 @@ the one before; the runs of two panels join when the trailing edge of one is the
 behind a wing). The definition of these coefficients has no public reference: the one above is to be confirmed.
 
 An `AeroControlSurfaceNodes` names the grid points of the structure of a control surface (`LIST1`, `LIST2` for a
-second hinge line): the inertial loads of these points, about the hinge, become the `Inertial` contribution of the
-hinge moment monitor point of the surface. The hinge moments of the trim (`hingeMoments`) and their limits stay those
-of the air alone. A surface whose list is missing is left out with a warning (`monitor-unresolved`).
+second hinge line). Each list has a hinge moment monitor point of its own, named after the surface, its component the
+list: the loads of these grid points about the hinge line, as a structural `MonitorIntegratedLoad1` there would give
+them (the air through the splines, the inertia, the applied loads); the point of the boxes has no inertia. The hinge
+moment of the surface (`hingeMoments`, and what its limits hold) is that of the air on its boxes less that of the
+inertia of these grid points, the mass times the acceleration (as the balance of the monitor points): what turns the
+surface about its hinge line in the accelerated vehicle. Its hinge moment coefficients (`hingeMomentDerivatives`) have
+two inertial columns beside the three of the air: restrained, the inertia of the accelerations a variable gives the
+supports (an acceleration variable alone), over q; unrestrained, that of the acceleration its loads give the free
+body. A surface whose list is missing is left out with a warning (`monitor-unresolved`).
 
 ## Results of a trim subcase
 
@@ -586,7 +601,7 @@ of the air alone. A surface whose list is missing is left out with a warning (`m
 | --- | --- | --- |
 | `variables` | `variables` | The value of every trim variable, with its state in JavaScript |
 | `derivatives`, `reference` | | The coefficients CX to CMZ of each variable: rigid, elastic restrained and unrestrained, inertial |
-| `hingeMomentDerivatives`, `hingeMoments` | | The hinge moment coefficients and the trimmed hinge moments |
+| `hingeMomentDerivatives`, `hingeMoments` | | The hinge moment coefficients (five per variable: rigid, elastic restrained and unrestrained, inertial restrained and unrestrained) and the trimmed hinge moments |
 | `pressures`, `boxForces`, `boxMoments` | `pressures`, `box_forces`, `box_moments` | The trimmed pressure coefficient, normal force and moment of each box |
 | `supportAccelerations` | | The accelerations of the supported degrees of freedom |
 | `isRedundant`, `limitsReached` | `is_redundant`, `limits_reached` | A redundant trim and the limits it sits on |
@@ -616,8 +631,7 @@ tables of the run as for a static analysis.
 | `body-interference-not-computed` | warning | The effect of the lifting surfaces on the bodies named is missing |
 | `monitor-displacement-undetermined` | warning | Components of a `MonitorDisplacement` its samples do not fix (NaN) |
 | `divergence-search-stopped` | warning | Roots may be missing: ask for fewer |
-| `trim-redundant` | information | The rule of a redundant trim taken (least deflection: what sits on a limit) |
-| `trim-redundant-beyond-limit` | warning | With `TrimRedundantRule` `RollMoment`: the limits the deflections pass |
+| `trim-redundant` | information | The rule of a redundant trim taken, and what sits on a limit |
 | `divergence-none`, `divergence-fewer-roots` | information | No divergence, or fewer roots than asked for |
 
 ## What is not supported
@@ -629,7 +643,8 @@ tables of the run as for a static analysis.
 - `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`.
 - On the condensed path: the force vectors of a trim whose design derivatives are asked for, or beside the
   `EnforcedMotionConstr` of its load set.
-- In a design: the derivatives of a redundant trim; along a shape, those of a free trim, of a trim with applied or
-  thermal loads or force vectors, and of a divergence pressure; a repeated divergence root.
+- In a design: the derivatives of a redundant trim, and of a trim whose control surfaces have the inertia of their grid
+  points (`AeroControlSurfaceNodes`) in their hinge moments; along a shape, those of a free trim, of a trim with
+  applied or thermal loads or force vectors, and of a divergence pressure; a repeated divergence root.
 
 Each is refused with a message that names the card or the subcase.

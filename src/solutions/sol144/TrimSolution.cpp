@@ -47,6 +47,9 @@ namespace
 // The output requests a trim answers in results of its own: the monitor points of integrated loads, whose loads every
 // subcase gives (TrimSubcaseResult::monitorLoads).
 constexpr std::array<std::string_view, 1> GIVEN_BY_TRIM = {"MonitorPointOutput"};
+// The load of a hinge moment monitor point that is its hinge moment: the moment about the y axis of its system, the
+// hinge line (fx, fy, fz, mx, my, mz).
+constexpr std::size_t HINGE_MOMENT_AXIS = 4;
 
 // The counter of a new stage of the run ("assembly", "aerodynamics", "condensation", "factorisation", "flexibility",
 // "trim"), or null without a monitor.
@@ -470,7 +473,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
 
     // The monitor points: the caller's MonitorIntegratedLoad1, then its own: the whole vehicle about the RCSID origin
     // in its axes (structural: every grid point; aerodynamic: every box), and the hinge moment of each component of
-    // each AeroControlSurface (its boxes about the origin of its system, the moment about its y axis).
+    // each AeroControlSurface about the origin of its system, the moment about its y axis: of its boxes, and of the
+    // structural grid points of its AeroControlSurfaceNodes list, which carry its inertia.
     results.configuration = m_options.configuration;
     results.monitorPoints = m_options.monitorPoints;
     for (const bool isAerodynamic : {false, true})
@@ -489,8 +493,12 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 vehicle.ids.push_back(dofMap.gridId(row));
         results.monitorPoints.push_back(std::move(vehicle));
     }
-    for (const aero::TrimVariables::ControlSurface& surface : anySide.variables->controlSurfaces())
+    // The structural hinge moment points of each control surface (the places of `results.monitorPoints`), whose
+    // inertia the hinge moments of the surface take away.
+    std::vector<std::vector<std::size_t>> surfaceStructurePoints(anySide.variables->controlSurfaces().size());
+    for (std::size_t s = 0; s < anySide.variables->controlSurfaces().size(); ++s)
     {
+        const aero::TrimVariables::ControlSurface& surface = anySide.variables->controlSurfaces()[s];
         if (!surface.hasAllStructureNodes)
             sink.report(subcaseProblem(
                 subcases.empty() ? 1 : subcases.front().label, base::Severity::Warning, "monitor-unresolved",
@@ -498,32 +506,48 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                    " names an IdListSet1 that the model does not have; the inertia of the grid points "
                                    "of its lists that exist is in the hinge moment, that of the missing list is not: "
                                    "correct the card"})));
-        // One point per component: the boxes of each about the y axis of its own system (the second component's point
-        // is named after the surface with the suffix "-2"), with the inertia of its grid points
-        // (AeroControlSurfaceNodes).
-        for (const bool ofSecond : {false, true})
+        // Per component, both named after the surface: the point of its boxes, and the point of the grid points of
+        // its AeroControlSurfaceNodes list when it has one.
+        for (const std::int32_t component : {1, 2})
         {
-            if (ofSecond && !surface.hasSecondComponent() &&
-                (surface.aeroListId2 == 0 || surface.structureNodes2.empty()))
-                continue;
-            const std::int32_t listId = ofSecond ? surface.aeroListId2 : surface.aeroListId1;
+            const bool ofSecond = component == 2;
             const std::int32_t frameId = ofSecond ? surface.frameId2 : surface.frameId1;
             output::MonitorPoint1Definition hinge;
-            hinge.name = ofSecond ? surface.label + "-2" : surface.label;
-            hinge.label = surface.label + "   - Control Surface Hinge Moment";
-            hinge.component = std::to_string(listId != 0 ? listId : surface.id);
+            hinge.name = surface.label;
+            hinge.label = surface.label + "   - Control Surface Hinge Moment" + (ofSecond ? " (Second Axis)" : "");
             hinge.pointClass = "hingeMoment";
             hinge.axes = 5; // the moment about the hinge line, the y axis of the component's system
-            hinge.isAerodynamic = true;
             hinge.positionFrameId = frameId;
             hinge.displacementFrameId = frameId;
-            const std::size_t begin = ofSecond ? surface.secondBegin : 0;
-            const std::size_t end = ofSecond ? surface.boxes.size() : surface.secondBegin;
-            for (std::size_t position = begin; position < end; ++position)
-                hinge.ids.push_back((*anySide.boxes)[surface.boxes[position]].id);
-            hinge.inertiaGrids = ofSecond ? surface.structureNodes2 : surface.structureNodes1;
+            hinge.surfaceComponent = component;
+            if (!ofSecond || surface.hasSecondComponent())
+            {
+                output::MonitorPoint1Definition boxes = hinge;
+                const std::int32_t listId = ofSecond ? surface.aeroListId2 : surface.aeroListId1;
+                boxes.component = std::to_string(listId != 0 ? listId : surface.id);
+                boxes.isAerodynamic = true;
+                const std::size_t begin = ofSecond ? surface.secondBegin : 0;
+                const std::size_t end = ofSecond ? surface.boxes.size() : surface.secondBegin;
+                for (std::size_t position = begin; position < end; ++position)
+                    boxes.ids.push_back((*anySide.boxes)[surface.boxes[position]].id);
+                results.monitorPoints.push_back(std::move(boxes));
+            }
+            const std::vector<std::int32_t>& nodes = ofSecond ? surface.structureNodes2 : surface.structureNodes1;
+            if (nodes.empty())
+                continue;
+            const std::int32_t setId = ofSecond ? surface.structureSetId2 : surface.structureSetId1;
+            hinge.component = setId != 0 ? std::to_string(setId) : std::string();
+            hinge.ids = nodes;
+            surfaceStructurePoints[s].push_back(results.monitorPoints.size());
             results.monitorPoints.push_back(std::move(hinge));
         }
+        // The design derivatives of the hinge moments take the air on the boxes alone.
+        if (m_options.keepsLinearisation && !surfaceStructurePoints[s].empty())
+            throw base::SolverError(base::concatenate(
+                {"AeroControlSurfaceNodes of the control surface ", surface.label,
+                 ": the design derivatives of a trim whose control surfaces have the inertia of their grid points in "
+                 "their hinge moments are not supported by this version; remove the card, or leave the trim subcases "
+                 "out of the design"}));
     }
     // The MonitorDisplacement and the strips of the MonitorChordNormalCoeffs.
     results.monitorDisplacements = m_options.monitorDisplacements;
@@ -993,6 +1017,33 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             const std::unique_ptr<linalg::DenseLu>& supportMass = groupSide.supportMass;
             std::optional<double>& factorMach = groupSide.factorMach;
             linalg::DenseMatrix& normalwash = groupSide.normalwash;
+            // The hinge moment of the inertial loads M·D_r of a unit acceleration of each FreeBodySupport DOF on the
+            // structural grid points of each control surface (its structural hinge moment points, each component about
+            // its own hinge line): surfaces × r, zero for a surface without AeroControlSurfaceNodes. The hinge moment
+            // of a surface is that of the air on its boxes less that of its inertia, the mass times the acceleration
+            // (the balance of the monitor points): what turns it about its hinge line in the accelerated vehicle.
+            std::vector<double> inertialHinges(hinges.surfaceCount() * r, 0.0);
+            {
+                std::vector<double> massMode(gSize, 0.0); // M·D_r of one support DOF
+                for (std::size_t k = 0; k < r; ++k)
+                {
+                    for (std::size_t dof = 0; dof < gSize; ++dof)
+                        massMode[dof] = structure->massModes()(dof, k);
+                    for (std::size_t surface = 0; surface < surfaceStructurePoints.size(); ++surface)
+                        for (const std::size_t point : surfaceStructurePoints[surface])
+                            inertialHinges[surface * r + k] +=
+                                monitors[point].loadsOfStructure(massMode)[HINGE_MOMENT_AXIS];
+                }
+            }
+            // The inertial hinge moment of each surface for the support accelerations `supportAcceleration` (r).
+            const auto inertialHingesOf = [&](std::span<const double> supportAcceleration)
+            {
+                std::vector<double> moments(hinges.surfaceCount(), 0.0);
+                for (std::size_t surface = 0; surface < moments.size(); ++surface)
+                    for (std::size_t k = 0; k < r; ++k)
+                        moments[surface] += inertialHinges[surface * r + k] * supportAcceleration[k];
+                return moments;
+            };
             // The hinge moments of pressures of the lattice (`lattice`, weighted with the forces) and of pressures
             // given beside them and kept apart (`beside`, empty: none), by `momentsOf` (HingeMoments::momentsOf at a
             // dynamic pressure, or coefficientsOf).
@@ -1603,8 +1654,19 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                       aero::ReferenceCoefficients::of(reference, combine(flexibility.inertialResultant, relieved)));
             };
             aero::TrimLimits limits = limitsOf(
-                trimCase, variables, [&](std::size_t x)
-                { return hingeMomentsOf(std::span<const double>(&restrained(0, x), n), givenOf(x), centerOf(x)); },
+                trimCase, variables,
+                [&](std::size_t x)
+                {
+                    std::vector<double> moments =
+                        hingeMomentsOf(std::span<const double>(&restrained(0, x), n), givenOf(x), centerOf(x));
+                    std::vector<double> acceleration(r, 0.0);
+                    for (std::size_t k = 0; k < r; ++k)
+                        acceleration[k] = accelerations(k, x);
+                    const std::vector<double> inertia = inertialHingesOf(acceleration);
+                    for (std::size_t surface = 0; surface < moments.size(); ++surface)
+                        moments[surface] -= inertia[surface];
+                    return moments;
+                },
                 fixedMoments, budget);
             // The rule of the model parameter TrimRedundantRule RollMoment: each control surface along δ_max²·C_l, its
             // roll moment coefficient restrained elastic (that of its stability derivatives) over its weight 1/δ_max².
@@ -1656,24 +1718,14 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                         ? base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
                                              " has more free variables than supported DOFs: the free control surfaces "
                                              "deflect in proportion to the square of their largest deflection times "
-                                             "their roll moment coefficient (Parameter TrimRedundantRule RollMoment)"})
+                                             "their roll moment coefficient (Parameter TrimRedundantRule RollMoment), "
+                                             "the limits they pass held; held at a limit: ",
+                                             reached.empty() ? "nothing" : reached})
                         : base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
                                              " has more free variables than supported DOFs: the trim of the smallest "
                                              "control surface deflections, each over its largest allowed one, is "
                                              "given; at a limit: ",
                                              reached.empty() ? "nothing" : reached})));
-                std::string passed;
-                for (const std::string& item : trimSolution.beyondLimit)
-                    passed.append(passed.empty() ? "" : ", ").append(item);
-                if (!passed.empty())
-                    sink.report(subcaseProblem(
-                        subcases[s].label, base::Severity::Warning, "trim-redundant-beyond-limit",
-                        base::concatenate({"AeroTrim ", std::to_string(trimCase.setId),
-                                           ": the deflections of the rule of Parameter TrimRedundantRule RollMoment "
-                                           "pass limits it does not hold: ",
-                                           passed,
-                                           "; fix or link control surfaces, or remove the parameter to keep them "
-                                           "within their limits"})));
             }
 
             // The pressures kept apart on the rigid configuration, unsplined: their forces A_j·Δcp_e·n_j at the force
@@ -1735,6 +1787,33 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 hinge.surface = hinges.labelOf(surface);
                 result.hingeMomentDerivatives.push_back(std::move(hinge));
             }
+            // The inertial hinge moment coefficients of support accelerations: the inertial hinge moments times
+            // `scale` (1/q for accelerations of a unit value of a variable, 1 for those per unit q), over CREFC·CREFS.
+            const auto inertialHingeCoefficientsOf = [&](std::span<const double> acceleration, double scale)
+            {
+                std::vector<double> coefficients = inertialHingesOf(acceleration);
+                for (std::size_t surface = 0; surface < coefficients.size(); ++surface)
+                {
+                    const aero::TrimVariables::ControlSurface& definition = variables.controlSurfaces()[surface];
+                    coefficients[surface] *= scale / (definition.referenceChord * definition.referenceArea);
+                }
+                return coefficients;
+            };
+            // The accelerations of the free body, per unit q, of the unrestrained pressures `column` of a variable and
+            // of its user loads (`loadColumn`, NO_COLUMN: none): m_rr⁻¹·D_rᵀ·(T·Δcp + P_user/q).
+            const auto relievedOf = [&](std::span<const double> column, std::size_t loadColumn)
+            {
+                std::vector<double> relieved(r, 0.0);
+                for (std::size_t k = 0; k < r; ++k)
+                {
+                    for (std::size_t j = 0; j < n; ++j)
+                        relieved[k] += supportAccelerationsOfBoxes(k, j) * column[j];
+                    if (loadColumn != NO_COLUMN)
+                        relieved[k] += userSupportAccelerations(k, loadColumn) / q;
+                }
+                return relieved;
+            };
+            const std::vector<double> noHinges(hinges.surfaceCount(), 0.0);
             if (hasIntercept)
             {
                 // The reference row: the hinge moment coefficients of the intercept's pressures.
@@ -1746,9 +1825,17 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     r > 0 ? hingeCoefficientsOf(std::span<const double>(&unrestrainedIntercept(0, 0), n),
                                                 givenIntercept, {})
                           : std::vector<double>(hinges.surfaceCount(), 0.0);
+                // The intercept accelerates no support: only its loads relieved by the inertia of the free body.
+                const std::vector<double> relievedHinge =
+                    r > 0
+                        ? inertialHingeCoefficientsOf(
+                              relievedOf(std::span<const double>(&unrestrainedIntercept(0, 0), n), interceptLoadColumn),
+                              1.0)
+                        : noHinges;
                 for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
                     result.hingeMomentDerivatives[surface].atReference = {rigidHinge[surface], restrainedHinge[surface],
-                                                                          unrestrainedHinge[surface]};
+                                                                          unrestrainedHinge[surface], 0.0,
+                                                                          relievedHinge[surface]};
             }
             for (std::size_t x = 0; x < m; ++x)
             {
@@ -1760,9 +1847,20 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     r > 0
                         ? hingeCoefficientsOf(std::span<const double>(&unrestrained(0, x), n), givenOf(x), centerOf(x))
                         : std::vector<double>(hinges.surfaceCount(), 0.0);
+                // The inertia of the supported motion: M·D_r·ü_r(x) / q restrained, M·D_r·m_rr⁻¹·D_rᵀ·T·Δcp
+                // unrestrained, on the grid points of each surface.
+                std::vector<double> restrainedAcceleration(r, 0.0);
+                for (std::size_t k = 0; k < r; ++k)
+                    restrainedAcceleration[k] = accelerations(k, x);
+                const std::vector<double> inertialHinge = inertialHingeCoefficientsOf(restrainedAcceleration, 1.0 / q);
+                const std::vector<double> relievedHinge =
+                    r > 0 ? inertialHingeCoefficientsOf(
+                                relievedOf(std::span<const double>(&unrestrained(0, x), n), loadColumnOf[x]), 1.0)
+                          : noHinges;
                 for (std::size_t surface = 0; surface < hinges.surfaceCount(); ++surface)
                     result.hingeMomentDerivatives[surface].perVariable.push_back(
-                        {rigidHinge[surface], restrainedHinge[surface], unrestrainedHinge[surface]});
+                        {rigidHinge[surface], restrainedHinge[surface], unrestrainedHinge[surface],
+                         inertialHinge[surface], relievedHinge[surface]});
             }
 
             // The trimmed state: Δcp = Σ_x u_x·Δcp_x (restrained), ü_r = Σ_x u_x·ü_r(x), and the displacements
@@ -1807,6 +1905,11 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             std::vector<double> givenCenterLoads = combinedColumns(givenCenter, values); // bounded by the boxes
             const aero::CenterLoads centerLoads = centerLoadsOf(givenCenterLoads, q);
             result.hingeMoments = hingeMomentsOf(latticePressures, givenPressures, givenCenterLoads);
+            {
+                const std::vector<double> inertia = inertialHingesOf(result.supportAccelerations);
+                for (std::size_t surface = 0; surface < inertia.size(); ++surface)
+                    result.hingeMoments[surface] -= inertia[surface];
+            }
             {
                 std::vector<double> boxForces(n, 0.0); // bounded by the boxes
                 for (std::size_t j = 0; j < n; ++j)

@@ -27,6 +27,8 @@ struct MonitorPoint3Definition
     std::int32_t axes = 123456;           // AXES: the components (1 to 6) the point reports
     std::vector<std::int32_t> grids;      // GRIDSET
     std::vector<std::int32_t> elements;   // ELEMSET; empty when blank (no element contributes)
+    std::int32_t gridSetId = 0;           // the IdListSet1 of GRIDSET (0: a table that does not give it)
+    std::int32_t elementSetId = 0;        // that of ELEMSET (0: blank, or not given)
     std::int32_t positionFrameId = 0;     // CID, the system of the point
     base::Vec3 pointInPositionFrame;      // X, Y, Z
     std::int32_t displacementFrameId = 0; // the system of the components of the loads

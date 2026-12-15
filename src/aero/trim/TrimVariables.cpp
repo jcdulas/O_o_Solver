@@ -259,6 +259,8 @@ TrimVariables::TrimVariables(const input::ModelSnapshot& snapshot, const AeroRef
                 surface.structureNodes2.assign(second.begin(), second.end());
                 surface.hasAllStructureNodes = hasNodeCount.isValid(row);
             }
+            surface.structureSetId1 = tableIdOf("structureSetId1", row);
+            surface.structureSetId2 = tableIdOf("structureSetId2", row);
             // The boxes of the first component, then those of the second.
             for (const bool ofSecond : {false, true})
             {

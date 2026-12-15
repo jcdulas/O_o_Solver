@@ -94,6 +94,9 @@ public:
         // exist.
         std::vector<std::int32_t> structureNodes1;
         std::vector<std::int32_t> structureNodes2;
+        // The IdListSet1 of each (0: none, or a table without them).
+        std::int32_t structureSetId1 = 0;
+        std::int32_t structureSetId2 = 0;
         bool hasAllStructureNodes = true;
 
         [[nodiscard]] bool hasSecondComponent() const noexcept { return secondBegin < boxes.size(); }

@@ -130,7 +130,7 @@ the folders in that order, which is the order in which the pieces depend on one 
   about its own), of the weighted loads at the centers of the boxes when the model weights the theoretical forces.
 
 The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad1, plus the whole-vehicle and hinge
-moment points, with the inertia of the grid points of AeroControlSurfaceNodes), `output/monitors/MonitorPoint3`
+moment points, of the boxes and of the grid points of AeroControlSurfaceNodes), `output/monitors/MonitorPoint3`
 (MonitorNodeForceSum3, on the cut loads of `output/sections/CutLoads`), `output/monitors/MonitorDisplacementPoint`
 (MonitorDisplacement, on the boxes through their plunge and slope) and `output/monitors/ChordStripCoefficients`
 (MonitorChordNormalCoeffs).

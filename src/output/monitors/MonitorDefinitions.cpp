@@ -85,6 +85,13 @@ MonitorDefinitions monitorDefinitionsOf(const input::ModelSnapshot& snapshot, ba
         hasFraction ? table.values<double>("momentChordFraction", base::NullPolicy::Allow) : std::span<const double>{};
     const base::ValidityView hasFractionValue =
         hasFraction ? table.validity("momentChordFraction") : base::ValidityView{};
+    // The sets of a MonitorNodeForceSum3, in a table that gives them (data contract 78).
+    const auto setIdOf = [&table](const char* column, std::int64_t row) -> std::int32_t
+    {
+        if (!table.hasColumn(column) || !table.validity(column).isValid(row))
+            return 0;
+        return table.values<std::int32_t>(column, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
+    };
 
     for (std::int64_t row = 0; row < table.rowCount(); ++row)
     {
@@ -168,6 +175,8 @@ MonitorDefinitions monitorDefinitionsOf(const input::ModelSnapshot& snapshot, ba
         definition.pointInPositionFrame = point;
         definition.displacementFrameId = displacementFrames[index];
         definition.excluded = std::string(excluded[row]);
+        definition.gridSetId = setIdOf("nodeSetId", row);
+        definition.elementSetId = setIdOf("elementSetId", row);
         definitions.nodeForceSums.push_back(std::move(definition));
     }
     return definitions;

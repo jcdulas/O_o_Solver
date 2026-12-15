@@ -356,16 +356,29 @@ TableContract contractOf(TableRole role)
         // limits PLLIM, PULIM, HMLLIM, HMULIM (null for none); positionLowerTableId and positionUpperTableId the tables
         // of the position limits against the dynamic pressure, TQLLIM and TQULIM (null for none; data contract 77);
         // structureNodes1 and structureNodes2 the grid points of its components (AeroControlSurfaceNodes),
-        // structureNodeCount null when a list of theirs is missing.
-        return tableOf(
-            role,
-            {required("id", INT32), required("label", UTF8), required("frameId1", INT32), required("frameId2", INT32),
-             required("aeroListId2", INT32), required("effectiveness", FLOAT64), optional("refChord", FLOAT64),
-             optional("refArea", FLOAT64), optional("positionLower", FLOAT64), optional("positionUpper", FLOAT64),
-             optional("hingeMomentLower", FLOAT64), optional("hingeMomentUpper", FLOAT64),
-             optional("positionLowerTableId", INT32), optional("positionUpperTableId", INT32),
-             optional("aeroListId1", INT32), required("boxes", INT32_LIST), optional("structureNodeCount", INT64),
-             optional("structureNodes1", INT32_LIST), optional("structureNodes2", INT32_LIST)});
+        // structureNodeCount null when a list of theirs is missing, structureSetId1 and structureSetId2 the IdListSet1
+        // that give them (null for none; data contract 78).
+        return tableOf(role, {required("id", INT32),
+                              required("label", UTF8),
+                              required("frameId1", INT32),
+                              required("frameId2", INT32),
+                              required("aeroListId2", INT32),
+                              required("effectiveness", FLOAT64),
+                              optional("refChord", FLOAT64),
+                              optional("refArea", FLOAT64),
+                              optional("positionLower", FLOAT64),
+                              optional("positionUpper", FLOAT64),
+                              optional("hingeMomentLower", FLOAT64),
+                              optional("hingeMomentUpper", FLOAT64),
+                              optional("positionLowerTableId", INT32),
+                              optional("positionUpperTableId", INT32),
+                              optional("aeroListId1", INT32),
+                              required("boxes", INT32_LIST),
+                              optional("structureNodeCount", INT64),
+                              optional("structureNodes1", INT32_LIST),
+                              optional("structureNodes2", INT32_LIST),
+                              optional("structureSetId1", INT32),
+                              optional("structureSetId2", INT32)});
     case TableRole::TrimCases:
         // O_o_Model aeroTrimCasesTable: one row per variable of each TRIM (or AeroTrim2) set, the subcases that select
         // it, its Mach number, dynamic pressure and AEQR, the variable's label, value (when fixed), state ("fixed",
@@ -411,15 +424,27 @@ TableContract contractOf(TableRole role)
         // grid points, panelIds the aerodynamic panels of a component given by its panels or of the strips,
         // elementIds the elements of a MonitorNodeForceSum3; isResolved false when a component, a list, a set or a
         // panel is missing; sampledComponents the INDDOF of a displacement, momentChordFraction the MREF of the
-        // strips.
-        return tableOf(
-            role,
-            {required("kind", TEXTS), required("name", UTF8), required("label", UTF8), required("outputAxes", INT32),
-             required("component", UTF8), required("isAerodynamic", BOOL), required("isResolved", BOOL),
-             required("ids", INT32_LIST), required("panelIds", INT32_LIST), required("elementIds", INT32_LIST),
-             required("positionFrameId", INT32), required("x", FLOAT64), required("y", FLOAT64), required("z", FLOAT64),
-             required("displacementFrameId", INT32), required("excludedForces", UTF8),
-             optional("sampledComponents", INT32), optional("momentChordFraction", FLOAT64)});
+        // strips, nodeSetId and elementSetId the sets of a MonitorNodeForceSum3 (data contract 78).
+        return tableOf(role, {required("kind", TEXTS),
+                              required("name", UTF8),
+                              required("label", UTF8),
+                              required("outputAxes", INT32),
+                              required("component", UTF8),
+                              required("isAerodynamic", BOOL),
+                              required("isResolved", BOOL),
+                              required("ids", INT32_LIST),
+                              required("panelIds", INT32_LIST),
+                              required("elementIds", INT32_LIST),
+                              required("positionFrameId", INT32),
+                              required("x", FLOAT64),
+                              required("y", FLOAT64),
+                              required("z", FLOAT64),
+                              required("displacementFrameId", INT32),
+                              required("excludedForces", UTF8),
+                              optional("sampledComponents", INT32),
+                              optional("momentChordFraction", FLOAT64),
+                              optional("nodeSetId", INT32),
+                              optional("elementSetId", INT32)});
     case TableRole::Supports:
         // O_o_Model dofSetsTable(cards=["FreeBodySupport", "FreeBodySupportSet"]) (contract 31): one row per (card,
         // point); dof the components as text; setId the FreeBodySupportSet set (null for FreeBodySupport); subcases the

@@ -523,10 +523,17 @@ std::vector<double> solveRedundant(const TrimCase& trimCase, const Dependencies&
 
 // More free variables than equations, the control surfaces along given directions (TrimLimits::directions): the free
 // variables without weight and the one factor t of the surfaces solve the equations, a square system. The limits are
-// checked, not held: those passed are added to `beyondLimit`.
+// held: while the solution passes some, the one passed the most (by the fraction of the width of its range, or of 1 for
+// a one-sided limit) is held at the limit it passes and the system is solved again. A control surface beyond a position
+// limit is fixed there, and the others move along their directions. A hinge moment beyond its limit is one more
+// equation, and the surfaces move along one more direction with a factor of its own: W⁻¹·h, h the rates of that hinge
+// moment in the surfaces and W the weights of the objective (1/δ_max²), the change of smallest weighted size that
+// moves it (the stationary point of ½·uᵀ·W·u under the equations: u = W⁻¹·Σ λ_i·a_i). Each limit held takes one
+// degree of freedom from the surfaces: when none is left, no trim is within the limits. The limits held are added to
+// `atLimit`.
 std::vector<double> solveAlongDirections(const TrimCase& trimCase, const Dependencies& dependencies,
                                          const ReducedEquations& reduced, const TrimLimits& limits,
-                                         base::MemoryBudget& budget, std::vector<std::string>& beyondLimit)
+                                         base::MemoryBudget& budget, std::vector<std::string>& atLimit)
 {
     const std::size_t rows = reduced.rhs.size();
     const std::size_t freeCount = dependencies.free.size();
@@ -543,47 +550,164 @@ std::vector<double> solveAlongDirections(const TrimCase& trimCase, const Depende
                                std::to_string(rows), " supported DOF(s), found ", std::to_string(plain.size()),
                                "; fix variables on the AeroTrim, or remove the parameter"}));
 
-    // The columns of the square system: those of the plain variables, then the surfaces along their directions.
-    ReducedEquations square{linalg::DenseMatrix(budget, rows, rows, "trim equations along directions"), reduced.rhs};
-    for (std::size_t k = 0; k < rows; ++k)
+    // Each limited row (hinge moment) in the free variables: its rates and its value when they are zero.
+    const std::size_t rowCount = limits.rowNames.size();
+    std::vector<double> rowRates(rowCount * freeCount, 0.0);
+    std::vector<double> rowConstants(limits.rowOffsets.begin(), limits.rowOffsets.end());
+    for (std::size_t i = 0; i < rowCount; ++i)
+        for (std::size_t x = 0; x < limits.rows.columns(); ++x)
+        {
+            rowConstants[i] += limits.rows(i, x) * dependencies.constants[x];
+            for (std::size_t f = 0; f < freeCount; ++f)
+                rowRates[i * freeCount + f] += limits.rows(i, x) * dependencies.factor(x, f);
+        }
+    const auto rowValueOf = [&](std::size_t i, std::span<const double> freeValues)
     {
-        for (std::size_t c = 0; c < plain.size(); ++c)
-            square.matrix(k, c) = reduced.matrix(k, plain[c]);
+        double value = rowConstants[i];
         for (std::size_t f = 0; f < freeCount; ++f)
-            if (limits.weights[dependencies.free[f]] != 0.0)
-                square.matrix(k, rows - 1) += reduced.matrix(k, f) * limits.directions[dependencies.free[f]];
-    }
-    const std::vector<double> solved = solveSquare(trimCase, dependencies, square, budget);
-    std::vector<double> freeValues(freeCount, 0.0);
-    for (std::size_t c = 0; c < plain.size(); ++c)
-        freeValues[plain[c]] = solved[c];
-    for (std::size_t f = 0; f < freeCount; ++f)
-        if (limits.weights[dependencies.free[f]] != 0.0)
-            freeValues[f] = solved[rows - 1] * limits.directions[dependencies.free[f]];
-
-    // The limits the solution passes: of the variables, then of the rows (the hinge moments).
-    const std::vector<double> values = valuesOf(dependencies, freeValues);
-    const auto tolerance = [](double low, double high)
-    {
-        const bool isBounded = std::isfinite(low) && std::isfinite(high);
-        return TrimSystem::LIMIT_TOLERANCE * (isBounded ? std::max(high - low, 1.0e-300) : 1.0);
+            value += rowRates[i * freeCount + f] * freeValues[f];
+        return value;
     };
-    for (std::size_t x = 0; x < values.size(); ++x)
+    // How far a value is beyond [low, high], as a fraction of the width of the range (of 1 for a one-sided one); zero
+    // within it. The bound it passes in `bound`.
+    const auto excessOf = [](double value, double low, double high, double& bound)
     {
-        const double slack = tolerance(limits.lower[x], limits.upper[x]);
-        if (values[x] < limits.lower[x] - slack || values[x] > limits.upper[x] + slack)
-            beyondLimit.push_back(base::concatenate({"the position of ", trimCase.settings[x].label}));
-    }
-    for (std::size_t i = 0; i < limits.rowNames.size(); ++i)
+        const double width = std::isfinite(low) && std::isfinite(high) ? std::max(high - low, 1.0e-300) : 1.0;
+        if (value < low)
+        {
+            bound = low;
+            return (low - value) / width;
+        }
+        if (value > high)
+        {
+            bound = high;
+            return (value - high) / width;
+        }
+        return 0.0;
+    };
+
+    std::vector<std::uint8_t> isMoving(freeCount, 0); // the surfaces that move along the directions
+    for (std::size_t f = 0; f < freeCount; ++f)
+        isMoving[f] = limits.weights[dependencies.free[f]] != 0.0 ? 1 : 0;
+    std::vector<double> fixedValues(freeCount, 0.0); // the surfaces held at a position limit, at it
+    std::vector<std::size_t> heldRows;               // the rows held at a limit, and their values
+    std::vector<double> heldValues;
+    for (;;)
     {
-        double value = limits.rowOffsets[i];
-        for (std::size_t x = 0; x < values.size(); ++x)
-            value += limits.rows(i, x) * values[x];
-        const double slack = tolerance(limits.rowLower[i], limits.rowUpper[i]);
-        if (value < limits.rowLower[i] - slack || value > limits.rowUpper[i] + slack)
-            beyondLimit.push_back(limits.rowNames[i]);
+        const bool anyMoving = std::any_of(isMoving.begin(), isMoving.end(), [](std::uint8_t flag) { return flag; });
+        if (!anyMoving)
+            throwInfeasible(trimCase,
+                            "the control surfaces held at their limits leave none to balance the "
+                            "supported motions");
+        // The moves of the surfaces: along the directions, then along W⁻¹·h of each row held.
+        std::vector<std::vector<double>> moves(1 + heldRows.size(), std::vector<double>(freeCount, 0.0));
+        for (std::size_t f = 0; f < freeCount; ++f)
+        {
+            if (isMoving[f] == 0)
+                continue;
+            const std::size_t x = dependencies.free[f];
+            moves[0][f] = limits.directions[x];
+            for (std::size_t h = 0; h < heldRows.size(); ++h)
+                moves[1 + h][f] = rowRates[heldRows[h] * freeCount + f] / limits.weights[x];
+        }
+        // The square system: the plain variables and a factor per move; the equations, then the rows held, each row
+        // divided by its largest magnitude.
+        const std::size_t size = rows + heldRows.size();
+        ReducedEquations square{linalg::DenseMatrix(budget, size, size, "trim equations along directions"),
+                                std::vector<double>(size, 0.0)};
+        const auto fillRow = [&](std::size_t k, const auto& rateOf, double target)
+        {
+            for (std::size_t f = 0; f < freeCount; ++f)
+                if (isMoving[f] == 0 && limits.weights[dependencies.free[f]] != 0.0)
+                    target -= rateOf(f) * fixedValues[f];
+            for (std::size_t c = 0; c < plain.size(); ++c)
+                square.matrix(k, c) = rateOf(plain[c]);
+            for (std::size_t move = 0; move < moves.size(); ++move)
+                for (std::size_t f = 0; f < freeCount; ++f)
+                    square.matrix(k, plain.size() + move) += rateOf(f) * moves[move][f];
+            double largest = 0.0;
+            for (std::size_t c = 0; c < size; ++c)
+                largest = std::max(largest, std::abs(square.matrix(k, c)));
+            const double scale = largest > 0.0 ? 1.0 / largest : 1.0;
+            for (std::size_t c = 0; c < size; ++c)
+                square.matrix(k, c) *= scale;
+            square.rhs[k] = scale * target;
+        };
+        for (std::size_t k = 0; k < rows; ++k)
+            fillRow(k, [&](std::size_t f) { return reduced.matrix(k, f); }, reduced.rhs[k]);
+        for (std::size_t h = 0; h < heldRows.size(); ++h)
+        {
+            const std::size_t i = heldRows[h];
+            fillRow(
+                rows + h, [&](std::size_t f) { return rowRates[i * freeCount + f]; }, heldValues[h] - rowConstants[i]);
+        }
+        const std::vector<double> solved = solveSquare(trimCase, dependencies, square, budget);
+        std::vector<double> freeValues(freeCount, 0.0);
+        for (std::size_t c = 0; c < plain.size(); ++c)
+            freeValues[plain[c]] = solved[c];
+        for (std::size_t f = 0; f < freeCount; ++f)
+        {
+            if (limits.weights[dependencies.free[f]] == 0.0)
+                continue;
+            if (isMoving[f] == 0)
+            {
+                freeValues[f] = fixedValues[f];
+                continue;
+            }
+            for (std::size_t move = 0; move < moves.size(); ++move)
+                freeValues[f] += solved[plain.size() + move] * moves[move][f];
+        }
+
+        // The limit passed the most: of a moving surface, or of a row not held.
+        const std::vector<double> values = valuesOf(dependencies, freeValues);
+        double worst = TrimSystem::LIMIT_TOLERANCE;
+        std::size_t worstSurface = freeCount;
+        std::size_t worstRow = rowCount;
+        double worstBound = 0.0;
+        for (std::size_t f = 0; f < freeCount; ++f)
+        {
+            if (isMoving[f] == 0)
+                continue;
+            const std::size_t x = dependencies.free[f];
+            double bound = 0.0;
+            const double excess = excessOf(values[x], limits.lower[x], limits.upper[x], bound);
+            if (excess > worst)
+            {
+                worst = excess;
+                worstSurface = f;
+                worstRow = rowCount;
+                worstBound = bound;
+            }
+        }
+        for (std::size_t i = 0; i < rowCount; ++i)
+        {
+            if (std::find(heldRows.begin(), heldRows.end(), i) != heldRows.end())
+                continue;
+            double bound = 0.0;
+            const double excess = excessOf(rowValueOf(i, freeValues), limits.rowLower[i], limits.rowUpper[i], bound);
+            if (excess > worst)
+            {
+                worst = excess;
+                worstSurface = freeCount;
+                worstRow = i;
+                worstBound = bound;
+            }
+        }
+        if (worstSurface == freeCount && worstRow == rowCount)
+            return freeValues;
+        if (worstSurface != freeCount)
+        {
+            isMoving[worstSurface] = 0;
+            fixedValues[worstSurface] = worstBound;
+            atLimit.push_back(trimCase.settings[dependencies.free[worstSurface]].label);
+        }
+        else
+        {
+            heldRows.push_back(worstRow);
+            heldValues.push_back(worstBound);
+            atLimit.push_back(limits.rowNames[worstRow]);
+        }
     }
-    return freeValues;
 }
 
 // --- One solve on the lines of the schedules about an angle --------------------------------------------------------
@@ -593,7 +717,6 @@ struct IntervalSolution
     std::vector<double> values;
     bool isRedundant = false;
     std::vector<std::string> atLimit;
-    std::vector<std::string> beyondLimit;
 };
 
 IntervalSolution solveAbout(const TrimCase& trimCase, const TrimSystemInputs& inputs, double sampleAngle,
@@ -619,7 +742,7 @@ IntervalSolution solveAbout(const TrimCase& trimCase, const TrimSystemInputs& in
             solution.isRedundant && inputs.limits != nullptr && !inputs.limits->directions.empty();
         if (followsDirections)
             freeValues =
-                solveAlongDirections(trimCase, dependencies, reduced, *inputs.limits, budget, solution.beyondLimit);
+                solveAlongDirections(trimCase, dependencies, reduced, *inputs.limits, budget, solution.atLimit);
         else if (solution.isRedundant)
             freeValues = solveRedundant(trimCase, dependencies, reduced, inputs.limits, budget, solution.atLimit);
         else
@@ -713,7 +836,6 @@ TrimSystemSolution TrimSystem::solve(const TrimCase& trimCase, const TrimSystemI
     solution.values = std::move(found.values);
     solution.isRedundant = found.isRedundant;
     solution.atLimit = std::move(found.atLimit);
-    solution.beyondLimit = std::move(found.beyondLimit);
     const double finalAngle = angle ? solution.values[*angle] : 0.0;
     for (const TrimSchedule& schedule : inputs.schedules)
         if (!schedule.angles.empty() && (finalAngle < schedule.angles.front() || finalAngle > schedule.angles.back()))

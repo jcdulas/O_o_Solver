@@ -40,8 +40,8 @@ struct MonitorPoint1Definition
     std::string label;
     std::string component; // the AeroComponent or AeroComponentUnion
     // The class of the point: the CLASS of a MonitorIntegratedLoad1 (GENERAL by default), and for the points the trim
-    // adds, "vehicleCoefficients" (the whole vehicle) and "hingeMoment" (the boxes of an AeroControlSurface about its
-    // hinge line).
+    // adds, "vehicleCoefficients" (the whole vehicle) and "hingeMoment" (a component of an AeroControlSurface about its
+    // hinge line: its boxes, or the structural grid points of its AeroControlSurfaceNodes list).
     std::string pointClass = "GENERAL";
     std::int32_t axes = 123456;    // AXES: the components (1 to 6) the point reports
     bool isAerodynamic = false;    // boxes (AeroBoxList, CAERO) or grid points (SET1)
@@ -49,9 +49,8 @@ struct MonitorPoint1Definition
     std::int32_t positionFrameId = 0;
     base::Vec3 pointInPositionFrame; // X, Y, Z
     std::int32_t displacementFrameId = 0;
-    // The grid points whose inertial loads an aerodynamic point adds: those of the structure of a control surface
-    // (AeroControlSurfaceNodes) on its hinge moment point; empty on the other points.
-    std::vector<std::int32_t> inertiaGrids;
+    // The component of its control surface a hinge moment point is of: 1 or 2 (0 on the other points).
+    std::int32_t surfaceComponent = 0;
 };
 
 // The integrated loads of a MonitorIntegratedLoad1: the resultant of the forces of its component about its point, the
@@ -75,8 +74,8 @@ public:
 
     // The six loads of g-set loads (structural component).
     [[nodiscard]] std::array<double, 6> loadsOfStructure(std::span<const double> loadsG) const;
-    // The six loads of inertial g-set loads: those of the grid points of a structural component, or of the
-    // `inertiaGrids` of an aerodynamic point (zero without them).
+    // The six loads of inertial g-set loads: those of the grid points of a structural component (zero on an aerodynamic
+    // one).
     [[nodiscard]] std::array<double, 6> inertialLoadsOf(std::span<const double> loadsG) const;
     // The six loads of box forces, one per box of AeroBoxes, along the normals at the force points (aerodynamic
     // component; the boxes are in the aerodynamic frame, turned to the basic one).
@@ -99,9 +98,8 @@ private:
     base::Mat3 m_aeroAxes; // the axes of ACSID in the basic system
     base::Vec3 m_aeroOrigin;
     std::array<bool, 6> m_isReported{};
-    std::vector<std::int32_t> m_rows;        // the grid rows of a structural component
-    std::vector<std::size_t> m_boxIndices;   // the boxes of an aerodynamic component
-    std::vector<std::int32_t> m_inertiaRows; // the grid rows of `inertiaGrids`
+    std::vector<std::int32_t> m_rows;      // the grid rows of a structural component
+    std::vector<std::size_t> m_boxIndices; // the boxes of an aerodynamic component
 };
 
 } // namespace oos::output
