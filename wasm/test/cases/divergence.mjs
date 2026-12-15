@@ -212,6 +212,33 @@ test("the divergence pressures of a plate wing are proportional to its modulus a
   for (let root = 0; root < 3; ++root) near(stiffer[root], 2 * low[root], 1e-8, `root ${root + 1}`);
 });
 
+test("the method of complex eigenvalues of the subcase asks for more roots, the divergence keeps its own", () => {
+  // The AeroDivergence asks for three roots, the ComplexEigenMethod its subcase selects for five: the analysis finds
+  // five, the first three the divergence pressures of a run without the method.
+  const withMethod = (card) => cantilever().replace("DivergenceSelection;7", "DivergenceSelection;7\n" +
+    "ComplexEigenMethodSelection;101") + `${card}\n`;
+  const [plain] = rootsOf(cantilever());
+  withModel(withMethod("ComplexEigenMethod;101;HessenbergMethod;;;;;5"), (model) => {
+    const run = solver.run(model, "aeroelastic");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    const [divergence] = run.aeroelastic.divergence;
+    assert.equal(divergence.extractedCount, 5);
+    assert.equal(divergence.methodId, 101);
+    assert.equal(divergence.methodName, "HessenbergMethod");
+    const [atMach] = divergence.machs;
+    assert.equal(atMach.rootPressures.length, 5);
+    assert.deepEqual(Array.from(atMach.dynamicPressures), Array.from(atMach.rootPressures).slice(0, 3));
+    for (let root = 0; root < 3; ++root) near(atMach.dynamicPressures[root], plain[root], 1e-9, `root ${root + 1}`);
+    assert.ok(atMach.rootPressures[3] > atMach.rootPressures[2] && atMach.rootPressures[4] > atMach.rootPressures[3]);
+    assert.ok(!run.diagnostics.some((d) => d.code === "ignored-card" && d.card === "ComplexEigenMethod"));
+  });
+  // A method that asks for fewer roots changes nothing; one the model does not have is refused by name.
+  assert.deepEqual(rootsOf(withMethod("ComplexEigenMethod;101;HessenbergMethod;;;;;1")), [plain]);
+  withModel(withMethod("ComplexEigenMethod;102;HessenbergMethod;;;;;5"), (model) => {
+    assert.throws(() => solver.run(model, "aeroelastic"), /divergence-method-missing[^\n]*ComplexEigenMethod 101/);
+  });
+});
+
 test("the pressures of a trim grow as 1 / (1 - q / q_D) when q nears the first divergence pressure", () => {
   const [[first]] = rootsOf(cantilever());
   // The lift of the angle of attack at q = (1 − ε)·q_D is its part along the divergence mode over ε, plus what the

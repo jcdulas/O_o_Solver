@@ -449,10 +449,14 @@ export interface TrimSubcaseResult {
 }
 // The divergence analysis of a subcase (DivergenceSelection): at each Mach number of its AeroDivergence card, the
 // lowest dynamic pressures at which the structure held at its supports diverges, increasing (empty: it does not
-// diverge); isComplete is false when the search stopped before every root was settled (a warning says so).
+// diverge); isComplete is false when the search stopped before every root was settled (a warning says so). The roots
+// found (rootPressures) are as many as extractedCount: the ND0 of the ComplexEigenMethod of the subcase (methodId, and
+// methodName its method by its neutral name, 0 and empty without one) when it asks for more than rootCount;
+// dynamicPressures are the first of them.
 export interface DivergenceSubcaseResult {
-  subcase: number; divergenceSet: number; rootCount: number;
-  machs: { mach: number; dynamicPressures: Float64Array; isComplete: boolean }[];
+  subcase: number; divergenceSet: number; rootCount: number; extractedCount: number;
+  methodId: number; methodName: string;
+  machs: { mach: number; dynamicPressures: Float64Array; rootPressures: Float64Array; isComplete: boolean }[];
 }
 export interface AeroelasticResult {
   boxIds: Int32Array; surfaces: string[]; referenceChord: number; referenceSpan: number; referenceArea: number;

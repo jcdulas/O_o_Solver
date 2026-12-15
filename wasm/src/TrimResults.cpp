@@ -242,12 +242,16 @@ val trimResultsObject(const solutions::TrimResults& results)
         item.set("subcase", source.subcase);
         item.set("divergenceSet", source.divergenceSet);
         item.set("rootCount", static_cast<double>(source.rootCount));
+        item.set("extractedCount", static_cast<double>(source.extractedCount));
+        item.set("methodId", source.methodId);
+        item.set("methodName", source.methodName);
         auto machs = val::array();
         for (const auto& atMach : source.machs)
         {
             auto value = val::object();
             value.set("mach", atMach.mach);
             value.set("dynamicPressures", numbers(atMach.dynamicPressures));
+            value.set("rootPressures", numbers(atMach.rootPressures));
             value.set("isComplete", atMach.isComplete);
             machs.call<void>("push", value);
         }

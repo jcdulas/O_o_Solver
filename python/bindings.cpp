@@ -545,16 +545,19 @@ py::dict results(api::AnalysisOutput&& run)
                                         "moment_chord_fraction"_a = point.definition.momentChordFraction,
                                         "strips"_a = strips));
         }
-        // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures.
+        // The divergence analyses: per subcase and Mach number, the lowest divergence dynamic pressures and the roots
+        // found (as many as the method of complex eigenvalues of the subcase asks for when it asks for more).
         py::list divergence;
         for (const auto& s : r.aeroelastic->divergence)
         {
             py::list machs;
             for (const auto& m : s.machs)
                 machs.append(py::dict("mach"_a = m.mach, "dynamic_pressures"_a = view(m.dynamicPressures, owner),
+                                      "root_pressures"_a = view(m.rootPressures, owner),
                                       "is_complete"_a = m.isComplete));
             divergence.append(py::dict("subcase"_a = s.subcase, "divergence_set"_a = s.divergenceSet,
-                                       "root_count"_a = s.rootCount, "machs"_a = machs));
+                                       "root_count"_a = s.rootCount, "extracted_count"_a = s.extractedCount,
+                                       "method_id"_a = s.methodId, "method_name"_a = s.methodName, "machs"_a = machs));
         }
         out["aeroelastic"] = py::dict("box_ids"_a = view(trim.boxIds, owner), "subcases"_a = subcases,
                                       "divergence"_a = divergence, "chord_strips"_a = chordStrips);

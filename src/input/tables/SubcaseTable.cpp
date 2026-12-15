@@ -18,7 +18,7 @@ namespace oos::input
 namespace
 {
 
-constexpr std::array<std::string_view, 11> SELECTION_COLUMNS{"spc",
+constexpr std::array<std::string_view, 12> SELECTION_COLUMNS{"spc",
                                                              "mpc",
                                                              "load",
                                                              "dynamicLoadSelection",
@@ -28,7 +28,8 @@ constexpr std::array<std::string_view, 11> SELECTION_COLUMNS{"spc",
                                                              "nonStructMass",
                                                              "divergenceSelection",
                                                              "controlScheduleSelection",
-                                                             "temperatureMaterial"};
+                                                             "temperatureMaterial",
+                                                             "complexMethod"};
 
 } // namespace
 
@@ -60,7 +61,8 @@ void requireSelectionColumn(const std::string& command)
     if (!isSelection)
         throw std::invalid_argument(base::concatenate(
             {"subcasesTable: expected a selection column (spc, mpc, load, dynamicLoadSelection, method, "
-             "temperatureLoad, temperatureInitial, nonStructMass, divergenceSelection, controlScheduleSelection), "
+             "temperatureLoad, temperatureInitial, nonStructMass, divergenceSelection, controlScheduleSelection, "
+             "temperatureMaterial, complexMethod), "
              "found '",
              command, "'"}));
 }

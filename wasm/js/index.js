@@ -119,7 +119,7 @@ const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroSplineEqu
   AeroBoxList: "id", TableDynamic1: "id",
   AeroRigidTrimVariable: "id", AeroController: "id", AeroTrimLink: "id", AeroDivergence: "id",
   AeroControlSchedule: "id", AeroFactorList: "id", AeroControlVector: "id", AeroDownwash: "controlVectorId",
-  AeroPressureVector: "controlVectorId", AeroForceVector: "controlVectorId" };
+  AeroPressureVector: "controlVectorId", AeroForceVector: "controlVectorId", ComplexEigenMethod: "id" };
 // The direct matrix input of a trim (the downwash and pressure matrices of the model, those the user vectors of a
 // trim variable name): the matrices, then their terms.
 const DIRECT_MATRIX_CARDS = ["DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference",

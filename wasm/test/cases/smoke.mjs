@@ -115,13 +115,13 @@ test("tables using the previous data contract are refused", () => {
       const key = text();
       const value = text();
       if (key.value === "oor_reader.data_contract_version") {
-        assert.equal(value.value, "78");
+        assert.equal(value.value, "79");
         bytes.set(new TextEncoder().encode("74"), value.start);
         changed = true;
       }
     }
     assert.ok(changed, "the package identifies its data contract");
-    assert.throws(() => input.setTable("nodes", bytes), /data_contract_version.*77.*74/);
+    assert.throws(() => input.setTable("nodes", bytes), /data_contract_version.*78.*74/);
   } finally {
     input.delete();
     table.delete();

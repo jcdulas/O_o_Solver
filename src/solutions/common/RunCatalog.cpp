@@ -261,7 +261,9 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
             // The monitor points and their components: O_o_Model's aeroMonitorPointsTable gives them resolved
             // (output::monitorDefinitionsOf), and its controlSurfacesTable the structure of each control surface.
             "MonitorIntegratedLoad1", "MonitorNodeForceSum3", "MonitorDisplacement", "MonitorChordNormalCoeffs",
-            "AeroComponent", "AeroComponentUnion", "AeroControlSurfaceNodes"};
+            "AeroComponent", "AeroComponentUnion", "AeroControlSurfaceNodes",
+            // The method of complex eigenvalues a divergence analysis selects: its number of roots wanted.
+            "ComplexEigenMethod"};
         for (const auto* card : AERO_CARDS)
             catalog.addCard(card);
     }

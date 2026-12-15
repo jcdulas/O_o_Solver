@@ -515,7 +515,11 @@ infinite plate minimises), are choices of this solver. Like the others, it carri
 
 A structure held at its supports diverges at the dynamic pressure where the air loads of a deformation hold that
 deformation with no other load. For each Mach number of its `AeroDivergence` card, a subcase gives the lowest of
-these pressures, as many as the card asks for (`rootCount`).
+these pressures, as many as the card asks for (`rootCount`). When the subcase also selects a `ComplexEigenMethod`
+(`ComplexEigenMethodSelection`, data contract 79) whose number of roots wanted (ND0) is larger, the analysis finds
+that many roots (`rootPressures`), the divergence pressures being the first `rootCount` of them; the method of the
+card is given back by its neutral name (`methodName`, `HessenbergMethod`), the roots are found the same way whatever
+it is.
 
 They are the reciprocals of the largest positive real eigenvalues of the matrix that turns the pressures of the boxes
 into the pressures their deformation of the structure induces at a unit dynamic pressure. Only positive real
@@ -524,8 +528,10 @@ eigenvalues are divergences; the eigenvalues below a millionth of the largest ar
 | Result | Meaning |
 | --- | --- |
 | `machs[].dynamicPressures` | The divergence dynamic pressures at that Mach number, increasing; empty: none |
+| `machs[].rootPressures` | The roots found at that Mach number, increasing: `extractedCount` of them at most |
 | `machs[].isComplete` | False when the search stopped before every root was settled |
 | `rootCount` | The roots the card asks for |
+| `extractedCount`, `methodId`, `methodName` | The roots found (the ND0 of the method when it asks for more), the method and its word |
 
 A Mach number without a divergence gives an information (`divergence-none`), fewer roots than asked for another
 (`divergence-fewer-roots`). The divergence reads neither the loads nor the trim variables of the subcase.
@@ -629,6 +635,7 @@ solved for, the one `appliedLoads` gives in a trim). Another analysis reports th
 | `user-vector-control` | error | A control vector that is missing, or that does not give one variable a magnitude |
 | `schedule-set-missing`, `schedule-list` | error | A schedule that is missing or whose lists do not agree |
 | `divergence-set-missing`, `divergence-mach`, `trim-mach` | error | A divergence card that is missing, or a Mach number of 1 or below 0 |
+| `divergence-method-missing` | error | A method of complex eigenvalues a divergence subcase selects that the model does not have |
 | `trim-schedule-extrapolated`, `trim-schedule-unused` | warning | A schedule read beyond its table, or not applied |
 | `monitor-unresolved` | warning | A monitor point left out: its component, list or set does not exist |
 | `body-interference-not-computed` | warning | The effect of the lifting surfaces on the bodies named is missing |

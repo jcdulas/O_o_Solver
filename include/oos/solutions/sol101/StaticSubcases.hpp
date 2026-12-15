@@ -51,6 +51,9 @@ struct StaticSubcase
     std::optional<base::EntityId> nonStructuralMass;
     // DivergenceSelection: the AeroDivergence set of a static aeroelastic subcase (solutions::TrimSolution).
     std::optional<base::EntityId> divergence;
+    // ComplexEigenMethodSelection: the ComplexEigenMethod whose number of roots the divergence finds (data contract
+    // 79).
+    std::optional<base::EntityId> complexMethod;
     // ControlScheduleSelection: the AeroControlSchedule set of a trim subcase.
     std::optional<base::EntityId> controlSchedule;
     bool isCombination = false;

@@ -155,6 +155,9 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
     result.subcase = divergence.subcase;
     result.divergenceSet = divergence.setId;
     result.rootCount = divergence.rootCount;
+    result.extractedCount = divergence.extractedCount;
+    result.methodId = divergence.methodId;
+    result.methodName = divergence.methodName;
     for (const double mach : divergence.machs)
     {
         const aero::AeroBoxes& boxes = *slopesAt(mach).boxes;
@@ -169,8 +172,8 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
                  std::to_string(factor.singularColumn()),
                  ": two boxes are at the same place or a box has no area; check the AeroLiftingPanel1 panels for "
                  "overlaps"}));
-        aero::DivergenceRoots roots = aero::DivergenceSystem::solve(factor, slopes, divergence.rootCount, budget);
-        const std::size_t found = roots.dynamicPressures.size();
+        aero::DivergenceRoots roots = aero::DivergenceSystem::solve(factor, slopes, divergence.extractedCount, budget);
+        const std::size_t found = std::min(roots.dynamicPressures.size(), divergence.rootCount);
         if (!roots.isComplete)
             sink.report(subcaseProblem(
                 divergence.subcase, base::Severity::Warning, "divergence-search-stopped",
@@ -189,7 +192,11 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
                                base::concatenate({where, ": the structure has ", std::to_string(found),
                                                   " divergence dynamic pressures, fewer than the ",
                                                   std::to_string(divergence.rootCount), " the card asks for"})));
-        result.machs.push_back({mach, std::move(roots.dynamicPressures), roots.isComplete});
+        // the divergence pressures: the first rootCount roots
+        std::vector<double> divergencePressures(roots.dynamicPressures.begin(),
+                                                roots.dynamicPressures.begin() + static_cast<std::ptrdiff_t>(found));
+        result.machs.push_back(
+            {mach, std::move(divergencePressures), std::move(roots.dynamicPressures), roots.isComplete});
     }
     return result;
 }
@@ -401,8 +408,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 controlSchedules.back() =
                     aero::ControlSchedules::forSet(snapshot, subcase.label, *subcase.controlSchedule, caseSink);
             if (subcase.divergence)
-                divergenceCases.back() =
-                    aero::DivergenceCase::forSet(snapshot, subcase.label, *subcase.divergence, caseSink);
+                divergenceCases.back() = aero::DivergenceCase::forSet(snapshot, subcase.label, *subcase.divergence,
+                                                                      subcase.complexMethod, caseSink);
             if (!trimCases.back() && !subcase.divergence)
                 caseSink.report(subcaseProblem(subcase.label, base::Severity::Error, "trim-missing",
                                                "a static aeroelastic subcase needs a TrimSelection or a "

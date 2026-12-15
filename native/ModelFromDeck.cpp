@@ -185,10 +185,11 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
                                  "aeroTrimCasesTable", "splinesTable", "splineNodes"})
             query(name);
         for (const char* name :
-             {"AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroController",
-              "AeroTrimLink", "AeroDivergence", "AeroControlSchedule", "AeroFactorList", "AeroDownwash",
-              "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation3", "AeroRigidSpline",
-              "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2", "TableDynamic1"})
+             {"AeroBeamSpline2",    "AeroBeamSpline5",     "AeroBoxList",        "AeroRigidTrimVariable",
+              "AeroController",     "AeroTrimLink",        "AeroDivergence",     "AeroControlSchedule",
+              "AeroFactorList",     "AeroDownwash",        "AeroPressureVector", "AeroForceVector",
+              "AeroControlVector",  "AeroSplineEquation3", "AeroRigidSpline",    "AeroSurfaceSpline1",
+              "AeroSurfaceSpline4", "AeroBodyProp2",       "TableDynamic1",      "ComplexEigenMethod"})
             if (has(name))
                 builder.addAeroCardTable(name, ModelInput::aeroCardIdColumn(name), card(name));
         // The monitor points the model declares, with what each one sums or follows resolved.

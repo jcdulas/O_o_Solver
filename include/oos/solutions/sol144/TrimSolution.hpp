@@ -199,6 +199,10 @@ struct DivergenceMachResult
 {
     double mach = 0.0;
     std::vector<double> dynamicPressures; // the lowest divergence dynamic pressures, increasing; empty: none
+    // The roots the analysis finds, the dynamic pressures increasing: as many as the subcase's extractedCount (the
+    // ND0 of its ComplexEigenMethod when that asks for more than the AeroDivergence), dynamicPressures the first of
+    // them.
+    std::vector<double> rootPressures;
     // False when the search stopped before every root it was after was settled (aero::DivergenceRoots): the pressures
     // given are roots, and some may be missing (a warning says so).
     bool isComplete = true;
@@ -210,6 +214,9 @@ struct DivergenceSubcaseResult
     base::EntityId subcase = 1;
     std::int32_t divergenceSet = 0;
     std::size_t rootCount = 1;               // the roots asked for at each Mach number
+    std::size_t extractedCount = 1;          // the roots found at each: rootCount, or the ND0 of the method
+    std::int32_t methodId = 0;               // the ComplexEigenMethod of the subcase; 0 without one
+    std::string methodName;                  // its method by its neutral name (HessenbergMethod, ...)
     std::vector<DivergenceMachResult> machs; // in the order of the card
 };
 
