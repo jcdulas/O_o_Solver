@@ -107,6 +107,8 @@ constexpr std::string_view MODAL_EFFECTIVE_MASS = "ModalEffectiveMassOutput";
 // The aerodynamic outputs of SOL 144 (APRESSURE, AEROF).
 constexpr std::string_view AERO_PRESSURES = "AeroPressureOutput";
 constexpr std::string_view AERO_FORCES = "AeroForceOutput";
+// The loads of a trimmed state on the grid points (TRIMF), a nodal table of a trim.
+constexpr std::string_view TRIM_LOADS = "TrimLoadOutput";
 // DSAPRT: the print and export of the design sensitivities, not an output of the analysis; SOL 200 honours its END.
 constexpr std::string_view DESIGN_SENSITIVITY_PRINT = "DesignSensitivityOutput";
 constexpr std::string_view REFERENCE_NODE_DESCRIBER = "ReferenceNode=";
@@ -309,6 +311,7 @@ OutputPlan OutputPlan::everything()
     }
     plan.m_isAeroPressureRequested = true;
     plan.m_isAeroForceRequested = true;
+    plan.m_trimLoads.isRequested = true;
     return plan;
 }
 
@@ -372,6 +375,16 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
         {
             const bool isOn = request.scope != input::OutputRequest::Scope::None;
             (request.request == AERO_FORCES ? plan.m_isAeroForceRequested : plan.m_isAeroPressureRequested) = isOn;
+            continue;
+        }
+        // (an analysis other than a trim reports it below: output-not-produced)
+        if (request.request == TRIM_LOADS &&
+            std::find(givenByAnalysis.begin(), givenByAnalysis.end(), TRIM_LOADS) != givenByAnalysis.end())
+        {
+            OutputRequestPlan entry;
+            entry.isRequested = request.scope != input::OutputRequest::Scope::None;
+            if (takeSet(request, entry))
+                plan.m_trimLoads = std::move(entry);
             continue;
         }
         if (request.request == DESIGN_SENSITIVITY_PRINT)

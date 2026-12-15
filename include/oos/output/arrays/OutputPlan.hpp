@@ -118,6 +118,9 @@ public:
     // The aerodynamic outputs of a trim (SOL 144: APRESSURE, AEROF), which are given when asked for.
     [[nodiscard]] bool isAeroPressureRequested() const noexcept { return m_isAeroPressureRequested; }
     [[nodiscard]] bool isAeroForceRequested() const noexcept { return m_isAeroForceRequested; }
+    // The loads of a trimmed state on the grid points (SOL 144: TRIMF, TrimLoadOutput), with the points of its SET:
+    // a trim gives them as a nodal table of kind "trimLoads" when asked for.
+    [[nodiscard]] const OutputRequestPlan& trimLoads() const noexcept { return m_trimLoads; }
     void setRequest(OutputKind kind, OutputRequestPlan request);
     // Adds the outputs `required` asks for (the outputs the design responses read, whatever the Case Control asks:
     // StaticOptions::requiredOutputs): a kind requested by both takes the union of their points or elements with this
@@ -153,6 +156,7 @@ private:
     ModalEffectiveMassRequest m_modalEffectiveMass;
     bool m_isAeroPressureRequested = false;
     bool m_isAeroForceRequested = false;
+    OutputRequestPlan m_trimLoads;
     std::shared_ptr<const GridPointStressScope> m_gridPointScope;
     GridPointStressRequests m_gridPointStresses;
 };

@@ -45,8 +45,10 @@ namespace
 {
 
 // The output requests a trim answers in results of its own: the monitor points of integrated loads, whose loads every
-// subcase gives (TrimSubcaseResult::monitorLoads).
-constexpr std::array<std::string_view, 1> GIVEN_BY_TRIM = {"MonitorPointOutput"};
+// subcase gives (TrimSubcaseResult::monitorLoads), and the loads of the trimmed state on the grid points (a nodal
+// table of kind "trimLoads", output::OutputPlan::trimLoads).
+constexpr std::array<std::string_view, 2> GIVEN_BY_TRIM = {"MonitorPointOutput", "TrimLoadOutput"};
+constexpr std::string_view TRIM_LOADS_KIND = "trimLoads";
 // The load of a hinge moment monitor point that is its hinge moment: the moment about the y axis of its system, the
 // hinge line (fx, fy, fz, mx, my, mz).
 constexpr std::size_t HINGE_MOMENT_AXIS = 4;
@@ -651,6 +653,12 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         };
         addNodal(output::OutputKind::Displacement, displacements);
         addNodal(output::OutputKind::AppliedLoads, applied);
+        // The loads of the trimmed state (TRIMF): the same loads, asked for apart (the aerodynamic loads of the
+        // elastic restrained state, the applied loads and the inertial loads, P = P_aero + P_applied − M·a).
+        if (plan.trimLoads().isRequested)
+            arrays.nodalTables.push_back(tableBuilder.build(std::string(TRIM_LOADS_KIND), subcase, applied,
+                                                            recoveryBudget, plan.trimLoads().isAll,
+                                                            plan.trimLoads().members));
         addNodal(output::OutputKind::SpcForces, spcForces.span());
         if (hasMset)
             addNodal(output::OutputKind::MpcForces, mpcForces.span());

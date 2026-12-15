@@ -221,6 +221,23 @@ test("a trim answers the request of the monitor points with its own loads, and s
   assert.ok(run.aeroelastic.subcases[0].monitorLoads.length > 0);
 });
 
+test("a trim gives the loads of its trimmed state when asked for, those of a SET alone, the applied loads again", () => {
+  const run = withRun(plateWing({ caseLines: ["AppliedLoadOutput;All", "TrimLoadOutput;All"] }), (r) => r);
+  assert.ok(!run.diagnostics.some((d) => d.code === "output-not-produced" && /TrimLoadOutput/.test(d.message)),
+    JSON.stringify(run.diagnostics));
+  const [applied, trimmed] = ["appliedLoads", "trimLoads"].map((kind) =>
+    run.nodalTables.find((candidate) => candidate.kind === kind));
+  assert.deepEqual(Array.from(trimmed.ids), Array.from(applied.ids));
+  assert.deepEqual(Array.from(trimmed.values), Array.from(applied.values));
+  assert.ok(Array.from(trimmed.values).some((value) => value !== 0)); // the lift of the panel
+  const [first, last] = [trimmed.ids[0], trimmed.ids[trimmed.ids.length - 1]];
+  const some = withRun(plateWing({ caseLines: [`SetDefinition;5;${first};${last}`, "TrimLoadOutput;5"] }), (r) => r);
+  assert.deepEqual(Array.from(some.nodalTables.find((candidate) => candidate.kind === "trimLoads").ids),
+    [first, last]);
+  const none = withRun(plateWing(), (r) => r);
+  assert.ok(!none.nodalTables.some((candidate) => candidate.kind === "trimLoads"));
+});
+
 test("a dynamic table no control surface names is ignored by a trim, with or without control surfaces", () => {
   const table = "TableDynamic1;10;;;0.;0.3;100.;0.3;EndTable";
   for (const extra of [[table], [...FLAP, table]]) {

@@ -614,7 +614,10 @@ The strips of a `MonitorChordNormalCoeffs` (their boxes, leading edge, chord and
 `chordStrips` (`chord_strips` in Python), beside `monitorDisplacements`, which gives the definition of each point.
 
 The structural tables (displacements, constraint forces, element results) are those of the trimmed state, in the
-tables of the run as for a static analysis.
+tables of the run as for a static analysis. `TrimLoadOutput` (with `= ALL` or a SET of grid points) adds a nodal table
+of kind `trimLoads`: the loads of the trimmed state on the grid points, the aerodynamic loads of the elastic restrained
+state plus the applied loads less the inertial loads, P = P_aero + P_applied − M·D_r·ü_r (the vector the structure is
+solved for, the one `appliedLoads` gives in a trim). Another analysis reports the request as not produced.
 
 ## Diagnostics
 
