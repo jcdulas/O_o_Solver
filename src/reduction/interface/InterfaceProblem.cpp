@@ -1076,8 +1076,8 @@ namespace
 {
 
 // The stiffness of a run of interface elements, with the differential stiffness of the constant preload if any.
-void stiffnessOf(const InterfaceInputs& inputs, std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                 elements::ElementMatrixBlock& block)
+void stiffnessOf(const InterfaceInputs& inputs, std::size_t batchIndex, const assembly::AssemblyBatch& batch,
+                 elements::ElementRange range, elements::ElementMatrixBlock& block)
 {
     if (!batch.family->facets().has(elements::Facet::Stiffness))
         return;
@@ -1101,8 +1101,9 @@ void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudge
             {
                 addElementContributions(
                     inputs, begin, end,
-                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                              elements::ElementMatrixBlock& block) { stiffnessOf(inputs, batchIndex, batch, range, block); },
+                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch,
+                              elements::ElementRange range, elements::ElementMatrixBlock& block)
+                    { stiffnessOf(inputs, batchIndex, batch, range, block); },
                     false, contributions);
             },
             *m_stiffness, pool, cancellation);
@@ -1168,8 +1169,9 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             {
                 addElementContributions(
                     inputs, begin, end,
-                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                              elements::ElementMatrixBlock& block) { stiffnessOf(inputs, batchIndex, batch, range, block); },
+                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch,
+                              elements::ElementRange range, elements::ElementMatrixBlock& block)
+                    { stiffnessOf(inputs, batchIndex, batch, range, block); },
                     true, contributions);
             },
             raw, pool);
@@ -1435,11 +1437,9 @@ void InterfaceProblem::assembleSecond(const InterfaceInputs& inputs, base::Memor
                 {
                     addElementContributions(
                         inputs, begin, end,
-                        [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                                   elements::ElementMatrixBlock& block)
-                        {
-                            preload.appendDifferentialStiffness(batchIndex, batch, range, block);
-                        },
+                        [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch,
+                                   elements::ElementRange range, elements::ElementMatrixBlock& block)
+                        { preload.appendDifferentialStiffness(batchIndex, batch, range, block); },
                         false, contributions);
                 },
                 *m_second, pool);

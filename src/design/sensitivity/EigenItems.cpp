@@ -230,8 +230,7 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
         {
             linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
             assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                .assemble({m_preloadVectors.at(solve.preloadSubcase),
-                           m_preloads.at(solve.preloadSubcase).temperatures},
+                .assemble({m_preloadVectors.at(solve.preloadSubcase), m_preloads.at(solve.preloadSubcase).temperatures},
                           gg, m_in.pool);
             return pencil.toAnalysisSet(std::move(gg));
         }();

@@ -465,12 +465,11 @@ py::list modalEffectiveMassTables(const std::vector<output::ModalEffectiveMassTa
     {
         py::list rows;
         for (const output::ModalEffectiveMassRow& row : table.rows)
-            rows.append(py::dict("mode"_a = row.mode, "cycles"_a = row.cycles,
-                                 "participation"_a = view(row.participation, owner),
-                                 "effective_mass"_a = view(row.effectiveMass, owner),
-                                 "effective_weight"_a = view(row.effectiveWeight, owner),
-                                 "fraction"_a = view(row.fraction, owner),
-                                 "fraction_sum"_a = view(row.fractionSum, owner)));
+            rows.append(py::dict(
+                "mode"_a = row.mode, "cycles"_a = row.cycles, "participation"_a = view(row.participation, owner),
+                "effective_mass"_a = view(row.effectiveMass, owner),
+                "effective_weight"_a = view(row.effectiveWeight, owner), "fraction"_a = view(row.fraction, owner),
+                "fraction_sum"_a = view(row.fractionSum, owner)));
         list.append(py::dict("subcase"_a = table.subcase, "reference_point"_a = table.referencePoint,
                              "rigid_body_mass"_a = view(table.rigidBodyMass, owner, {6, 6}),
                              "effective_mass_matrix"_a = view(table.effectiveMassMatrix, owner, {6, 6}),
@@ -530,8 +529,8 @@ py::dict results(api::AnalysisOutput&& run)
                  "report"_a = report);
     out["modal_effective_masses"] = modalEffectiveMassTables(r.modalEffectiveMasses, owner);
     // None without WeightReferenceNode, and on the condensed path, which says so.
-    out["grid_point_weight"] = r.gridPointWeight ? py::object(gridPointWeightDict(*r.gridPointWeight, owner))
-                                                 : py::none();
+    out["grid_point_weight"] =
+        r.gridPointWeight ? py::object(gridPointWeightDict(*r.gridPointWeight, owner)) : py::none();
     // What the plan of a condensed analysis decided; None on the full path.
     out["condensation"] = r.condensation ? py::object(condensationDict(*r.condensation)) : py::none();
     if (r.selectedQuarticShells)

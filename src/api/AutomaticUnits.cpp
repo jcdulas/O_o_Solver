@@ -1,18 +1,18 @@
 #include "oos/api/AutomaticUnits.hpp"
 
 #include "KeptPlanner.hpp"
+#include "RunMemory.hpp"
 #include "oos/base/arrow/TablePackage.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
-#include "RunMemory.hpp"
 #include "oos/base/platform/MemoryInfo.hpp"
 #include "oos/input/contract/GroupContracts.hpp"
 #include "oos/reduction/units/DissectionUnits.hpp"
 #include "oos/reduction/units/Regrouping.hpp"
-#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 
 #include <algorithm>
 #include <array>

@@ -43,7 +43,7 @@ void ShellTria3DrillingElement::computePressureLoads(const ElementBatchView& vie
 }
 
 std::optional<PressureSurface> ShellTria3DrillingElement::pressureSurfaceOf(const ElementBatchView& view,
-                                                     const ElementPressure& pressure) const
+                                                                            const ElementPressure& pressure) const
 {
     return shellPressureSurface(view, pressure.elementRow, 3, 3);
 }

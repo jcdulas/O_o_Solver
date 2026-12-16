@@ -33,8 +33,8 @@ using Mat6 = base::MatN<6>;
 // Precondition: −1 < ν < 0.5 (the input format bounds NU to (−1, 0.5]; 0.5 is incompressible and has no such matrix).
 [[nodiscard]] Mat6 isotropicSolidMatrix(double youngModulus, double poissonRatio);
 
-// The constants of an orthotropic solid along its axes 1, 2, 3 (OrthoMat3D): ν_ij the contraction along j under a stress
-// along i, so that ν_ij/E_i = ν_ji/E_j.
+// The constants of an orthotropic solid along its axes 1, 2, 3 (OrthoMat3D): ν_ij the contraction along j under a
+// stress along i, so that ν_ij/E_i = ν_ji/E_j.
 struct OrthotropicConstants
 {
     double e1 = 0.0, e2 = 0.0, e3 = 0.0;

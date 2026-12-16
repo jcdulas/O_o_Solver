@@ -362,7 +362,7 @@ void EdgeShearShellFamily<Shell>::computePressureLoads(const ElementBatchView& v
 
 template <typename Shell>
 std::optional<PressureSurface> EdgeShearShellFamily<Shell>::pressureSurfaceOf(const ElementBatchView& view,
-                                                     const ElementPressure& pressure) const
+                                                                              const ElementPressure& pressure) const
 {
     return shellPressureSurface(view, pressure.elementRow, Shell::NODES, Shell::NODES);
 }
@@ -426,10 +426,9 @@ void EdgeShearShellFamily<Shell>::computeDifferentialStiffness(const ElementBatc
                 ? ShellTemperatureChange{}
                 : resolveShellTemperature(view, row, *preload.temperatures, data.frames.gridRows, data.section)
                       .required();
-        const auto forces =
-            Shell::preloadForces(data.geometry, data.constitutive, data.thickness,
-                                 edge_shear_detail::loadedThermalStrainOf(data, temperature),
-                                 data.frames.localDisplacements(preload));
+        const auto forces = Shell::preloadForces(data.geometry, data.constitutive, data.thickness,
+                                                 edge_shear_detail::loadedThermalStrainOf(data, temperature),
+                                                 data.frames.localDisplacements(preload));
         appendMatrix(block, row, data.frames.dofs(),
                      data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forces)));
     }

@@ -1,11 +1,12 @@
-#include "oos/elements/core/SolidIntegrationRules.hpp"
 #include "oos/elements/planes/AxisymKernel.hpp"
+
+#include "oos/elements/core/SolidIntegrationRules.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <optional>
 #include <numbers>
+#include <optional>
 
 namespace oos::elements
 {

@@ -22,10 +22,10 @@ namespace oos::input
 //   formed for an offset shell, so one in a buckling analysis is refused, naming ElemOffsetZ.
 // - LargeRotationOffsets (LoadRecoveryOffsets): the mass, the loads and the differential stiffness go through the rigid
 //   offset, as the stiffness does (the differential stiffness of an offset shell is the element's carried through the
-//   offset, without a term for the offset itself; that of a bar or beam has the term of its offsets). The offset direction of a shell under this value would come from the
-//   shell normals at its grid points rather than from the element normal, which O_o_Solver does not form: it takes
-//   LoadRecoveryOffsets for the offsets of bars and beams only (whose WA and WB give the offset direction) and refuses
-//   it on a shell with a ZOFFS, naming ElemOffsetZ.
+//   offset, without a term for the offset itself; that of a bar or beam has the term of its offsets). The offset
+//   direction of a shell under this value would come from the shell normals at its grid points rather than from the
+//   element normal, which O_o_Solver does not form: it takes LoadRecoveryOffsets for the offsets of bars and beams only
+//   (whose WA and WB give the offset direction) and refuses it on a shell with a ZOFFS, naming ElemOffsetZ.
 // - ElementZ (ElemOffsetZ): as LoadRecoveryOffsets, with the element z direction as a shell's offset direction.
 //
 // The other OffsetDefinition values (NoOffsetDifference, NoThermalOffsets, NoTemperatureGradientOffsets, NoMassOffsets,

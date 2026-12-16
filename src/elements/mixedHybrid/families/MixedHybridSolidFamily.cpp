@@ -149,7 +149,8 @@ namespace
 {
 bool isSolidDensity(const DesignedField& field)
 {
-    return (field.card == "IsoMat" || field.card == "AnisoMat3D" || field.card == "OrthoMat3D") && field.column == "density";
+    return (field.card == "IsoMat" || field.card == "AnisoMat3D" || field.card == "OrthoMat3D") &&
+           field.column == "density";
 }
 // At stationary bubble displacement the condensed stiffness rate is -Sigma^T (dS/dnu) Sigma.
 // The scalar stress basis is orthonormal on the solid. In engineering Voigt notation, E*dS/dnu
@@ -422,7 +423,8 @@ void MixedHybridSolidFamily::checkThermalLoads(const ElementBatchView& view, con
                 {"expected the expansion of a solid of ", MIXED_HYBRID_FORMULATION,
                  " to be the same along every direction under a temperature load, found different coefficients on "
                  "element ",
-                 std::to_string(solid->elementId), " (AnisoMat3D A1-A6, OrthoMat3D A1-A3); use ClassicFormulation for it"});
+                 std::to_string(solid->elementId),
+                 " (AnisoMat3D A1-A6, OrthoMat3D A1-A3); use ClassicFormulation for it"});
             sink.report(std::move(diagnostic));
         }
     }

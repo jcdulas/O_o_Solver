@@ -270,13 +270,12 @@ void PlaneElement::computeThermalLoads(const ElementBatchView& view, ElementRang
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const Data data = resolve(view, columns, row).required();
-        const std::vector<double> changes =
-            resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
-                                     temperatures)
-                .required();
+        const std::vector<double> changes = resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds,
+                                                                     data.element.referenceTemperature, temperatures)
+                                                .required();
         const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
-        const std::vector<double> loads =
-            planeForcesToDisplacementSystems(planeThermalLoads(data.element, changes), data.element.plane, data.cdFrames);
+        const std::vector<double> loads = planeForcesToDisplacementSystems(planeThermalLoads(data.element, changes),
+                                                                           data.element.plane, data.cdFrames);
         block.append(row, dofs, loads);
     }
 }

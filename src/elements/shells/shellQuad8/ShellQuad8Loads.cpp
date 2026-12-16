@@ -19,7 +19,7 @@ void ShellQuad8Element::computePressureLoads(const ElementBatchView& view, std::
 }
 
 std::optional<PressureSurface> ShellQuad8Element::pressureSurfaceOf(const ElementBatchView& view,
-                                                     const ElementPressure& pressure) const
+                                                                    const ElementPressure& pressure) const
 {
     return shellPressureSurface(view, pressure.elementRow, 4, 8);
 }

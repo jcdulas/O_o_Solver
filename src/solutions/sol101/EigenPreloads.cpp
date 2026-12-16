@@ -150,10 +150,11 @@ SolvedPreload::SolvedPreload(const input::ModelSnapshot& snapshot, const Analysi
         m_pressures.clear();
     }
     else if (hasPressure)
-        sink.report(preloadNote(subcase.label, "pressure-follows-surface",
-                                " has pressures normal to a surface: they follow it, and their load stiffness is in the "
-                                "differential stiffness; give Parameter;FollowerStiffness;No for pressures that keep "
-                                "their direction in space"));
+        sink.report(
+            preloadNote(subcase.label, "pressure-follows-surface",
+                        " has pressures normal to a surface: they follow it, and their load stiffness is in the "
+                        "differential stiffness; give Parameter;FollowerStiffness;No for pressures that keep "
+                        "their direction in space"));
     else
         m_pressures.clear();
     if (loads.hasGridPressure(*subcase.load))

@@ -38,7 +38,7 @@ struct EigenPhaseInputs
     std::int64_t interfaceLocalDofCount = 0;      // the DOFs of the interface points
     std::int64_t modelDofCount = 0;               // the g set
     std::size_t requestedModeCount = 0;           // the modes the analysis asks (0: every mode of a range)
-    bool hasPreload = false;            // a differential stiffness is projected on every unit
+    bool hasPreload = false;                      // a differential stiffness is projected on every unit
     std::size_t reducedMatrixCount = 1; // the reduced matrices a unit brings beside its stiffness (mass, preloads)
 };
 

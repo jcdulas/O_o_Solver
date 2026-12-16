@@ -377,8 +377,8 @@ PreloadStresses preloadStressesFromCorners(const SolidElementData& data, const S
                 strain[k] -= data.section.expansion[k] * (*changes)[c];
             if (response.hasThermalModes)
             {
-                const Voigt6 modes = response.thermalStrain[1 + c].apply(
-                    std::span<const double>(changes->data(), data.nodes.count));
+                const Voigt6 modes =
+                    response.thermalStrain[1 + c].apply(std::span<const double>(changes->data(), data.nodes.count));
                 for (std::size_t k = 0; k < 6; ++k)
                     strain[k] += modes[k];
             }
@@ -404,8 +404,7 @@ PreloadStresses preloadStressesAtPoints(const SolidElementData& data, std::span<
     for (std::size_t p = 0; p < rule.count; ++p)
     {
         const ParentPoint& point = rule.points[p].point;
-        Voigt6 strain =
-            isoparametricStrainAt(data.nodes.shape, data.positionsInMaterialSystem(), point, displacement);
+        Voigt6 strain = isoparametricStrainAt(data.nodes.shape, data.positionsInMaterialSystem(), point, displacement);
         if (changes)
         {
             const double change = changeAt(data, *changes, point);
@@ -643,7 +642,8 @@ bool SolidElementKernel::massFieldDerivative(const ElementBatchView& view, std::
 {
     if (field.card == "IsoMat" && (field.column == "youngsModulus" || field.column == "poissonRatio"))
         return true; // fixed geometry: the classic mass depends only on density
-    if ((field.card != "IsoMat" && field.card != "AnisoMat3D" && field.card != "OrthoMat3D") || field.column != "density")
+    if ((field.card != "IsoMat" && field.card != "AnisoMat3D" && field.card != "OrthoMat3D") ||
+        field.column != "density")
         return false;
     const auto data = resolve(view, Columns(view), row).required();
     if (field.id != data.section.materialId)
@@ -826,7 +826,8 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         auto data = resolve(view, columns, row).required();
-        if (field != nullptr && (field->card == "IsoMat" || field->card == "AnisoMat3D" || field->card == "OrthoMat3D") &&
+        if (field != nullptr &&
+            (field->card == "IsoMat" || field->card == "AnisoMat3D" || field->card == "OrthoMat3D") &&
             field->column == "density" && field->id == data.section.materialId)
             continue;
         // The recovery of the formulation, made before a designed constant replaces the elasticity below: its strains

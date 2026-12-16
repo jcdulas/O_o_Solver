@@ -14,8 +14,8 @@ using StressTensor = std::array<double, STRESS_COMPONENTS>;
 // The von Mises value of a stress: √(½[(σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²] + 3[τxy² + τyz² + τxz²]).
 [[nodiscard]] inline double vonMisesOf(const StressTensor& s)
 {
-    const double normal = 0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) +
-                                 (s[2] - s[0]) * (s[2] - s[0]));
+    const double normal =
+        0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) + (s[2] - s[0]) * (s[2] - s[0]));
     return std::sqrt(normal + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
 }
 

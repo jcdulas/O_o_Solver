@@ -1291,8 +1291,8 @@ FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::s
     for (std::size_t i = 0; i < forces.size(); ++i)
     {
         const std::int32_t grid = gridIndexOfRow(forces[i].gridRow);
-        reading.isConcentratedOnSolid[i] = grid >= 0 && m_solidGrids.count(grid) != 0 &&
-                                           m_shellGrids.count(grid) == 0 && m_lineGrids.count(grid) == 0;
+        reading.isConcentratedOnSolid[i] =
+            grid >= 0 && m_solidGrids.count(grid) != 0 && m_shellGrids.count(grid) == 0 && m_lineGrids.count(grid) == 0;
     }
     if (m_shellPart == nullptr || !m_shellPart->usable())
         return reading;

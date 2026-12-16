@@ -97,11 +97,12 @@ struct SolidSectionColumns
 };
 
 // The section of the element of batch row `row`, whose shape is `shape`. The fields IN and ISOP:
-// - 8-node SolidHexa: IN blank or BUBBLE with ISOP blank or REDUCED, the incompatible modes (Standard: the modes are the
+// - 8-node SolidHexa: IN blank or BUBBLE with ISOP blank or REDUCED, the incompatible modes (Standard: the modes are
+// the
 //   bubble functions 1 − ξ², and they relieve the shear locking a reduced rule would; a one-point hexahedron, which
 //   needs hourglass control, is not offered); ISOP = FULL with IN blank, GAUSS or TWO, FullGauss;
-// - 20-node SolidHexa: IN blank or THREE with ISOP blank or FULL, 3 × 3 × 3 points; ISOP = REDUCED with IN blank or TWO,
-// or
+// - 20-node SolidHexa: IN blank or THREE with ISOP blank or FULL, 3 × 3 × 3 points; ISOP = REDUCED with IN blank or
+// TWO, or
 //   IN = TWO with ISOP blank, ReducedGauss;
 // - 6-node SolidPenta: IN blank or BUBBLE with ISOP blank or REDUCED, or ISOP = FULL with IN blank, GAUSS or TWO: the
 // one

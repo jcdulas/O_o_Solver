@@ -562,9 +562,9 @@ void appendHigherOrderShellDifferential(const ElementBatchView& view, ElementRan
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         const MindlinShell<Shape> shell = data.shell();
         const auto q = localDisplacementsOf(data, preload);
-        appendLocalMatrix(block, row, data,
-                          shell.differentialStiffness(
-                              shell.placeStates(q, data.gridIds, temperatureOf(view, row, data, preload))));
+        appendLocalMatrix(
+            block, row, data,
+            shell.differentialStiffness(shell.placeStates(q, data.gridIds, temperatureOf(view, row, data, preload))));
     }
 }
 
@@ -750,8 +750,7 @@ bool higherOrderShellDifferentialRate(const ElementBatchView& view, std::int64_t
     const MindlinShell<Shape> shell = data.shell();
     const auto q = localDisplacementsOf(data, preload);
     const auto states = shell.placeStates(q, data.gridIds);
-    appendLocalMatrix(block, row, data,
-                      shell.differentialStiffness(shell.placeStateSectionRates(states, q, *rate)));
+    appendLocalMatrix(block, row, data, shell.differentialStiffness(shell.placeStateSectionRates(states, q, *rate)));
     return true;
 }
 

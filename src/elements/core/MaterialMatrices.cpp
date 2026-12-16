@@ -42,9 +42,9 @@ Mat6 isotropicSolidMatrix(double youngModulus, double poissonRatio)
 
 Mat6 orthotropicSolidMatrix(const OrthotropicConstants& c)
 {
-    const base::Mat3 compliance = base::matrixFromRows({1.0 / c.e1, -c.nu12 / c.e1, -c.nu13 / c.e1},
-                                                       {-c.nu12 / c.e1, 1.0 / c.e2, -c.nu23 / c.e2},
-                                                       {-c.nu13 / c.e1, -c.nu23 / c.e2, 1.0 / c.e3});
+    const base::Mat3 compliance =
+        base::matrixFromRows({1.0 / c.e1, -c.nu12 / c.e1, -c.nu13 / c.e1}, {-c.nu12 / c.e1, 1.0 / c.e2, -c.nu23 / c.e2},
+                             {-c.nu13 / c.e1, -c.nu23 / c.e2, 1.0 / c.e3});
     const base::Mat3 normal = base::inverse(compliance);
     Mat6 d;
     for (std::size_t i = 0; i < 3; ++i)

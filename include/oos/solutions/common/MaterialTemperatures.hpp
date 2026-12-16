@@ -33,9 +33,9 @@ namespace oos::solutions
 //
 // The temperature of the materials of a subcase is that of its TEMPERATURE(MATERIAL) set or, in a static analysis
 // that selects none, that of its TEMPERATURE(LOAD) set, as the input format defines them; with neither, the
-// materials keep the constants of their cards. The stiffness is made once for the run: the subcases the analysis computes
-// must come to the same set (or all to none), and that set must give a temperature to every grid point; otherwise the
-// run is refused, the subcases or the set named.
+// materials keep the constants of their cards. The stiffness is made once for the run: the subcases the analysis
+// computes must come to the same set (or all to none), and that set must give a temperature to every grid point;
+// otherwise the run is refused, the subcases or the set named.
 //
 // Each element takes its materials at its own temperature: that of its PlateTemperatureLoad or LineElemTemperatureLoad,
 // or the mean of its grid points. The constants are uniform in the element, an approximation of the order of the mesh
@@ -69,8 +69,9 @@ struct MaterialTemperaturePlan
 };
 
 // The plan of a run of `analysis` on `snapshot`. Errors (code "material-temperature") in `sink`: subcases that come
-// to different sets, a set no temperature card defines, a set that leaves a grid point without a temperature, and, for each IsoMatTemperature card, a table the model does not define, a table of thermal strains (a
-// negative ID for the expansion coefficient) and a table that cannot be evaluated at the temperature.
+// to different sets, a set no temperature card defines, a set that leaves a grid point without a temperature, and, for
+// each IsoMatTemperature card, a table the model does not define, a table of thermal strains (a negative ID for the
+// expansion coefficient) and a table that cannot be evaluated at the temperature.
 [[nodiscard]] MaterialTemperaturePlan planMaterialTemperatures(const input::ModelSnapshot& snapshot,
                                                                AnalysisKind analysis, base::MemoryBudget& budget,
                                                                base::DiagnosticSink& sink);

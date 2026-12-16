@@ -12,12 +12,12 @@
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
 #include "oos/input/contract/TableRole.hpp"
+#include "oos/linalg/dense/KernelSelection.hpp"
 #include "oos/reduction/scheduling/MemoryMode.hpp"
-#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 #include "oos/solutions/common/FullPathMemory.hpp"
-#include "oos/linalg/dense/KernelSelection.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/sol101/CondensedStatics.hpp"
 #include "oos/solutions/sol103/ModesSolution.hpp"
 #include "oos/solutions/sol105/BucklingSolution.hpp"
@@ -285,7 +285,8 @@ PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const Analys
         return estimate;
     }
     addEigenPlan(estimate, results.condensed->memory, tableBytes);
-    takePreloadPlan(estimate, results.preload, results.condensed->memory, "its prestress, which asks more than its modes");
+    takePreloadPlan(estimate, results.preload, results.condensed->memory,
+                    "its prestress, which asks more than its modes");
     return estimate;
 }
 

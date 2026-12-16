@@ -118,8 +118,9 @@ using EdgeTractionField = std::function<std::array<double, 6>(double)>;
 
 // The part of the geometric stiffness that the moments M, the shear forces F⊥ = t × dM/ds and the Wagner effect of the
 // preload give (not in the reference, whose lines have that of the axial force alone). With ω = θ the rotation of the
-// edge, a rotation vector, and the second-order motion ½ ω̂² of the section (elements/bars_beams/BeamPreloadStiffness.hpp
-// derives the same terms in the axes of a bar), the second-order energy is
+// edge, a rotation vector, and the second-order motion ½ ω̂² of the section
+// (elements/bars_beams/BeamPreloadStiffness.hpp derives the same terms in the axes of a bar), the second-order energy
+// is
 //   −½ ∫ M · (ω × dω/ds) ds − ½ ∫ (ω · F⊥)(ω · t) ds − ∫ (t · du/ds)(F⊥ · du/ds) ds + ½ ∫ W (t · dω/ds)² ds,
 // W = N (I1 + I2)/A − N |c|² − 2 c · (M × t) the resultant ∫ σ r² dA about the edge, c the centroid from it. The
 // rotation of the edge may differ from the rotation Λ of a grid: the first integral then has the jumps there,

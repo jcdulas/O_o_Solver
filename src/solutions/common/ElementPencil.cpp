@@ -49,7 +49,8 @@ struct RunMatrices
 };
 
 void computeRun(const ElementPencil::Inputs& inputs, const assembly::PreloadOnElements& preload,
-                const assembly::PreloadOnElements* constantPreload, std::size_t batchIndex, elements::ElementRange range, Combination combination, RunMatrices& work)
+                const assembly::PreloadOnElements* constantPreload, std::size_t batchIndex,
+                elements::ElementRange range, Combination combination, RunMatrices& work)
 {
     const assembly::AssemblyBatch& batch = inputs.model->elementSet().batches()[batchIndex];
     const elements::FacetSet facets = batch.family->facets();
@@ -75,7 +76,8 @@ void computeRun(const ElementPencil::Inputs& inputs, const assembly::PreloadOnEl
 }
 
 // Calls take(dofs, matrix, scale) for each matrix of the run in element order (each element's stiffness, with that of
-// the constant preload, mass, then differential stiffness), the scale the combination's coefficient (PARAM WeightToMass on the mass).
+// the constant preload, mass, then differential stiffness), the scale the combination's coefficient (PARAM WeightToMass
+// on the mass).
 template <typename Take>
 void forEachMatrix(const RunMatrices& work, elements::ElementRange range, Combination combination, double weightToMass,
                    Take&& take)
@@ -221,7 +223,8 @@ void ElementPencil::Source::addTerms(linalg::FrontTerms& front)
         while (end < placed.size() && placed[end] == placed[end - 1] + 1 && placed[end] < batchEnd)
             ++end;
         const elements::ElementRange range{place.row, place.row + static_cast<std::int64_t>(end - k)};
-        computeRun(m_pencil.m_inputs, m_pencil.m_preload, m_pencil.constantPreload(), place.batch, range, m_combination, work);
+        computeRun(m_pencil.m_inputs, m_pencil.m_preload, m_pencil.constantPreload(), place.batch, range, m_combination,
+                   work);
         forEachMatrix(work, range, m_combination, weightToMass, addMatrix);
         k = end;
     }

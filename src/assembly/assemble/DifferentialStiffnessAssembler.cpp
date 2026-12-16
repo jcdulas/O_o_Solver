@@ -18,11 +18,10 @@ void DifferentialStiffnessAssembler::assemble(const PreloadState& state, linalg:
                                               base::ThreadPool* pool, const base::CancellationToken* cancellation) const
 {
     const PreloadOnElements preload = state.onElements(*m_dofMap);
-    const ElementMatrixSource source(
-        *m_set, m_set->batchesWith(elements::Facet::Stiffness), *m_dofMap,
-        [&preload](std::size_t batchIndex, const AssemblyBatch& batch, elements::ElementRange range,
-                   elements::ElementMatrixBlock& block)
-        { preload.appendDifferentialStiffness(batchIndex, batch, range, block); });
+    const ElementMatrixSource source(*m_set, m_set->batchesWith(elements::Facet::Stiffness), *m_dofMap,
+                                     [&preload](std::size_t batchIndex, const AssemblyBatch& batch,
+                                                elements::ElementRange range, elements::ElementMatrixBlock& block)
+                                     { preload.appendDifferentialStiffness(batchIndex, batch, range, block); });
     linalg::SparseAssembler(source.sized(m_options)).assemble(
         source.elementCount(), [&source](std::size_t begin, std::size_t end, linalg::ContributionBlock& block)
         { source.writeContributions(begin, end, block); }, target, pool, cancellation);

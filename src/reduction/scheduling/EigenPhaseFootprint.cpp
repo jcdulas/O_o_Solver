@@ -113,8 +113,8 @@ EigenPhaseFootprint EigenPhaseFootprint::estimate(const EigenPhaseInputs& inputs
         const std::uint64_t modalPoints = (modes + MODAL_POINT_DOFS - 1) / MODAL_POINT_DOFS;
         modalBlocks += modalPoints * (asBytes(unit.cost->boundaryNodeCount) + modalPoints);
         modalValues += modes * (boundary + modes);
-        // With a preload: its differential stiffness on its equations, its interior factor, the products of the constraint
-        // modes and of its modes by it.
+        // With a preload: its differential stiffness on its equations, its interior factor, the products of the
+        // constraint modes and of its modes by it.
         if (inputs.hasPreload)
             projectionBytes =
                 std::max(projectionBytes, asBytes(unit.cost->matrixValueCount) * (INDEX_BYTES + VALUE_BYTES) + factor +

@@ -131,14 +131,14 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
         if (has(name))
             builder.addMethodTable(name, "id", card(name));
     // the material cards the elements read field by field, and the temperature-dependent materials with their tables
-    for (const char* name : {"IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial1",
-                             "TableMaterial2", "TableMaterial3", "TableMaterial4"})
+    for (const char* name : {"IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature",
+                             "TableMaterial1", "TableMaterial2", "TableMaterial3", "TableMaterial4"})
         if (has(name))
             builder.addMaterialCardTable(name, card(name));
-    for (const std::string name : {"PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad",
-                                   "PointMomentLoad1", "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad",
-                                   "BeamDistributedLoad", "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad",
-                                   "LoadCombination"})
+    for (const std::string name :
+         {"PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad", "PointMomentLoad1",
+          "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad", "ShellPressureLoad",
+          "FacePressureLoad", "AxisymTractionLoad", "LoadCombination"})
     {
         if (!has(name.c_str()))
             continue;

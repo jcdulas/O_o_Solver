@@ -246,8 +246,7 @@ bool ShellQuad4DrillingElement::differentialStiffnessFieldDerivative(const Eleme
             return false;
         rates = plate.placeStateSectionRates(states, q, *rate, plate.sectionRate(*rate, false));
     }
-    appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.toDisplacementSystems(plate.differentialStiffness(rates)));
+    appendMatrix(block, row, data.frames.dofs(), data.frames.toDisplacementSystems(plate.differentialStiffness(rates)));
     return true;
 }
 

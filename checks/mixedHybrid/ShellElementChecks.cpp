@@ -297,8 +297,7 @@ CHECK_CASE("shell: symmetry of the stiffness, mass and geometric stiffness")
         for (std::size_t i = 0; i < e.re->cornerCount; ++i)
             for (std::size_t c = 0; c < 3; ++c)
                 preload[3 * i + c] = 1e-3 * random.next();
-        const mh::Matrix kg =
-            mh::elementGeometricStiffness(*e.re, e.data.definition(), m, preload, nullptr, nullptr);
+        const mh::Matrix kg = mh::elementGeometricStiffness(*e.re, e.data.definition(), m, preload, nullptr, nullptr);
         runner.expect(asymmetry(kg) < 1e-14, named.name + ": Kg symmetric");
         // the mass of a translation: uᵀ M u = ∫ I0 dA
         const std::array<mh::Vector, 6> rigid = mh::rigidMotionUnknowns(*e.re, e.data.definition());

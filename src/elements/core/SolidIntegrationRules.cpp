@@ -24,8 +24,8 @@ struct TetrahedronOrbit
     double weight = 0.0;
 };
 // The eight-point rule of degree 3, four points near the corners and four near the middles of the faces.
-constexpr std::array<TetrahedronOrbit, 2> TETRA_EIGHT_POINT_ORBITS{{{0.10695227393293449168, 0.11147203348814578008},
-                                                                    {0.328054696711427, 0.13852796651185421992}}};
+constexpr std::array<TetrahedronOrbit, 2> TETRA_EIGHT_POINT_ORBITS{
+    {{0.10695227393293449168, 0.11147203348814578008}, {0.328054696711427, 0.13852796651185421992}}};
 
 [[noreturn]] void refuseRule(const char* rule, std::size_t value, const char* expected)
 {
@@ -129,9 +129,9 @@ struct TriangleRule
         // Eight points, every weight positive: four near the corners and four near the middles of the faces, at
         // L = 1 − 3 g for one corner and g for the three others (C. A. Felippa, A compendium of FEM integration
         // formulas for symbolic work, Engineering Computations 21, 2004, the tetrahedra; the published position of the
-        // second group, and the values that then solve the moment equations of 1, L1² and L1³). The five-point rule of the same degree (Keast, CMAME 55, 1986, rule 2) weighs its
-        // centroid by −4/5: the stiffness of a nearly incompressible element with curved edges then lost its
-        // positive definiteness.
+        // second group, and the values that then solve the moment equations of 1, L1² and L1³). The five-point rule of
+        // the same degree (Keast, CMAME 55, 1986, rule 2) weighs its centroid by −4/5: the stiffness of a nearly
+        // incompressible element with curved edges then lost its positive definiteness.
         rule.count = 0;
         for (const TetrahedronOrbit& orbit : TETRA_EIGHT_POINT_ORBITS)
         {

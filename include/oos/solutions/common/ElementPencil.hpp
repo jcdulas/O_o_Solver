@@ -40,8 +40,8 @@ namespace oos::solutions
 // Deterministic: the same bits whatever the threads.
 //
 // B, the pencil's right-hand matrix: M for vibration, −K_d for buckling (K_d of the preload, as
-// DifferentialStiffnessAssembler); with a constant preload K is K + K_d of that one; the mass source of a buckling pencil (the multilevel
-// substructuring's vibration basis) M.
+// DifferentialStiffnessAssembler); with a constant preload K is K + K_d of that one; the mass source of a buckling
+// pencil (the multilevel substructuring's vibration basis) M.
 //
 // Memory: the placement (borrowed), the mass's diagonal on the equations when it is diagonal, a wave of pieces' terms
 // in the products (workBytes()). Thread-safety: the sources' addTerms() are safe concurrently (each call its own
@@ -140,7 +140,7 @@ private:
     Source m_rightHand;
     Source m_mass;
     Source m_shifted;
-    assembly::PreloadOnElements m_preload{};                 // buckling: the preload of K_d
+    assembly::PreloadOnElements m_preload{}; // buckling: the preload of K_d
     std::optional<assembly::PreloadOnElements> m_constantPreload;
     base::BudgetedBuffer<double> m_massDiagonal;             // per equation, when the mass is held (vibration)
     base::BudgetedBuffer<OffDiagonalTerm> m_massOffDiagonal; // by column then row

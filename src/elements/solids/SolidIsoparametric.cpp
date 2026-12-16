@@ -210,9 +210,8 @@ void buildInitialStressStiffness(SolidShape shape, std::span<const base::Vec3> p
     {
         const SolidQuadraturePoint& point = rule.points[p];
         const Voigt6& stress = stresses[p];
-        const base::Mat3 sigma = base::matrixFromRows({stress[0], stress[3], stress[5]},
-                                                      {stress[3], stress[1], stress[4]},
-                                                      {stress[5], stress[4], stress[2]});
+        const base::Mat3 sigma = base::matrixFromRows(
+            {stress[0], stress[3], stress[5]}, {stress[3], stress[1], stress[4]}, {stress[5], stress[4], stress[2]});
         const ShapeGradients gradients = shapeGradientsAt(shape, positions, point.point);
         const double weight = std::abs(gradients.determinant) * point.weight;
         for (std::size_t a = 0; a < n; ++a)

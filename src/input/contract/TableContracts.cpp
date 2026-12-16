@@ -98,12 +98,11 @@ TableContract contractOf(TableRole role)
         // surfaceOrLine: "Surface" or "Line" for a FacePressureLoad (a pressure on a face, or a load per unit length
         // along the edges of the element, which the solver refuses), null for the other cards. Optional: a table
         // without it (an earlier O_o_Model, a table built by hand) is read as pressures on faces.
-        return tableOf(
-            role,
-            {required("setId", INT32), required("card", TEXTS), required("elementId", INT32),
-             required("faceNodes", INT32_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS),
+        return tableOf(role,
+                       {required("setId", INT32), required("card", TEXTS), required("elementId", INT32),
+                        required("faceNodes", INT32_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS),
                         optional("tractionAngle", FLOAT64)},
-            {"p1", "p2", "p3", "p4", "directionX", "directionY", "directionZ", "scale"});
+                       {"p1", "p2", "p3", "p4", "directionX", "directionY", "directionZ", "scale"});
     case TableRole::PressureFields:
         // O_o_Model contract 55: pressureTable(detail="fields"), a row per field (the rows of consecutive cards
         // of a set that share all but their element and pressure): elementCount rows, the elements of its element
@@ -112,13 +111,13 @@ TableContract contractOf(TableRole role)
         // for four equal corners, for the field when isUniform, else for each row; a NaN the null of p1 to p4), the
         // other columns as the rows' (surfaceOrLine too, optional as there). Expanded in order
         // (assembly::PressureRows), they are the rows of the default form to the bit.
-        return tableOf(role,
-                       {required("setId", INT32), required("card", TEXTS), required("elementCount", INT64),
-                        required("elementList", INT32), required("eidRuns", INT32_LIST),
-                        required("faceNodes", INT32_LIST), required("isUniform", BOOL), required("cornerCount", INT32),
-                        required("values", REAL_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS),
-                        optional("tractionAngle", FLOAT64)},
-                       {"directionX", "directionY", "directionZ", "scale"});
+        return tableOf(
+            role,
+            {required("setId", INT32), required("card", TEXTS), required("elementCount", INT64),
+             required("elementList", INT32), required("eidRuns", INT32_LIST), required("faceNodes", INT32_LIST),
+             required("isUniform", BOOL), required("cornerCount", INT32), required("values", REAL_LIST),
+             required("frameId", INT32), optional("surfaceOrLine", TEXTS), optional("tractionAngle", FLOAT64)},
+            {"directionX", "directionY", "directionZ", "scale"});
     case TableRole::LineLoads:
         // x2 and p2 as the solver reads them: a blank X2 is X1 (a concentrated load), a blank P2 is P1 (a uniform
         // load from X1 to X2); a null p2 of a table built by hand is read as P1 too (assembly::LoadVectorBuilder).

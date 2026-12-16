@@ -760,10 +760,10 @@ public:
     };
     // The pencil of the constraint set on the interface: K (the units' K* and K_qq, the interface elements, the
     // relations and constraints of the full path's sets, AutoSingularityConstr on the summed boundary blocks, as
-    // solveGroup), with K_d of the constant preload if any, and the mass (vibration: the interface elements' and each unit's M_CB) or the differential stiffness
-    // (buckling: the interface elements' and each unit's T_CBᵀ·K_d·T_CB from the preload, never cached), solved by the
-    // block Lanczos solver (linalg::SparsePencil or BucklingPencil on the interface's symbolic factor). Throws as
-    // solveGroup and the Lanczos solver.
+    // solveGroup), with K_d of the constant preload if any, and the mass (vibration: the interface elements' and each
+    // unit's M_CB) or the differential stiffness (buckling: the interface elements' and each unit's T_CBᵀ·K_d·T_CB from
+    // the preload, never cached), solved by the block Lanczos solver (linalg::SparsePencil or BucklingPencil on the
+    // interface's symbolic factor). Throws as solveGroup and the Lanczos solver.
     [[nodiscard]] EigenGroup solveEigenGroup(const EigenGroupInputs& inputs, base::MemoryBudget& budget,
                                              base::DiagnosticSink& sink);
     // The mode request of the units for the eigenvalue analysis of a constraint set: the plan's count per unit; with

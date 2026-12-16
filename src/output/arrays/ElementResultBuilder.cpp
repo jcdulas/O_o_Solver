@@ -1244,12 +1244,9 @@ std::int64_t ElementResultBuilder::rangeLengthOf(std::int64_t rows, const base::
     return std::min(m_rangeElements, std::max(MIN_RANGE_ELEMENTS, even));
 }
 
-void ElementResultBuilder::appendStressDiscontinuityTables(std::int32_t subcase,
-                                                           const elements::NodalDisplacements& displacements,
-                                                           const ElementOutputSelection& chosen,
-                                                           base::MemoryBudget& budget,
-                                                           std::vector<ElementResultTable>& tables,
-                                                           base::ThreadPool* pool) const
+void ElementResultBuilder::appendStressDiscontinuityTables(
+    std::int32_t subcase, const elements::NodalDisplacements& displacements, const ElementOutputSelection& chosen,
+    base::MemoryBudget& budget, std::vector<ElementResultTable>& tables, base::ThreadPool* pool) const
 {
     if (!chosen.gridPoints.isRequested())
         return;

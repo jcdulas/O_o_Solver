@@ -428,10 +428,10 @@ CHECK_CASE("line: a rigid rotation turns the end forces of a preload of every re
 {
     const LineSection bar = LineSection::bar(2.0e11, 8.0e10, 3.0e-3, 4.0e-6, 9.0e-6, 1.0e-6, 5.0e-6, 0.0);
     // With an offset of the axis, so that the moments about the edge include those of the axial force.
-    const std::optional<AloneLine> built =
-        buildAloneLine(runner, SKEW_A, SKEW_B,
-                       LineElement::between(0, 1, 0).oriented(ORIENTATION).withOffsets({0.02, -0.03, 0.05}, {0.04, 0.01, -0.02}),
-                       bar, 4);
+    const std::optional<AloneLine> built = buildAloneLine(
+        runner, SKEW_A, SKEW_B,
+        LineElement::between(0, 1, 0).oriented(ORIENTATION).withOffsets({0.02, -0.03, 0.05}, {0.04, 0.01, -0.02}), bar,
+        4);
     if (!built)
         return;
     const mh::LineData& data = built->data;
@@ -485,6 +485,7 @@ CHECK_CASE("line: a rigid rotation turns the end forces of a preload of every re
         }
         // Nothing on the functions of the edge between its grids.
         for (std::size_t i = 6; i < nx; ++i)
-            runner.expect(std::fabs(turned[i]) <= 1e-8 * 1000.0, "no force inside the edge, axis " + std::to_string(axis));
+            runner.expect(std::fabs(turned[i]) <= 1e-8 * 1000.0,
+                          "no force inside the edge, axis " + std::to_string(axis));
     }
 }

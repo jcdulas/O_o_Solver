@@ -212,9 +212,9 @@ std::array<double, ShellQuad4::DOFS> ShellQuad4::thermalLoads(const Geometry& ge
     return loads;
 }
 
-// Document section 12: N = A (e0 − ε_th) + B (κ_d − κ_th) at the 2 × 2 points, (e0, κ_d) = B d + G α the strains with the
-// enhanced ones, α = K_αα⁻¹ (f_α − K_dαᵀ d). The dilatation ε of the free strain is the homothety ε x of the element, as
-// in its thermal loads: it is taken off the displacements.
+// Document section 12: N = A (e0 − ε_th) + B (κ_d − κ_th) at the 2 × 2 points, (e0, κ_d) = B d + G α the strains with
+// the enhanced ones, α = K_αα⁻¹ (f_α − K_dαᵀ d). The dilatation ε of the free strain is the homothety ε x of the
+// element, as in its thermal loads: it is taken off the displacements.
 template <typename T>
 ShellQuad4::PreloadForces<T> ShellQuad4::preloadForces(const Geometry& geometry,
                                                        const PlateConstitutive<T>& constitutive,
@@ -252,16 +252,14 @@ ShellQuad4::PreloadForces<T> ShellQuad4::preloadForces(const Geometry& geometry,
                 onParameters(q, 0) -= point.weight * point.enhanced(r, q % ENHANCED_PER_PART) * resultants[part + r];
         }
     }
-    const ScalarMatrix<T, ENHANCED, 1> parameters =
-        solvedEnhanced(enhancedPartOf(constitutive, points), onParameters);
+    const ScalarMatrix<T, ENHANCED, 1> parameters = solvedEnhanced(enhancedPartOf(constitutive, points), onParameters);
     PreloadForces<T> forces{};
     for (std::size_t p = 0; p < POINT_COUNT; ++p)
     {
         const PlanePoint<T>& point = points[p];
         for (std::size_t r = 0; r < 6; ++r)
             for (std::size_t q = 0; q < ENHANCED_PER_PART; ++q)
-                strains[p][r] +=
-                    point.enhanced(r % 3, q) * parameters((r < 3 ? 0 : ENHANCED_PER_PART) + q, 0);
+                strains[p][r] += point.enhanced(r % 3, q) * parameters((r < 3 ? 0 : ENHANCED_PER_PART) + q, 0);
         const std::array<T, 6> resultants = productOf(planeMatrixOf(point.section), strains[p]);
         forces[p] = {resultants[0], resultants[1], resultants[2]};
     }

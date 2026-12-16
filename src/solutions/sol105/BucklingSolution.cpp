@@ -93,7 +93,7 @@ bool hasPreload(const StaticSubcase& subcase)
 struct BucklingCase
 {
     std::size_t deckIndex = 0;
-    std::size_t preloadIndex = 0;                // the static subcase that the load factor multiplies
+    std::size_t preloadIndex = 0;               // the static subcase that the load factor multiplies
     std::optional<std::size_t> constantPreload; // the one that stays constant, if any
     EigenMethod method;
     output::OutputPlan plan;
@@ -136,10 +136,11 @@ base::Diagnostic noRootProblem(base::EntityId subcase, base::EntityId preload, c
     const bool isRange = method.lower.has_value() || method.upper.has_value();
     return subcaseProblem(
         subcase, isRange ? base::Severity::Information : base::Severity::Warning, "no-buckling-mode",
-        base::concatenate({"no load factor was found in the request of ", method.card, " ",
-                           std::to_string(method.setId), ": under the preload of subcase ", std::to_string(preload),
-                           " the structure does not buckle there. Check the preload (its loads, its temperatures) and "
-                           "the bounds of the method; springs, bushings and fasteners have no differential stiffness"}));
+        base::concatenate(
+            {"no load factor was found in the request of ", method.card, " ", std::to_string(method.setId),
+             ": under the preload of subcase ", std::to_string(preload),
+             " the structure does not buckle there. Check the preload (its loads, its temperatures) and "
+             "the bounds of the method; springs, bushings and fasteners have no differential stiffness"}));
 }
 
 // What the condensed buckling solves read and write.
@@ -408,8 +409,8 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
     for (std::size_t d = 0; d < deck.size(); ++d)
     {
         const StaticSubcase& subcase = deck[d];
-        const bool isBuckling = selections[d].method.has_value() || (!hasMethods && m_options.method &&
-                                                                     !subcase.isCombination && hasPreload(subcase));
+        const bool isBuckling = selections[d].method.has_value() ||
+                                (!hasMethods && m_options.method && !subcase.isCombination && hasPreload(subcase));
         if (!isBuckling)
             continue;
         if (!m_options.subcases.empty() &&
@@ -418,16 +419,14 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         buckling.push_back(d);
     }
     for (const base::EntityId asked : m_options.subcases)
-        if (std::none_of(buckling.begin(), buckling.end(),
-                         [&](std::size_t d) { return deck[d].label == asked; }))
+        if (std::none_of(buckling.begin(), buckling.end(), [&](std::size_t d) { return deck[d].label == asked; }))
             throw std::invalid_argument(base::concatenate(
                 {"subcases: expected buckling subcases of the Case Control (a subcase with "
                  "EigenMethodSelection), found ",
                  std::to_string(asked),
                  "; ask for one of the subcases that select an LanczosEigenMethod or BucklingEigenMethod"}));
     if (buckling.empty())
-        sink.report(subcaseProblem(deck.empty() ? 1 : deck.front().label, base::Severity::Error,
-                                   "missing-method",
+        sink.report(subcaseProblem(deck.empty() ? 1 : deck.front().label, base::Severity::Error, "missing-method",
                                    "expected a buckling subcase (EigenMethodSelection = the set ID of an "
                                    "LanczosEigenMethod or BucklingEigenMethod card), found none; add "
                                    "EigenMethodSelection to the Case Control"));

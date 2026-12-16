@@ -112,7 +112,9 @@ struct IntegrationChoice
 } // namespace
 
 SolidSectionColumns::SolidSectionColumns(const ElementBatchView& view)
-    : properties(view, "SolidProp"), isotropic(view), anisotropic(view.snapshot().findTable(ANISO_MAT3D_TABLE)),
+    : properties(view, "SolidProp"),
+      isotropic(view),
+      anisotropic(view.snapshot().findTable(ANISO_MAT3D_TABLE)),
       orthotropic(view.snapshot().findMaterialCardTable("OrthoMat3D"))
 {
     if (properties.table != nullptr)
@@ -200,9 +202,9 @@ namespace
         const double given = card.values<double>(column, base::NullPolicy::Allow)[at];
         return card.validity(column).isValid(static_cast<std::int64_t>(at)) && !std::isnan(given) ? given : 0.0;
     };
-    const OrthotropicConstants constants{value("youngsModulus1"),  value("youngsModulus2"),  value("youngsModulus3"),
-                                         value("poissonRatio12"),  value("poissonRatio13"),  value("poissonRatio23"),
-                                         value("shearModulus12"),  value("shearModulus13"),  value("shearModulus23")};
+    const OrthotropicConstants constants{value("youngsModulus1"), value("youngsModulus2"), value("youngsModulus3"),
+                                         value("poissonRatio12"), value("poissonRatio13"), value("poissonRatio23"),
+                                         value("shearModulus12"), value("shearModulus13"), value("shearModulus23")};
     // The compliances are positive definite, and so is their inverse, when the moduli and these determinants are
     // positive (Jones, section 2.4).
     const bool hasModuli = constants.e1 > 0.0 && constants.e2 > 0.0 && constants.e3 > 0.0;
@@ -216,8 +218,8 @@ namespace
                                "(|poissonRatio12| < sqrt(youngsModulus1/youngsModulus2) and its like), found it has "
                                "not; correct the OrthoMat3D"}));
     section.density = value("density");
-    section.expansion = {value("thermalExpansion1"), value("thermalExpansion2"), value("thermalExpansion3"), 0.0, 0.0,
-                         0.0};
+    section.expansion = {
+        value("thermalExpansion1"), value("thermalExpansion2"), value("thermalExpansion3"), 0.0, 0.0, 0.0};
     section.referenceTemperature = value("referenceTemperature");
     return std::nullopt;
 }
@@ -381,8 +383,10 @@ Resolution<SolidSection> resolveSolidSection(const ElementBatchView& view, const
     }
     return Result::failure(elementProblem(
         view, row, problem_code::UNSUPPORTED_MATERIAL, "SolidProp.matId",
-        base::concatenate({"expected an IsoMat, an AnisoMat3D or an OrthoMat3D for material ", std::to_string(matId), ", found a ", type,
-                           "; ", view.card(), " takes an isotropic (IsoMat), anisotropic (AnisoMat3D) or orthotropic (OrthoMat3D) material"})));
+        base::concatenate(
+            {"expected an IsoMat, an AnisoMat3D or an OrthoMat3D for material ", std::to_string(matId), ", found a ",
+             type, "; ", view.card(),
+             " takes an isotropic (IsoMat), anisotropic (AnisoMat3D) or orthotropic (OrthoMat3D) material"})));
 }
 
 } // namespace oos::elements

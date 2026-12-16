@@ -42,7 +42,8 @@ void buildIsoparametricResponse(SolidShape shape, std::span<const base::Vec3> po
 [[nodiscard]] double hexaGaussExtrapolationWeight(const ParentPoint& point, const ParentPoint& place);
 
 // The initial-stress (differential) stiffness of a solid under the Cauchy stress σ (Voigt: σx, σy, σz, τxy, τyz, τzx)
-// that `stresses` gives at each point of the rule, over the translations of its nodes (3·count × 3·count, the same block for each translation):
+// that `stresses` gives at each point of the rule, over the translations of its nodes (3·count × 3·count, the same
+// block for each translation):
 //
 //   K_d(a i, b i) = ∫ ∇N_aᵀ·σ·∇N_b dV,   i = x, y, z,
 //

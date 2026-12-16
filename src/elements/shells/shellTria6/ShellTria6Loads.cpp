@@ -19,7 +19,7 @@ void ShellTria6Element::computePressureLoads(const ElementBatchView& view, std::
 }
 
 std::optional<PressureSurface> ShellTria6Element::pressureSurfaceOf(const ElementBatchView& view,
-                                                     const ElementPressure& pressure) const
+                                                                    const ElementPressure& pressure) const
 {
     return shellPressureSurface(view, pressure.elementRow, 3, 6);
 }

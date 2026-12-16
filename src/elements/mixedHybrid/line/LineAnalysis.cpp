@@ -235,8 +235,7 @@ Matrix lineMomentStiffness(const LineData& data, std::span<const double> x, std:
     {
         const LineAxialPoint& p = data.axial[q];
         const Vec3Of<double> moment = momentAt(data, coefficients, p.fraction, false, p.fractionRate);
-        const Vec3Of<double> shear =
-            cross3(p.tangent, momentAt(data, coefficients, p.fraction, true, p.fractionRate));
+        const Vec3Of<double> shear = cross3(p.tangent, momentAt(data, coefficients, p.fraction, true, p.fractionRate));
         const Matrix rotationRate =
             combinedRotation(data, interpolationWeights(fractions, p.fraction, true)) * p.fractionRate;
         // −½ M · (ω × ω') = ½ ω · (M × ω').

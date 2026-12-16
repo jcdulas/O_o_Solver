@@ -113,50 +113,53 @@ std::vector<std::pair<std::string, elements::ElementResultBlock>> ContinuumStres
         elementCount += rowCount;
         const std::size_t pieces = base::pieceCount(rowCount, RANGE_ELEMENTS);
         std::vector<std::vector<Corner>> cornersOfPiece(pieces);
-        base::parallelFor(pool, pieces, 1, [&](std::size_t first, std::size_t last) {
-            for (std::size_t piece = first; piece < last; ++piece)
-            {
-                const elements::ElementRange range{
-                    static_cast<std::int64_t>(piece * RANGE_ELEMENTS),
-                    static_cast<std::int64_t>(std::min(rowCount, (piece + 1) * RANGE_ELEMENTS))};
-                std::array<elements::ElementResultBlock, 1> blocks;
-                batch.family->recoverOutputs(batch.view, range, outputs, displacements, blocks);
-                const elements::ElementResultBlock& block = blocks[0];
-                std::vector<Corner>& mine = cornersOfPiece[piece];
-                for (std::size_t r = 0; r < block.size();)
-                {
-                    const std::int64_t row = block.elementRow(r);
-                    const auto at = static_cast<std::size_t>(row);
-                    Corner corner;
-                    corner.propertyId = at < propertyIds.size() ? propertyIds[at] : 0;
-                    corner.element = firstElement + at;
-                    std::optional<StressTensor> centre;
-                    bool hasCorners = false;
-                    for (; r < block.size() && block.elementRow(r) == row; ++r)
-                    {
-                        const std::span<const double> values = block.values(r);
-                        for (std::size_t k = 0; k < STRESS_COMPONENTS; ++k)
-                            corner.stress[k] = continuum.columns[k] == ABSENT ? 0.0 : values[continuum.columns[k]];
-                        corner.gridId = block.place(r).nodeId;
-                        if (corner.gridId == 0)
-                        {
-                            centre = corner.stress;
-                            continue;
-                        }
-                        hasCorners = true;
-                        mine.push_back(corner);
-                    }
-                    if (hasCorners || !centre)
-                        continue;
-                    corner.stress = *centre;
-                    for (std::size_t c = 0; c < CENTRE_ONLY_CORNERS; ++c)
-                    {
-                        corner.gridId = nodes[row][c];
-                        mine.push_back(corner);
-                    }
-                }
-            }
-        });
+        base::parallelFor(pool, pieces, 1,
+                          [&](std::size_t first, std::size_t last)
+                          {
+                              for (std::size_t piece = first; piece < last; ++piece)
+                              {
+                                  const elements::ElementRange range{
+                                      static_cast<std::int64_t>(piece * RANGE_ELEMENTS),
+                                      static_cast<std::int64_t>(std::min(rowCount, (piece + 1) * RANGE_ELEMENTS))};
+                                  std::array<elements::ElementResultBlock, 1> blocks;
+                                  batch.family->recoverOutputs(batch.view, range, outputs, displacements, blocks);
+                                  const elements::ElementResultBlock& block = blocks[0];
+                                  std::vector<Corner>& mine = cornersOfPiece[piece];
+                                  for (std::size_t r = 0; r < block.size();)
+                                  {
+                                      const std::int64_t row = block.elementRow(r);
+                                      const auto at = static_cast<std::size_t>(row);
+                                      Corner corner;
+                                      corner.propertyId = at < propertyIds.size() ? propertyIds[at] : 0;
+                                      corner.element = firstElement + at;
+                                      std::optional<StressTensor> centre;
+                                      bool hasCorners = false;
+                                      for (; r < block.size() && block.elementRow(r) == row; ++r)
+                                      {
+                                          const std::span<const double> values = block.values(r);
+                                          for (std::size_t k = 0; k < STRESS_COMPONENTS; ++k)
+                                              corner.stress[k] =
+                                                  continuum.columns[k] == ABSENT ? 0.0 : values[continuum.columns[k]];
+                                          corner.gridId = block.place(r).nodeId;
+                                          if (corner.gridId == 0)
+                                          {
+                                              centre = corner.stress;
+                                              continue;
+                                          }
+                                          hasCorners = true;
+                                          mine.push_back(corner);
+                                      }
+                                      if (hasCorners || !centre)
+                                          continue;
+                                      corner.stress = *centre;
+                                      for (std::size_t c = 0; c < CENTRE_ONLY_CORNERS; ++c)
+                                      {
+                                          corner.gridId = nodes[row][c];
+                                          mine.push_back(corner);
+                                      }
+                                  }
+                              }
+                          });
         std::size_t count = 0;
         for (const std::vector<Corner>& mine : cornersOfPiece)
             count += mine.size();
@@ -170,11 +173,13 @@ std::vector<std::pair<std::string, elements::ElementResultBlock>> ContinuumStres
     }
 
     // The corners of one grid point and one property together, in the order of their elements.
-    std::sort(corners.begin(), corners.end(), [](const Corner& a, const Corner& b) {
-        if (a.gridId != b.gridId)
-            return a.gridId < b.gridId;
-        return a.propertyId != b.propertyId ? a.propertyId < b.propertyId : a.element < b.element;
-    });
+    std::sort(corners.begin(), corners.end(),
+              [](const Corner& a, const Corner& b)
+              {
+                  if (a.gridId != b.gridId)
+                      return a.gridId < b.gridId;
+                  return a.propertyId != b.propertyId ? a.propertyId < b.propertyId : a.element < b.element;
+              });
     std::vector<CornerSums> elementSums(elementCount); // bounded by the elements
     for (std::size_t first = 0; first < corners.size();)
     {

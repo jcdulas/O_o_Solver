@@ -10,9 +10,9 @@
 #include <cstddef>
 #include <string>
 
+using oos::base::cross;
 using oos::base::Mat3;
 using oos::base::Vec3;
-using oos::base::cross;
 using oos::elements::BeamData;
 
 namespace
@@ -57,10 +57,10 @@ std::array<double, 12> balancedEndForces()
 // The rotation matrix of the angles (a, b) about z then x, for frames that are no coordinate axes.
 Mat3 turned(double a, double b)
 {
-    const Mat3 aboutZ = oos::base::matrixFromRows({std::cos(a), -std::sin(a), 0.0}, {std::sin(a), std::cos(a), 0.0},
-                                                  {0.0, 0.0, 1.0});
-    const Mat3 aboutX = oos::base::matrixFromRows({1.0, 0.0, 0.0}, {0.0, std::cos(b), -std::sin(b)},
-                                                  {0.0, std::sin(b), std::cos(b)});
+    const Mat3 aboutZ =
+        oos::base::matrixFromRows({std::cos(a), -std::sin(a), 0.0}, {std::sin(a), std::cos(a), 0.0}, {0.0, 0.0, 1.0});
+    const Mat3 aboutX =
+        oos::base::matrixFromRows({1.0, 0.0, 0.0}, {0.0, std::cos(b), -std::sin(b)}, {0.0, std::sin(b), std::cos(b)});
     return aboutZ * aboutX;
 }
 

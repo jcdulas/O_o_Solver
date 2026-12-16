@@ -39,9 +39,9 @@ struct CacheParameter
 // MaxDiagonalRatio and SingularityBailOut only test the pivots (the same bits when the factorisation goes through)
 // and stay out. By their neutral names (the names of the params table).
 inline constexpr std::array<std::string_view, 12> MATRIX_PARAMETERS{
-    "AutoSingularityConstr", "Bar2TorsionalInertia",   "CoupledMass",       "FastenerSheetRotation",
-    "LaminateTransverseShear", "MixedHybridDegree",    "PivotZeroThreshold", "ShellDrillingRule",
-    "ShellDrillingStiffness", "ShellNormalAngle",      "ShellTemperatureField", "WeightToMass"};
+    "AutoSingularityConstr",   "Bar2TorsionalInertia", "CoupledMass",           "FastenerSheetRotation",
+    "LaminateTransverseShear", "MixedHybridDegree",    "PivotZeroThreshold",    "ShellDrillingRule",
+    "ShellDrillingStiffness",  "ShellNormalAngle",     "ShellTemperatureField", "WeightToMass"};
 
 // The model parameter beside them, under this name in CacheKey::parameters with the value
 // input::offsetDefinitionName gives: ModelParams OffsetDefinition, where the mass of the offset elements is (the

@@ -1006,8 +1006,8 @@ elements::ElementPressure LoadVectorBuilder::elementPressureOf(const PressureRow
     return pressure;
 }
 
-void LoadVectorBuilder::checkThermalLoads(const elements::ElementTemperatures& temperatures,
-                                          base::DiagnosticSink& sink, bool takesRigidExpansion) const
+void LoadVectorBuilder::checkThermalLoads(const elements::ElementTemperatures& temperatures, base::DiagnosticSink& sink,
+                                          bool takesRigidExpansion) const
 {
     for (const AssemblyBatch& batch : m_set->batches())
         batch.family->checkThermalLoads(batch.view, temperatures, sink);

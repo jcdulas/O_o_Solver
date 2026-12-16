@@ -67,8 +67,8 @@ void appendFollowerStiffness(const ElementBatchView& view, std::int64_t elementR
                 base::Vec3 unit{};
                 unit[d] = 1.0;
                 // The change of the area vector when node j moves by the unit vector of component d.
-                const base::Vec3 change = shape.da[nodes[j]] * base::cross(unit, alongB) +
-                                          shape.db[nodes[j]] * base::cross(alongA, unit);
+                const base::Vec3 change =
+                    shape.da[nodes[j]] * base::cross(unit, alongB) + shape.db[nodes[j]] * base::cross(alongA, unit);
                 for (std::size_t i = 0; i < count; ++i)
                     for (std::size_t c = 0; c < 3; ++c)
                         stiffness[(3 * i + c) * size + 3 * j + d] += amplitude * shape.n[nodes[i]] * change[c];
@@ -82,8 +82,8 @@ void appendFollowerStiffness(const ElementBatchView& view, std::int64_t elementR
             base::Mat3 symmetric{};
             for (std::size_t c = 0; c < 3; ++c)
                 for (std::size_t d = 0; d < 3; ++d)
-                    symmetric(c, d) = 0.5 * (stiffness[(3 * i + c) * size + 3 * j + d] +
-                                             stiffness[(3 * j + d) * size + 3 * i + c]);
+                    symmetric(c, d) =
+                        0.5 * (stiffness[(3 * i + c) * size + 3 * j + d] + stiffness[(3 * j + d) * size + 3 * i + c]);
             const base::Mat3 turned = frames[i].transposed() * symmetric * frames[j];
             for (std::size_t c = 0; c < 3; ++c)
                 for (std::size_t d = 0; d < 3; ++d)

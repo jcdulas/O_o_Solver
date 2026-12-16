@@ -154,7 +154,7 @@ public:
         std::array<double, 3> direction{};
         std::string_view loadType;  // BeamDistributedLoad TYPE, empty for a pressure
         std::string_view scaleType; // BeamDistributedLoad SCALE, empty for a pressure
-        double x1 = 0.0; // BeamDistributedLoad X1, or the angle of an AxisymTractionLoad
+        double x1 = 0.0;            // BeamDistributedLoad X1, or the angle of an AxisymTractionLoad
         double x2 = 0.0;
         std::array<std::int32_t, 4>
             faceGrids{};        // a face of grid points (G4 0 for a triangle): PointsPressureLoad, or a solid's face

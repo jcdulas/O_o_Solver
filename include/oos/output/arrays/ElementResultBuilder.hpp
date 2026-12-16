@@ -186,8 +186,8 @@ private:
     // read on the first call), those of the discontinuity of each element (the shells and the continuum elements),
     // and the row of the model that gathers the latter (MODEL_DISCONTINUITY_TYPE).
     void appendStressDiscontinuityTables(std::int32_t subcase, const elements::NodalDisplacements& displacements,
-                                    const ElementOutputSelection& chosen, base::MemoryBudget& budget,
-                                    std::vector<ElementResultTable>& tables, base::ThreadPool* pool) const;
+                                         const ElementOutputSelection& chosen, base::MemoryBudget& budget,
+                                         std::vector<ElementResultTable>& tables, base::ThreadPool* pool) const;
 
     // What the tables of the stresses at the grid points and of their discontinuities read once for every case, on the
     // first request, shared by the copies of the builder: the shells around their grid points (the axes of every

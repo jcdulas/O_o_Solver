@@ -14,8 +14,8 @@ namespace oos::input
 // ("independent", "dependent", and for a RigidInterpolation the weighted legs), its components as a text of digits,
 // and the RigidInterpolation weight (null for the other cards). The optional column `alpha` is the thermal expansion
 // coefficient of the element (its ALPHA), repeated on each of its rows (null for a card that has none; absent from a
-// table of an earlier O_o_Model or built by hand): assembly::addRigidExpansion, or assembly::LoadVectorBuilder::checkThermalLoads
-// to refuse it in an analysis that does not compute the expansion.
+// table of an earlier O_o_Model or built by hand): assembly::addRigidExpansion, or
+// assembly::LoadVectorBuilder::checkThermalLoads to refuse it in an analysis that does not compute the expansion.
 //
 // Thread-safety: immutable; concurrent reads are safe. Ownership: owns the imported table (buffers borrowed).
 class RigidTable

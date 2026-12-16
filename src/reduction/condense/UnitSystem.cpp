@@ -2108,11 +2108,9 @@ linalg::SymmetricCsc UnitSystem::differentialStiffness(const UnitModel& model, c
                 std::vector<linalg::NodeDof> nodeDofs; // bounded by an element
                 elements.compute(
                     begin, end,
-                    [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                               elements::ElementMatrixBlock& block)
-                    {
-                        preload.appendDifferentialStiffness(batchIndex, batch, range, block);
-                    },
+                    [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch,
+                               elements::ElementRange range, elements::ElementMatrixBlock& block)
+                    { preload.appendDifferentialStiffness(batchIndex, batch, range, block); },
                     [&](const assembly::AssemblyBatch&, const elements::ElementMatrixBlock& block, std::size_t)
                     {
                         for (std::size_t e = 0; e < block.size(); ++e)

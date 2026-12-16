@@ -183,8 +183,7 @@ std::vector<double> planeForcesToDisplacementSystems(std::span<const double> for
     std::vector<double> values;
     for (std::size_t i = 0; i < cdFrames.size(); ++i)
     {
-        const base::Vec3 basic =
-            forces[2 * i] * firstPlaneAxis() + forces[2 * i + 1] * secondPlaneAxis(plane);
+        const base::Vec3 basic = forces[2 * i] * firstPlaneAxis() + forces[2 * i + 1] * secondPlaneAxis(plane);
         const base::Vec3 inFrame = cdFrames[i].transposed() * basic;
         values.insert(values.end(), inFrame.components.begin(), inFrame.components.end());
     }

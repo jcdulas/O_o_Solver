@@ -33,8 +33,8 @@ struct SolidRule
 // A rule on the parent tetrahedron (volume coordinates L2, L3, L4; weights summing to its volume 1/6) exact for
 // polynomials of total degree `degree` (1 to 5): the centroid for degree 1, the classic four-point rule
 // L = (0.5854102, 0.1381966, ...) for degree 2 (Zienkiewicz & Taylor vol. 1, table 8.3), an eight-point rule for
-// degree 3 (Felippa 2004; every weight positive), and for degrees 4 and 5 the conical product (collapsed-cube) rule of Stroud with
-// Gauss-Legendre points (Stroud, Approximate Calculation of Multiple Integrals, 1971, §2.7). Throws
+// degree 3 (Felippa 2004; every weight positive), and for degrees 4 and 5 the conical product (collapsed-cube) rule of
+// Stroud with Gauss-Legendre points (Stroud, Approximate Calculation of Multiple Integrals, 1971, §2.7). Throws
 // std::invalid_argument for another degree.
 [[nodiscard]] const SolidRule& tetrahedronRule(std::size_t degree);
 

@@ -1,8 +1,8 @@
 #include "oos/elements/shells/shellQuad4Drilling/ShellQuad4DrillingPlate.hpp"
-#include "oos/elements/shells/HigherOrderShapes.hpp"
 
 #include "oos/elements/core/IntegrationRules.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
+#include "oos/elements/shells/HigherOrderShapes.hpp"
 #include "oos/elements/shells/ShellDifferential.hpp"
 
 #include <cmath>

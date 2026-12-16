@@ -421,9 +421,9 @@ std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std
     }
     std::vector<PlaneState3D> states;
     const PlanePoint centrePoint = parentCentre(element.shape);
-    states.push_back(
-        stateOf(element, d, strainsAt(element, centre, centrePoint.xi, centrePoint.eta, q, alpha, hasModes),
-                changeAt(element, changes, centrePoint.xi, centrePoint.eta)));
+    states.push_back(stateOf(element, d,
+                             strainsAt(element, centre, centrePoint.xi, centrePoint.eta, q, alpha, hasModes),
+                             changeAt(element, changes, centrePoint.xi, centrePoint.eta)));
     if (element.shape == PlaneShape::Tria3)
         return states;
     const std::vector<PlanePoint> corners = parentCorners(element.shape);

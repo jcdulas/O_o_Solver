@@ -212,9 +212,9 @@ bool isSetDefined(const input::ModelSnapshot& snapshot, std::int32_t set)
 // The temperatures of a set: at each grid point, and of the elements that have their own.
 struct SetTemperatures
 {
-    std::vector<double> atGrid;                                 // per row of the node table
-    std::vector<OwnTemperature> ofElements;                     // by element ID, sorted
-    std::optional<std::int32_t> gridWithout;                    // a grid point without a temperature, if any
+    std::vector<double> atGrid;              // per row of the node table
+    std::vector<OwnTemperature> ofElements;  // by element ID, sorted
+    std::optional<std::int32_t> gridWithout; // a grid point without a temperature, if any
     double lowest = 0.0;
     double highest = 0.0;
 
@@ -514,9 +514,9 @@ public:
 
     [[nodiscard]] double temperatureOf(std::int32_t elementId, std::span<const std::int32_t> gridRows) const override
     {
-        const auto own = std::lower_bound(m_ofElements.begin(), m_ofElements.end(), elementId,
-                                          [](const OwnTemperature& entry, std::int32_t id)
-                                          { return entry.elementId < id; });
+        const auto own =
+            std::lower_bound(m_ofElements.begin(), m_ofElements.end(), elementId,
+                             [](const OwnTemperature& entry, std::int32_t id) { return entry.elementId < id; });
         // The second value of a line element is the change of its temperature along it; that of a shell is a gradient
         // through its thickness, of zero mean.
         if (own != m_ofElements.end() && own->elementId == elementId)

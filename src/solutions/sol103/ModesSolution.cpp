@@ -110,7 +110,8 @@ bool isSameSolve(const ModalSubcase& left, const ModalSubcase& right)
 {
     return left.subcase.spc == right.subcase.spc && left.subcase.mpc == right.subcase.mpc &&
            left.subcase.contact == right.subcase.contact && left.method.card == right.method.card &&
-           left.method.setId == right.method.setId && left.subcase.nonStructuralMass == right.subcase.nonStructuralMass &&
+           left.method.setId == right.method.setId &&
+           left.subcase.nonStructuralMass == right.subcase.nonStructuralMass &&
            left.preloadLabel() == right.preloadLabel();
 }
 
@@ -264,12 +265,12 @@ std::optional<StaticSubcase> prestressOf(const input::ModelSnapshot& snapshot, s
         return std::nullopt;
     if (selection.load && selection.constant && *selection.load != *selection.constant)
     {
-        sink.report(subcaseProblem(subcase.label, base::Severity::Error, "two-preloads",
-                                   base::concatenate({"StaticSubcaseSelection names the static subcases ",
-                                                      std::to_string(*selection.load), " and ",
-                                                      std::to_string(*selection.constant),
-                                                      " (the variant Preload) in a real eigenvalue analysis, which "
-                                                      "takes one prestress; keep one"})));
+        sink.report(subcaseProblem(
+            subcase.label, base::Severity::Error, "two-preloads",
+            base::concatenate({"StaticSubcaseSelection names the static subcases ", std::to_string(*selection.load),
+                               " and ", std::to_string(*selection.constant),
+                               " (the variant Preload) in a real eigenvalue analysis, which "
+                               "takes one prestress; keep one"})));
         return std::nullopt;
     }
     const base::EntityId label = selection.constant ? *selection.constant : *selection.load;
@@ -291,10 +292,11 @@ base::Diagnostic negativeEigenvaluesProblem(base::EntityId subcase, std::size_t 
                                "load"}));
     return subcaseProblem(
         subcase, base::Severity::Warning, "negative-eigenvalue",
-        base::concatenate({"the lowest eigenvalue is ", std::to_string(lowest), " (", std::to_string(count),
-                           " below zero): the stiffness is not positive semi-definite and their frequencies have no meaning; "
-                           "check the springs of negative stiffness, the direct matrices and the shape of the "
-                           "elements"}));
+        base::concatenate(
+            {"the lowest eigenvalue is ", std::to_string(lowest), " (", std::to_string(count),
+             " below zero): the stiffness is not positive semi-definite and their frequencies have no meaning; "
+             "check the springs of negative stiffness, the direct matrices and the shape of the "
+             "elements"}));
 }
 
 // The Bar2 with a torsional stiffness at a grid point that other Bar2 alone reach: their twist has no inertia there.
@@ -344,12 +346,13 @@ void reportBarsWithoutTorsionalInertia(const AnalysisModel& model, base::Diagnos
     diagnostic.code = "bar-without-torsional-inertia";
     diagnostic.card = std::string(BAR_CARD);
     diagnostic.id = first;
-    diagnostic.message = base::concatenate(
-        {std::to_string(count), " Bar2 (", std::to_string(first),
-         " first) are joined to other Bar2 alone: a Bar2 has no inertia about its own axis, the convention of the input "
-         "format, so the modes of their twist are missing; give Parameter;",
-         elements::BAR_TORSIONAL_INERTIA_PARAMETER, ";", elements::BAR_TORSIONAL_INERTIA_POLAR,
-         " for that of their sections, or use Beam2"});
+    diagnostic.message =
+        base::concatenate({std::to_string(count), " Bar2 (", std::to_string(first),
+                           " first) are joined to other Bar2 alone: a Bar2 has no inertia about its own axis, the "
+                           "convention of the input "
+                           "format, so the modes of their twist are missing; give Parameter;",
+                           elements::BAR_TORSIONAL_INERTIA_PARAMETER, ";", elements::BAR_TORSIONAL_INERTIA_POLAR,
+                           " for that of their sections, or use Beam2"});
     sink.report(std::move(diagnostic));
 }
 
@@ -879,8 +882,9 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         const EigenMethod& method = first.method;
         if (condensed)
         {
-            solveCondensedGroup(CondensedGroupContext{snapshot, model, *condensed, condensedPlans, spcSets, subcases, group,
-                                                      groupIndex, kernels, m_options, budget, sink, results, watch});
+            solveCondensedGroup(CondensedGroupContext{snapshot, model, *condensed, condensedPlans, spcSets, subcases,
+                                                      group, groupIndex, kernels, m_options, budget, sink, results,
+                                                      watch});
             continue;
         }
 

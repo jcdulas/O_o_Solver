@@ -244,7 +244,7 @@ void AxisymElement::computeMass(const ElementBatchView& view, ElementRange range
 }
 
 void AxisymElement::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
-                                     base::DiagnosticSink& sink) const
+                                      base::DiagnosticSink& sink) const
 {
     const Columns columns = Columns(view, m_hasProperty);
     for (std::int64_t row = 0; row < view.rowCount(); ++row)
@@ -269,19 +269,18 @@ void AxisymElement::checkThermalLoads(const ElementBatchView& view, const Elemen
 }
 
 void AxisymElement::computeThermalLoads(const ElementBatchView& view, ElementRange range,
-                                       const ElementTemperatures& temperatures, ElementVectorBlock& block) const
+                                        const ElementTemperatures& temperatures, ElementVectorBlock& block) const
 {
     const Columns columns = Columns(view, m_hasProperty);
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const Data data = resolve(view, columns, row).required();
-        const std::vector<double> changes =
-            resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
-                                     temperatures)
-                .required();
+        const std::vector<double> changes = resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds,
+                                                                     data.element.referenceTemperature, temperatures)
+                                                .required();
         const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
-        const std::vector<double> loads =
-            planeForcesToDisplacementSystems(axisymThermalLoads(data.element, changes), data.element.plane, data.cdFrames);
+        const std::vector<double> loads = planeForcesToDisplacementSystems(axisymThermalLoads(data.element, changes),
+                                                                           data.element.plane, data.cdFrames);
         block.append(row, dofs, loads);
     }
 }
@@ -360,9 +359,9 @@ void AxisymElement::recover(const ElementBatchView& view, ElementRange range, El
                 : resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
                                            *displacements.temperatures)
                       .required();
-        const std::vector<AxisymState> states =
-            axisymStates(data.element,
-                         planeDisplacementsOf(displacements, data.element.plane, data.gridRows, data.cdFrames), changes);
+        const std::vector<AxisymState> states = axisymStates(
+            data.element, planeDisplacementsOf(displacements, data.element.plane, data.gridRows, data.cdFrames),
+            changes);
         const std::int32_t elementId = view.elementId(row);
         for (std::size_t k = 0; k < states.size(); ++k)
         {

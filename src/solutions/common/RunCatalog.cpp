@@ -121,37 +121,14 @@ constexpr std::array<IgnoredParameter, 9> IGNORED_PARAMETERS{{
 // Every parameter an analysis of the solver reads, by its neutral name. A name missing here is told to the user as not
 // read (reportUnreadParameters): add the name of a parameter with the code that reads it.
 constexpr std::array<std::string_view, 30> READ_PARAMETERS{
-    "AccelUnitsFactor",
-    "AutoSingularityConstr",
-    "Bar2TorsionalInertia",
-    "CoupledMass",
-    "DofSetPrint",
-    "ElementFormulation",
-    "FastenerAuxiliaryPoints",
-    "FastenerSheetRotation",
-    "FollowerStiffness",
-    "GeometryDeclarations",
-    "InertiaRelief",
-    "LaminateTransverseShear",
-    "MaxDiagonalRatio",
-    "MixedHybridDegree",
-    "MixedHybridDegreeAdaptation",
-    "NoCompositeStress",
-    "PivotZeroThreshold",
-    "PrintSingularities",
-    "ShellDrillingRule",
-    "ShellDrillingStiffness",
-    "ShellNormalAngle",
-    "ShellTemperatureField",
-    "SingularityBailOut",
-    "StrengthRatioCompositeStress",
-    "TrimRedundantRule",
-    "WeightReferenceNode",
-    "WeightToMass",
+    "AccelUnitsFactor", "AutoSingularityConstr", "Bar2TorsionalInertia", "CoupledMass", "DofSetPrint",
+    "ElementFormulation", "FastenerAuxiliaryPoints", "FastenerSheetRotation", "FollowerStiffness",
+    "GeometryDeclarations", "InertiaRelief", "LaminateTransverseShear", "MaxDiagonalRatio", "MixedHybridDegree",
+    "MixedHybridDegreeAdaptation", "NoCompositeStress", "PivotZeroThreshold", "PrintSingularities", "ShellDrillingRule",
+    "ShellDrillingStiffness", "ShellNormalAngle", "ShellTemperatureField", "SingularityBailOut",
+    "StrengthRatioCompositeStress", "TrimRedundantRule", "WeightReferenceNode", "WeightToMass",
     // The requests of result files, which the programs that write them read.
-    "PostprocessorVersion",
-    "PostprocessorPlus",
-    "GeometryUnit"};
+    "PostprocessorVersion", "PostprocessorPlus", "GeometryUnit"};
 static_assert(std::is_sorted(READ_PARAMETERS.begin(), READ_PARAMETERS.end() - 3));
 // The parameter that chooses the formulation of one card: <card>Formulation.
 constexpr std::string_view FORMULATION_SUFFIX = "Formulation";
@@ -185,7 +162,8 @@ void reportUnreadParameters(const base::DictionaryView& names, std::vector<base:
     diagnostic.code = "parameter-not-read";
     diagnostic.card = "Parameter";
     diagnostic.message = base::concatenate({"no analysis reads these parameters of the model, which change nothing (",
-                                            std::to_string(unread.size()), "): ", list, "; check that the results do not count on one of them"});
+                                            std::to_string(unread.size()), "): ", list,
+                                            "; check that the results do not count on one of them"});
     ignored.push_back(std::move(diagnostic));
 }
 
@@ -235,9 +213,8 @@ void reportUnreadSelections(const base::ContractReader& subcases, AnalysisKind a
         diagnostic.code = "selection-not-read";
         diagnostic.card = "SubcaseStart";
         diagnostic.field = selection.column;
-        diagnostic.message =
-            base::concatenate({"the selection ", selection.command, " changes nothing in ", analysisName, ": only ",
-                               selection.readers, " read it"});
+        diagnostic.message = base::concatenate({"the selection ", selection.command, " changes nothing in ",
+                                                analysisName, ": only ", selection.readers, " read it"});
         ignored.push_back(std::move(diagnostic));
     }
 }
