@@ -98,7 +98,7 @@ Matrix followerPressure(const ShellReferenceElement& re, const ShellElementDefin
     for (std::size_t q = 0; q < re.points.size(); ++q)
     {
         const PointGeometry g = volumeGeometry(def, n1, q);
-        const double pw = pressure(g) * re.weights[q];
+        const double pw = pressure(q) * re.weights[q];
         if (pw == 0.0)
             continue;
         for (std::size_t i = 0; i < n1; ++i)

@@ -36,33 +36,27 @@ Resolution<SolidNodes> resolveSolidNodes(const ElementBatchView& view, const Sol
     const std::size_t cornerCount = solidCornerCount(shapes.linear);
     const std::size_t fullCount = solidNodeCount(shapes.quadratic);
 
-    // Which mid-side nodes are given: all or none (the element comment says why).
-    std::size_t middleCount = 0;
-    std::size_t firstAbsent = fullCount;
+    std::size_t middleCount = 0; // the mid-side nodes given
     for (std::size_t i = cornerCount; i < fullCount; ++i)
-    {
-        if (i < ids.size() && ids[i] != ABSENT_NODE_ID)
-            ++middleCount;
-        else if (firstAbsent == fullCount)
-            firstAbsent = i;
-    }
-    const std::size_t edgeCount = fullCount - cornerCount;
-    if (middleCount != 0 && middleCount != edgeCount)
-        return Result::failure(elementProblem(
-            view, row, problem_code::UNSUPPORTED_FIELD, fieldOf(firstAbsent),
-            base::concatenate({"expected all ", std::to_string(edgeCount), " mid-side nodes or none, found ",
-                               std::to_string(middleCount),
-                               "; an element with some of its mid-side nodes is not supported yet: give all of them "
-                               "or none"})));
+        middleCount += i < ids.size() && ids[i] != ABSENT_NODE_ID ? 1 : 0;
 
     SolidNodes nodes;
     nodes.shape = middleCount == 0 ? shapes.linear : shapes.quadratic;
     nodes.count = solidNodeCount(nodes.shape);
+    nodes.hasAbsent = middleCount != 0 && middleCount != fullCount - cornerCount;
+    for (const SolidEdge& edge : solidEdges(nodes.shape))
+        if (edge.middle < nodes.count)
+            nodes.ends[edge.middle] = {edge.first, edge.second};
     const std::int64_t nodeTableRows = view.snapshot().nodes().rowCount();
     const bool isRowValid = connectivity.valid.isValid(row);
     for (std::size_t i = 0; i < nodes.count; ++i)
     {
         const std::int32_t id = i < ids.size() ? ids[i] : ABSENT_NODE_ID;
+        if (id == ABSENT_NODE_ID && nodes.hasAbsent && i >= cornerCount)
+        {
+            nodes.rows[i] = SolidNodes::ABSENT_ROW;
+            continue;
+        }
         // A null row of nodesRows does not say which grid point is unknown: the IDs tell it.
         const bool isKnown = isRowValid && i < rows.size() ? rows[i] >= 0 && rows[i] < nodeTableRows
                                                            : view.index().points().findGrid(id).has_value();
@@ -87,6 +81,13 @@ Resolution<SolidNodes> resolveSolidNodes(const ElementBatchView& view, const Sol
              "different snapshots: take every table of the snapshot from one model"}));
     for (std::size_t i = 0; i < nodes.count; ++i)
     {
+        if (nodes.isAbsent(i))
+        {
+            // Its corners come before it.
+            nodes.positions[i] = 0.5 * (nodes.positions[nodes.ends[i][0]] + nodes.positions[nodes.ends[i][1]]);
+            nodes.cdFrames[i] = base::Mat3::identity();
+            continue;
+        }
         const std::int32_t gridRow = checkedGridRow(view, rows[i], nodes.ids[i]);
         nodes.rows[i] = gridRow;
         nodes.positions[i] = view.positionInBasic(gridRow);

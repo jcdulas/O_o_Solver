@@ -126,15 +126,128 @@ void formulate(SolidFormulation formulation, const SolidElementData& data, Solid
     return data.section.axes.transposed() * data.nodes.cdFrames[node];
 }
 
-// The three translation DOFs of every node.
+// The three translation DOFs of every node the element has.
 [[nodiscard]] std::vector<ElementDof> translationDofs(const SolidNodes& nodes)
 {
     std::vector<ElementDof> dofs;
     dofs.reserve(3 * nodes.count);
     for (std::size_t a = 0; a < nodes.count; ++a)
-        for (int c = 1; c <= 3; ++c)
-            dofs.push_back(ElementDof::grid(nodes.rows[a], c));
+        if (!nodes.isAbsent(a))
+            for (int c = 1; c <= 3; ++c)
+                dofs.push_back(ElementDof::grid(nodes.rows[a], c));
     return dofs;
+}
+
+// How the motion of a node follows those of the nodes the element has, u_a = Σ M·u_b, each in its displacement system:
+// itself, or for an absent mid-side node half of each corner of its edge turned into the basic system. `place`: the
+// node b among those of translationDofs.
+struct NodeShare
+{
+    std::size_t place = 0;
+    base::Mat3 motion = base::Mat3::identity();
+};
+struct NodeShares
+{
+    std::size_t count = 0;
+    std::array<NodeShare, 2> terms;
+};
+[[nodiscard]] std::array<NodeShares, MAX_SOLID_NODES> sharesOf(const SolidNodes& nodes)
+{
+    std::array<std::size_t, MAX_SOLID_NODES> places{};
+    std::size_t next = 0;
+    for (std::size_t a = 0; a < nodes.count; ++a)
+        if (!nodes.isAbsent(a))
+            places[a] = next++;
+    std::array<NodeShares, MAX_SOLID_NODES> shares{};
+    for (std::size_t a = 0; a < nodes.count; ++a)
+    {
+        if (!nodes.isAbsent(a))
+        {
+            shares[a].count = 1;
+            shares[a].terms[0].place = places[a];
+            continue;
+        }
+        for (const std::size_t end : nodes.ends[a])
+            shares[a].terms[shares[a].count++] = {places[end], 0.5 * nodes.cdFrames[end]};
+    }
+    return shares;
+}
+
+// Appends a matrix of every node of the shape (3n × 3n, in the displacement systems) on the nodes the element has:
+// K' = Pᵀ·K·P, P the motion of the absent ones (sharesOf).
+void appendOnNodes(ElementMatrixBlock& block, std::int64_t row, const SolidNodes& nodes,
+                   const std::vector<double>& values)
+{
+    const std::vector<ElementDof> dofs = translationDofs(nodes);
+    if (!nodes.hasAbsent)
+    {
+        block.append(row, dofs, values);
+        return;
+    }
+    const std::array<NodeShares, MAX_SOLID_NODES> shares = sharesOf(nodes);
+    const std::size_t full = 3 * nodes.count;
+    const std::size_t size = dofs.size();
+    std::vector<double> reduced(size * size, 0.0);
+    for (std::size_t a = 0; a < nodes.count; ++a)
+        for (std::size_t b = 0; b < nodes.count; ++b)
+        {
+            base::Mat3 term;
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    term(i, j) = values[(3 * a + i) * full + 3 * b + j];
+            for (std::size_t p = 0; p < shares[a].count; ++p)
+                for (std::size_t q = 0; q < shares[b].count; ++q)
+                {
+                    const NodeShare& left = shares[a].terms[p];
+                    const NodeShare& right = shares[b].terms[q];
+                    const base::Mat3 carried = left.motion.transposed() * term * right.motion;
+                    for (std::size_t i = 0; i < 3; ++i)
+                        for (std::size_t j = 0; j < 3; ++j)
+                            reduced[(3 * left.place + i) * size + 3 * right.place + j] += carried(i, j);
+                }
+        }
+    block.append(row, dofs, reduced);
+}
+
+// The same for the forces on every node (3n values): f' = Pᵀ·f.
+void appendOnNodes(ElementVectorBlock& block, std::int64_t row, const SolidNodes& nodes,
+                   const std::vector<double>& values)
+{
+    const std::vector<ElementDof> dofs = translationDofs(nodes);
+    if (!nodes.hasAbsent)
+    {
+        block.append(row, dofs, values);
+        return;
+    }
+    const std::array<NodeShares, MAX_SOLID_NODES> shares = sharesOf(nodes);
+    std::vector<double> reduced(dofs.size(), 0.0);
+    for (std::size_t a = 0; a < nodes.count; ++a)
+        for (std::size_t p = 0; p < shares[a].count; ++p)
+        {
+            const NodeShare& share = shares[a].terms[p];
+            const base::Vec3 force =
+                share.motion.transposed() * base::Vec3{values[3 * a], values[3 * a + 1], values[3 * a + 2]};
+            for (std::size_t i = 0; i < 3; ++i)
+                reduced[3 * share.place + i] += force[i];
+        }
+    block.append(row, dofs, reduced);
+}
+
+// The displacement of node a in its displacement system: that of its grid point, or of the middle of its edge.
+[[nodiscard]] base::Vec3 displacementOf(const SolidNodes& nodes, std::size_t a, const NodalDisplacements& displacements)
+{
+    const auto ofGrid = [&](std::size_t node)
+    {
+        base::Vec3 cd{};
+        for (std::size_t i = 0; i < 3; ++i)
+            cd[i] = displacements.valueAt(ElementDof::grid(nodes.rows[node], static_cast<int>(i) + 1));
+        return cd;
+    };
+    if (!nodes.isAbsent(a))
+        return ofGrid(a);
+    const std::size_t first = nodes.ends[a][0];
+    const std::size_t second = nodes.ends[a][1];
+    return 0.5 * (nodes.cdFrames[first] * ofGrid(first) + nodes.cdFrames[second] * ofGrid(second));
 }
 
 // K_CD = Tᵀ·K·T, block by block, into `values` (row-major, 3n × 3n).
@@ -175,6 +288,12 @@ using NodeTemperatureChanges = std::array<double, MAX_SOLID_NODES>;
         return Result::success(changes);
     for (std::size_t a = 0; a < data.nodes.count; ++a)
     {
+        if (data.nodes.isAbsent(a))
+        {
+            // Its corners come before it.
+            changes[a] = 0.5 * (changes[data.nodes.ends[a][0]] + changes[data.nodes.ends[a][1]]);
+            continue;
+        }
         const std::int32_t node = data.nodes.rows[a];
         const std::optional<double> load = temperatures.load.atGridRow(node);
         if (!load)
@@ -400,18 +519,63 @@ void SolidElementKernel::computeStiffness(const ElementBatchView& view, ElementR
         const SolidElementData data = resolve(view, columns, row).required();
         formulate(m_formulation, data, SolidResponseParts::Stiffness, *response);
         toDisplacementSystems(data, response->stiffness, values);
-        block.append(row, translationDofs(data.nodes), values);
+        appendOnNodes(block, row, data.nodes, values);
     }
 }
 
 namespace
 {
+
+// The mass of an element without some of its mid-side nodes, from the scalar mass of every node of its shape: reduced
+// to the nodes it has (half of an absent one to each corner of its edge), then lumped on them, so that a lumped mass
+// stays diagonal.
+void appendReducedMass(std::int64_t row, const SolidElementData& data, const MassOptions& options,
+                       ElementMatrixBlock& block, const SolidMatrix& scalar)
+{
+    const SolidNodes& nodes = data.nodes;
+    const std::array<NodeShares, MAX_SOLID_NODES> shares = sharesOf(nodes);
+    std::vector<base::Vec3> positions; // of the nodes the element has
+    std::vector<base::Mat3> frames;
+    for (std::size_t a = 0; a < nodes.count; ++a)
+        if (!nodes.isAbsent(a))
+        {
+            positions.push_back(data.positionsInMaterialSystem()[a]);
+            frames.push_back(nodes.cdFrames[a]);
+        }
+    const std::size_t n = positions.size();
+    const auto reduced = std::make_unique<SolidMatrix>();
+    reduced->reset(n);
+    for (std::size_t a = 0; a < nodes.count; ++a)
+        for (std::size_t b = 0; b < nodes.count; ++b)
+            for (std::size_t p = 0; p < shares[a].count; ++p)
+                for (std::size_t q = 0; q < shares[b].count; ++q)
+                    (*reduced)(shares[a].terms[p].place, shares[b].terms[q].place) +=
+                        scalar(a, b) / static_cast<double>(shares[a].count * shares[b].count);
+    if (options.formulation == MassFormulation::Lumped)
+        lumpSolidMass(*reduced, positions);
+    std::vector<double> values(9 * n * n, 0.0);
+    for (std::size_t a = 0; a < n; ++a)
+        for (std::size_t b = 0; b < n; ++b)
+        {
+            const base::Mat3 term = (*reduced)(a, b) * (frames[a].transposed() * frames[b]);
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    values[(3 * a + i) * 3 * n + 3 * b + j] = term(i, j);
+        }
+    block.append(row, translationDofs(nodes), values);
+}
+
 void appendMass(std::int64_t row, const SolidElementData& data, double density, const MassOptions& options,
                 ElementMatrixBlock& block, SolidMatrix& scalar, SolidMatrix& mass, std::vector<double>& values)
 {
     const std::size_t n = data.nodes.count;
     buildScalarMass(data.nodes.shape, data.positionsInMaterialSystem(), density, solidMassRule(data.nodes.shape),
                     scalar);
+    if (data.nodes.hasAbsent)
+    {
+        appendReducedMass(row, data, options, block, scalar);
+        return;
+    }
     if (options.formulation == MassFormulation::Lumped)
         lumpSolidMass(scalar, data.positionsInMaterialSystem());
     mass.reset(3 * n);
@@ -470,7 +634,7 @@ bool SolidElementKernel::stiffnessFieldDerivative(const ElementBatchView& view, 
     }
     std::vector<double> values;
     toDisplacementSystems(data, response->stiffness, values);
-    block.append(row, translationDofs(data.nodes), values);
+    appendOnNodes(block, row, data.nodes, values);
     return true;
 }
 
@@ -479,7 +643,7 @@ bool SolidElementKernel::massFieldDerivative(const ElementBatchView& view, std::
 {
     if (field.card == "IsoMat" && (field.column == "youngsModulus" || field.column == "poissonRatio"))
         return true; // fixed geometry: the classic mass depends only on density
-    if ((field.card != "IsoMat" && field.card != "AnisoMat3D") || field.column != "density")
+    if ((field.card != "IsoMat" && field.card != "AnisoMat3D" && field.card != "OrthoMat3D") || field.column != "density")
         return false;
     const auto data = resolve(view, Columns(view), row).required();
     if (field.id != data.section.materialId)
@@ -536,10 +700,7 @@ void SolidElementKernel::recoverOutputs(const ElementBatchView& view, ElementRan
         formulate(m_formulation, data, SolidResponseParts::Recovery, *response);
         for (std::size_t a = 0; a < data.nodes.count; ++a)
         {
-            base::Vec3 cd{};
-            for (std::size_t i = 0; i < 3; ++i)
-                cd[i] = displacements.valueAt(ElementDof::grid(data.nodes.rows[a], static_cast<int>(i) + 1));
-            const base::Vec3 material = toMaterialSystem(data, a) * cd;
+            const base::Vec3 material = toMaterialSystem(data, a) * displacementOf(data.nodes, a, displacements);
             for (std::size_t i = 0; i < 3; ++i)
                 u[3 * a + i] = material[i];
         }
@@ -596,6 +757,7 @@ bool SolidElementKernel::recoverySlopesOfOutputs(const ElementBatchView& view, s
     std::array<base::Mat3, MAX_SOLID_NODES> toMaterial{};
     for (std::size_t a = 0; a < data.nodes.count; ++a)
         toMaterial[a] = toMaterialSystem(data, a);
+    const std::array<NodeShares, MAX_SOLID_NODES> shares = sharesOf(data.nodes);
     const std::size_t corners = solidCornerCount(data.nodes.shape);
     for (std::size_t k = 0; k < outputs.size(); ++k)
     {
@@ -612,13 +774,25 @@ bool SolidElementKernel::recoverySlopesOfOutputs(const ElementBatchView& view, s
             {
                 const std::span<double> slope = outputSlopes.slopes(r, c);
                 for (std::size_t a = 0; a < data.nodes.count; ++a)
+                {
+                    base::Vec3 ofNode{}; // along the displacement system of the node
                     for (std::size_t j = 0; j < 3; ++j)
-                    {
-                        double sum = 0.0;
                         for (std::size_t i = 0; i < 3; ++i)
-                            sum += op(c, 3 * a + i) * toMaterial[a](i, j);
-                        slope[3 * a + j] = sum;
+                            ofNode[j] += op(c, 3 * a + i) * toMaterial[a](i, j);
+                    if (!data.nodes.hasAbsent)
+                    {
+                        for (std::size_t j = 0; j < 3; ++j)
+                            slope[3 * a + j] = ofNode[j];
+                        continue;
                     }
+                    for (std::size_t p = 0; p < shares[a].count; ++p)
+                    {
+                        const NodeShare& share = shares[a].terms[p];
+                        const base::Vec3 carried = share.motion.transposed() * ofNode;
+                        for (std::size_t j = 0; j < 3; ++j)
+                            slope[3 * share.place + j] += carried[j];
+                    }
+                }
             }
         }
     }
@@ -652,7 +826,7 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         auto data = resolve(view, columns, row).required();
-        if (field != nullptr && (field->card == "IsoMat" || field->card == "AnisoMat3D") &&
+        if (field != nullptr && (field->card == "IsoMat" || field->card == "AnisoMat3D" || field->card == "OrthoMat3D") &&
             field->column == "density" && field->id == data.section.materialId)
             continue;
         // The recovery of the formulation, made before a designed constant replaces the elasticity below: its strains
@@ -686,10 +860,7 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
         }
         for (std::size_t a = 0; a < data.nodes.count; ++a)
         {
-            base::Vec3 cd{};
-            for (std::size_t i = 0; i < 3; ++i)
-                cd[i] = preload.valueAt(ElementDof::grid(data.nodes.rows[a], static_cast<int>(i) + 1));
-            const base::Vec3 material = toMaterialSystem(data, a) * cd;
+            const base::Vec3 material = toMaterialSystem(data, a) * displacementOf(data.nodes, a, preload);
             for (std::size_t i = 0; i < 3; ++i)
                 u[3 * a + i] = material[i];
         }
@@ -713,7 +884,7 @@ bool SolidElementKernel::differential(const ElementBatchView& view, ElementRange
         buildInitialStressStiffness(data.nodes.shape, data.positionsInMaterialSystem(),
                                     std::span<const Voigt6>(stresses.data(), rule.count), rule, *differential);
         toDisplacementSystems(data, *differential, values);
-        block.append(row, translationDofs(data.nodes), values);
+        appendOnNodes(block, row, data.nodes, values);
     }
     return true;
 }
@@ -762,18 +933,45 @@ void SolidElementKernel::computePressureLoads(const ElementBatchView& view, std:
             pressure.cornerPressures);
         dofs.clear();
         values.clear();
-        for (std::size_t k = 0; k < loads.count; ++k)
+        const auto add = [&](std::size_t node, const base::Vec3& force)
         {
-            const std::size_t node = loads.nodes[k];
-            const base::Vec3 cd = data.nodes.cdFrames[node].transposed() * loads.forces[k];
+            const base::Vec3 cd = data.nodes.cdFrames[node].transposed() * force;
             for (int c = 1; c <= 3; ++c)
             {
                 dofs.push_back(ElementDof::grid(data.nodes.rows[node], c));
                 values.push_back(cd[static_cast<std::size_t>(c - 1)]);
             }
+        };
+        for (std::size_t k = 0; k < loads.count; ++k)
+        {
+            const std::size_t node = loads.nodes[k];
+            if (!data.nodes.isAbsent(node))
+                add(node, loads.forces[k]);
+            else
+                for (const std::size_t end : data.nodes.ends[node])
+                    add(end, 0.5 * loads.forces[k]);
         }
         block.append(pressure.elementRow, dofs, values);
     }
+}
+
+std::optional<PressureSurface> SolidElementKernel::pressureSurfaceOf(const ElementBatchView& view,
+                                                                     const ElementPressure& pressure) const
+{
+    const Columns columns(view);
+    const SolidElementData data = resolve(view, columns, pressure.elementRow).required();
+    const std::optional<SolidFaceNodes> face = findSolidFace(data.nodes.shape, data.nodes.ids, pressure.faceNodes);
+    if (!face)
+        return std::nullopt;
+    PressureSurface surface;
+    surface.cornerCount = face->cornerCount;
+    surface.nodeCount = face->count;
+    for (std::size_t k = 0; k < face->count; ++k)
+        surface.gridRows[k] = data.nodes.rows[face->nodes[k]];
+    // A positive pressure acts against the outward normal.
+    const std::span<const base::Vec3> positions(data.nodes.positions.data(), data.nodes.count);
+    surface.side = isSolidFaceOutward(data.nodes.shape, positions, *face) ? -1.0 : 1.0;
+    return surface;
 }
 
 void SolidElementKernel::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
@@ -879,7 +1077,7 @@ void SolidElementKernel::computeThermalLoads(const ElementBatchView& view, Eleme
             for (std::size_t i = 0; i < 3; ++i)
                 values[3 * a + i] = cd[i];
         }
-        block.append(row, translationDofs(data.nodes), values);
+        appendOnNodes(block, row, data.nodes, values);
     }
 }
 

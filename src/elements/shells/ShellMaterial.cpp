@@ -89,8 +89,7 @@ constexpr double READER_BLANK_TRANSVERSE_SHEAR = 1.0e8;
                            "tables"}));
 }
 
-[[nodiscard]] ShellMaterial isoMatMaterial(const ShellMaterialColumns& columns, std::int32_t matId, std::int32_t row,
-                                           const IsotropicMaterial& isotropic)
+[[nodiscard]] ShellMaterial isoMatMaterial(std::int32_t matId, const IsotropicMaterial& isotropic)
 {
     ShellMaterial material;
     material.matId = matId;
@@ -101,11 +100,8 @@ constexpr double READER_BLANK_TRANSVERSE_SHEAR = 1.0e8;
     material.transverseShear = {isotropic.shearModulus, isotropic.shearModulus};
     material.inPlaneShearModulus = isotropic.shearModulus;
     material.density = isotropic.density;
-    const double alpha = columns.isExpansionGiven.isValid(row) ? columns.expansion[static_cast<std::size_t>(row)] : 0.0;
-    material.expansion = {alpha, alpha, 0.0};
-    material.referenceTemperature = columns.isReferenceTemperatureGiven.isValid(row)
-                                        ? columns.referenceTemperature[static_cast<std::size_t>(row)]
-                                        : 0.0;
+    material.expansion = {isotropic.expansion, isotropic.expansion, 0.0};
+    material.referenceTemperature = isotropic.referenceTemperature;
     material.e1 = isotropic.youngModulus;
     material.e2 = isotropic.youngModulus;
     material.g12 = isotropic.shearModulus;
@@ -199,14 +195,6 @@ constexpr double READER_BLANK_TRANSVERSE_SHEAR = 1.0e8;
 ShellMaterialColumns::ShellMaterialColumns(const ElementBatchView& view) : isotropic(view)
 {
     const input::ModelSnapshot& snapshot = view.snapshot();
-    if (snapshot.hasTable(input::TableRole::Materials))
-    {
-        const base::ContractReader& materials = snapshot.materials().reader();
-        expansion = materials.values<double>("a", base::NullPolicy::Allow);
-        referenceTemperature = materials.values<double>("referenceTemperature", base::NullPolicy::Allow);
-        isExpansionGiven = materials.validity("a");
-        isReferenceTemperatureGiven = materials.validity("referenceTemperature");
-    }
     anisoMat2D = snapshot.findMaterialCardTable("AnisoMat2D");
     orthoMat2D = snapshot.findMaterialCardTable("OrthoMat2D");
 }
@@ -228,7 +216,7 @@ Resolution<ShellMaterial> resolveShellMaterial(const ElementBatchView& view, con
             resolveIsotropicMaterial(view, columns.isotropic, row, matId, matIdField.c_str());
         if (!isotropic)
             return Result::failure(std::move(isotropic.problem));
-        return Result::success(isoMatMaterial(columns, matId, *materialRow, *isotropic.value));
+        return Result::success(isoMatMaterial(matId, *isotropic.value));
     }
     if (type == "AnisoMat2D" || type == "OrthoMat2D")
     {

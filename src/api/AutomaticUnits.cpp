@@ -11,6 +11,7 @@
 #include "oos/input/contract/GroupContracts.hpp"
 #include "oos/reduction/units/DissectionUnits.hpp"
 #include "oos/reduction/units/Regrouping.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 
 #include <algorithm>
@@ -57,6 +58,37 @@ std::uint64_t automaticUnitBytes(std::uint64_t memoryBytes, std::size_t threads)
     return std::max(MIN_AUTOMATIC_UNIT_BYTES, memoryBytes / AUTOMATIC_UNIT_MEMORY_DIVISOR / count);
 }
 
+namespace
+{
+
+// The planner of a model with temperature-dependent materials, with the snapshot it reads: the units come from the
+// structure of the stiffness, whatever the temperature. An analysis, which runs on another snapshot, does not take it.
+struct PlannerOfOwnSnapshot
+{
+    PlannerOfOwnSnapshot(input::ModelSnapshot own, std::uint64_t memoryBytes, std::shared_ptr<base::ThreadPool> pool,
+                         solutions::AnalysisKind analysis)
+        : snapshot(std::move(own)), kept(snapshot, memoryBytes, std::move(pool), analysis)
+    {
+    }
+    input::ModelSnapshot snapshot;
+    KeptPlanner kept;
+};
+
+std::shared_ptr<const KeptPlanner> makePlanner(const input::ModelSnapshot& snapshot, std::uint64_t memoryBytes,
+                                               std::shared_ptr<base::ThreadPool> pool)
+{
+    const solutions::AnalysisKind analysis = unitAnalysisOf(snapshot);
+    if (std::optional<input::ModelSnapshot> marked = solutions::withMaterialsOfCards(snapshot))
+    {
+        const auto holder =
+            std::make_shared<const PlannerOfOwnSnapshot>(std::move(*marked), memoryBytes, std::move(pool), analysis);
+        return {holder, &holder->kept};
+    }
+    return std::make_shared<const KeptPlanner>(snapshot, memoryBytes, std::move(pool), analysis);
+}
+
+} // namespace
+
 AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const AutomaticUnitSettings& settings)
 {
     for (const input::TableRole role : UNIT_TABLES)
@@ -80,7 +112,7 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
 
     // The planner is kept for the first analysis of the model of its kind (KeptPlanner): its analysis model is the
     // costly part of the making of the units.
-    const auto kept = std::make_shared<KeptPlanner>(snapshot, memoryBytes, std::move(pool), unitAnalysisOf(snapshot));
+    const std::shared_ptr<const KeptPlanner> kept = makePlanner(snapshot, memoryBytes, std::move(pool));
     m_planner = kept;
     const solutions::CondensationPlanner& planner = kept->planner;
     const reduction::UnitSet components = reduction::UnitSet::fromComponents(snapshot.units());

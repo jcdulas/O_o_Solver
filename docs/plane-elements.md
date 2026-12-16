@@ -80,8 +80,16 @@ $\sqrt{\tfrac12[(\sigma_x-\sigma_y)^2+(\sigma_y-\sigma_z)^2+(\sigma_z-\sigma_x)^
 $\tfrac{\sqrt2}{3}\sqrt{(\varepsilon_x-\varepsilon_y)^2+(\varepsilon_y-\varepsilon_z)^2+(\varepsilon_z-\varepsilon_x)^2+\tfrac32\gamma^2}$
 for the strains. No forces.
 
-Not yet: thermal loads, pressures on the edges, differential stiffness, an anisotropic material. Each is refused with
-its diagnostic.
+**Thermal loads.** The temperature changes of the grids, the load less the initial or the reference temperature, carried
+over the element by its functions, give the free strain $\boldsymbol\varepsilon_0=\alpha\,\Delta T\,(1,1,0)$ in plane
+stress and $(1+\nu)\,\alpha\,\Delta T\,(1,1,0)$ in plane strain, the normal strain held. The loads are
+$\int B^T D\,\boldsymbol\varepsilon_0\,t\,dA$, less $K_{u\alpha}K_{\alpha\alpha}^{-1}$ times those of the incompatible
+modes; the stresses are $D(\boldsymbol\varepsilon-\boldsymbol\varepsilon_0)$, with
+$\sigma_n=\nu(\sigma_a+\sigma_b)-E\alpha\Delta T$ in plane strain, and the strains are the total ones. A free element of
+any shape has no stress under a uniform change.
+
+Not yet: element-wise temperatures (`PlateTemperatureLoad`), pressures on the edges (give their forces at the grids),
+differential stiffness, an anisotropic material. Each is refused with its diagnostic.
 
 ## 7. Measured
 

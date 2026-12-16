@@ -73,9 +73,13 @@ or load nothing without a word, so the run stops before solving:
 A set that a `LoadCombination` combines follows the same rule. A load set that only enforced displacements define is
 a defined set. In a run with superelements, each model defines the sets its own subcases select.
 
-Two forms of a load are refused rather than applied as something else: a `FacePressureLoad` written as a line load
-(`load-unsupported`), and a thermal load on a model whose rigid elements give a thermal expansion coefficient
-(`rigid-expansion-unsupported`; without a thermal load the coefficient plays no part).
+A `FacePressureLoad` written as a line load is refused rather than applied as something else (`load-unsupported`).
+
+A rigid element with a thermal expansion coefficient (`alphaCoefficient`, `referenceTemperature`) grows under a thermal
+load: each arm, from its first independent point, by α·ΔT times its length, ΔT the mean of the temperatures of its two
+ends less the initial or the reference temperature. An assembly of one coefficient then expands without stress through
+its rigid elements. The condensed path, the aeroelastic trim, superelements and the gradients of a design do not compute
+it and refuse it (`rigid-expansion-unsupported`).
 
 The checks are in `wasm/test/cases/review-assembly.mjs`.
 

@@ -40,6 +40,12 @@ void ShellQuad4DrillingElement::computePressureLoads(const ElementBatchView& vie
     }
 }
 
+std::optional<PressureSurface> ShellQuad4DrillingElement::pressureSurfaceOf(const ElementBatchView& view,
+                                                     const ElementPressure& pressure) const
+{
+    return shellPressureSurface(view, pressure.elementRow, 4, 4);
+}
+
 void ShellQuad4DrillingElement::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                                          base::DiagnosticSink& sink) const
 {

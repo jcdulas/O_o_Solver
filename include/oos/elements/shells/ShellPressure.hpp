@@ -31,4 +31,9 @@ struct PressureDirection
 void checkShellPressures(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                          base::DiagnosticSink& sink);
 
+// The surface of the shell of batch row `row`, through its grid points (the offset ZOFFS left out, as the loads of a
+// pressure are taken by default), a positive pressure along the normal of G1, G2, G3 (PressureSurface).
+[[nodiscard]] PressureSurface shellPressureSurface(const ElementBatchView& view, std::int64_t row,
+                                                   std::size_t cornerCount, std::size_t nodeCount);
+
 } // namespace oos::elements

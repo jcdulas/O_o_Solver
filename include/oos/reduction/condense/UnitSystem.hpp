@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
@@ -314,11 +315,11 @@ public:
     [[nodiscard]] linalg::SymbolicFactor interiorSymbolic(base::MemoryBudget& budget) const;
     // The differential stiffness K_d of the unit's elements under a preload (SOL 105: the differential stiffness of a
     // condensed unit is reduced with the same basis), on the equations as matrix(): each element's
-    // ElementFamily::computeDifferentialStiffness from the g-set preload, assembled on the unit's points in the
+    // PreloadOnElements::appendDifferentialStiffness from the g-set preload, assembled on the unit's points in the
     // model's order, its relations eliminated and its spiders absorbed as the stiffness. `model` and `description` must
     // be those the unit was built from. Throws as the assembly, MemoryBudgetError.
     [[nodiscard]] linalg::SymmetricCsc differentialStiffness(const UnitModel& model, const UnitDescription& description,
-                                                             const elements::NodalDisplacements& preload,
+                                                             const assembly::PreloadOnElements& preload,
                                                              base::MemoryBudget& budget,
                                                              base::ThreadPool* pool = nullptr) const;
 

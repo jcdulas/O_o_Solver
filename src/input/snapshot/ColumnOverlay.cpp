@@ -585,6 +585,8 @@ ModelSnapshot ColumnOverlay::applyTo(const ModelSnapshot& base, const std::share
     else
         builder.setOffsetDefinitionValue(base.unsupportedOffsetDefinition());
     builder.setMaterialsAtTemperature(base.hasMaterialsAtTemperature() || m_marksMaterialsAtTemperature);
+    builder.setMaterialTemperatureField(m_materialTemperatureField ? m_materialTemperatureField
+                                                                   : base.materialTemperatureField());
     for (const ElementFormulationChoice& choice : base.elementFormulations())
         builder.setElementFormulation(choice.card, choice.formulation);
     // The overlaid snapshot is computed with the same formulation and the same reading of its geometry.

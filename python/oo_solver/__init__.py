@@ -172,7 +172,9 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
         if "id" in card_columns(card)[0]:
             builder.card("properties", card, deck.card_table(card))
     for group, cards in (
-        ("materials", ("IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D")),
+        # The temperature-dependent materials with their tables, which the analyses evaluate.
+        ("materials", ("IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial1",
+                       "TableMaterial2", "TableMaterial3", "TableMaterial4")),
         ("methods", ("LanczosEigenMethod", "RealEigenMethod", "BucklingEigenMethod")),
     ):
         for card in cards:
@@ -180,7 +182,8 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
                 builder.card(group, card, deck.card_table(card))
     for card in ("PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad", "PointMomentLoad1",
                  "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
-                 "ShellPressureLoad", "FacePressureLoad", "LoadCombination"):
+                 "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad",
+                 "LoadCombination"):
         if counts.get(card):
             cols = ["id", "significantDigits"]
             if card == "LoadCombination":

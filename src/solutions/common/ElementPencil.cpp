@@ -43,20 +43,26 @@ std::vector<elements::Facet> facetsOf(Combination combination)
 struct RunMatrices
 {
     elements::ElementMatrixBlock stiffness;
+    elements::ElementMatrixBlock constantDifferential; // of the constant preload, at the scale of the stiffness
     elements::ElementMatrixBlock mass;
     elements::ElementMatrixBlock differential;
 };
 
-void computeRun(const ElementPencil::Inputs& inputs, const elements::NodalDisplacements& preload,
-                std::size_t batchIndex, elements::ElementRange range, Combination combination, RunMatrices& work)
+void computeRun(const ElementPencil::Inputs& inputs, const assembly::PreloadOnElements& preload,
+                const assembly::PreloadOnElements* constantPreload, std::size_t batchIndex, elements::ElementRange range, Combination combination, RunMatrices& work)
 {
     const assembly::AssemblyBatch& batch = inputs.model->elementSet().batches()[batchIndex];
     const elements::FacetSet facets = batch.family->facets();
     work.stiffness.clear();
+    work.constantDifferential.clear();
     work.mass.clear();
     work.differential.clear();
     if (combination.stiffness != 0.0 && facets.has(elements::Facet::Stiffness))
+    {
         batch.family->computeStiffness(batch.view, range, work.stiffness);
+        if (constantPreload != nullptr)
+            constantPreload->appendDifferentialStiffness(batchIndex, batch, range, work.constantDifferential);
+    }
     if (combination.mass != 0.0 && facets.has(elements::Facet::Mass))
     {
         elements::MassOptions options;
@@ -65,22 +71,25 @@ void computeRun(const ElementPencil::Inputs& inputs, const elements::NodalDispla
         batch.family->computeMass(batch.view, range, options, work.mass);
     }
     if (combination.differential != 0.0 && facets.has(elements::Facet::Stiffness))
-        batch.family->computeDifferentialStiffness(batch.view, range, preload, work.differential);
+        preload.appendDifferentialStiffness(batchIndex, batch, range, work.differential);
 }
 
-// Calls take(dofs, matrix, scale) for each matrix of the run in element order (each element's stiffness, mass, then
-// differential stiffness), the scale the combination's coefficient (PARAM WeightToMass on the mass).
+// Calls take(dofs, matrix, scale) for each matrix of the run in element order (each element's stiffness, with that of
+// the constant preload, mass, then differential stiffness), the scale the combination's coefficient (PARAM WeightToMass on the mass).
 template <typename Take>
 void forEachMatrix(const RunMatrices& work, elements::ElementRange range, Combination combination, double weightToMass,
                    Take&& take)
 {
     std::size_t k = 0;
+    std::size_t c = 0;
     std::size_t m = 0;
     std::size_t d = 0;
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         for (; k < work.stiffness.size() && work.stiffness.elementRow(k) == row; ++k)
             take(work.stiffness.dofs(k), work.stiffness.matrix(k), combination.stiffness);
+        for (; c < work.constantDifferential.size() && work.constantDifferential.elementRow(c) == row; ++c)
+            take(work.constantDifferential.dofs(c), work.constantDifferential.matrix(c), combination.stiffness);
         for (; m < work.mass.size() && work.mass.elementRow(m) == row; ++m)
             take(work.mass.dofs(m), work.mass.matrix(m), combination.mass * weightToMass);
         for (; d < work.differential.size() && work.differential.elementRow(d) == row; ++d)
@@ -113,20 +122,11 @@ ElementPencil::ElementPencil(const Inputs& inputs, base::MemoryBudget& budget)
       m_shifted(*this, Combination{1.0, 0.0, 0.0})
 {
     const assembly::DofMap& dofMap = inputs.model->dofMap();
+    if (!inputs.constantPreload.isEmpty())
+        m_constantPreload = inputs.constantPreload.onElements(dofMap);
     if (inputs.transform == linalg::SpectralTransform::Buckling)
     {
-        if (inputs.preloadDisplacements.size() != static_cast<std::size_t>(dofMap.gSetSize()))
-            throw std::invalid_argument(
-                base::concatenate({"ElementPencil: expected the preload's displacements on the g set (",
-                                   std::to_string(dofMap.gSetSize()), " values), found ",
-                                   std::to_string(inputs.preloadDisplacements.size()),
-                                   "; give the displacements of the static preload subcase"}));
-        // The g-set order of DofMap is that of NodalDisplacements: six values per grid point row, the scalar points,
-        // then the entities of the formulation (DifferentialStiffnessAssembler's).
-        m_preload = elements::NodalDisplacements::ofGSet(
-            inputs.preloadDisplacements, static_cast<std::size_t>(dofMap.gridCount()),
-            static_cast<std::size_t>(dofMap.scalarCount()), &dofMap.entities());
-        m_preload.temperatures = inputs.preloadTemperatures;
+        m_preload = inputs.preload.onElements(dofMap);
         if (inputs.hasMassSource)
         {
             // A model without mass on the analysis set has no vibration basis (multilevel substructuring keeps its
@@ -221,7 +221,7 @@ void ElementPencil::Source::addTerms(linalg::FrontTerms& front)
         while (end < placed.size() && placed[end] == placed[end - 1] + 1 && placed[end] < batchEnd)
             ++end;
         const elements::ElementRange range{place.row, place.row + static_cast<std::int64_t>(end - k)};
-        computeRun(m_pencil.m_inputs, m_pencil.m_preload, place.batch, range, m_combination, work);
+        computeRun(m_pencil.m_inputs, m_pencil.m_preload, m_pencil.constantPreload(), place.batch, range, m_combination, work);
         forEachMatrix(work, range, m_combination, weightToMass, addMatrix);
         k = end;
     }
@@ -267,7 +267,7 @@ void ElementPencil::multiply(Combination combination, linalg::ConstDenseMatrixVi
         into.equations.clear();
         into.values.clear();
         RunMatrices matrices;
-        computeRun(m_inputs, m_preload, pieces[p].batch, pieces[p].range, combination, matrices);
+        computeRun(m_inputs, m_preload, constantPreload(), pieces[p].batch, pieces[p].range, combination, matrices);
         EquationReduction reduction;
         std::vector<base::DofIndex> gDofs;
         std::vector<double> values;
@@ -334,7 +334,7 @@ void ElementPencil::sumDiagonal(Combination combination, std::span<double> diago
         into.values.clear();
         into.offDiagonal.clear();
         RunMatrices matrices;
-        computeRun(m_inputs, m_preload, pieces[p].batch, pieces[p].range, combination, matrices);
+        computeRun(m_inputs, m_preload, constantPreload(), pieces[p].batch, pieces[p].range, combination, matrices);
         EquationReduction reduction;
         std::vector<base::DofIndex> gDofs;
         std::vector<double> reduced;

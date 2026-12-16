@@ -112,7 +112,8 @@ struct IntegrationChoice
 } // namespace
 
 SolidSectionColumns::SolidSectionColumns(const ElementBatchView& view)
-    : properties(view, "SolidProp"), isotropic(view), anisotropic(view.snapshot().findTable(ANISO_MAT3D_TABLE))
+    : properties(view, "SolidProp"), isotropic(view), anisotropic(view.snapshot().findTable(ANISO_MAT3D_TABLE)),
+      orthotropic(view.snapshot().findMaterialCardTable("OrthoMat3D"))
 {
     if (properties.table != nullptr)
     {
@@ -175,6 +176,53 @@ bool isPositiveDefinite(const Mat6& matrix)
     }
     return true;
 }
+
+namespace
+{
+
+// Gives `section` the matrix, the density and the expansion of the OrthoMat3D of ID `matId`.
+[[nodiscard]] std::optional<base::Diagnostic> readOrthotropic(const ElementBatchView& view, std::int64_t row,
+                                                              const input::CardTable* table, std::int32_t matId,
+                                                              SolidSection& section)
+{
+    const std::span<const std::int32_t> ids = table != nullptr ? table->ids() : std::span<const std::int32_t>{};
+    const auto found = std::find(ids.begin(), ids.end(), matId);
+    if (found == ids.end())
+        return elementProblem(view, row, problem_code::UNSUPPORTED_MATERIAL, "SolidProp.matId",
+                              base::concatenate({"expected the constants of OrthoMat3D ", std::to_string(matId),
+                                                 ", found none in the snapshot (\"materials/OrthoMat3D\"); take the "
+                                                 "snapshot with the OrthoMat3D table"}));
+    const base::ContractReader& card = table->reader();
+    const auto at = static_cast<std::size_t>(found - ids.begin());
+    // A blank field counts as zero.
+    const auto value = [&](const char* column)
+    {
+        const double given = card.values<double>(column, base::NullPolicy::Allow)[at];
+        return card.validity(column).isValid(static_cast<std::int64_t>(at)) && !std::isnan(given) ? given : 0.0;
+    };
+    const OrthotropicConstants constants{value("youngsModulus1"),  value("youngsModulus2"),  value("youngsModulus3"),
+                                         value("poissonRatio12"),  value("poissonRatio13"),  value("poissonRatio23"),
+                                         value("shearModulus12"),  value("shearModulus13"),  value("shearModulus23")};
+    // The compliances are positive definite, and so is their inverse, when the moduli and these determinants are
+    // positive (Jones, section 2.4).
+    const bool hasModuli = constants.e1 > 0.0 && constants.e2 > 0.0 && constants.e3 > 0.0;
+    if (hasModuli)
+        section.elasticity = orthotropicSolidMatrix(constants);
+    if (!hasModuli || !isPositiveDefinite(section.elasticity))
+        return elementProblem(
+            view, row, problem_code::INVALID_FIELD, "SolidProp.matId",
+            base::concatenate({"expected OrthoMat3D ", std::to_string(matId),
+                               " with positive moduli and Poisson's ratios that let every strain state store energy "
+                               "(|poissonRatio12| < sqrt(youngsModulus1/youngsModulus2) and its like), found it has "
+                               "not; correct the OrthoMat3D"}));
+    section.density = value("density");
+    section.expansion = {value("thermalExpansion1"), value("thermalExpansion2"), value("thermalExpansion3"), 0.0, 0.0,
+                         0.0};
+    section.referenceTemperature = value("referenceTemperature");
+    return std::nullopt;
+}
+
+} // namespace
 
 Resolution<SolidSection> resolveSolidSection(const ElementBatchView& view, const SolidSectionColumns& columns,
                                              std::int64_t row, SolidShape shape)
@@ -325,10 +373,16 @@ Resolution<SolidSection> resolveSolidSection(const ElementBatchView& view, const
             section.referenceTemperature = columns.anisotropicReferences[static_cast<std::size_t>(anisoMat3DRow)];
         return Result::success(section);
     }
+    if (type == "OrthoMat3D")
+    {
+        if (std::optional<base::Diagnostic> problem = readOrthotropic(view, row, columns.orthotropic, matId, section))
+            return Result::failure(std::move(*problem));
+        return Result::success(section);
+    }
     return Result::failure(elementProblem(
         view, row, problem_code::UNSUPPORTED_MATERIAL, "SolidProp.matId",
-        base::concatenate({"expected a IsoMat or a AnisoMat3D for material ", std::to_string(matId), ", found a ", type,
-                           "; ", view.card(), " takes an isotropic (IsoMat) or anisotropic (AnisoMat3D) material"})));
+        base::concatenate({"expected an IsoMat, an AnisoMat3D or an OrthoMat3D for material ", std::to_string(matId), ", found a ", type,
+                           "; ", view.card(), " takes an isotropic (IsoMat), anisotropic (AnisoMat3D) or orthotropic (OrthoMat3D) material"})));
 }
 
 } // namespace oos::elements

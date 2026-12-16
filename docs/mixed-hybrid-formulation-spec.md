@@ -1132,8 +1132,10 @@ derivative would need that of the formulation's relations (sections 5.13 to 5.15
 The grid point force balance takes the formulation (section 10.1), and a rigid element or a multipoint constraint
 whose dependent DOF is a rotation of a shell grid point ties the shells to it (section 5.6).
 
-A following pressure in buckling stays out (section 14, later work): no formulation of this solver has the load
-stiffness of a pressure, and the differential stiffness facet receives the preload displacements, not its loads.
+A pressure of the preload follows the surface in buckling and in the modes of a prestressed structure: its load
+stiffness, the symmetric part of −∂f/∂u, is a facet of its own (`computeFollowerStiffness`: `ShellPart::followerStiffness`
+on the surface of the grid points, `SolidPart::followerPressureStiffness` on a face), added to the differential
+stiffness for the pressures the analysis gives (`assembly::PreloadState`).
 
 ### 5.10 Point interpolation facet
 
@@ -1642,9 +1644,7 @@ read along the edges, as the supports are (section 5.6):
   spread them (`ShellPressureLoad`, forces at both grid points of an edge): a comparison that loads a surface by
   nodal forces otherwise reads the dimple at each loaded grid point as an error of the element.
 
-A following pressure (load stiffness in buckling) is not in phase 3. The differential stiffness facet receives the
-preload displacements, not its loads; adding the loads (`ElementLoadContext`) to that facet is later work (section
-14).
+A following pressure (load stiffness in buckling) is described in section 5.9.
 
 ## 8. Mass and modal analysis
 
@@ -1954,7 +1954,7 @@ Each phase ends with the full test suite passing and its own checks of section 1
 | 5 | solids of every shape, mid-side nodes, skin reading, ties 1 to 4, solid loads and recovery, the grid point stress table | the same, for solids and mixed models |
 | 6 | the extensions the owner chose (section 15): point interpolation facet (fasteners, welds, glue), pin flags of lines alone, membrane-only and bending-only shells, the condensed path, components, superelements and the condensation cache, design derivatives | each with its own checks |
 | 7 | finishing: supports read along the edges inside the shells and along directions that are no basic axis, rigid elements and multipoint constraints read along the edges, rotations no edge reads tied to the mean rotation of the shells, rotations the lines do not stiffen following the shells, grid point force balance and force tables carried to the grid points, entity names in the messages of the factorisations, the pivot ratio test at entity DOFs, the geometry report as warnings, the validation suite of section 13.3 (`wasm/test/validation`) and the defects it found, the particular stresses of body forces in the solids (section 10.3), the formulation's refusals listed by the support check before a run (`api::checkSupport`), curved edges that follow a relation of the model (section 5.6), mesh transitions on straight boundaries and re-entrant corners beside triangles (section 4.4) | each with its own checks |
-| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), loads in the differential stiffness facet (following pressure), the pivot reference on the condensed path, the forces at the mid-side grid points of the outline read as tractions and the forces at the grid points of the skin of solids (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
+| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), the pivot reference on the condensed path, the forces at the mid-side grid points of the outline read as tractions and the forces at the grid points of the skin of solids (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
 
 ## 15. Decisions of the owner (15 November 2026)
 

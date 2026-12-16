@@ -1,0 +1,53 @@
+#pragma once
+
+#include "oos/assembly/assemble/ElementSet.hpp"
+#include "oos/assembly/dofs/DofMap.hpp"
+#include "oos/elements/core/ElementFamily.hpp"
+#include "oos/elements/core/ElementMatrixBlock.hpp"
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
+namespace oos::assembly
+{
+
+// The pressures of a preload that follow the surface they act on, per batch of an element set (its index in
+// ElementSet::batches()), in the order of the batch rows.
+using FollowerPressures = std::vector<std::vector<elements::ElementPressure>>;
+
+// A preload as the elements read it (PreloadState::onElements), and its differential stiffness element by element: the
+// one place where the two terms of it are put together, for every way of assembling them. Ownership: as PreloadState.
+struct PreloadOnElements
+{
+    elements::NodalDisplacements displacements;
+    const FollowerPressures* pressures = nullptr; // null: none
+
+    // Appends the differential stiffness of the rows `range` of a batch of index `batchIndex`, the rows in order: that
+    // of the element forces (ElementFamily::computeDifferentialStiffness), then the load stiffness of its pressures
+    // (computeFollowerStiffness). Nothing for a batch without stiffness.
+    void appendDifferentialStiffness(std::size_t batchIndex, const AssemblyBatch& batch, elements::ElementRange range,
+                                     elements::ElementMatrixBlock& block) const;
+};
+
+// The static state whose internal forces make a differential stiffness K_d: the displacements of a static subcase on
+// the g set of the model, and what its element forces need beside them. An eigenvalue analysis may have two: the state
+// that its load factor multiplies (buckling), and a state that stays constant, whose K_d is added to the stiffness
+// (the constant preload of buckling, the prestress of normal modes).
+//
+// Ownership: borrows everything it names, which must outlive it.
+struct PreloadState
+{
+    std::span<const double> displacements; // one value per g-set DOF of the DOF map; empty: no preload
+    // The temperatures and element deformations of the subcase, subtracted from the element strains, or null.
+    const elements::ElementTemperatures* temperatures = nullptr;
+    // The pressures of the subcase that follow the surface, or null: none, or all of them of a fixed direction.
+    const FollowerPressures* pressures = nullptr;
+
+    [[nodiscard]] bool isEmpty() const noexcept { return displacements.empty(); }
+    // The state as the element families read it. Throws std::invalid_argument when the displacements are not of the
+    // g-set size of `dofMap`.
+    [[nodiscard]] PreloadOnElements onElements(const DofMap& dofMap) const;
+};
+
+} // namespace oos::assembly

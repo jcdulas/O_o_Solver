@@ -13,6 +13,7 @@
 #include "oos/base/threading/Stopwatch.hpp"
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/reduction/scheduling/MemoryMode.hpp"
+#include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 #include "oos/solutions/common/FullPathMemory.hpp"
@@ -246,6 +247,21 @@ void addEigenPlan(PathEstimate& estimate, const solutions::CondensedMemoryRecord
                     "condensation, of which the largest counts";
 }
 
+// Takes the memory plan of the condensed static solve of a preload in place of that of the eigenvalue solves when it
+// asks more; `which` names the preload in the note.
+void takePreloadPlan(PathEstimate& estimate, const solutions::StaticResults& preload,
+                     const solutions::CondensedMemoryRecord& eigen, const char* which)
+{
+    if (!preload.condensed || preload.condensed->memory.estimatedMinimumBytes <= estimate.memoryBytes)
+        return;
+    estimate.terms.clear();
+    estimate.memoryBytes = 0;
+    addMemoryPlan(estimate, preload.condensed->memory);
+    estimate.note = base::concatenate({"the condensed static solve of ", which, " (its memory plan)",
+                                       eigen.isEigenModeCountKnown ? "" : "; ",
+                                       eigen.isEigenModeCountKnown ? "" : MODES_NOT_COUNTED});
+}
+
 // What the condensed path of normal modes needs at least: the memory plan of the condensation of its units with their
 // mass, which the run enforces before it condenses anything (ModesOptions::plansCondensedMemory).
 PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const AnalysisSettings& settings,
@@ -269,6 +285,7 @@ PathEstimate condensedModesOf(const input::ModelSnapshot& snapshot, const Analys
         return estimate;
     }
     addEigenPlan(estimate, results.condensed->memory, tableBytes);
+    takePreloadPlan(estimate, results.preload, results.condensed->memory, "its prestress, which asks more than its modes");
     return estimate;
 }
 
@@ -298,17 +315,7 @@ PathEstimate condensedBucklingOf(const input::ModelSnapshot& snapshot, const Ana
     // The buckling solves, or the condensed static solve of the preload when its memory plan asks more.
     const solutions::CondensedMemoryRecord& buckling = results.condensed->memory;
     addEigenPlan(estimate, buckling, tableBytes);
-    const solutions::CondensedMemoryRecord* preload =
-        results.preload.condensed ? &results.preload.condensed->memory : nullptr;
-    if (preload != nullptr && preload->estimatedMinimumBytes > estimate.memoryBytes)
-    {
-        estimate.terms.clear();
-        estimate.memoryBytes = 0;
-        addMemoryPlan(estimate, *preload);
-        estimate.note = base::concatenate(
-            {"the condensed static solve of its preload, which asks more than its buckling solves (its memory plan)",
-             buckling.isEigenModeCountKnown ? "" : "; ", buckling.isEigenModeCountKnown ? "" : MODES_NOT_COUNTED});
-    }
+    takePreloadPlan(estimate, results.preload, buckling, "its preload, which asks more than its buckling solves");
     return estimate;
 }
 
@@ -469,9 +476,12 @@ void estimateOther(const input::ModelSnapshot& snapshot, Analysis analysis, cons
 
 } // namespace
 
-RunEstimate estimateRun(const input::ModelSnapshot& snapshot, Analysis analysis, const AnalysisSettings& settings)
+RunEstimate estimateRun(const input::ModelSnapshot& model, Analysis analysis, const AnalysisSettings& settings)
 {
     base::Stopwatch watch;
+    // The temperature of the materials changes no figure of the memory.
+    const std::optional<input::ModelSnapshot> marked = solutions::withMaterialsOfCards(model);
+    const input::ModelSnapshot& snapshot = marked ? *marked : model;
     refuseSettings(analysis, settings);
     RunEstimate estimate;
     estimate.budgetBytes = budgetBytes(settings);

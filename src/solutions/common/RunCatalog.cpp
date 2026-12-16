@@ -10,6 +10,7 @@
 #include "oos/input/tables/ConstraintTable.hpp"
 #include "oos/input/tables/ParamTable.hpp"
 #include "oos/solutions/common/MaterialTemperatures.hpp"
+#include "oos/solutions/sol101/EigenPreloads.hpp"
 
 #include <algorithm>
 #include <array>
@@ -202,8 +203,10 @@ constexpr bool isBucklingAnalysis(AnalysisKind analysis) noexcept
     return analysis == AnalysisKind::Buckling || analysis == AnalysisKind::TrimPreloadedBuckling;
 }
 
-constexpr std::array<AnalysisSelection, 4> ANALYSIS_SELECTIONS{{
+constexpr std::array<AnalysisSelection, 5> ANALYSIS_SELECTIONS{{
     {"staticSubcaseSelection", "StaticSubcaseSelection", "normal modes and buckling",
+     [](AnalysisKind analysis) { return analysis == AnalysisKind::Modes || isBucklingAnalysis(analysis); }},
+    {"preloadSubcaseSelection", "StaticSubcaseSelection (Preload)", "normal modes and buckling",
      [](AnalysisKind analysis) { return analysis == AnalysisKind::Modes || isBucklingAnalysis(analysis); }},
     {"divergenceSelection", "DivergenceSelection", "the static aeroelastic analysis",
      [](AnalysisKind analysis) { return analysis == AnalysisKind::StaticAeroelastic; }},
@@ -289,6 +292,7 @@ input::SupportCatalog staticSupportCatalog(const elements::ElementRegistry& regi
         catalog.addCard(card);
     for (const char* card : LOAD_CARDS)
         catalog.addCard(card);
+    // AxisymTractionLoad comes as rows of the pressure table from data contract 80: checkSupport adds it.
     // The rigid elements are element batches of the snapshot without a family: RigidElimination reads them from
     // rigidElementsTable and refuses what it cannot eliminate.
     constexpr std::array<const char*, 5> RIGID_CARDS{"RigidBodyMulti", "RigidBodyStar", "RigidInterpolation",
@@ -376,6 +380,9 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
                 catalog.addCard(std::string(card));
         }
     }
+    // The tractions on the sides of axisymmetric elements, when the pressure table has them (its tractionAngle column).
+    if (snapshot.hasTable(input::TableRole::Loads) && snapshot.loads().pressures().hasColumn("tractionAngle"))
+        catalog.addCard("AxisymTractionLoad");
     const bool readsAeroCards = usesAeroTransfer || analysis == AnalysisKind::StaticAeroelastic ||
                                 analysis == AnalysisKind::TrimPreloadedBuckling;
     if (readsAeroCards)
@@ -522,6 +529,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         base::Diagnostic diagnostic;
         diagnostic.code = "invalid-parameter";
         diagnostic.field = std::string(elements::BAR_TORSIONAL_INERTIA_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
+    // The same for the pressures that follow their surface.
+    if (std::optional<std::string> problem = followerStiffnessProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(FOLLOWER_STIFFNESS_PARAMETER);
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }

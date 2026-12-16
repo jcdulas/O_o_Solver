@@ -57,6 +57,11 @@ public:
     // Marks the snapshot as one whose temperature-dependent materials are evaluated
     // (ModelSnapshot::hasMaterialsAtTemperature); not marked without this call.
     void setMaterialsAtTemperature(bool isEvaluated) { m_hasMaterialsAtTemperature = isEvaluated; }
+    // The materials element by element (ModelSnapshot::materialTemperatureField); null without this call.
+    void setMaterialTemperatureField(std::shared_ptr<const MaterialTemperatureField> field)
+    {
+        m_materialTemperatureField = std::move(field);
+    }
     // The formulation of the elements of one card (the card by its neutral name, "ShellQuad4"; the formulation
     // "ClassicFormulation": ModelSnapshot::elementFormulations), the formulation compared exactly; a second call for
     // the same card replaces the first. The card name is kept exactly; the element registry reports unsupported cards.
@@ -117,6 +122,7 @@ private:
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
     bool m_hasMaterialsAtTemperature = false;
+    std::shared_ptr<const MaterialTemperatureField> m_materialTemperatureField;
     std::vector<ElementFormulationChoice> m_elementFormulations; // sorted by card
     std::string m_modelFormulation;
     std::optional<FormulationGeometry> m_formulationGeometry;

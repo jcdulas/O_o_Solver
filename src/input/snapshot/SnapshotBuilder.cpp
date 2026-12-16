@@ -383,6 +383,7 @@ ModelSnapshot SnapshotBuilder::takeAll()
     parts.offsetDefinition = m_offsetDefinition;
     parts.unsupportedOffsetDefinition = m_unsupportedOffsetDefinition;
     parts.hasMaterialsAtTemperature = m_hasMaterialsAtTemperature;
+    parts.materialTemperatureField = std::move(m_materialTemperatureField);
     parts.elementFormulations = std::move(m_elementFormulations);
     parts.modelFormulation = std::move(m_modelFormulation);
     parts.formulationGeometry = std::move(m_formulationGeometry);

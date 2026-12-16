@@ -298,7 +298,7 @@ CHECK_CASE("shell: symmetry of the stiffness, mass and geometric stiffness")
             for (std::size_t c = 0; c < 3; ++c)
                 preload[3 * i + c] = 1e-3 * random.next();
         const mh::Matrix kg =
-            mh::elementGeometricStiffness(*e.re, e.data.definition(), m, preload, nullptr, nullptr, nullptr);
+            mh::elementGeometricStiffness(*e.re, e.data.definition(), m, preload, nullptr, nullptr);
         runner.expect(asymmetry(kg) < 1e-14, named.name + ": Kg symmetric");
         // the mass of a translation: uᵀ M u = ∫ I0 dA
         const std::array<mh::Vector, 6> rigid = mh::rigidMotionUnknowns(*e.re, e.data.definition());
@@ -698,7 +698,7 @@ CHECK_CASE("shell: numbers of the reference implementation")
         for (double& v : xo)
             v = 1e-3 * random.next();
         const mh::Vector x0 = cond.p * xo;
-        const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, x0, nullptr, nullptr, nullptr);
+        const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, x0, nullptr, nullptr);
         expectRelative(runner, mh::trace(mh::transposeTimes(cond.p, kg * cond.p)), c.expected.traceKgc,
                        c.name + ": trace of Pᵀ Kg P");
         const std::array<double, 8> grid = mh::gridResultants(re, e.data, c.xi, c.eta, x0, nullptr, {});

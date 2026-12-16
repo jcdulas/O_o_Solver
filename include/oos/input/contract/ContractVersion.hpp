@@ -14,8 +14,9 @@ namespace oos::input
 // identical in model records and result containers, and gives the ModeRepetition of each subcase; contract 77 adds the
 // tables of the position limits of the control surfaces; contract 78 the lists of the structural grid points of their
 // components (AeroControlSurfaceNodes LIST1, LIST2); contract 79 the method of complex eigenvalues each subcase selects
-// (ComplexEigenMethodSelection, which the divergence reads).
-inline constexpr std::array<std::int64_t, 2> ACCEPTED_DATA_CONTRACT_VERSIONS{78, 79};
+// (ComplexEigenMethodSelection, which the divergence reads); contract 80 the static subcase of a constant preload
+// (StaticSubcaseSelection with the variant Preload).
+inline constexpr std::array<std::int64_t, 3> ACCEPTED_DATA_CONTRACT_VERSIONS{78, 79, 80};
 
 // The first contract whose grid point force tables may carry a multipoint constraint force row per relation and grid
 // point: a reader of an earlier contract would take a split row for an element's row and drop its force from a cut, so

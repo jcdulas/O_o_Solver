@@ -22,6 +22,7 @@
 #include "oos/solutions/common/ProgressMonitor.hpp"
 #include "oos/solutions/common/StructureCache.hpp"
 #include "oos/solutions/sol101/CondensedStatics.hpp"
+#include "oos/solutions/sol101/StaticSolution.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -51,6 +52,9 @@ struct ModesOptions
     // the selected set to its mass on the full path; a caller that would differentiate the modes without the set
     // refuses it rather than mix two masses (the design sensitivities form the set themselves and do not ask for it).
     bool refusesSelectedMassSets = false;
+    // Whether a subcase of a prestressed structure (StaticSubcaseSelection) is refused: the design sensitivities of
+    // its modes do not take the prestress.
+    bool refusesPreload = false;
     // The memory the result tables may take; nothing: half of the memory budget left when the recovery starts.
     std::optional<std::uint64_t> outputLimitBytes;
     // Fields read by design responses, added to the Case Control outputs.
@@ -98,6 +102,7 @@ struct ModesOptions
 struct ModesTimings
 {
     double setup = 0.0;       // support and element checks, DOF map, connectivity, subcases
+    double preload = 0.0;     // the static solution of the prestress, with its outputs
     double assembly = 0.0;    // stiffness, mass, m-set elimination, singularities, ordering and symbolic analysis
     double eigenvalues = 0.0; // the block Lanczos solve: factorisations, Lanczos runs
     double recovery = 0.0;    // normalisation, tables, modal effective mass
@@ -146,7 +151,10 @@ struct ModesSubcaseResult
 // The results of a real eigenvalue analysis and its report.
 struct ModesResults
 {
-    output::ResultArrays arrays;
+    output::ResultArrays arrays; // those of the static subcases of a prestress first
+    // The static solution of the prestress (its tables moved to `arrays`): its checks, its diagnostics and its report;
+    // of no constraint set without a prestress.
+    StaticResults preload;
     std::vector<ModesSolve> solves;
     std::vector<ModesSubcaseResult> subcases; // in the order solved
     std::vector<base::Diagnostic> diagnostics;
@@ -174,6 +182,13 @@ struct ModesResults
 // grid point singularities constrained by AutoSingularityConstr), the roots of its METHOD (LanczosEigenMethod, or
 // RealEigenMethod with METHOD = LAN) by the block shift-invert Lanczos solver with Sturm checks (linalg::BlockLanczos),
 // the rigid-body modes of a free structure included.
+//
+// With StaticSubcaseSelection, alone or with the variant Preload, the structure is prestressed by the static subcase it
+// names: K is K + K_d, K_d the differential stiffness of the internal forces of that subcase, as in buckling at a load
+// factor of 1 (K. J. Bathe, "Finite Element Procedures", Prentice Hall, 1996, section 8.2.2; a string in tension has
+// its whole stiffness from it). The static subcase gives its own results, and no mode, even when it inherits a method.
+// The grid point singularity processor reads K + K_d: a DOF that the prestress alone stiffens stays free, but inside a
+// condensed unit, whose interior is that of the elastic stiffness.
 //
 // The steps:
 //  1. the support check (LanczosEigenMethod and RealEigenMethod read), the element check, the subcases (SUBCASE rows; a

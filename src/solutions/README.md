@@ -45,8 +45,10 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   check, the constraint and load builders stop it with every diagnostic listed (`SolverError`).
 - `common/MaterialTemperatures`: the temperature-dependent isotropic materials (IsoMatTemperature and its tables
   TableMaterial1 to 4), evaluated at the temperature of the materials of the subcases (TEMPERATURE(MATERIAL), else
-  TEMPERATURE(LOAD) in linear statics) and laid over the materials of the snapshot (`input::ColumnOverlay`), before
-  any analysis of `api::runAnalysis`; one temperature for the run, the rest refused with its reason.
+  TEMPERATURE(LOAD) in linear statics), before any analysis of `api::runAnalysis`. One temperature for the model is laid
+  over the materials of the snapshot (`input::ColumnOverlay`); several give the snapshot an
+  `input::MaterialTemperatureField`, through which `elements::resolveIsotropicMaterial` reads the constants of each
+  element at the mean temperature of its grid points (the units of a condensation are then not kept in its cache).
 - `common/ProgressMonitor`: the stages ("connectivity", "assembly", "factorisation", "solve", "recovery") polled by
   the calling thread, which may report the progress and cancel the analysis.
 
@@ -155,6 +157,17 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   selects itself); in a deck without a static subcase, the subcase itself when it has a LoadCombination or
   TEMPERATURE(LoadCombination). A method range of a buckling analysis may lie wholly below 0 (the load factors are of
   either sign: `common/EigenMethod`).
+
+`sol101/EigenPreloads` is what the two share: the static subcases an eigenvalue subcase names (`preloadSelectionOf`:
+`staticSubcaseSelection`, and `preloadSubcaseSelection` from data contract 80), the options of their static solution
+(`shareWithPreload`) and the state each gives (`SolvedPreload`): displacements, initial strains and the pressures that
+follow their surface (`Parameter;FollowerStiffness`). `assembly::PreloadState` carries it, and
+`PreloadOnElements::appendDifferentialStiffness` makes the differential stiffness of an element from it, for every way
+of assembling. The state a load factor multiplies makes the second matrix of the buckling pencil; a constant one (the
+variant Preload, the prestress of normal modes) is added to the stiffness: to Kgg before the m set is eliminated
+(`ConstrainedSystemOptions::addStiffness`), to the terms of the fronts and to the diagonal blocks of the singularity
+processor (`ElementPencil`, `ElementDiagonalBlocks`), or projected on the basis of each unit
+(`InterfaceUnit::constantDifferential`). See [preloads](../../docs/preloads.md).
 
 The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the modes, WeightReferenceNode for both.
 

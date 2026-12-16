@@ -9,6 +9,7 @@
 #include "oos/elements/core/ElementDof.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
+#include "oos/elements/core/FollowerPressure.hpp"
 #include "oos/elements/core/ElementResultBlock.hpp"
 #include "oos/elements/core/ElementTemperatures.hpp"
 #include "oos/elements/core/ElementVectorBlock.hpp"
@@ -164,6 +165,10 @@ struct ElementPressure
     // finds from G1 and G3 or G4 of a FacePressureLoad), P1-P4 at these corners in this order; empty for a shell, whose
     // face is the element. Borrowed from the pressure table, which outlives the call.
     std::span<const std::int32_t> faceNodes{};
+    // An AxisymTractionLoad: P1 and P2 at the two ends of a side of an axisymmetric element (faceNodes), along the
+    // normal into the element turned by this angle in degrees from the radius towards the axis of revolution's
+    // direction (nothing for the other cards).
+    std::optional<double> tractionAngle{};
 };
 
 // One distributed or concentrated load of a load set on a line element (lineLoadsTable of O_o_Model:
@@ -382,6 +387,17 @@ public:
     // Precondition: checkPressureLoads() accepted the pressures (std::invalid_argument otherwise).
     virtual void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                                       ElementVectorBlock& block) const;
+
+    // The surface a normal pressure acts on, for the load stiffness of a pressure that follows it; nothing by default
+    // (the element takes no pressure). Precondition: checkPressureLoads() accepted the pressure, without a direction.
+    [[nodiscard]] virtual std::optional<PressureSurface> pressureSurfaceOf(const ElementBatchView& view,
+                                                                           const ElementPressure& pressure) const;
+    // Appends the load stiffness −∂f/∂u of each pressure to `block` (appendFollowerStiffness): the change of its
+    // equivalent loads when the surface it stays normal to moves, its symmetric part. A traction along a vector keeps
+    // its direction and has none. It is a term of the differential stiffness of a preload, beside that of the element
+    // forces (computeDifferentialStiffness).
+    virtual void computeFollowerStiffness(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                          ElementMatrixBlock& block) const;
 
     // Reports a diagnostic for every line load the loads facet cannot process (by default every one: the element takes
     // no line load). The loads name rows of this batch.

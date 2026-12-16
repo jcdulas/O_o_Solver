@@ -1,5 +1,6 @@
 #include "oos/solutions/sol103/ModesSolution.hpp"
 
+#include "oos/assembly/assemble/DifferentialStiffnessAssembler.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
 #include "oos/assembly/assemble/ParamLookup.hpp"
@@ -31,6 +32,7 @@
 #include "oos/solutions/common/ModeRecovery.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
 #include "oos/solutions/common/StabilisationEnergy.hpp"
+#include "oos/solutions/sol101/EigenPreloads.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -94,14 +96,22 @@ struct ModalSubcase
     EigenMethod method;
     output::OutputPlan plan;
     std::size_t modeCount = 1; // the modes it takes in its solve, ModeRepetition (1 without one)
+    // The static subcase whose differential stiffness is added to its stiffness, K + K_d (a prestressed structure).
+    std::optional<StaticSubcase> preload;
+
+    [[nodiscard]] std::optional<base::EntityId> preloadLabel() const
+    {
+        return preload ? std::optional<base::EntityId>(preload->label) : std::nullopt;
+    }
 };
 
-// One solve per constraint set, method and selected non-structural mass set (another mass, other modes).
+// One solve per constraint set, method, selected non-structural mass set (another mass, other modes) and prestress.
 bool isSameSolve(const ModalSubcase& left, const ModalSubcase& right)
 {
     return left.subcase.spc == right.subcase.spc && left.subcase.mpc == right.subcase.mpc &&
            left.subcase.contact == right.subcase.contact && left.method.card == right.method.card &&
-           left.method.setId == right.method.setId && left.subcase.nonStructuralMass == right.subcase.nonStructuralMass;
+           left.method.setId == right.method.setId && left.subcase.nonStructuralMass == right.subcase.nonStructuralMass &&
+           left.preloadLabel() == right.preloadLabel();
 }
 
 // The modal effective mass of the modes: with D_a the six
@@ -228,8 +238,57 @@ std::size_t negativeEigenvaluesOf(const linalg::EigenSolution& solution, std::sp
     return count;
 }
 
-base::Diagnostic negativeEigenvaluesProblem(base::EntityId subcase, std::size_t count, double lowest)
+// The static subcases of a deck that other subcases take their prestress from (StaticSubcaseSelection): they are solved
+// as static subcases and have no modes, whatever method they inherit. Each label once.
+std::vector<base::EntityId> preloadLabelsOf(const input::ModelSnapshot& snapshot, std::span<const StaticSubcase> deck)
 {
+    std::vector<base::EntityId> labels; // bounded by the subcases of the deck
+    for (const StaticSubcase& subcase : deck)
+    {
+        const PreloadSelection selection = preloadSelectionOf(snapshot, subcase.tableId);
+        for (const std::optional<base::EntityId>& named : {selection.load, selection.constant})
+            if (named && *named != subcase.label && std::find(labels.begin(), labels.end(), *named) == labels.end())
+                labels.push_back(*named);
+    }
+    return labels;
+}
+
+// The static subcase that prestresses the structure of `subcase`, or nothing. Normal modes have no load factor: the
+// selection alone and that of the variant Preload say the same thing, and a subcase that gives two different ones is
+// refused.
+std::optional<StaticSubcase> prestressOf(const input::ModelSnapshot& snapshot, std::span<const StaticSubcase> deck,
+                                         const StaticSubcase& subcase, base::DiagnosticSink& sink)
+{
+    const PreloadSelection selection = preloadSelectionOf(snapshot, subcase.tableId);
+    if (!selection.load && !selection.constant)
+        return std::nullopt;
+    if (selection.load && selection.constant && *selection.load != *selection.constant)
+    {
+        sink.report(subcaseProblem(subcase.label, base::Severity::Error, "two-preloads",
+                                   base::concatenate({"StaticSubcaseSelection names the static subcases ",
+                                                      std::to_string(*selection.load), " and ",
+                                                      std::to_string(*selection.constant),
+                                                      " (the variant Preload) in a real eigenvalue analysis, which "
+                                                      "takes one prestress; keep one"})));
+        return std::nullopt;
+    }
+    const base::EntityId label = selection.constant ? *selection.constant : *selection.load;
+    if (const std::optional<std::size_t> found = findPreloadSubcase(deck, label, subcase.label, sink))
+        return deck[*found];
+    return std::nullopt;
+}
+
+base::Diagnostic negativeEigenvaluesProblem(base::EntityId subcase, std::size_t count, double lowest,
+                                            std::optional<base::EntityId> preload)
+{
+    if (preload)
+        return subcaseProblem(
+            subcase, base::Severity::Warning, "negative-eigenvalue",
+            base::concatenate({"the lowest eigenvalue is ", std::to_string(lowest), " (", std::to_string(count),
+                               " below zero): the structure buckles under the prestress of subcase ",
+                               std::to_string(*preload),
+                               ", and these frequencies have no meaning; compare this prestress with its buckling "
+                               "load"}));
     return subcaseProblem(
         subcase, base::Severity::Warning, "negative-eigenvalue",
         base::concatenate({"the lowest eigenvalue is ", std::to_string(lowest), " (", std::to_string(count),
@@ -329,6 +388,7 @@ linalg::ConstDenseMatrixView modesOf(linalg::ConstDenseMatrixView modes, const M
 // What the condensed solve of one group of subcases reads and writes.
 struct CondensedGroupContext
 {
+    const input::ModelSnapshot& snapshot;
     const AnalysisModel& model;
     CondensedStatics& condensed;
     const std::vector<output::OutputPlan>& plans; // the condensed output plans, per subcase
@@ -375,7 +435,11 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     CraigBamptonRecord record;
     const reduction::ModeRequest modeRequest =
         condensed.chooseModeRequest(groupInputs, request, lanczos, record, budget, sink, options.cutoffFactor);
-    condensed.reduceModes(modeRequest, record, false, budget, sink);
+    // With a prestress every unit's modes are read: its differential stiffness is projected on them.
+    condensed.reduceModes(modeRequest, record, first.preload.has_value(), budget, sink);
+    std::optional<SolvedPreload> preload;
+    if (first.preload)
+        preload.emplace(context.snapshot, context.model, *first.preload, results.preload, budget, sink);
     if (progress != nullptr)
         progress->advance();
     results.timings.assembly += context.watch.lap();
@@ -385,6 +449,8 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     eigen.request = request;
     eigen.lanczos = lanczos;
     eigen.lanczos.control.progress = beginStage(options.monitor, "eigenvalues", request.modeCount);
+    if (preload)
+        eigen.constantPreload = preload->state();
     const CondensedStatics::EigenGroup solved = condensed.solveEigenGroup(eigen, budget, sink);
     if (!solved.singularityTable.empty())
         results.singularityTables.push_back(solved.singularityTable);
@@ -549,7 +615,12 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
     // Measured on hexahedra of MixedHybridFormulation of degree 4, whose kernels beyond those their part keeps whole
     // were built twice (WebAssembly, six modes with their stresses): 125 of them with 2 GB of memory on one thread
     // from 27.0 s to 21.7 s, 512 of them on eight threads from 127.3 s to 118.6 s.
-    modelOptions.keptStiffnessBudgetFraction = isCondensedPath || isFromElements ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
+    // A prestressed analysis keeps none either: its static solution would run with them held.
+    base::DiagnosticSink deckSink; // the problems of the subcases solved are reported below
+    const std::vector<StaticSubcase> deck = staticSubcasesOf(snapshot, {}, deckSink);
+    const std::vector<base::EntityId> preloadLabels = preloadLabelsOf(snapshot, deck);
+    modelOptions.keptStiffnessBudgetFraction =
+        isCondensedPath || isFromElements || !preloadLabels.empty() ? 0.0 : KEPT_STIFFNESS_BUDGET_FRACTION;
     AnalysisModel model(snapshot, AnalysisKind::Modes, budget, pool, cancellation, sink, modelOptions);
     if (progress != nullptr)
         progress->advance();
@@ -567,6 +638,10 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                                "analysis (SOL 103); remove it"));
             continue;
         }
+        // A static subcase that prestresses others, unless the caller asks for its modes by its number.
+        if (m_options.subcases.empty() &&
+            std::find(preloadLabels.begin(), preloadLabels.end(), subcase.label) != preloadLabels.end())
+            continue;
         // Member by member: GCC 12 warns falsely (-Wmaybe-uninitialized) on the aggregate with an empty method.
         ModalSubcase modal;
         modal.subcase = subcase;
@@ -609,6 +684,18 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 modal.modeCount = static_cast<std::size_t>(*repetition);
             }
         }
+        modal.preload = prestressOf(snapshot, deck, subcase, sink);
+        if (modal.preload && m_options.refusesPreload)
+            sink.report(subcaseProblem(subcase.label, base::Severity::Error, "unsupported-selection",
+                                       "StaticSubcaseSelection in the normal modes of a design problem: their "
+                                       "derivatives do not take a prestress; remove it, or run the modes alone"));
+        if (modal.preload && modal.plan.of(output::OutputKind::GridPointForces).isRequested)
+        {
+            sink.report(subcaseProblem(subcase.label, base::Severity::Information, "output-not-produced",
+                                       "NodeForceOutput of the modes of a prestressed structure is not produced: the "
+                                       "forces of the differential stiffness are not shared among the elements"));
+            modal.plan.setRequest(output::OutputKind::GridPointForces, output::OutputRequestPlan{});
+        }
         if (modal.plan.of(output::OutputKind::AppliedLoads).isRequested)
             sink.report(subcaseProblem(subcase.label, base::Severity::Information, "output-not-produced",
                                        "AppliedLoadOutput gives no table in a real eigenvalue analysis (a mode has "
@@ -625,9 +712,27 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             refuseSelectedMassSets(std::span<const StaticSubcase>(&modal.subcase, 1),
                                    "the eigenvalue analyses of a design problem, whose derivatives do not take it",
                                    sink);
+    const assembly::DifferentialStiffnessAssembler differential(model.elementSet(), dofMap);
+    if (std::any_of(subcases.begin(), subcases.end(), [](const ModalSubcase& modal) { return modal.preload; }))
+        differential.check(sink);
     stopOnErrors(sink, "the eigenvalue solution");
-
     reportBarsWithoutTorsionalInertia(model, sink);
+
+    // The static solution of the subcases that prestress the structure, with the results they ask for.
+    StaticOptions staticOptions;
+    for (const ModalSubcase& modal : subcases)
+        if (modal.preload)
+            keepDisplacementsOf(modal.preload->label, staticOptions);
+    if (!staticOptions.keptDisplacements.empty())
+    {
+        results.timings.setup += watch.lap();
+        staticOptions.subcases = staticOptions.keptDisplacements;
+        staticOptions.usesAeroTransfer = m_options.usesAeroTransfer;
+        shareWithPreload(m_options, model, AnalysisKind::Modes, staticOptions);
+        results.preload = StaticSolution(snapshot, staticOptions).run(budget);
+        results.arrays = std::move(results.preload.arrays);
+        results.timings.preload += watch.lap();
+    }
 
     // 2. The solves: one per constraint set and method.
     std::vector<std::vector<std::size_t>> groups; // bounded by the subcases
@@ -704,6 +809,8 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         inputs.stage = CondensedStage::Condensation;
         inputs.isCraigBampton = true;
         inputs.plansOnly = m_options.plansCondensedMemory;
+        inputs.hasPreload = !staticOptions.keptDisplacements.empty();
+        inputs.reducedMatrixCount = inputs.hasPreload ? 2 : 1;
         // The modes asked: the largest count of the subcases, none counted when one asks every mode of a range.
         bool hasOpenCount = false;
         for (const ModalSubcase& modal : subcases)
@@ -772,7 +879,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         const EigenMethod& method = first.method;
         if (condensed)
         {
-            solveCondensedGroup(CondensedGroupContext{model, *condensed, condensedPlans, spcSets, subcases, group,
+            solveCondensedGroup(CondensedGroupContext{snapshot, model, *condensed, condensedPlans, spcSets, subcases, group,
                                                       groupIndex, kernels, m_options, budget, sink, results, watch});
             continue;
         }
@@ -781,6 +888,9 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         progress = beginStage(m_options.monitor, "assembly", 1);
         const ConstraintSelection selection{first.subcase.label, first.subcase.spc, first.subcase.mpc, std::nullopt,
                                             first.subcase.contact};
+        std::optional<SolvedPreload> preload;
+        if (first.preload)
+            preload.emplace(snapshot, model, *first.preload, results.preload, budget, sink);
         std::unique_ptr<ElementEigenSystem> elementSystem;
         std::unique_ptr<ConstrainedSystem> assembledSystem;
         if (isFromElements)
@@ -791,6 +901,8 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             inputs.thresholds = orderingThresholdsOf(m_options.eigenSolver);
             inputs.transform = linalg::SpectralTransform::Vibration;
             inputs.nonStructuralMass = first.subcase.nonStructuralMass;
+            if (preload)
+                inputs.constantPreload = preload->state();
             inputs.pool = pool;
             inputs.cancellation = cancellation;
             elementSystem = std::make_unique<ElementEigenSystem>(inputs, budget, sink);
@@ -804,6 +916,9 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             // runs with them held, and a constraint set after the first computes its matrices again.
             systemOptions.keptStiffness = &model.keptStiffness();
             systemOptions.releasesKeptStiffness = true;
+            if (preload)
+                systemOptions.addStiffness = [&](linalg::BlockSparseMatrix& stiffness)
+                { differential.assemble(preload->state(), stiffness, pool, cancellation); };
             assembledSystem =
                 std::make_unique<ConstrainedSystem>(model, selection, budget, pool, cancellation, sink, systemOptions);
         }
@@ -950,7 +1065,8 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 const base::BudgetedBuffer<double> diagonal =
                     linalg::OwnedBlocks(system.knn().pattern(), dofs, budget).diagonalOf(system.knn(), budget);
                 if (const std::size_t count = negativeEigenvaluesOf(solution, diagonal.span()); count > 0)
-                    sink.report(negativeEigenvaluesProblem(first.subcase.label, count, solution.eigenvalues.front()));
+                    sink.report(negativeEigenvaluesProblem(first.subcase.label, count, solution.eigenvalues.front(),
+                                                           first.preloadLabel()));
             }
             const std::size_t modes = solution.eigenvalues.size();
             const std::vector<ModeShare> shares = modeSharesOf(subcases, group, modes);

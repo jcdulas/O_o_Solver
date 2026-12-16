@@ -18,6 +18,12 @@ void SolidHexaElement::computePressureLoads(const ElementBatchView& view, std::s
 }
 
 // Thermal loads of the grid point temperatures (SolidElementKernel: f = ∫ Bᵀ·D·ε_T dV).
+std::optional<PressureSurface> SolidHexaElement::pressureSurfaceOf(const ElementBatchView& view,
+                                                     const ElementPressure& pressure) const
+{
+    return KERNEL.pressureSurfaceOf(view, pressure);
+}
+
 void SolidHexaElement::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                                         base::DiagnosticSink& sink) const
 {

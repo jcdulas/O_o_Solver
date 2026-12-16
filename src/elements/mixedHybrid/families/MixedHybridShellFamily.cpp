@@ -577,9 +577,24 @@ void MixedHybridShellFamily::computeDifferentialStiffness(const ElementBatchView
             caseTemperaturesOf(view, row, part, shell, element, preload.temperatures);
         const Vector* momentTerm = temperatures.load ? &temperatures.load->momentTerm : nullptr;
         const Vector* membraneTerm = temperatures.load ? &temperatures.load->membraneTerm : nullptr;
-        // The pressure of the preload does not follow the surface (spec section 7: phase 6).
-        block.append(row, map.dofs,
-                     congruent(part.geometricStiffness(element, x, momentTerm, membraneTerm, nullptr), map));
+        block.append(row, map.dofs, congruent(part.geometricStiffness(element, x, momentTerm, membraneTerm), map));
+    }
+}
+
+void MixedHybridShellFamily::computeFollowerStiffness(const ElementBatchView& view,
+                                                      std::span<const ElementPressure> pressures,
+                                                      ElementMatrixBlock& block) const
+{
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const ShellPart& part = *model.shellPart();
+    for (const ElementPressure& pressure : pressures)
+    {
+        if (pressure.hasDirection)
+            continue;
+        const MixedShell& shell = requiredShell(model, view, pressure.elementRow);
+        const LocalMap map = shellMapOf(view, model, shell);
+        block.append(pressure.elementRow, map.dofs,
+                     congruent(part.followerStiffness(part.element(shell.partIndex), pressure.cornerPressures), map));
     }
 }
 

@@ -1244,27 +1244,53 @@ std::int64_t ElementResultBuilder::rangeLengthOf(std::int64_t rows, const base::
     return std::min(m_rangeElements, std::max(MIN_RANGE_ELEMENTS, even));
 }
 
-void ElementResultBuilder::appendShellGridPointTables(std::int32_t subcase,
-                                                      const elements::NodalDisplacements& displacements,
-                                                      const ElementOutputSelection& chosen, base::MemoryBudget& budget,
-                                                      std::vector<ElementResultTable>& tables,
-                                                      base::ThreadPool* pool) const
+void ElementResultBuilder::appendStressDiscontinuityTables(std::int32_t subcase,
+                                                           const elements::NodalDisplacements& displacements,
+                                                           const ElementOutputSelection& chosen,
+                                                           base::MemoryBudget& budget,
+                                                           std::vector<ElementResultTable>& tables,
+                                                           base::ThreadPool* pool) const
 {
     if (!chosen.gridPoints.isRequested())
         return;
-    const ShellGridPointStresses* shells = nullptr;
+    const bool hasElementRows = chosen.gridPoints.elementDiscontinuity.isRequested;
+    StressReaders& readers = *m_stressReaders;
     {
-        const std::lock_guard<std::mutex> lock(m_shellSectors->mutex);
-        if (!m_shellSectors->shells)
-            m_shellSectors->shells = std::make_unique<const ShellGridPointStresses>(*m_set, *m_dofMap, budget, pool);
-        shells = m_shellSectors->shells.get();
+        const std::lock_guard<std::mutex> lock(readers.mutex);
+        if (!readers.shells)
+            readers.shells = std::make_unique<const ShellGridPointStresses>(*m_set, *m_dofMap, budget, pool);
+        if (!readers.continuum)
+            readers.continuum = std::make_unique<const ContinuumStressDiscontinuities>(*m_set);
+        if (!readers.volumes && hasElementRows)
+        {
+            std::vector<std::uint8_t> isWanted(m_set->batches().size(), 0);
+            for (const std::size_t batch : readers.shells->batches())
+                isWanted[batch] = 1;
+            for (const std::size_t batch : readers.continuum->batches())
+                isWanted[batch] = 1;
+            readers.volumes = std::make_unique<const assembly::ElementVolumes>(*m_set, isWanted, budget, pool);
+        }
     }
-    const ShellGridPointBlocks blocks = shells->recover(displacements, chosen.gridPoints, budget, pool);
+    const ShellGridPointBlocks blocks =
+        readers.shells->recover(displacements, chosen.gridPoints, budget, pool, readers.volumes.get());
     appendTable("stress", SHELL_GRID_POINT_TYPE, subcase, {&blocks.stress}, false, budget, tables);
     appendTable(STRESS_DISCONTINUITY_KIND, SHELL_GRID_POINT_TYPE, subcase, {&blocks.discontinuity}, false, budget,
                 tables);
     for (const auto& [elementType, block] : blocks.elementDiscontinuities)
         appendTable(STRESS_DISCONTINUITY_KIND, elementType, subcase, {&block}, false, budget, tables);
+    if (!hasElementRows)
+        return;
+
+    StressErrorSums sums = blocks.errorSums;
+    for (const auto& [elementType, block] : readers.continuum->recover(
+             displacements, chosen.gridPoints.elementDiscontinuity, *readers.volumes, sums, budget, pool))
+        appendTable(STRESS_DISCONTINUITY_KIND, elementType, subcase, {&block}, false, budget, tables);
+    if (!(sums.volume > 0.0))
+        return;
+    elements::ElementResultBlock model;
+    model.reset({"volume", "stress", "vonMises", "relative"});
+    model.append(0, 0, {0, 1}, std::array<double, 4>{sums.volume, sums.stress(), sums.error(), sums.relative()});
+    appendTable(STRESS_DISCONTINUITY_KIND, MODEL_DISCONTINUITY_TYPE, subcase, {&model}, false, budget, tables);
 }
 
 void ElementResultBuilder::build(std::int32_t subcase, std::span<const double> displacementsG,
@@ -1323,7 +1349,7 @@ void ElementResultBuilder::build(std::int32_t subcase, std::span<const double> d
             recoverLayerKind(batch, kind, chosen, subcase, displacements, rangeLength, budget, tables, pool);
     }
     appendGridPointStresses(*m_dofMap, subcase, displacements, chosen, budget, tables);
-    appendShellGridPointTables(subcase, displacements, chosen, budget, tables, pool);
+    appendStressDiscontinuityTables(subcase, displacements, chosen, budget, tables, pool);
 }
 
 void ElementResultBuilder::buildCases(std::span<const std::int32_t> subcases,
@@ -1511,7 +1537,7 @@ void ElementResultBuilder::buildCases(std::span<const std::int32_t> subcases,
     for (std::size_t c = 0; c < subcases.size(); ++c)
     {
         appendGridPointStresses(*m_dofMap, subcases[c], cases[c], chosen, budget, tables[c]);
-        appendShellGridPointTables(subcases[c], cases[c], chosen, budget, tables[c], pool);
+        appendStressDiscontinuityTables(subcases[c], cases[c], chosen, budget, tables[c], pool);
     }
 }
 

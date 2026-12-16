@@ -687,7 +687,9 @@ CondensedStatics::CondensedStatics(const Inputs& inputs, base::MemoryBudget& bud
         throw std::invalid_argument(
             "CondensedStatics: the inputs need the snapshot, the analysis model, the plan, the load builder, the "
             "kernels, and one SPC set and output plan per subcase");
-    if (inputs.cache != nullptr)
+    // The key of a unit holds the constants of the materials table, not those of materials at the temperature of each
+    // element: such units are made again at each run.
+    if (inputs.cache != nullptr && inputs.snapshot->materialTemperatureField() == nullptr)
         m_cacheSession.emplace(inputs.cache->openSession(inputs.cacheModelTag));
     for (const StaticSubcase& subcase : inputs.subcases)
         if (subcase.nonStructuralMass)
@@ -1483,7 +1485,7 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
             const reduction::UnitPlan& plan = inputs.plan->units()[units[u].planIndex];
             hasModeCounts = hasModeCounts && plan.modeCount > 0;
             eigenUnits.push_back({&units[u].footprint, &plan.cost, unitLocalDofs[u], plan.modeCount,
-                                  units[u].isRecovered || inputs.isBuckling});
+                                  units[u].isRecovered || inputs.hasPreload});
         }
         reduction::EigenPhaseInputs eigenInputs;
         eigenInputs.units = eigenUnits;
@@ -1492,7 +1494,8 @@ void CondensedStatics::planMemory(const Inputs& inputs, base::MemoryBudget& budg
         eigenInputs.interfaceLocalDofCount = interfaceDofs;
         eigenInputs.modelDofCount = dofMap.gSetSize();
         eigenInputs.requestedModeCount = inputs.eigenModeCount;
-        eigenInputs.isBuckling = inputs.isBuckling;
+        eigenInputs.hasPreload = inputs.hasPreload;
+        eigenInputs.reducedMatrixCount = inputs.reducedMatrixCount;
         const reduction::EigenPhaseFootprint eigen = reduction::EigenPhaseFootprint::estimate(eigenInputs);
         eigenLaterBytes = eigen.laterBytes();
         m_memory->eigenUnits = eigenUnits;
@@ -5168,21 +5171,18 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
                                                  units.fasteners.get(), &glue, units.planned->interfaceRowFilter(),
                                                  formulationRows);
 
-    // The preload of a buckling analysis on the g set (six values per grid point row, the scalar points, then the
-    // entities of the formulation).
-    if (inputs.isBuckling && inputs.preload.size() != static_cast<std::size_t>(dofMap.gSetSize()))
-        throw std::invalid_argument(base::concatenate(
-            {"CondensedStatics::solveEigenGroup: a buckling solve needs the g-set preload (",
-             std::to_string(dofMap.gSetSize()), " values), found ", std::to_string(inputs.preload.size())}));
-    elements::NodalDisplacements preload;
-    if (!inputs.preload.empty())
-        preload =
-            elements::NodalDisplacements::ofGSet(inputs.preload, static_cast<std::size_t>(dofMap.gridCount()),
-                                                 static_cast<std::size_t>(dofMap.scalarCount()), &dofMap.entities());
-    preload.temperatures = inputs.temperatures;
+    // The preloads on the elements: that of a buckling analysis, and the constant one.
+    std::optional<assembly::PreloadOnElements> preload;
+    if (inputs.isBuckling)
+        preload = inputs.preload.onElements(dofMap);
+    std::optional<assembly::PreloadOnElements> constantPreload;
+    if (!inputs.constantPreload.isEmpty())
+        constantPreload = inputs.constantPreload.onElements(dofMap);
 
     // Each unit's part of the second matrix on its boundary DOFs then its modal coordinates.
     std::vector<linalg::DenseMatrix> seconds(units.units.size()); // bounded by the units
+    // And its part of the differential stiffness of the constant preload, on the same DOFs.
+    std::vector<linalg::DenseMatrix> constants(constantPreload ? units.units.size() : 0);
     std::vector<reduction::InterfaceUnit> interfaceUnits;         // bounded by the units
     for (std::size_t u = 0; u < units.units.size(); ++u)
     {
@@ -5195,6 +5195,24 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
                 "first");
         const auto boundary = static_cast<std::size_t>(unit.system->boundaryDofCount());
         const std::size_t modes = modal != nullptr ? modal->modeCount() : 0;
+        // T_CBᵀ·K_d·T_CB from the unit's elements under a preload (computed at each analysis, never cached).
+        const auto projected = [&](const assembly::PreloadOnElements& state)
+        {
+            const linalg::SymmetricCsc differential =
+                unit.system->differentialStiffness(units.unitModel, unit.description, state, budget, in.pool);
+            ensureInteriorFactor(unit, record, kernels, m_inputs.cancellation, budget);
+            const linalg::DenseMatrix noModes(budget, static_cast<std::size_t>(unit.system->interiorDofCount()), 0,
+                                              "unit without modes");
+            const linalg::DenseMatrix& unitModes = modal != nullptr && unit.modes ? unit.modes->modes : noModes;
+            if (modal != nullptr && unitModes.columns() != modes)
+                throw std::logic_error(
+                    "CondensedStatics::solveEigenGroup: a solve with a preload needs every unit's modes "
+                    "(reduceModes with needsEveryUnitsModes)");
+            return reduction::CraigBampton::project(*unit.condensation, differential, unitModes, kernels, budget,
+                                                    in.cancellation);
+        };
+        if (constantPreload)
+            constants[u] = projected(*constantPreload);
         if (!inputs.isBuckling)
         {
             // M_CB = [M_aa M_aq; M_qa M_qq].
@@ -5216,25 +5234,11 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
             }
         }
         else
-        {
-            // T_CBᵀ·K_d·T_CB from the unit's elements under the preload (computed at each analysis, never
-            // cached).
-            const linalg::SymmetricCsc differential =
-                unit.system->differentialStiffness(units.unitModel, unit.description, preload, budget, in.pool);
-            ensureInteriorFactor(unit, record, kernels, m_inputs.cancellation, budget);
-            const linalg::DenseMatrix noModes(budget, static_cast<std::size_t>(unit.system->interiorDofCount()), 0,
-                                              "unit without modes");
-            const linalg::DenseMatrix& unitModes = modal != nullptr && unit.modes ? unit.modes->modes : noModes;
-            if (modal != nullptr && unitModes.columns() != modes)
-                throw std::logic_error(
-                    "CondensedStatics::solveEigenGroup: a buckling solve needs every unit's modes "
-                    "(reduceModes with needsEveryUnitsModes)");
-            seconds[u] = reduction::CraigBampton::project(*unit.condensation, differential, unitModes, kernels, budget,
-                                                          in.cancellation);
-            if (!unit.isFactorKept)
-                unit.condensation->releaseInteriorFactor();
-        }
-        interfaceUnits.push_back({&unit.condensation->reducedUnit(), unit.system.get(), modal, &seconds[u]});
+            seconds[u] = projected(*preload);
+        if ((constantPreload || inputs.isBuckling) && !unit.isFactorKept)
+            unit.condensation->releaseInteriorFactor();
+        interfaceUnits.push_back({&unit.condensation->reducedUnit(), unit.system.get(), modal, &seconds[u],
+                                  constantPreload ? &constants[u] : nullptr});
     }
 
     reduction::InterfaceInputs interfaceInputs;
@@ -5255,13 +5259,15 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
     interfaceInputs.nonStructuralMass = units.shares.get();
     interfaceInputs.second = inputs.isBuckling ? reduction::InterfaceSecondMatrix::DifferentialStiffness
                                                : reduction::InterfaceSecondMatrix::Mass;
-    interfaceInputs.preload = inputs.isBuckling ? &preload : nullptr;
+    interfaceInputs.preload = preload ? &*preload : nullptr;
+    interfaceInputs.constantPreload = constantPreload ? &*constantPreload : nullptr;
     interfaceInputs.factorises = false;
     EigenGroup result;
     result.interface =
         std::make_unique<reduction::InterfaceProblem>(interfaceInputs, kernels, budget, in.pool, in.cancellation);
     result.formulation = std::move(formulationConstraints);
-    seconds.clear(); // copied into the interface's second matrix
+    seconds.clear(); // copied into the interface's matrices
+    constants.clear();
     const reduction::InterfaceProblem& interface = *result.interface;
     result.equationCount = interface.equationCount();
     for (std::size_t u = 0; u < units.units.size(); ++u)

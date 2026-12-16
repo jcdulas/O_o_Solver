@@ -7,6 +7,7 @@
 #include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/linalg/dense/DenseMatrixView.hpp"
+#include "oos/output/arrays/ContinuumStressDiscontinuities.hpp"
 #include "oos/output/arrays/ElementResultTable.hpp"
 #include "oos/output/arrays/ShellGridPointStresses.hpp"
 
@@ -182,23 +183,27 @@ private:
     // The elements of one task for a batch of `rows` rows (RANGES_PER_THREAD).
     [[nodiscard]] std::int64_t rangeLengthOf(std::int64_t rows, const base::ThreadPool* pool) const noexcept;
     // Appends the tables of the stresses of the shells at their grid points that `chosen` asks for (their sectors
-    // read on the first call).
-    void appendShellGridPointTables(std::int32_t subcase, const elements::NodalDisplacements& displacements,
+    // read on the first call), those of the discontinuity of each element (the shells and the continuum elements),
+    // and the row of the model that gathers the latter (MODEL_DISCONTINUITY_TYPE).
+    void appendStressDiscontinuityTables(std::int32_t subcase, const elements::NodalDisplacements& displacements,
                                     const ElementOutputSelection& chosen, base::MemoryBudget& budget,
                                     std::vector<ElementResultTable>& tables, base::ThreadPool* pool) const;
 
-    // The shells of the set around their grid points, read on the first request (the axes of every shell), shared by
-    // the copies of the builder.
-    struct ShellSectors
+    // What the tables of the stresses at the grid points and of their discontinuities read once for every case, on the
+    // first request, shared by the copies of the builder: the shells around their grid points (the axes of every
+    // shell), the continuum elements, and the volumes of both (for the discontinuities of the elements only).
+    struct StressReaders
     {
         std::mutex mutex;
         std::unique_ptr<const ShellGridPointStresses> shells;
+        std::unique_ptr<const ContinuumStressDiscontinuities> continuum;
+        std::unique_ptr<const assembly::ElementVolumes> volumes;
     };
 
     const assembly::ElementSet* m_set;
     const assembly::DofMap* m_dofMap;
     std::int64_t m_rangeElements;
-    std::shared_ptr<ShellSectors> m_shellSectors = std::make_shared<ShellSectors>();
+    std::shared_ptr<StressReaders> m_stressReaders = std::make_shared<StressReaders>();
 };
 
 } // namespace oos::output

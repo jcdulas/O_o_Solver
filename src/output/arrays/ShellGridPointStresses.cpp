@@ -21,9 +21,9 @@ namespace
 
 // A shell has a stress at two fibres (Z1 and Z2), written as two rows per place (layers 1 and 2).
 constexpr std::size_t FIBRES = 2;
-// The components of a stress in the basic system: oxx, oyy, ozz, txy, tyz, txz (the order of the rows of the solids).
-constexpr std::size_t COMPONENTS = 6;
-using Tensor = std::array<double, COMPONENTS>;
+// A stress in the basic system.
+constexpr std::size_t COMPONENTS = STRESS_COMPONENTS;
+using Tensor = StressTensor;
 
 // The elements recovered by one task (the rows of a ShellQuad4 at its centre and corners: 10 rows of 8 values).
 constexpr std::size_t RANGE_ELEMENTS = 512;
@@ -77,14 +77,6 @@ Tensor inBasic(const elements::ElementRowAxes& axes, double sxx, double syy, dou
     const auto component = [&](std::size_t i, std::size_t j)
     { return sxx * x[i] * x[j] + syy * y[i] * y[j] + sxy * (x[i] * y[j] + y[i] * x[j]); };
     return {component(0, 0), component(1, 1), component(2, 2), component(0, 1), component(1, 2), component(0, 2)};
-}
-
-// The von Mises value of a stress: √(½[(σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²] + 3[τxy² + τyz² + τxz²]).
-double vonMisesOf(const Tensor& s)
-{
-    const double normal = 0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) +
-                                 (s[2] - s[0]) * (s[2] - s[0]));
-    return std::sqrt(normal + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
 }
 
 // t·σ·u for two vectors and a stress in the basic system.
@@ -519,25 +511,15 @@ struct ShellGridPointStresses::SectorFibre
     [[nodiscard]] double share() const noexcept { return 1.0 / static_cast<double>(count); }
 };
 
-// What each shell gathers from the sectors of its corners, per fibre: Σ vm(Δ)² over its corners, the largest von
-// Mises value of those sectors, and the sum of its fibre distances.
+// What each shell gathers from the sectors of its corners, per fibre: Σ vm(Δ)² and Σ vm(σ̄)² over its corners, the
+// largest von Mises value of those sectors, and the sum of its fibre distances.
 struct ShellGridPointStresses::ElementSums
 {
     std::array<double, FIBRES> squares{};
+    std::array<double, FIBRES> stressSquares{};
     std::array<double, FIBRES> largest{};
     std::array<double, FIBRES> distances{};
 };
-
-namespace
-{
-
-// value / reference, 0 when the reference is zero (a discontinuity over a stress that vanishes).
-double ratioOf(double value, double reference)
-{
-    return reference > 0.0 ? value / reference : 0.0;
-}
-
-} // namespace
 
 base::Vec3 ShellGridPointStresses::tangentNormalOf(const Sector& sector) const
 {
@@ -593,7 +575,9 @@ ShellGridPointStresses::SectorFibre ShellGridPointStresses::fibreOf(const Sector
 }
 
 void ShellGridPointStresses::appendElementRows(const ShellStresses& stresses, const std::vector<ElementSums>& sums,
-                                               const GridPointKindSelection& chosen, ShellGridPointBlocks& blocks) const
+                                               const GridPointKindSelection& chosen,
+                                               const assembly::ElementVolumes* volumes,
+                                               ShellGridPointBlocks& blocks) const
 {
     const std::span<const assembly::AssemblyBatch> batches = m_set->batches();
     for (std::size_t s = 0; s < m_shells.size(); ++s)
@@ -609,20 +593,37 @@ void ShellGridPointStresses::appendElementRows(const ShellStresses& stresses, co
         if (!chosen.takes(shell.elementId))
             continue;
         const double share = 1.0 / static_cast<double>(shell.cornerCount);
+        const std::span<const double> volumesOfBatch =
+            volumes != nullptr ? volumes->volumesOf(shell.batch) : std::span<const double>{};
+        const auto row = static_cast<std::size_t>(shell.row);
         for (std::size_t fibre = 0; fibre < stresses.fibreCount[s]; ++fibre)
         {
+            // Each fibre counts for its share of the volume of the shell.
+            if (row < volumesOfBatch.size())
+                blocks.errorSums.add(volumesOfBatch[row] / static_cast<double>(stresses.fibreCount[s]),
+                                     sums[s].squares[fibre] * share, sums[s].stressSquares[fibre] * share);
             const double rootMeanSquare = std::sqrt(sums[s].squares[fibre] * share);
             const std::array<double, 3> values{sums[s].distances[fibre] * share, rootMeanSquare,
-                                               ratioOf(rootMeanSquare, sums[s].largest[fibre])};
+                                               discontinuityRatio(rootMeanSquare, sums[s].largest[fibre])};
             blocks.elementDiscontinuities.back().second.append(shell.row, shell.elementId,
                                                                {0, static_cast<std::int32_t>(fibre + 1)}, values);
         }
     }
 }
 
+std::vector<std::size_t> ShellGridPointStresses::batches() const
+{
+    std::vector<std::size_t> indices;
+    for (const Shell& shell : m_shells)
+        if (indices.empty() || indices.back() != shell.batch)
+            indices.push_back(shell.batch);
+    return indices;
+}
+
 ShellGridPointBlocks ShellGridPointStresses::recover(const elements::NodalDisplacements& displacements,
                                                      const ShellGridPointSelection& chosen, base::MemoryBudget& budget,
-                                                     base::ThreadPool* pool) const
+                                                     base::ThreadPool* pool,
+                                                     const assembly::ElementVolumes* volumes) const
 {
     ShellGridPointBlocks blocks;
     if (isEmpty() || !chosen.isRequested())
@@ -654,6 +655,7 @@ ShellGridPointBlocks ShellGridPointStresses::recover(const elements::NodalDispla
                     continue;
                 ElementSums& element = sums[corner.shell];
                 element.squares[fibre] += differences[i] * differences[i];
+                element.stressSquares[fibre] += at.meanVonMises * at.meanVonMises;
                 element.largest[fibre] = std::max(element.largest[fibre], at.meanVonMises);
                 element.distances[fibre] += stresses.fibreDistances[placeOf(corner)][fibre];
             }
@@ -675,13 +677,13 @@ ShellGridPointBlocks ShellGridPointStresses::recover(const elements::NodalDispla
                 for (std::size_t k = 0; k < COMPONENTS; ++k)
                     values[3 + k] = std::sqrt(at.squares[k] * at.share());
                 values[9] = rootMeanSquare;
-                values[10] = ratioOf(rootMeanSquare, at.largest);
+                values[10] = discontinuityRatio(rootMeanSquare, at.largest);
                 blocks.discontinuity.append(discontinuityRow++, sector.gridId, place, values);
             }
         }
     }
     if (chosen.elementDiscontinuity.isRequested)
-        appendElementRows(stresses, sums, chosen.elementDiscontinuity, blocks);
+        appendElementRows(stresses, sums, chosen.elementDiscontinuity, volumes, blocks);
     return blocks;
 }
 

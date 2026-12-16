@@ -1,8 +1,10 @@
+#include "oos/elements/core/SolidIntegrationRules.hpp"
 #include "oos/elements/planes/AxisymKernel.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <numbers>
 
 namespace oos::elements
@@ -84,13 +86,33 @@ std::array<double, 4> strainsAt(const AxisymElementData& element, double xi, dou
     return strains;
 }
 
-AxisymState stateOf(const AxisymElementData& element, const std::array<double, 4>& strains)
+// The free strains of a temperature change, in the order of strainsAt: α ΔT on the normal ones.
+std::array<double, 4> freeStrains(const AxisymElementData& element, double change)
+{
+    const double free = element.expansion * change;
+    return {free, free, 0.0, free};
+}
+
+// The temperature change at a parent point, Σ N_i ΔT_i (0 without changes).
+double changeAt(const AxisymElementData& element, const std::vector<double>& changes, double xi, double eta)
+{
+    if (changes.empty())
+        return 0.0;
+    const PlaneShapeValues values = planeShapeAt(element.shape, xi, eta);
+    double change = 0.0;
+    for (std::size_t i = 0; i < changes.size(); ++i)
+        change += values.n[i] * changes[i];
+    return change;
+}
+
+AxisymState stateOf(const AxisymElementData& element, const std::array<double, 4>& strains, double change = 0.0)
 {
     const auto d = materialMatrix(element);
+    const std::array<double, 4> free = freeStrains(element, change);
     std::array<double, 4> stresses{};
     for (std::size_t row = 0; row < 4; ++row)
         for (std::size_t c = 0; c < 4; ++c)
-            stresses[row] += d[row][c] * strains[c];
+            stresses[row] += d[row][c] * (strains[c] - free[c]);
     AxisymState state;
     state.strainR = strains[0];
     state.strainZ = strains[1];
@@ -245,22 +267,116 @@ PlaneMatrix axisymMass(const AxisymElementData& element, bool lumped)
     return mass;
 }
 
-std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q)
+std::vector<double> axisymThermalLoads(const AxisymElementData& element, const std::vector<double>& changes)
 {
+    const std::size_t columns = 2 * planeNodeCount(element.shape);
+    std::vector<double> loads(columns, 0.0);
+    const auto d = materialMatrix(element);
+    for (const QuadraturePoint& point : stiffnessRule(element.shape))
+    {
+        const PlaneShapeValues values = planeShapeAt(element.shape, point.xi, point.eta);
+        const PlaneJacobianAt j = planeJacobianAt(element.r, element.z, values);
+        const double r = radiusAt(element, values);
+        const double factor = TWO_PI * r * std::abs(j.det) * point.weight;
+        const std::vector<double> b = strainMatrix(values, j, r, false);
+        const std::array<double, 4> free = freeStrains(element, changeAt(element, changes, point.xi, point.eta));
+        for (std::size_t row = 0; row < 4; ++row)
+        {
+            double stress = 0.0;
+            for (std::size_t m = 0; m < 4; ++m)
+                stress += d[row][m] * free[m];
+            for (std::size_t c = 0; c < columns; ++c)
+                loads[c] += factor * b[row * columns + c] * stress;
+        }
+    }
+    return loads;
+}
+
+std::vector<double> axisymTractionLoads(const AxisymElementData& element, std::size_t first, std::size_t second,
+                                        double tractionA, double tractionB, double angle)
+{
+    const std::size_t n = planeNodeCount(element.shape);
+    const std::size_t corners = planeCornerCount(element.shape);
+    // The grid point in the middle of the side: the mid-side nodes follow the corners, that of the side k, k + 1 at
+    // corners + k.
+    const std::size_t side = second == (first + 1) % corners ? first : second;
+    const std::optional<std::size_t> middle = n > corners ? std::optional<std::size_t>(corners + side) : std::nullopt;
+    // The side the element lies on: that of the middle of its corners.
+    double centreR = 0.0;
+    double centreZ = 0.0;
+    for (std::size_t c = 0; c < corners; ++c)
+    {
+        centreR += element.r[c] / static_cast<double>(corners);
+        centreZ += element.z[c] / static_cast<double>(corners);
+    }
+    std::vector<double> loads(2 * n, 0.0);
+    const GaussLegendreRule rule = gaussLegendreRule(4); // exact: N_i, t, r and the tangent of degrees 2, 1, 2 and 1
+    for (std::size_t g = 0; g < rule.count; ++g)
+    {
+        const double s = rule.abscissae[g]; // −1 at `first`, 1 at `second`
+        std::array<double, 3> values{0.5 * (1.0 - s), 0.5 * (1.0 + s), 0.0};
+        std::array<double, 3> slopes{-0.5, 0.5, 0.0};
+        const std::array<std::size_t, 3> nodes{first, second, middle.value_or(first)};
+        const std::size_t count = middle ? 3 : 2;
+        const double traction = values[0] * tractionA + values[1] * tractionB;
+        if (middle)
+        {
+            values = {0.5 * s * (s - 1.0), 0.5 * s * (s + 1.0), 1.0 - s * s};
+            slopes = {s - 0.5, s + 0.5, -2.0 * s};
+        }
+        double r = 0.0;
+        double z = 0.0;
+        double tangentR = 0.0;
+        double tangentZ = 0.0;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            r += values[i] * element.r[nodes[i]];
+            z += values[i] * element.z[nodes[i]];
+            tangentR += slopes[i] * element.r[nodes[i]];
+            tangentZ += slopes[i] * element.z[nodes[i]];
+        }
+        // The normal times ds, into the element.
+        double normalR = -tangentZ;
+        double normalZ = tangentR;
+        if (normalR * (centreR - r) + normalZ * (centreZ - z) < 0.0)
+        {
+            normalR = -normalR;
+            normalZ = -normalZ;
+        }
+        const double forceR = std::cos(angle) * normalR - std::sin(angle) * normalZ;
+        const double forceZ = std::sin(angle) * normalR + std::cos(angle) * normalZ;
+        const double factor = TWO_PI * r * traction * rule.weights[g];
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            loads[2 * nodes[i]] += factor * values[i] * forceR;
+            loads[2 * nodes[i] + 1] += factor * values[i] * forceZ;
+        }
+    }
+    return loads;
+}
+
+std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q,
+                                      const std::vector<double>& changes)
+{
+    const auto stateAt = [&](const PlanePoint& point)
+    {
+        return stateOf(element, strainsAt(element, point.xi, point.eta, q),
+                       changeAt(element, changes, point.xi, point.eta));
+    };
     std::vector<AxisymState> states;
     const PlanePoint centre = planeParentCentre(element.shape);
-    states.push_back(stateOf(element, strainsAt(element, centre.xi, centre.eta, q)));
+    states.push_back(stateAt(centre));
     const std::vector<PlanePoint> corners = planeParentCorners(element.shape);
     if (isTriangleShape(element.shape))
     {
         for (const PlanePoint& corner : corners)
-            states.push_back(stateOf(element, strainsAt(element, corner.xi, corner.eta, q)));
+            states.push_back(stateAt(corner));
         return states;
     }
     std::array<AxisymState, 4> atPoints{};
     const std::array<PlanePoint, 4> points = gaussPointsByCorner();
     for (std::size_t g = 0; g < 4; ++g)
-        atPoints[g] = stateOf(element, strainsAt(element, points[g].xi, points[g].eta, q));
+        atPoints[g] = stateAt(points[g]);
     for (const PlanePoint& corner : corners)
         states.push_back(weightedSum(atPoints, gaussExtrapolationWeights(corner)));
     return states;

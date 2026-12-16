@@ -50,6 +50,12 @@ struct BucklingOptions
     // the selected set in their inertial loads on the full path; a caller that differentiates the load factors
     // without the set (the design sensitivities) refuses it.
     bool refusesSelectedMassSets = false;
+    // Whether a buckling subcase with a constant preload (StaticSubcaseSelection with the variant Preload) is refused:
+    // the design sensitivities of its load factors do not take it.
+    bool refusesConstantPreload = false;
+    // Whether the pressures of the preloads follow the surface they act on, where the model says so (Parameter
+    // FollowerStiffness, SolvedPreload).
+    bool followsPressures = true;
     // The memory the result tables of the buckling shapes may take; nothing: half of the budget left at the recovery.
     std::optional<std::uint64_t> outputLimitBytes;
     std::int64_t recoveryRangeElements = output::ElementResultBuilder::RANGE_ELEMENTS;
@@ -114,6 +120,8 @@ struct BucklingSolve
 {
     base::EntityId subcase = 1;
     base::EntityId preloadSubcase = 1; // the static subcase whose internal forces make K_d
+    // The static subcase whose differential stiffness is added to the stiffness (a constant preload), if any.
+    std::optional<base::EntityId> constantPreloadSubcase;
     EigenMethod method;
     output::EigenvalueTable eigenvalues; // the load factors, by increasing magnitude (the positive first on a tie)
     // The normalised buckling shapes, g × modes (one value per DOF of assembly::DofMap; constrained DOFs zero).

@@ -186,11 +186,10 @@ struct CondensedInterior
 
 // The geometric stiffness of the element for its local preload unknowns x (a linear solution): the second variation
 // of the membrane, bending and kink measures at the reference with the stresses of x (evaluateNonlinear with
-// `geometric`), less the load stiffness of a following pressure when `followerPressure` is given.
+// `geometric`). The load stiffness of a following pressure is a term of its own (followerPressure).
 // Reference: the element part of tdnns/analysis.rs::Analysis::geometric_stiffness
 [[nodiscard]] Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                const ShellElementMatrices& matrices, std::span<const double> x,
-                                               const Vector* momentTerm, const Vector* membraneTerm,
-                                               const PressureAt* followerPressure);
+                                               const Vector* momentTerm, const Vector* membraneTerm);
 
 } // namespace oos::elements::mixedHybrid

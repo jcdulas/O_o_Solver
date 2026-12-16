@@ -1072,6 +1072,22 @@ void InterfaceProblem::buildGraph(const InterfaceInputs& inputs, base::MemoryBud
     }
 }
 
+namespace
+{
+
+// The stiffness of a run of interface elements, with the differential stiffness of the constant preload if any.
+void stiffnessOf(const InterfaceInputs& inputs, std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
+                 elements::ElementMatrixBlock& block)
+{
+    if (!batch.family->facets().has(elements::Facet::Stiffness))
+        return;
+    batch.family->computeStiffness(batch.view, range, block);
+    if (inputs.constantPreload != nullptr)
+        inputs.constantPreload->appendDifferentialStiffness(batchIndex, batch, range, block);
+}
+
+} // namespace
+
 void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudget& budget, base::ThreadPool* pool,
                                 const base::CancellationToken* cancellation)
 {
@@ -1085,12 +1101,8 @@ void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudge
             {
                 addElementContributions(
                     inputs, begin, end,
-                    [](std::size_t, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                       elements::ElementMatrixBlock& block)
-                    {
-                        if (batch.family->facets().has(elements::Facet::Stiffness))
-                            batch.family->computeStiffness(batch.view, range, block);
-                    },
+                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
+                              elements::ElementMatrixBlock& block) { stiffnessOf(inputs, batchIndex, batch, range, block); },
                     false, contributions);
             },
             *m_stiffness, pool, cancellation);
@@ -1128,6 +1140,10 @@ void InterfaceProblem::assemble(const InterfaceInputs& inputs, base::MemoryBudge
             for (std::size_t i = 0; i < modes; ++i)
                 access.add(first + static_cast<std::int64_t>(i), first + static_cast<std::int64_t>(j), modal(i, j));
     }
+    // The reduced differential stiffness of the constant preload, on the same DOFs.
+    for (std::size_t u = 0; u < inputs.units.size(); ++u)
+        if (inputs.units[u].constantDifferential != nullptr)
+            addUnitMatrix(inputs, u, *inputs.units[u].constantDifferential, *m_stiffness);
     // 4. The K* of the external units, in their order, onto their contour DOFs.
     for (std::size_t b = 0; b < externalBlockCount(); ++b)
     {
@@ -1152,12 +1168,8 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             {
                 addElementContributions(
                     inputs, begin, end,
-                    [](std::size_t, const assembly::AssemblyBatch& batch, elements::ElementRange range,
-                       elements::ElementMatrixBlock& block)
-                    {
-                        if (batch.family->facets().has(elements::Facet::Stiffness))
-                            batch.family->computeStiffness(batch.view, range, block);
-                    },
+                    [&inputs](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
+                              elements::ElementMatrixBlock& block) { stiffnessOf(inputs, batchIndex, batch, range, block); },
                     true, contributions);
             },
             raw, pool);
@@ -1415,7 +1427,7 @@ void InterfaceProblem::assembleSecond(const InterfaceInputs& inputs, base::Memor
         // The interface elements' K_d from the preload, in the model's order, carried to the references of the
         // absorbed spiders as the stiffness (the fasteners there are differentially inert: nothing is carried).
         m_second = std::make_unique<linalg::BlockSparseMatrix>(*m_pattern, budget, "interface differential stiffness");
-        const elements::NodalDisplacements& preload = *inputs.preload;
+        const assembly::PreloadOnElements& preload = *inputs.preload;
         linalg::SparseAssembler(inputs.assembly)
             .assemble(
                 m_elementPlaces.size(),
@@ -1423,38 +1435,37 @@ void InterfaceProblem::assembleSecond(const InterfaceInputs& inputs, base::Memor
                 {
                     addElementContributions(
                         inputs, begin, end,
-                        [&preload](std::size_t, const assembly::AssemblyBatch& batch, elements::ElementRange range,
+                        [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
                                    elements::ElementMatrixBlock& block)
                         {
-                            if (batch.family->facets().has(elements::Facet::Stiffness))
-                                batch.family->computeDifferentialStiffness(batch.view, range, preload, block);
+                            preload.appendDifferentialStiffness(batchIndex, batch, range, block);
                         },
                         false, contributions);
                 },
                 *m_second, pool);
     }
     // The units' parts on their boundary DOFs then their modal coordinates, in the order of the units.
-    const SymmetricBlockAccess access(*m_pattern, m_firstDof.span(), m_second->values());
-    std::vector<std::int64_t> locals; // bounded by a unit's boundary and modes
     for (std::size_t u = 0; u < inputs.units.size(); ++u)
-    {
-        const linalg::DenseMatrix* part = inputs.units[u].second;
-        if (part == nullptr)
-            continue;
-        const std::span<const std::int64_t> boundary = unitLocalDofs(u);
-        locals.assign(boundary.begin(), boundary.end());
-        for (std::int64_t q = 0; q < modalDofCount(u); ++q)
-            locals.push_back(firstModalDof(u) + q);
-        if (part->rows() != locals.size() || part->columns() != locals.size())
-            throw std::invalid_argument(
-                base::concatenate({"InterfaceProblem: unit ", std::to_string(inputs.units[u].reduced->unitId()),
-                                   " gives a ", std::to_string(part->rows()), " x ", std::to_string(part->columns()),
-                                   " part of the second matrix for ", std::to_string(locals.size()),
-                                   " boundary DOFs and modal coordinates; give it on both, in that order"}));
-        for (std::size_t j = 0; j < locals.size(); ++j)
-            for (std::size_t i = 0; i < locals.size(); ++i)
-                access.add(locals[i], locals[j], (*part)(i, j));
-    }
+        if (inputs.units[u].second != nullptr)
+            addUnitMatrix(inputs, u, *inputs.units[u].second, *m_second);
+}
+
+void InterfaceProblem::addUnitMatrix(const InterfaceInputs& inputs, std::size_t unit, const linalg::DenseMatrix& part,
+                                     linalg::BlockSparseMatrix& target) const
+{
+    const std::span<const std::int64_t> boundary = unitLocalDofs(unit);
+    std::vector<std::int64_t> locals(boundary.begin(), boundary.end()); // bounded by the unit's boundary and modes
+    for (std::int64_t q = 0; q < modalDofCount(unit); ++q)
+        locals.push_back(firstModalDof(unit) + q);
+    if (part.rows() != locals.size() || part.columns() != locals.size())
+        throw std::invalid_argument(base::concatenate(
+            {"InterfaceProblem: unit ", std::to_string(inputs.units[unit].reduced->unitId()), " gives a ",
+             std::to_string(part.rows()), " x ", std::to_string(part.columns()), " matrix of the pencil for ",
+             std::to_string(locals.size()), " boundary DOFs and modal coordinates; give it on both, in that order"}));
+    const SymmetricBlockAccess access(*m_pattern, m_firstDof.span(), target.values());
+    for (std::size_t j = 0; j < locals.size(); ++j)
+        for (std::size_t i = 0; i < locals.size(); ++i)
+            access.add(locals[i], locals[j], part(i, j));
 }
 
 void InterfaceProblem::order(const InterfaceInputs& inputs, const linalg::DenseKernels& kernels,

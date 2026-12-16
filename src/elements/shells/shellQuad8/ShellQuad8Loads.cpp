@@ -18,6 +18,12 @@ void ShellQuad8Element::computePressureLoads(const ElementBatchView& view, std::
     appendHigherOrderShellPressures<SerendipityQuadShape>(view, pressures, block);
 }
 
+std::optional<PressureSurface> ShellQuad8Element::pressureSurfaceOf(const ElementBatchView& view,
+                                                     const ElementPressure& pressure) const
+{
+    return shellPressureSurface(view, pressure.elementRow, 4, 8);
+}
+
 void ShellQuad8Element::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                                          base::DiagnosticSink& sink) const
 {

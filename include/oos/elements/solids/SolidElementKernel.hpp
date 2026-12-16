@@ -114,6 +114,9 @@ public:
                             base::DiagnosticSink& sink) const;
     void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                               ElementVectorBlock& block) const;
+    // The loaded face of a pressure, a positive one into the element (ElementFamily::pressureSurfaceOf).
+    [[nodiscard]] std::optional<PressureSurface> pressureSurfaceOf(const ElementBatchView& view,
+                                                                   const ElementPressure& pressure) const;
     // A grid point of an element without a temperature in the load set is a problem (field TEMPERATURE(LOAD)).
     void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                            base::DiagnosticSink& sink) const;

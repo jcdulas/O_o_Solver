@@ -33,6 +33,19 @@ using Mat6 = base::MatN<6>;
 // Precondition: −1 < ν < 0.5 (the input format bounds NU to (−1, 0.5]; 0.5 is incompressible and has no such matrix).
 [[nodiscard]] Mat6 isotropicSolidMatrix(double youngModulus, double poissonRatio);
 
+// The constants of an orthotropic solid along its axes 1, 2, 3 (OrthoMat3D): ν_ij the contraction along j under a stress
+// along i, so that ν_ij/E_i = ν_ji/E_j.
+struct OrthotropicConstants
+{
+    double e1 = 0.0, e2 = 0.0, e3 = 0.0;
+    double nu12 = 0.0, nu13 = 0.0, nu23 = 0.0;
+    double g12 = 0.0, g13 = 0.0, g23 = 0.0;
+};
+// The matrix of an orthotropic solid: the inverse of the compliances 1/E_i, −ν_ij/E_i on the normal strains (Jones,
+// "Mechanics of Composite Materials", 2nd edition, 1999, eq. 2.24), the shear moduli on the engineering shears.
+// Preconditions: the moduli are not zero and the compliances are not singular.
+[[nodiscard]] Mat6 orthotropicSolidMatrix(const OrthotropicConstants& constants);
+
 // The transformation of engineering strains to a rotated frame: ε_local = T·ε_global, where the columns of `axes` are
 // the local axes written in the global frame (ε_local,ij = Σ_kl a_ki a_lj ε_global,kl, with the factors 2 of the
 // engineering shears). The stresses transform with T⁻ᵀ, and a constitutive matrix given in the local frame is

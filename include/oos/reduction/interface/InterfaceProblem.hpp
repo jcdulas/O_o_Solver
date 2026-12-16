@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
@@ -61,12 +62,15 @@ struct InterfacePoint
 // (its N modal coordinates, whose stiffness K_qq the interface adds on them; null: none), and `second`, its part of the
 // second matrix of the pencil on its boundary DOFs then its modal coordinates ((a + N) square: the Craig-Bampton mass
 // M_CB of a vibration analysis, the reduced differential stiffness of a buckling analysis; null: none).
+// `constantDifferential` is the reduced differential stiffness of a constant preload on the same DOFs, part of the
+// stiffness of the pencil (null: none).
 struct InterfaceUnit
 {
     const ReducedUnit* reduced = nullptr;
     const UnitSystem* system = nullptr;
     const ModalReduction* modal = nullptr;
     const linalg::DenseMatrix* second = nullptr;
+    const linalg::DenseMatrix* constantDifferential = nullptr;
 };
 
 // The second matrix of the pencil of an eigenvalue analysis on the interface: none for a static analysis;
@@ -155,7 +159,10 @@ struct InterfaceInputs
     // solver factorises K − σ·B at its shifts, linalg::SparsePencil or BucklingPencil on symbolic(), matrix() and
     // secondMatrix()).
     InterfaceSecondMatrix second = InterfaceSecondMatrix::None;
-    const elements::NodalDisplacements* preload = nullptr;
+    const assembly::PreloadOnElements* preload = nullptr;
+    // The constant preload whose differential stiffness is added to the stiffness (that of the interface elements here,
+    // the units' parts in InterfaceUnit::constantDifferential), or null: none.
+    const assembly::PreloadOnElements* constantPreload = nullptr;
     bool factorises = true;
     // Whether the factor of the stiffness is kept (true: made
     // here, every solve a sweep of it) or not (false: each solve factorises the stiffness again, each panel
@@ -415,6 +422,10 @@ private:
     // The second matrix of an eigenvalue analysis (InterfaceInputs::second): the interface elements' differential
     // stiffness (the mass is computeMassProperties's), then the units' parts.
     void assembleSecond(const InterfaceInputs& inputs, base::MemoryBudget& budget, base::ThreadPool* pool);
+    // Adds a matrix of a unit on its boundary DOFs then its modal coordinates. Throws std::invalid_argument for a
+    // matrix of another size.
+    void addUnitMatrix(const InterfaceInputs& inputs, std::size_t unit, const linalg::DenseMatrix& part,
+                       linalg::BlockSparseMatrix& target) const;
     void order(const InterfaceInputs& inputs, const linalg::DenseKernels& kernels, base::MemoryBudget& budget,
                base::ThreadPool* pool, const base::CancellationToken* cancellation);
     void keepHeldRows(base::MemoryBudget& budget);

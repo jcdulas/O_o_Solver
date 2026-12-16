@@ -211,17 +211,40 @@ std::size_t factorisationsOf(const std::vector<Solve>& solves)
     return count;
 }
 
+// Adds the diagnostics of an eigenvalue solution to those of its static preload. Both check the same model: what they
+// say in the same words is said once.
+void addNewDiagnostics(std::vector<base::Diagnostic>& diagnostics, const std::vector<base::Diagnostic>& added)
+{
+    const std::size_t known = diagnostics.size();
+    for (const base::Diagnostic& diagnostic : added)
+    {
+        const auto first = diagnostics.begin();
+        const bool isKnown = std::any_of(first, first + static_cast<std::ptrdiff_t>(known),
+                                         [&](const base::Diagnostic& other)
+                                         {
+                                             return other.code == diagnostic.code && other.card == diagnostic.card &&
+                                                    other.id == diagnostic.id && other.message == diagnostic.message;
+                                         });
+        if (!isKnown)
+            diagnostics.push_back(diagnostic);
+    }
+}
+
 RunReport modesReport(const solutions::ModesResults& results, linalg::KernelKind kernel)
 {
     RunReport report;
     report.kernel = std::string(linalg::kernelName(kernel));
     report.dofs = results.gSetSize;
     report.solvedDofs = results.largestAnalysisSetSize;
-    report.factorisations = factorisationsOf(results.solves);
+    report.factorisations =
+        static_cast<std::size_t>(results.preload.constraintSetCount) + factorisationsOf(results.solves);
     report.eigenSolver = eigenSolverName(results.path);
     const solutions::ModesTimings& t = results.timings;
     report.stages = {
         {"setup", t.setup}, {"assembly", t.assembly}, {"eigenvalues", t.eigenvalues}, {"recovery", t.recovery}};
+    // The modes of a prestressed structure have the stage of its static solution, after the setup.
+    if (results.preload.constraintSetCount > 0)
+        report.stages.insert(report.stages.begin() + 1, {"preload", t.preload});
     return report;
 }
 
@@ -395,7 +418,9 @@ AnalysisOutput runModes(const input::ModelSnapshot& snapshot, const AnalysisSett
             output.modalEffectiveMasses.push_back(*subcase.modalEffectiveMass);
     }
     output.gridPointWeight = results.gridPointWeight;
-    output.diagnostics = std::move(results.diagnostics);
+    // The warnings of the static solution of a prestress first, then those of the modes: the order of the run.
+    output.diagnostics = std::move(results.preload.diagnostics);
+    addNewDiagnostics(output.diagnostics, results.diagnostics);
     addPlanDiagnostics(output.diagnostics, planDiagnostics);
     output.tables = std::move(results.arrays);
     output.report = modesReport(results, options.kernel);
@@ -429,7 +454,7 @@ AnalysisOutput runBuckling(const input::ModelSnapshot& snapshot, const AnalysisS
         output.eigenvalues.push_back(solve.eigenvalues);
     // The preload's warnings first, then those of the buckling part: the order in which the run made them.
     output.diagnostics = std::move(results.preload.diagnostics);
-    output.diagnostics.insert(output.diagnostics.end(), results.diagnostics.begin(), results.diagnostics.end());
+    addNewDiagnostics(output.diagnostics, results.diagnostics);
     addPlanDiagnostics(output.diagnostics, planDiagnostics);
     // The static tables of the preload and the buckling shapes are in the same arrays (BucklingSolution adds the shapes
     // to the preload's tables).
@@ -953,26 +978,39 @@ void addStressDiscontinuityNote(const std::vector<output::ElementResultTable>& t
     diagnostics.push_back(std::move(note));
 }
 
+// With the discontinuity of each element (ElemStressDiscontinuityOutput), one information with the relative value of
+// the model (the table of output::MODEL_DISCONTINUITY_TYPE), that of the subcase where it is the largest.
+void addMeshErrorNote(const std::vector<output::ElementResultTable>& tables, std::vector<base::Diagnostic>& diagnostics)
+{
+    // `relative` is the last column of the one row.
+    const auto relativeOf = [](const output::ElementResultTable& table)
+    { return table.values[table.componentCount() - 1]; };
+    const output::ElementResultTable* largest = nullptr;
+    for (const output::ElementResultTable& table : tables)
+        if (table.elementType == output::MODEL_DISCONTINUITY_TYPE && table.kind == output::STRESS_DISCONTINUITY_KIND &&
+            table.rowCount() == 1 && (largest == nullptr || relativeOf(table) > relativeOf(*largest)))
+            largest = &table;
+    if (largest == nullptr)
+        return;
+    char percent[32];
+    std::snprintf(percent, sizeof percent, "%.1f", 100.0 * relativeOf(*largest));
+    base::Diagnostic note;
+    note.severity = base::Severity::Information;
+    note.code = "mesh-error";
+    note.message = base::concatenate(
+        {"the stresses of the elements differ from their smoothed field (the mean at each grid point) by ", percent,
+         " % of the stresses, in root mean square over the volume of the elements asked for, in subcase ",
+         std::to_string(largest->subcase),
+         " (the largest of the subcases). It is an estimate of the error the mesh makes on the stresses as a whole, "
+         "not at one point; the elements with the largest vonMises value in the tables of "
+         "ElemStressDiscontinuityOutput are those to refine first"});
+    diagnostics.push_back(std::move(note));
+}
+
 } // namespace
 
 namespace
 {
-
-// True when the model has temperature-dependent materials or a subcase selects a temperature set for the materials:
-// the analysis then runs on the snapshot with its materials evaluated (MaterialTemperatures.hpp).
-bool hasMaterialTemperatures(const input::ModelSnapshot& snapshot)
-{
-    if (const input::CardTable* cards = snapshot.findMaterialCardTable(solutions::MATERIAL_TEMPERATURE_CARD))
-    {
-        if (cards->rowCount() > 0)
-            return true;
-    }
-    if (!snapshot.hasTable(input::TableRole::Subcases))
-        return false;
-    const base::ContractReader& subcases = snapshot.subcases().reader();
-    return subcases.hasColumn("temperatureMaterial") &&
-           subcases.validity("temperatureMaterial").nullCount() < subcases.rowCount();
-}
 
 // The snapshot of `snapshot` with its temperature-dependent materials at the temperature of its subcases, or nothing
 // when it has none. Throws SolverError naming what this version cannot do with them.
@@ -980,7 +1018,7 @@ std::optional<input::ModelSnapshot> materialsAtTemperatureOf(const input::ModelS
                                                              solutions::AnalysisKind kind, base::MemoryBudget& budget,
                                                              std::vector<base::Diagnostic>& diagnostics)
 {
-    if (!hasMaterialTemperatures(snapshot) || snapshot.hasMaterialsAtTemperature())
+    if (!solutions::hasMaterialTemperatures(snapshot) || snapshot.hasMaterialsAtTemperature())
         return std::nullopt;
     base::DiagnosticSink sink;
     const solutions::MaterialTemperaturePlan plan = solutions::planMaterialTemperatures(snapshot, kind, budget, sink);
@@ -991,9 +1029,15 @@ std::optional<input::ModelSnapshot> materialsAtTemperatureOf(const input::ModelS
         note.severity = base::Severity::Information;
         note.code = "materials-at-temperature";
         note.card = std::string(solutions::MATERIAL_TEMPERATURE_CARD);
-        note.message = base::concatenate({"the temperature-dependent materials are evaluated at the temperature ",
-                                          std::to_string(plan.temperature), " of the temperature set ",
-                                          std::to_string(*plan.set), " of the subcases"});
+        note.message =
+            plan.isUniform
+                ? base::concatenate({"the temperature-dependent materials are evaluated at the temperature ",
+                                     std::to_string(plan.temperature), " of the temperature set ",
+                                     std::to_string(*plan.set), " of the subcases"})
+                : base::concatenate({"the temperature-dependent materials are evaluated at the mean temperature of "
+                                     "each element, from ",
+                                     std::to_string(plan.temperature), " to ", std::to_string(plan.highestTemperature),
+                                     " in the temperature set ", std::to_string(*plan.set), " of the subcases"});
         diagnostics.push_back(std::move(note));
     }
     else if (plan.hasTemperatureMaterials)
@@ -1063,6 +1107,7 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& model, Analysis analysis,
     addLaminateShearNote(output.report.laminateShear, output.diagnostics);
     addFormulationNote(snapshot, output.diagnostics);
     addStressDiscontinuityNote(output.tables.elementTables, output.diagnostics);
+    addMeshErrorNote(output.tables.elementTables, output.diagnostics);
     output.report.seconds = watch.lap();
     output.budget = std::move(budget);
     return output;

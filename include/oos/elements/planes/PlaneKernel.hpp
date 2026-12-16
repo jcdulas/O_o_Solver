@@ -57,6 +57,8 @@ struct PlaneElementData
     double poissonRatio = 0.0;
     double density = 0.0;
     double nonStructuralMass = 0.0; // per unit area
+    double expansion = 0.0;         // IsoMat A, and its TREF
+    double referenceTemperature = 0.0;
 
     // The unit vectors of the in-plane axes in basic.
     [[nodiscard]] base::Vec3 firstAxis() const noexcept { return {1.0, 0.0, 0.0}; }
@@ -112,9 +114,18 @@ struct PlaneState3D
     double stressN = 0.0;
 };
 
+// The equivalent loads (2 N values, node by node) of the temperature changes ΔT_i of its grid points:
+// f = ∫ Bᵀ D ε₀ t dA with the free strain ε₀ = α ΔT (1, 1, 0) in plane stress and (1 + ν) α ΔT (1, 1, 0) in plane
+// strain (the normal strain held), ΔT = Σ N_i ΔT_i; the incompatible modes of the PlaneQuad4 condensed,
+// f = f_u − K_uα K_αα⁻¹ f_α. A uniform change of a free element gives no stress.
+[[nodiscard]] std::vector<double> planeThermalLoads(const PlaneElementData& element,
+                                                    const std::vector<double>& changes);
+
 // The states of the element under the in-plane displacements q (2 N values, node by node): the centre first, then
-// each corner in the order of the card (none for PlaneTria3).
-[[nodiscard]] std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std::vector<double>& q);
+// each corner in the order of the card (none for PlaneTria3). `changes`: the temperature changes of its grid points,
+// whose free strains the stresses leave out (σ = D (ε − ε₀)), the strains being the total ones; empty: none.
+[[nodiscard]] std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std::vector<double>& q,
+                                                    const std::vector<double>& changes = {});
 
 // The von Mises stress of a state, √(½((σ_x − σ_y)² + (σ_y − σ_z)² + (σ_z − σ_x)²) + 3 τ²), and its counterpart of
 // the strains, (√2 / 3) √((ε_x − ε_y)² + (ε_y − ε_z)² + (ε_z − ε_x)² + 3/2 γ²) (the octahedral form of the solids).

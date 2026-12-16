@@ -32,6 +32,8 @@ struct AxisymElementData
     double youngModulus = 0.0;
     double poissonRatio = 0.0;
     double density = 0.0;
+    double expansion = 0.0; // IsoMat A, and its TREF
+    double referenceTemperature = 0.0;
 
     // The unit vectors of the radial axis (X) and of the axis of revolution (Z or Y) in basic.
     [[nodiscard]] base::Vec3 radialAxis() const noexcept { return {1.0, 0.0, 0.0}; }
@@ -63,8 +65,23 @@ struct AxisymState
     double shearStress = 0.0;
 };
 
-// The states under the displacements q = (u_r, u_z) of the grid points: the centre, then each corner.
-[[nodiscard]] std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q);
+// The equivalent loads (2 N values, node by node, of the whole ring) of the temperature changes ΔT_i of its grid
+// points: f = 2π ∫ Bᵀ D ε₀ r dA, ε₀ = α ΔT on the three normal strains, ΔT = Σ N_i ΔT_i.
+[[nodiscard]] std::vector<double> axisymThermalLoads(const AxisymElementData& element,
+                                                     const std::vector<double>& changes);
+
+// The equivalent loads (2 N values, of the whole ring) of a traction on the side between the corners `first` and
+// `second` (places in the order of the shape), per unit area of the surface of revolution, linear from `tractionA` to
+// `tractionB`, along the normal into the element turned by `angle` (radians) from r towards z; with the grid point
+// in the middle of the side when the shape has one: f_i = 2π ∫ N_i t r ds.
+[[nodiscard]] std::vector<double> axisymTractionLoads(const AxisymElementData& element, std::size_t first,
+                                                      std::size_t second, double tractionA, double tractionB,
+                                                      double angle);
+
+// The states under the displacements q = (u_r, u_z) of the grid points: the centre, then each corner. `changes`: the
+// temperature changes of the grid points, whose free strains the stresses leave out; empty: none.
+[[nodiscard]] std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q,
+                                                    const std::vector<double>& changes = {});
 
 // The derived values of a state, stresses or strains: the principal value of largest magnitude among the two of the
 // r-z plane and the hoop value, the largest shear ((largest − smallest) / 2 for the stresses, largest − smallest for

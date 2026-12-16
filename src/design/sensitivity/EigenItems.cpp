@@ -230,8 +230,9 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
         {
             linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
             assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                .assemble(m_preloadVectors.at(solve.preloadSubcase),
-                          m_preloads.at(solve.preloadSubcase).temperatures, gg, m_in.pool);
+                .assemble({m_preloadVectors.at(solve.preloadSubcase),
+                           m_preloads.at(solve.preloadSubcase).temperatures},
+                          gg, m_in.pool);
             return pencil.toAnalysisSet(std::move(gg));
         }();
         const linalg::BlockProduct geometricProduct(geometric, selection, budget);
@@ -411,7 +412,7 @@ EigenItems::SolveConstraints& EigenItems::constraintsOf(std::size_t solveIndex)
             throw std::logic_error("EigenItems: the preload of a buckling solve was not read (a bug of O_o_Solver)");
         const auto nodal = m_preloads.find(solve.preloadSubcase);
         assembly::DifferentialStiffnessAssembler(made.model->elementSet(), dofMap)
-            .assemble(preload->second, nodal != m_preloads.end() ? nodal->second.temperatures : nullptr, second,
+            .assemble({preload->second, nodal != m_preloads.end() ? nodal->second.temperatures : nullptr}, second,
                       m_in.pool);
     }
     else

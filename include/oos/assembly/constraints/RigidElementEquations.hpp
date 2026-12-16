@@ -90,7 +90,8 @@ struct LocalConstraintRows
 //
 // RigidBar1, RigidJoint, RigidSpline, RigidTriaPlate, RigidTriaPlate1, RigidShellSolidConnection are refused
 // ("unsupported-rigid-element"): the supported rigid elements are RigidBodyMulti, RigidBodyStar, RigidInterpolation,
-// RigidBar and RigidRod. The thermal fields (ALPHA, TREF) are not read.
+// RigidBar and RigidRod. The thermal fields (ALPHA, TREF) are read by
+// assembly::addRigidExpansion.
 //
 // Thread-safety: immutable; concurrent calls are safe. Ownership: borrows the DOF map.
 class RigidElementEquations

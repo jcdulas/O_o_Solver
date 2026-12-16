@@ -55,6 +55,11 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Modal derivatives](../wasm/test/cases/modal-derivatives.mjs) | Mode-selected fields, normalization, bordered derivatives and root/field Hessian products |
 | [Buckling derivatives](../wasm/test/cases/buckling-derivatives.mjs) | Mechanical preload tangents, load sharing, simple-root curvature and shell geometric stiffness |
 | [Buckling under the whole preload](../wasm/test/cases/preload-stiffness.mjs) | Lateral buckling of strips, eccentric columns and frames of bars, shells and solids against closed forms |
+| [Prestress and pressures](../wasm/test/cases/prestress.mjs) | Modes of beams, strings and plates in tension, a constant preload in buckling, a ring under a pressure that follows it or not, on every path |
+| [Plane and axisymmetric loads](../wasm/test/cases/plane-loads.mjs) | Thermal loads free and held, a thick cylinder under a pressure and a temperature |
+| [Solid materials](../wasm/test/cases/solid-materials.mjs) | The orthotropic solid material against Hooke's law |
+| [Mesh error](../wasm/test/cases/mesh-error.mjs) | The estimate of the mesh error against the error of the stresses of a thick cylinder |
+| [Transition solids](../wasm/test/cases/transition-solids.mjs) | The solids with some of their mid-side grid points |
 | [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |
 | [Trim design](../wasm/test/cases/trim-design.mjs) | Trims with a weighting of the forces, given pressures, controller vectors (forces on the structure or on the aerodynamic mesh), schedules, thermal loads, enforced displacements and slender bodies below and above Mach 1 (below, also with a weighting of their forces); divergence pressures (analytic spring case and differences); Hessian products of each |

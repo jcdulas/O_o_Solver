@@ -143,10 +143,14 @@ void addContributions(const assembly::DofMap& dofMap, const Scratch& scratch, st
 } // namespace
 
 assembly::NodeDiagonalBlockSet elementDiagonalBlocks(const AnalysisModel& model, const assembly::RigidElimination& gm,
+                                                     const assembly::PreloadState& constantPreload,
                                                      base::MemoryBudget& budget, base::ThreadPool* pool,
                                                      const base::CancellationToken* cancellation)
 {
     const assembly::DofMap& dofMap = model.dofMap();
+    std::optional<assembly::PreloadOnElements> preload;
+    if (!constantPreload.isEmpty())
+        preload = constantPreload.onElements(dofMap);
     const auto grids = static_cast<std::size_t>(dofMap.gridCount());
     base::BudgetedBuffer<double> gridBlocks(budget, GRID_BLOCK_VALUES * grids, "node diagonal blocks from the elements");
     base::BudgetedBuffer<double> scalarDiagonals(budget, static_cast<std::size_t>(dofMap.scalarCount()),
@@ -173,6 +177,8 @@ assembly::NodeDiagonalBlockSet elementDiagonalBlocks(const AnalysisModel& model,
                     const assembly::AssemblyBatch& batch = batches[piece.batch];
                     scratch.block.clear();
                     batch.family->computeStiffness(batch.view, piece.range, scratch.block);
+                    if (preload)
+                        preload->appendDifferentialStiffness(piece.batch, batch, piece.range, scratch.block);
                     for (std::size_t e = 0; e < scratch.block.size(); ++e)
                     {
                         reduceToNset(dofMap, gm, scratch.block.dofs(e), scratch.block.matrix(e), scratch);

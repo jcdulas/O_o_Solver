@@ -361,6 +361,13 @@ void EdgeShearShellFamily<Shell>::computePressureLoads(const ElementBatchView& v
 }
 
 template <typename Shell>
+std::optional<PressureSurface> EdgeShearShellFamily<Shell>::pressureSurfaceOf(const ElementBatchView& view,
+                                                     const ElementPressure& pressure) const
+{
+    return shellPressureSurface(view, pressure.elementRow, Shell::NODES, Shell::NODES);
+}
+
+template <typename Shell>
 void EdgeShearShellFamily<Shell>::checkThermalLoads(const ElementBatchView& view,
                                                     const ElementTemperatures& temperatures,
                                                     base::DiagnosticSink& sink) const

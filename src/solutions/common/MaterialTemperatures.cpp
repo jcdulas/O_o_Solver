@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <utility>
 #include <vector>
@@ -208,23 +209,55 @@ bool isSetDefined(const input::ModelSnapshot& snapshot, std::int32_t set)
     return std::find(ids.begin(), ids.end(), set) != ids.end();
 }
 
-// The one temperature the set gives every grid point, or nothing.
-std::optional<double> uniformTemperatureOf(const input::ModelSnapshot& snapshot, std::int32_t set,
-                                           base::MemoryBudget& budget, base::DiagnosticSink& sink)
+// The temperatures of a set: at each grid point, and of the elements that have their own.
+struct SetTemperatures
+{
+    std::vector<double> atGrid;                                 // per row of the node table
+    std::vector<OwnTemperature> ofElements;                     // by element ID, sorted
+    std::optional<std::int32_t> gridWithout;                    // a grid point without a temperature, if any
+    double lowest = 0.0;
+    double highest = 0.0;
+
+    [[nodiscard]] bool isUniform() const
+    {
+        return ofElements.empty() &&
+               highest - lowest <= SAME_TEMPERATURE * std::max(std::abs(lowest), std::abs(highest));
+    }
+};
+
+SetTemperatures temperaturesOf(const input::ModelSnapshot& snapshot, std::int32_t set, base::MemoryBudget& budget,
+                               base::DiagnosticSink& sink)
 {
     const input::PointIndex points(snapshot.nodes(), budget);
     const assembly::TemperatureField field(snapshot, points, set, std::nullopt, budget, sink);
     const elements::TemperatureSet& temperatures = field.temperatures().load;
-    if (!temperatures.ofElements.empty() || temperatures.atGrid.empty())
-        return std::nullopt;
-    const double first = temperatures.atGrid.front();
-    for (const double value : temperatures.atGrid)
+    SetTemperatures result;
+    result.atGrid.assign(static_cast<std::size_t>(snapshot.nodes().rowCount()),
+                         std::numeric_limits<double>::quiet_NaN());
+    std::copy(temperatures.atGrid.begin(), temperatures.atGrid.end(), result.atGrid.begin());
+    double lowest = std::numeric_limits<double>::infinity();
+    double highest = -lowest;
+    const auto take = [&](double value)
     {
-        if (!std::isfinite(value) ||
-            std::abs(value - first) > SAME_TEMPERATURE * std::max(std::abs(value), std::abs(first)))
-            return std::nullopt;
+        lowest = std::min(lowest, value);
+        highest = std::max(highest, value);
+    };
+    const std::span<const std::int32_t> ids = snapshot.nodes().ids();
+    for (std::size_t row = 0; row < result.atGrid.size(); ++row)
+    {
+        if (std::isfinite(result.atGrid[row]))
+            take(result.atGrid[row]);
+        else if (!result.gridWithout)
+            result.gridWithout = ids[row];
     }
-    return std::isfinite(first) ? std::optional<double>(first) : std::nullopt;
+    for (const elements::ElementTemperature& element : temperatures.ofElements)
+    {
+        result.ofElements.push_back({element.elementId, element.mean, element.gradient});
+        take(element.mean);
+    }
+    result.lowest = lowest;
+    result.highest = highest;
+    return result;
 }
 
 // The constants of an IsoMat: those of the materials table (the derived one included), else those of its card.
@@ -341,12 +374,45 @@ Constants constantsAt(const input::ModelSnapshot& snapshot, std::int32_t materia
 
 } // namespace
 
+bool hasMaterialTemperatures(const input::ModelSnapshot& snapshot)
+{
+    if (const input::CardTable* cards = snapshot.findMaterialCardTable(MATERIAL_TEMPERATURE_CARD))
+    {
+        if (cards->rowCount() > 0)
+            return true;
+    }
+    const std::vector<input::SourceCard>& sources = snapshot.sourceCards();
+    if (std::any_of(sources.begin(), sources.end(), [](const input::SourceCard& source)
+                    { return source.card == MATERIAL_TEMPERATURE_CARD && source.count > 0; }))
+        return true;
+    if (!snapshot.hasTable(input::TableRole::Subcases))
+        return false;
+    const base::ContractReader& subcases = snapshot.subcases().reader();
+    return subcases.hasColumn("temperatureMaterial") &&
+           subcases.validity("temperatureMaterial").nullCount() < subcases.rowCount();
+}
+
+std::optional<input::ModelSnapshot> withMaterialsOfCards(const input::ModelSnapshot& snapshot)
+{
+    if (!hasMaterialTemperatures(snapshot) || snapshot.hasMaterialsAtTemperature())
+        return std::nullopt;
+    return materialsAtTemperature(snapshot, MaterialTemperaturePlan{}, {});
+}
+
 MaterialTemperaturePlan planMaterialTemperatures(const input::ModelSnapshot& snapshot, AnalysisKind analysis,
                                                  base::MemoryBudget& budget, base::DiagnosticSink& sink)
 {
     MaterialTemperaturePlan plan;
     const input::CardTable* cards = snapshot.findMaterialCardTable(MATERIAL_TEMPERATURE_CARD);
     plan.hasTemperatureMaterials = cards != nullptr && cards->rowCount() > 0;
+    // Cards the model has and the snapshot was taken without: the run would keep the constants of the IsoMat cards.
+    if (!plan.hasTemperatureMaterials)
+        for (const input::SourceCard& source : snapshot.sourceCards())
+            if (source.card == MATERIAL_TEMPERATURE_CARD && source.count > 0)
+                sink.report(problemOf(MATERIAL_TEMPERATURE_CARD.data(), 0, "",
+                                      "the model has IsoMatTemperature cards and the snapshot was taken without their "
+                                      "table (\"materials/IsoMatTemperature\"); take it with that table and those of "
+                                      "its TableMaterial1 to TableMaterial4"));
     if (!snapshot.hasTable(input::TableRole::Subcases))
         return plan;
 
@@ -393,25 +459,99 @@ MaterialTemperaturePlan planMaterialTemperatures(const input::ModelSnapshot& sna
     const std::int32_t firstSubcase = subcasesOfSet.begin()->second.front();
     if (!isSetDefined(snapshot, set))
         return plan; // a set of TEMPERATURE(LOAD): the thermal load says it has no card (TemperatureField)
-    const std::optional<double> temperature = uniformTemperatureOf(snapshot, set, budget, sink);
-    if (!temperature)
+    SetTemperatures temperatures = temperaturesOf(snapshot, set, budget, sink);
+    if (temperatures.gridWithout)
     {
         sink.report(problemOf(SUBCASE_CARD, firstSubcase, "temperatureMaterial",
                               base::concatenate({"the temperature set ", std::to_string(set),
-                                                 " of the materials does not give one temperature to every grid "
-                                                 "point: this version evaluates the temperature-dependent materials "
-                                                 "(IsoMatTemperature) at one temperature for the whole model; give "
-                                                 "the set one DefaultTemperatureLoad and no other temperature"})));
+                                                 " of the materials gives no temperature to grid point ",
+                                                 std::to_string(*temperatures.gridWithout),
+                                                 ", and the temperature-dependent materials (IsoMatTemperature) are "
+                                                 "evaluated at the temperature of each element; add a "
+                                                 "DefaultTemperatureLoad to the set"})));
         return plan;
     }
     plan.set = set;
-    plan.temperature = *temperature;
-    // every table the cards name, evaluated once to say what cannot be
+    plan.temperature = temperatures.lowest;
+    plan.highestTemperature = temperatures.highest;
+    plan.isUniform = temperatures.isUniform();
+    // every table the cards name, evaluated at the ends of the temperatures to say what cannot be
     for (std::int64_t row = 0; row < cards->rowCount(); ++row)
-        static_cast<void>(constantsAt(snapshot, cards->ids()[static_cast<std::size_t>(row)], tableIdsOf(*cards, row),
-                                      plan.temperature, sink));
+        for (const double temperature : {plan.temperature, plan.highestTemperature})
+        {
+            static_cast<void>(constantsAt(snapshot, cards->ids()[static_cast<std::size_t>(row)],
+                                          tableIdsOf(*cards, row), temperature, sink));
+            if (plan.isUniform)
+                break;
+        }
+    if (!plan.isUniform)
+    {
+        plan.atGrid = std::move(temperatures.atGrid);
+        plan.ofElements = std::move(temperatures.ofElements);
+    }
     return plan;
 }
+
+namespace
+{
+
+// The constants of CONSTANTS in the order of input::IsotropicConstants (structural damping is no constant of it).
+constexpr std::size_t NOT_READ = static_cast<std::size_t>(-1);
+constexpr std::array<std::size_t, CONSTANTS.size()> PLACES{0, 1, 6, 2, 7, NOT_READ, 3, 4, 5};
+
+// The materials of a snapshot at the temperature of each element (input::MaterialTemperatureField). Ownership: borrows
+// the tables of the snapshot it was made from, which the overlaid snapshot keeps alive as its own.
+class EvaluatedMaterials final : public input::MaterialTemperatureField
+{
+public:
+    EvaluatedMaterials(const input::ModelSnapshot& snapshot, const MaterialTemperaturePlan& plan)
+        : m_snapshot(&snapshot), m_atGrid(plan.atGrid), m_ofElements(plan.ofElements)
+    {
+        const input::CardTable& cards = *snapshot.findMaterialCardTable(MATERIAL_TEMPERATURE_CARD);
+        for (std::int64_t row = 0; row < cards.rowCount(); ++row)
+            m_tableIds.emplace(cards.ids()[static_cast<std::size_t>(row)], tableIdsOf(cards, row));
+    }
+
+    [[nodiscard]] double temperatureOf(std::int32_t elementId, std::span<const std::int32_t> gridRows) const override
+    {
+        const auto own = std::lower_bound(m_ofElements.begin(), m_ofElements.end(), elementId,
+                                          [](const OwnTemperature& entry, std::int32_t id)
+                                          { return entry.elementId < id; });
+        // The second value of a line element is the change of its temperature along it; that of a shell is a gradient
+        // through its thickness, of zero mean.
+        if (own != m_ofElements.end() && own->elementId == elementId)
+            return own->mean + (gridRows.size() == 2 ? 0.5 * own->gradient : 0.0);
+        double sum = 0.0;
+        std::size_t count = 0;
+        for (const std::int32_t row : gridRows)
+            if (row >= 0 && static_cast<std::size_t>(row) < m_atGrid.size())
+            {
+                sum += m_atGrid[static_cast<std::size_t>(row)];
+                ++count;
+            }
+        return count > 0 ? sum / static_cast<double>(count) : 0.0;
+    }
+
+    void evaluate(std::int32_t materialId, double temperature, input::IsotropicConstants& constants) const override
+    {
+        const auto tables = m_tableIds.find(materialId);
+        if (tables == m_tableIds.end())
+            return;
+        base::DiagnosticSink ignored; // the plan said every problem
+        const Constants values = constantsAt(*m_snapshot, materialId, tables->second, temperature, ignored);
+        for (std::size_t k = 0; k < PLACES.size(); ++k)
+            if (PLACES[k] != NOT_READ)
+                constants[PLACES[k]] = values[k];
+    }
+
+private:
+    const input::ModelSnapshot* m_snapshot;
+    std::vector<double> m_atGrid;
+    std::vector<OwnTemperature> m_ofElements; // by element ID, sorted
+    std::map<std::int32_t, std::array<std::int32_t, CONSTANTS.size()>> m_tableIds;
+};
+
+} // namespace
 
 input::ModelSnapshot materialsAtTemperature(const input::ModelSnapshot& snapshot, const MaterialTemperaturePlan& plan,
                                             const std::shared_ptr<const void>& keepAlive)
@@ -419,7 +559,9 @@ input::ModelSnapshot materialsAtTemperature(const input::ModelSnapshot& snapshot
     input::ColumnOverlay overlay;
     overlay.markMaterialsAtTemperature();
     const input::CardTable* cards = snapshot.findMaterialCardTable(MATERIAL_TEMPERATURE_CARD);
-    if (plan.set && cards != nullptr)
+    if (plan.set && cards != nullptr && !plan.isUniform)
+        overlay.setMaterialTemperatureField(std::make_shared<const EvaluatedMaterials>(snapshot, plan));
+    else if (plan.set && cards != nullptr)
     {
         base::DiagnosticSink ignored; // the plan said every problem
         const input::CardTable* isoMat = snapshot.findMaterialCardTable("IsoMat");

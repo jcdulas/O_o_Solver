@@ -1,6 +1,7 @@
 #include "oos/elements/shells/ShellPressure.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/shells/ShellConnectivity.hpp"
 
 #include <cmath>
 #include <string>
@@ -14,6 +15,8 @@ namespace
 
 // A direction vector shorter than this (relative to its largest component scale of 1) has no direction.
 constexpr double MIN_DIRECTION_LENGTH = 1.0e-12;
+// O_o_Model gives 0 for a blank grid point (the mid-side nodes a shell does not have).
+constexpr std::int32_t BLANK_GRID = 0;
 
 } // namespace
 
@@ -85,6 +88,20 @@ void checkShellPressures(const ElementBatchView& view, std::span<const ElementPr
             {direction.problem, " (on ", view.card(), " ", std::to_string(view.elementId(pressure.elementRow)), ")"});
         sink.report(std::move(diagnostic));
     }
+}
+
+PressureSurface shellPressureSurface(const ElementBatchView& view, std::int64_t row, std::size_t cornerCount,
+                                     std::size_t nodeCount)
+{
+    const ShellConnectivity connectivity(view);
+    const std::span<const std::int32_t> rows = connectivity.rows[row];
+    const std::span<const std::int32_t> ids = connectivity.ids[row];
+    PressureSurface surface;
+    surface.cornerCount = cornerCount;
+    surface.nodeCount = nodeCount;
+    for (std::size_t i = 0; i < nodeCount; ++i)
+        surface.gridRows[i] = ids[i] == BLANK_GRID ? PressureSurface::ABSENT : rows[i];
+    return surface;
 }
 
 } // namespace oos::elements

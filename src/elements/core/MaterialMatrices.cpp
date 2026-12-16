@@ -40,6 +40,22 @@ Mat6 isotropicSolidMatrix(double youngModulus, double poissonRatio)
     return d;
 }
 
+Mat6 orthotropicSolidMatrix(const OrthotropicConstants& c)
+{
+    const base::Mat3 compliance = base::matrixFromRows({1.0 / c.e1, -c.nu12 / c.e1, -c.nu13 / c.e1},
+                                                       {-c.nu12 / c.e1, 1.0 / c.e2, -c.nu23 / c.e2},
+                                                       {-c.nu13 / c.e1, -c.nu23 / c.e2, 1.0 / c.e3});
+    const base::Mat3 normal = base::inverse(compliance);
+    Mat6 d;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            d(i, j) = 0.5 * (normal(i, j) + normal(j, i));
+    d(3, 3) = c.g12;
+    d(4, 4) = c.g23;
+    d(5, 5) = c.g13;
+    return d;
+}
+
 Mat6 solidStrainTransformation(const base::Mat3& axes)
 {
     // The Voigt pairs (i, j) of the six components; a shear component is γ_ij = ε_ij + ε_ji.

@@ -153,4 +153,42 @@ std::vector<double> planeDisplacementsOf(const NodalDisplacements& displacements
     return q;
 }
 
+Resolution<std::vector<double>> resolvePlaneTemperatures(const ElementBatchView& view, std::int64_t row,
+                                                         std::span<const std::int32_t> gridRows,
+                                                         std::span<const std::int32_t> gridIds,
+                                                         double referenceTemperature,
+                                                         const ElementTemperatures& temperatures)
+{
+    using Result = Resolution<std::vector<double>>;
+    std::vector<double> changes(gridRows.size(), 0.0);
+    if (!temperatures.hasTemperatureLoad)
+        return Result::success(std::move(changes));
+    for (std::size_t i = 0; i < gridRows.size(); ++i)
+    {
+        const std::optional<double> load = temperatures.load.atGridRow(gridRows[i]);
+        if (!load)
+            return Result::failure(elementProblem(
+                view, row, problem_code::INVALID_FIELD, "TemperatureSelection(LOAD)",
+                base::concatenate({"expected a temperature at grid point ", std::to_string(gridIds[i]),
+                                   " in the thermal load set, found none; give the grid point a NodeTemperatureLoad or "
+                                   "the set a DefaultTemperatureLoad"})));
+        changes[i] = *load - temperatures.initial.atGridRow(gridRows[i]).value_or(referenceTemperature);
+    }
+    return Result::success(std::move(changes));
+}
+
+std::vector<double> planeForcesToDisplacementSystems(std::span<const double> forces, BasicPlane plane,
+                                                     std::span<const base::Mat3> cdFrames)
+{
+    std::vector<double> values;
+    for (std::size_t i = 0; i < cdFrames.size(); ++i)
+    {
+        const base::Vec3 basic =
+            forces[2 * i] * firstPlaneAxis() + forces[2 * i + 1] * secondPlaneAxis(plane);
+        const base::Vec3 inFrame = cdFrames[i].transposed() * basic;
+        values.insert(values.end(), inFrame.components.begin(), inFrame.components.end());
+    }
+    return values;
+}
+
 } // namespace oos::elements

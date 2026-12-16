@@ -149,7 +149,7 @@ PointMomentLoad;2;2;;1.;1.;0.;0.
     "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n"), plain / 0.9);
 });
 
-test("materials at two temperature sets, or at a set that is not uniform, are refused before the run", () => {
+test("materials at two temperature sets, or at a set that leaves a grid point out, are refused before the run", () => {
   const bulk = BULK + AT_FIFTY + "DefaultTemperatureLoad;31;60.\nIsoMatTemperature;1;41\n" +
     "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n";
   // set 30 above the subcases, which subcase 1 inherits and subcase 2 replaces by set 31
@@ -161,9 +161,10 @@ test("materials at two temperature sets, or at a set that is not uniform, are re
       JSON.stringify(report.refusals));
     assert.throws(() => solver.run(model, "statics"), /one set for the whole run/);
   });
-  withModel(CASE + MATERIAL_AT_30, bulk + "NodeTemperatureLoad;30;2;80.\n", model => {
+  withModel(CASE + MATERIAL_AT_30, BULK + "NodeTemperatureLoad;30;2;80.\nIsoMatTemperature;1;41\n" +
+    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n", model => {
     const report = model.checkSupport("statics");
-    assert.ok(report.refusals.some(d => d.code === "material-temperature" && /one temperature to every grid/.test(d.message)),
+    assert.ok(report.refusals.some(d => d.code === "material-temperature" && /no temperature to grid point 1/.test(d.message)),
       JSON.stringify(report.refusals));
   });
   // a table of thermal strains (a negative ID for the expansion coefficient) is refused, named
@@ -174,6 +175,49 @@ test("materials at two temperature sets, or at a set that is not uniform, are re
       JSON.stringify(report.refusals));
   });
 });
+
+// A bar along X whose temperature goes from 0 to T with E = E0·(1 − c·t): each element at its own temperature, so that
+// the elongation under a force F tends to F·L/(E0·A)·(−ln(1 − c·T)/(c·T)). The error of the middle value of 1/E in an
+// element falls with the square of its length.
+for (const formulation of ["ClassicFormulation", "MixedHybridFormulation"])
+  for (const element of ["Rod2", "Bar2", "ShellQuad4", "SolidHexa"])
+    test(`${formulation}: ${element} takes its material at its own temperature`, () => {
+      const count = 12, length = 1000, width = 10, E0 = 2e5, slope = 1e-3, hottest = 400, force = 1000;
+      const corners = { ShellQuad4: [[0, 0], [1, 0]], SolidHexa: [[0, 0], [1, 0], [1, 1], [0, 1]] }[element] ?? [[0, 0]];
+      const n = corners.length, node = (i, k) => 1 + i * n + k;
+      const lines = [`IsoMat;1;${E0}.;;0.`, "IsoMatTemperature;1;41",
+        `TableMaterial1;41;;;0.;${E0}.;1000.;${E0 * (1 - 1000 * slope)}.;EndTable`];
+      lines.push({ Rod2: `RodProp;1;1;${width * width}.`, Bar2: `BarProp;1;1;${width * width}.;833.;833.;1666.`,
+        ShellQuad4: `ShellProp;1;1;${width}.;1;;1`, SolidHexa: "SolidProp;1;1" }[element]);
+      for (let i = 0; i <= count; ++i)
+        corners.forEach(([y, z], k) => {
+          const id = node(i, k);
+          lines.push(`Node;${id};;${(length * i) / count};${width * y}.;${width * z}.`,
+            `NodeTemperatureLoad;30;${id};${(hottest * i) / count}`, `SinglePointConstrList;1;23456;${id}`);
+          if (i === 0) lines.push(`SinglePointConstrList;1;1;${id}`);
+          if (i === count) lines.push(`PointForceLoad;2;${id};;${force / n};1.;0.;0.`);
+        });
+      for (let i = 0; i < count; ++i) {
+        const at = (s) => corners.map((_, k) => node(i + s, k));
+        const nodes = element === "ShellQuad4" ? [node(i, 0), node(i + 1, 0), node(i + 1, 1), node(i, 1)]
+          : [...at(0), ...at(1)];
+        lines.push(`${element};${i + 1};1;${nodes.join(";")}${element === "Bar2" ? ";0.;;0.;1." : ""}`);
+      }
+      lines.push(`Parameter;ElementFormulation;${formulation}`, "Parameter;GeometryDeclarations;Given");
+      const exact = (force * length / (E0 * width * width)) * (-Math.log(1 - slope * hottest) / (slope * hottest));
+      const mesh = lines.map((line) => line.replace(/;(-?\d+)(e-?\d+)?(?=;|$)/g, (text) => text)).join("\n") + "\n";
+      withModel(CASE + MATERIAL_AT_30, mesh.replaceAll(/(Node;\d+;;|NodeTemperatureLoad;30;\d+;)([-\d.e]+)/g,
+        (_, head, value) => head + (value.includes(".") ? value : `${value}.`)), (model) => {
+        const run = solver.run(model, "statics");
+        const table = run.nodalTables.find((t) => t.kind === "displacements");
+        const u = corners.map((_, k) => table.values[Array.from(table.ids).indexOf(node(count, k)) * 6]);
+        const mean = u.reduce((sum, value) => sum + value, 0) / n;
+        // forces at points of a mixed solid move these points more than the section
+        const tolerance = formulation === "MixedHybridFormulation" && element === "SolidHexa" ? 5e-2 : 3e-4;
+        assert.ok(Math.abs(mean - exact) < tolerance * exact, `${mean}, expected ${exact}`);
+        assert.match(run.diagnostics.find((d) => d.code === "materials-at-temperature")?.message ?? "", /each element/);
+      });
+    });
 
 test("a degree of freedom nothing stiffens is held with the automatic constraints off; a mechanism is not", () => {
   const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));

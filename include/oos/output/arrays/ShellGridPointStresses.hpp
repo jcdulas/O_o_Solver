@@ -1,12 +1,14 @@
 #pragma once
 
 #include "oos/assembly/assemble/ElementSet.hpp"
+#include "oos/assembly/assemble/ElementVolumes.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/math/Vec3.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/base/threading/ThreadPool.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/ElementResultBlock.hpp"
+#include "oos/output/arrays/StressTensor.hpp"
 
 #include <array>
 #include <cstddef>
@@ -53,6 +55,11 @@ struct ShellGridPointSelection
 // tables of the discontinuities (those of the grid points, and those of the elements under their own element type).
 inline constexpr const char* SHELL_GRID_POINT_TYPE = "ShellGridPoints";
 inline constexpr const char* STRESS_DISCONTINUITY_KIND = "stressDiscontinuity";
+// The element type of the one row per case that gathers the discontinuities of the elements asked for (the shells and
+// the continuum elements: StressErrorSums), with element ID 0 and the columns `volume` (that of these elements),
+// `stress` and `vonMises` (the root mean square over that volume of the von Mises values of the smoothed stress and of
+// the difference to it) and `relative`.
+inline constexpr const char* MODEL_DISCONTINUITY_TYPE = "Model";
 
 // The rows of one case: those of the grid points, and those of the elements per element type, in the order of the
 // batches of the element set. A block without rows makes no table.
@@ -61,6 +68,8 @@ struct ShellGridPointBlocks
     elements::ElementResultBlock stress;
     elements::ElementResultBlock discontinuity;
     std::vector<std::pair<std::string, elements::ElementResultBlock>> elementDiscontinuities;
+    // The discontinuities of the elements written, weighted by their volumes (recover() with the volumes given).
+    StressErrorSums errorSums;
 };
 
 // The stresses of the shells at their grid points, from the stresses each shell has at its corners.
@@ -130,10 +139,14 @@ public:
 
     // The rows of the tables `chosen` asks for, for one case (class comment). The stresses of every shell are
     // recovered at its corners, whatever the stress request of the case. Throws MemoryBudgetError when the stresses
-    // of the case do not fit.
+    // of the case do not fit. `volumes` (of the batches of the set), when given, weights the discontinuities of the
+    // elements written into ShellGridPointBlocks::errorSums.
     [[nodiscard]] ShellGridPointBlocks recover(const elements::NodalDisplacements& displacements,
                                                const ShellGridPointSelection& chosen, base::MemoryBudget& budget,
-                                               base::ThreadPool* pool = nullptr) const;
+                                               base::ThreadPool* pool = nullptr,
+                                               const assembly::ElementVolumes* volumes = nullptr) const;
+    // The batches (ElementSet::batches) that hold a shell of these.
+    [[nodiscard]] std::vector<std::size_t> batches() const;
 
 private:
     // One shell: its batch and row, and its places (the centre, then the corners) in m_places.
@@ -181,7 +194,8 @@ private:
                                       const ShellStresses& stresses, std::vector<double>& differences) const;
     // The rows of the elements `chosen` takes, from what each gathered at its corners.
     void appendElementRows(const ShellStresses& stresses, const std::vector<ElementSums>& sums,
-                           const GridPointKindSelection& chosen, ShellGridPointBlocks& blocks) const;
+                           const GridPointKindSelection& chosen, const assembly::ElementVolumes* volumes,
+                           ShellGridPointBlocks& blocks) const;
 
     const assembly::ElementSet* m_set;
     const assembly::DofMap* m_dofMap;

@@ -25,8 +25,8 @@ namespace oos::elements::mixedHybrid
 using AreaForceAt = std::function<SpaceVector(const PointGeometry&)>;
 // The temperatures (T0 the rise at the surface, T1 the through-thickness gradient) at a point of the element.
 using TemperaturesAt = std::function<std::array<double, 2>(const PointGeometry&)>;
-// A pressure at a point of the element.
-using PressureAt = std::function<double(const PointGeometry&)>;
+// A pressure at a point of the integration rule of the element.
+using PressureAt = std::function<double(std::size_t point)>;
 
 // f_3i+c = ∫ N_i f_c dA: the load vector of a force per unit area on the displacement.
 // Reference: tdnns/element.rs::area_load

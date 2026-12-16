@@ -25,6 +25,7 @@
 #include "oos/solutions/common/ModeRecovery.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
 #include "oos/solutions/sol101/CondensedStatics.hpp"
+#include "oos/solutions/sol101/EigenPreloads.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -44,8 +45,6 @@ namespace
 constexpr double TWO_PI = 6.283185307179586;
 // As the static solution: half of the budget left at the recovery for the result tables when no limit is given.
 constexpr double OUTPUT_BUDGET_FRACTION = 0.5;
-// The column of subcasesTable that gives the static subcase selection (STATSUB) of a subcase.
-constexpr const char* STATIC_SUBCASE_COLUMN = "staticSubcaseSelection";
 
 class Stopwatch
 {
@@ -78,12 +77,11 @@ base::ProgressCounter* beginStage(ProgressMonitor* monitor, const char* stage, s
     return monitor == nullptr ? nullptr : &monitor->beginStage(stage, total);
 }
 
-// One subcase of the deck with its METHOD and STATSUB (when the Case Control tables give them).
-struct DeckSubcase
+// What a subcase of the deck says beside its static selections: its method, the static subcases it names.
+struct EigenSelections
 {
-    StaticSubcase subcase;
     std::optional<std::int32_t> method;
-    std::optional<std::int32_t> staticSubcase;
+    PreloadSelection preloads;
 };
 
 bool hasPreload(const StaticSubcase& subcase)
@@ -91,25 +89,12 @@ bool hasPreload(const StaticSubcase& subcase)
     return subcase.load.has_value() || subcase.hasInitialStrains();
 }
 
-std::optional<std::int32_t> staticSubcaseOf(const input::ModelSnapshot& snapshot, base::EntityId tableId)
-{
-    if (!snapshot.hasTable(input::TableRole::Subcases))
-        return std::nullopt;
-    const input::SubcaseTable& table = snapshot.subcases();
-    const base::ContractReader& reader = table.reader();
-    if (!reader.hasColumn(STATIC_SUBCASE_COLUMN))
-        return std::nullopt;
-    const std::int64_t row = table.findRow(tableId);
-    if (row < 0 || !reader.validity(STATIC_SUBCASE_COLUMN).isValid(row))
-        return std::nullopt;
-    return reader.values<std::int32_t>(STATIC_SUBCASE_COLUMN, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
-}
-
 // The methods and the preload of a buckling subcase.
 struct BucklingCase
 {
     std::size_t deckIndex = 0;
-    std::size_t preloadIndex = 0;
+    std::size_t preloadIndex = 0;                // the static subcase that the load factor multiplies
+    std::optional<std::size_t> constantPreload; // the one that stays constant, if any
     EigenMethod method;
     output::OutputPlan plan;
 };
@@ -162,7 +147,7 @@ struct CondensedBucklingContext
 {
     const input::ModelSnapshot& snapshot;
     const AnalysisModel& model;
-    const std::vector<DeckSubcase>& deck;
+    const std::vector<StaticSubcase>& deck;
     const std::vector<BucklingCase>& cases;
     const linalg::DenseKernels& kernels;
     const BucklingOptions& options;
@@ -214,7 +199,7 @@ void solveCondensed(const CondensedBucklingContext& context)
     spcSets.reserve(context.cases.size());
     for (std::size_t c = 0; c < context.cases.size(); ++c)
     {
-        StaticSubcase subcase = context.deck[context.cases[c].deckIndex].subcase;
+        StaticSubcase subcase = context.deck[context.cases[c].deckIndex];
         subcase.load.reset();
         subcase.dropInitialStrains();
         subcases.push_back(subcase);
@@ -249,7 +234,9 @@ void solveCondensed(const CondensedBucklingContext& context)
     inputs.stage = CondensedStage::Condensation;
     inputs.isCraigBampton = true;
     inputs.plansOnly = options.plansCondensedMemory;
-    inputs.isBuckling = true;
+    inputs.hasPreload = true;
+    for (const BucklingCase& item : context.cases)
+        inputs.reducedMatrixCount = std::max<std::size_t>(inputs.reducedMatrixCount, item.constantPreload ? 2 : 1);
     // The modes asked: the largest count of the cases, none counted when one asks every mode of a range.
     bool hasOpenCount = false;
     for (const BucklingCase& item : context.cases)
@@ -278,13 +265,8 @@ void solveCondensed(const CondensedBucklingContext& context)
         if (options.cancellation != nullptr)
             options.cancellation->throwIfCancelled();
         const BucklingCase& item = context.cases[c];
-        const StaticSubcase& subcase = context.deck[item.deckIndex].subcase;
-        const StaticSubcase& preloadSubcase = context.deck[item.preloadIndex].subcase;
-        const auto kept =
-            std::find_if(results.preload.keptDisplacements.begin(), results.preload.keptDisplacements.end(),
-                         [&](const KeptDisplacements& entry) { return entry.subcase == preloadSubcase.label; });
-        if (kept == results.preload.keptDisplacements.end())
-            throw std::logic_error("BucklingSolution: the static solution did not keep the preload displacements");
+        const StaticSubcase& subcase = context.deck[item.deckIndex];
+        const StaticSubcase& preloadSubcase = context.deck[item.preloadIndex];
 
         base::ProgressCounter* progress = beginStage(options.monitor, "assembly", 1);
         CondensedStatics::GroupInputs groupInputs;
@@ -306,10 +288,12 @@ void solveCondensed(const CondensedBucklingContext& context)
         const reduction::ModeRequest modeRequest = condensed.chooseModeRequest(
             groupInputs, reference, referenceLanczos, record, budget, sink, options.cutoffFactor);
         condensed.reduceModes(modeRequest, record, true, budget, sink);
-        // The preload's initial strains (its temperatures and element deformations), subtracted from the
-        // element forces K_d is made of.
-        const std::unique_ptr<assembly::TemperatureField> temperatures =
-            initialStrainsOf(context.snapshot, context.model.index().points(), preloadSubcase, budget, sink);
+        const SolvedPreload preload(context.snapshot, context.model, preloadSubcase, results.preload, budget, sink,
+                                    options.followsPressures);
+        std::optional<SolvedPreload> constantPreload;
+        if (item.constantPreload)
+            constantPreload.emplace(context.snapshot, context.model, context.deck[*item.constantPreload],
+                                    results.preload, budget, sink, options.followsPressures);
         if (progress != nullptr)
             progress->advance();
         results.timings.assembly += context.watch.lap();
@@ -320,8 +304,9 @@ void solveCondensed(const CondensedBucklingContext& context)
         eigen.lanczos = lanczos;
         eigen.lanczos.control.progress = beginStage(options.monitor, "eigenvalues", eigen.request.modeCount);
         eigen.isBuckling = true;
-        eigen.preload = kept->values.span();
-        eigen.temperatures = temperatures ? &temperatures->temperatures() : nullptr;
+        eigen.preload = preload.state();
+        if (constantPreload)
+            eigen.constantPreload = constantPreload->state();
         const CondensedStatics::EigenGroup solvedGroup = condensed.solveEigenGroup(eigen, budget, sink);
         if (!solvedGroup.singularityTable.empty())
             results.singularityTables.push_back(solvedGroup.singularityTable);
@@ -331,6 +316,8 @@ void solveCondensed(const CondensedBucklingContext& context)
         BucklingSolve solve;
         solve.subcase = subcase.label;
         solve.preloadSubcase = preloadSubcase.label;
+        if (item.constantPreload)
+            solve.constantPreloadSubcase = context.deck[*item.constantPreload].label;
         solve.method = item.method;
         solve.eigenvalues.subcase = subcase.label;
         solve.eigenvalues.analysis = "buckling";
@@ -403,41 +390,43 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     const assembly::DifferentialStiffnessAssembler differential(model.elementSet(), dofMap);
     differential.check(sink);
-    std::vector<DeckSubcase> deck; // bounded by the subcases of the deck
-    for (const StaticSubcase& subcase : staticSubcasesOf(snapshot, {}, sink))
+    const std::vector<StaticSubcase> deck = staticSubcasesOf(snapshot, {}, sink);
+    std::vector<EigenSelections> selections; // of each subcase of the deck
+    for (const StaticSubcase& subcase : deck)
     {
-        DeckSubcase entry{subcase, std::nullopt, staticSubcaseOf(snapshot, subcase.tableId)};
+        EigenSelections entry;
+        entry.preloads = preloadSelectionOf(snapshot, subcase.tableId);
         if (snapshot.hasTable(input::TableRole::Subcases) && !subcase.isCombination)
             entry.method = snapshot.subcases().selectedSet(subcase.tableId, "method");
-        deck.push_back(std::move(entry));
+        selections.push_back(entry);
     }
-    const bool hasMethods =
-        std::any_of(deck.begin(), deck.end(), [](const DeckSubcase& entry) { return entry.method.has_value(); });
+    const bool hasMethods = std::any_of(selections.begin(), selections.end(),
+                                        [](const EigenSelections& entry) { return entry.method.has_value(); });
     // The buckling subcases: those with METHOD; with a method given by the caller and no METHOD in the deck, every
     // SUBCASE with a preload of its own.
     std::vector<std::size_t> buckling; // indices into deck
     for (std::size_t d = 0; d < deck.size(); ++d)
     {
-        const DeckSubcase& entry = deck[d];
-        const bool isBuckling = entry.method.has_value() || (!hasMethods && m_options.method &&
-                                                             !entry.subcase.isCombination && hasPreload(entry.subcase));
+        const StaticSubcase& subcase = deck[d];
+        const bool isBuckling = selections[d].method.has_value() || (!hasMethods && m_options.method &&
+                                                                     !subcase.isCombination && hasPreload(subcase));
         if (!isBuckling)
             continue;
-        if (!m_options.subcases.empty() && std::find(m_options.subcases.begin(), m_options.subcases.end(),
-                                                     entry.subcase.label) == m_options.subcases.end())
+        if (!m_options.subcases.empty() &&
+            std::find(m_options.subcases.begin(), m_options.subcases.end(), subcase.label) == m_options.subcases.end())
             continue;
         buckling.push_back(d);
     }
     for (const base::EntityId asked : m_options.subcases)
         if (std::none_of(buckling.begin(), buckling.end(),
-                         [&](std::size_t d) { return deck[d].subcase.label == asked; }))
+                         [&](std::size_t d) { return deck[d].label == asked; }))
             throw std::invalid_argument(base::concatenate(
                 {"subcases: expected buckling subcases of the Case Control (a subcase with "
                  "EigenMethodSelection), found ",
                  std::to_string(asked),
                  "; ask for one of the subcases that select an LanczosEigenMethod or BucklingEigenMethod"}));
     if (buckling.empty())
-        sink.report(subcaseProblem(deck.empty() ? 1 : deck.front().subcase.label, base::Severity::Error,
+        sink.report(subcaseProblem(deck.empty() ? 1 : deck.front().label, base::Severity::Error,
                                    "missing-method",
                                    "expected a buckling subcase (EigenMethodSelection = the set ID of an "
                                    "LanczosEigenMethod or BucklingEigenMethod card), found none; add "
@@ -449,61 +438,64 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
     // their own (above), each its own preload.
     std::optional<std::size_t> firstStatic;
     for (std::size_t d = 0; hasMethods && d < deck.size() && !firstStatic; ++d)
-        if (!deck[d].method && !deck[d].subcase.isCombination)
+        if (!selections[d].method && !deck[d].isCombination)
             firstStatic = d;
 
     // The methods and the preload of each buckling subcase.
     std::vector<BucklingCase> cases; // bounded by the subcases
     for (const std::size_t d : buckling)
     {
-        const DeckSubcase& entry = deck[d];
+        const StaticSubcase& subcase = deck[d];
+        const EigenSelections& entry = selections[d];
         BucklingCase item;
         item.deckIndex = d;
         if (m_options.method)
             item.method = *m_options.method;
         else if (const std::optional<EigenMethod> method =
-                     readEigenMethod(snapshot, *entry.method, AnalysisKind::Buckling, entry.subcase.label, sink))
+                     readEigenMethod(snapshot, *entry.method, AnalysisKind::Buckling, subcase.label, sink))
             item.method = *method;
         else
             continue;
         std::optional<std::size_t> preload;
-        if (entry.staticSubcase)
-        {
-            for (std::size_t p = 0; p < deck.size(); ++p)
-                if (deck[p].subcase.label == *entry.staticSubcase && !deck[p].subcase.isCombination)
-                    preload = p;
-            if (!preload)
-                sink.report(
-                    subcaseProblem(entry.subcase.label, base::Severity::Error, "unknown-static-subcase",
-                                   base::concatenate({"StaticSubcaseSelection = ", std::to_string(*entry.staticSubcase),
-                                                      " names no static subcase of the deck; correct it"})));
-        }
+        if (entry.preloads.load)
+            preload = findPreloadSubcase(deck, *entry.preloads.load, subcase.label, sink);
         // Without a StaticSubcaseSelection: the first static subcase of the deck, whatever the selections the buckling
         // subcase has itself (a load of the global section reaches every subcase, and would make each buckling subcase
         // its own preload, under its own constraints). A deck without a static subcase (one subcase with the load and
         // the method) is its own preload.
         else if (firstStatic)
             preload = firstStatic;
-        else if (hasPreload(entry.subcase) || m_options.trimPreloads.contains(entry.subcase.label))
+        else if (hasPreload(subcase) || m_options.trimPreloads.contains(subcase.label))
             preload = d;
         if (!preload)
         {
-            if (!entry.staticSubcase)
-                sink.report(subcaseProblem(entry.subcase.label, base::Severity::Error, "missing-preload",
+            if (!entry.preloads.load)
+                sink.report(subcaseProblem(subcase.label, base::Severity::Error, "missing-preload",
                                            "a buckling subcase needs a static preload: a static subcase of the deck "
                                            "(the first one, or the one StaticSubcaseSelection names), or a "
                                            "StaticLoadSelection (or TemperatureSelection(LOAD)) in the subcase itself "
                                            "when the deck has no static subcase; add one"));
             continue;
         }
-        if (m_options.requiredPreload && deck[*preload].subcase.label != *m_options.requiredPreload)
+        if (m_options.requiredPreload && deck[*preload].label != *m_options.requiredPreload)
             throw std::invalid_argument("the buckling subcase selects a different static preload subcase");
         item.preloadIndex = *preload;
-        item.plan = output::OutputPlan::forSubcase(snapshot, entry.subcase.tableId, sink, m_options.cornerResults);
+        if (entry.preloads.constant)
+        {
+            item.constantPreload = findPreloadSubcase(deck, *entry.preloads.constant, subcase.label, sink);
+            if (!item.constantPreload)
+                continue;
+            if (m_options.refusesConstantPreload)
+                sink.report(subcaseProblem(
+                    subcase.label, base::Severity::Error, "unsupported-selection",
+                    "StaticSubcaseSelection with the variant Preload in a design problem: the derivatives of its load "
+                    "factors do not take a constant preload; remove it, or run the buckling analysis alone"));
+        }
+        item.plan = output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink, m_options.cornerResults);
         item.plan.addRequired(m_options.requiredOutputs);
         if (item.plan.of(output::OutputKind::AppliedLoads).isRequested ||
             item.plan.of(output::OutputKind::GridPointForces).isRequested)
-            sink.report(subcaseProblem(entry.subcase.label, base::Severity::Information, "output-not-produced",
+            sink.report(subcaseProblem(subcase.label, base::Severity::Information, "output-not-produced",
                                        "AppliedLoadOutput and NodeForceOutput give their tables "
                                        "for the static preload only (a buckling "
                                        "shape has no applied load; the grid point force balance of the shapes is not "
@@ -511,10 +503,8 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         cases.push_back(std::move(item));
     }
     if (m_options.refusesSelectedMassSets)
-        for (const DeckSubcase& entry : deck)
-            refuseSelectedMassSets(std::span<const StaticSubcase>(&entry.subcase, 1),
-                                   "the buckling analyses of a design problem, whose derivatives do not take it",
-                                   sink);
+        refuseSelectedMassSets(deck, "the buckling analyses of a design problem, whose derivatives do not take it",
+                               sink);
     stopOnErrors(sink, "the buckling solution");
 
     // The static subcases: every subcase without METHOD, and the buckling subcases that are their own preload. The
@@ -523,59 +513,34 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
     staticOptions.subcases.clear();
     for (std::size_t d = 0; d < deck.size(); ++d)
     {
-        const bool isOwnPreload = std::any_of(cases.begin(), cases.end(), [d](const BucklingCase& item)
-                                              { return item.preloadIndex == d && item.deckIndex == d; });
-        if ((!deck[d].method || isOwnPreload) && !m_options.trimPreloads.contains(deck[d].subcase.label))
-            staticOptions.subcases.push_back(deck[d].subcase.label);
+        const bool isPreload =
+            std::any_of(cases.begin(), cases.end(), [d](const BucklingCase& item)
+                        { return (item.preloadIndex == d && item.deckIndex == d) || item.constantPreload == d; });
+        if ((!selections[d].method || isPreload) && !m_options.trimPreloads.contains(deck[d].label))
+            staticOptions.subcases.push_back(deck[d].label);
     }
     for (const BucklingCase& item : cases)
-        if (std::find(staticOptions.keptDisplacements.begin(), staticOptions.keptDisplacements.end(),
-                      deck[item.preloadIndex].subcase.label) == staticOptions.keptDisplacements.end())
-            staticOptions.keptDisplacements.push_back(deck[item.preloadIndex].subcase.label);
-    staticOptions.pool = pool;
-    staticOptions.cornerResults = m_options.cornerResults;
-    staticOptions.kernel = m_options.kernel;
-    staticOptions.cancellation = cancellation;
-    staticOptions.monitor = m_options.monitor;
-    staticOptions.analysis = analysis;
-    staticOptions.recoveryRangeElements = m_options.recoveryRangeElements;
-    staticOptions.structures = m_options.structures;
-    // The condensed path: the preload on it too, every unit recovered (each unit's differential stiffness
-    // is computed from its own displacements), the units statically condensed (the static keys of the cache).
-    const bool isCondensedPath = m_options.condensation && !m_options.condensation->isFullPath();
-    staticOptions.condensation = nullptr; // the buckling solution's own path decides the preload's
-    if (isCondensedPath)
     {
-        staticOptions.condensation = m_options.condensation;
-        std::vector<std::int64_t> everyUnit; // bounded by the units
-        for (const reduction::UnitPlan& unit : m_options.condensation->units())
-            if (unit.decision == reduction::UnitDecision::Condensed)
-            {
-                everyUnit.push_back(unit.unitId);
-                results.uncheckedUnits.push_back(unit.unitId);
-            }
-        staticOptions.recoveredUnits = everyUnit;
-        staticOptions.cache = m_options.cache;
-        staticOptions.snapshotIndex = m_options.snapshotIndex;
-        staticOptions.cacheModelTag = m_options.cacheModelTag;
-        staticOptions.designStamps = m_options.designStamps;
-        if (m_options.plansCondensedMemory)
-            staticOptions.condensedStage = CondensedStage::MemoryPlan;
+        keepDisplacementsOf(deck[item.preloadIndex].label, staticOptions);
+        if (item.constantPreload)
+            keepDisplacementsOf(deck[*item.constantPreload].label, staticOptions);
     }
-    // PERFORMANCE: on the full path too the preload takes the index of this model, with what it computed once (the
-    // model of a formulation with unknowns on edges and faces, and the element kernels it keeps): the preload built
-    // them a second time. Measured on hexahedra of MixedHybridFormulation of degree 4 (WebAssembly): 125 of them on
-    // eight threads from 61.6 s to 51.8 s and from 2.1 GB to 2.0 GB of memory, 27 of them on one thread from 9.9 s to
-    // 8.9 s.
-    if (staticOptions.snapshotIndex == nullptr)
-        staticOptions.snapshotIndex = model.sharedIndex();
+    // On the condensed path the preload too, every unit recovered.
+    shareWithPreload(m_options, model, analysis, staticOptions);
+    const bool isCondensedPath = m_options.condensation && !m_options.condensation->isFullPath();
+    if (isCondensedPath)
+        results.uncheckedUnits = condensedUnitsOf(*m_options.condensation);
     results.timings.assembly += watch.lap();
     if (!staticOptions.subcases.empty())
         results.preload = StaticSolution(snapshot, staticOptions).run(budget);
     for (const auto& [label, displacements] : m_options.trimPreloads)
     {
         if (std::none_of(cases.begin(), cases.end(),
-                         [&](const BucklingCase& item) { return deck[item.preloadIndex].subcase.label == label; }))
+                         [&](const BucklingCase& item)
+                         {
+                             return deck[item.preloadIndex].label == label ||
+                                    (item.constantPreload && deck[*item.constantPreload].label == label);
+                         }))
             continue;
         if (displacements.size() != gSize)
             throw std::invalid_argument("trim preload and buckling problem have different DOF layouts");
@@ -597,21 +562,18 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
     {
         if (cancellation != nullptr)
             cancellation->throwIfCancelled();
-        const StaticSubcase& subcase = deck[item.deckIndex].subcase;
-        const StaticSubcase& preloadSubcase = deck[item.preloadIndex].subcase;
-        const auto kept =
-            std::find_if(results.preload.keptDisplacements.begin(), results.preload.keptDisplacements.end(),
-                         [&](const KeptDisplacements& entry) { return entry.subcase == preloadSubcase.label; });
-        if (kept == results.preload.keptDisplacements.end())
-            throw std::logic_error("BucklingSolution: the static solution did not keep the preload displacements");
+        const StaticSubcase& subcase = deck[item.deckIndex];
+        const StaticSubcase& preloadSubcase = deck[item.preloadIndex];
 
         // K of the buckling subcase's constraints, K_d of the preload, both on the pattern of K, reduced to the n set.
         base::ProgressCounter* progress = beginStage(m_options.monitor, "assembly", 1);
         const ConstraintSelection selection{subcase.label, subcase.spc, subcase.mpc, std::nullopt, subcase.contact};
-        // The preload's initial strains (its temperatures and element deformations), subtracted from the
-        // element forces K_d is made of.
-        const std::unique_ptr<assembly::TemperatureField> temperatures =
-            initialStrainsOf(snapshot, model.index().points(), preloadSubcase, budget, sink);
+        const SolvedPreload preload(snapshot, model, preloadSubcase, results.preload, budget, sink,
+                                    m_options.followsPressures);
+        std::optional<SolvedPreload> constantPreload;
+        if (item.constantPreload)
+            constantPreload.emplace(snapshot, model, deck[*item.constantPreload], results.preload, budget, sink,
+                                    m_options.followsPressures);
         const bool isSubstructuring = m_options.eigenSolver.solver == EigenSolver::Substructuring;
         // multilevel substructuring and the factor out of core take their pencil from the elements: no
         // matrix of the analysis set assembled, K_d made element by element from the preload's displacements; the SPC
@@ -629,8 +591,9 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             inputs.thresholds = orderingThresholdsOf(m_options.eigenSolver);
             inputs.transform = linalg::SpectralTransform::Buckling;
             inputs.nonStructuralMass = subcase.nonStructuralMass;
-            inputs.preloadDisplacements = kept->values.span();
-            inputs.preloadTemperatures = temperatures ? &temperatures->temperatures() : nullptr;
+            inputs.preload = preload.state();
+            if (constantPreload)
+                inputs.constantPreload = constantPreload->state();
             inputs.pool = pool;
             inputs.cancellation = cancellation;
             elementSystem = std::make_unique<ElementEigenSystem>(inputs, budget, sink);
@@ -650,6 +613,9 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         {
             ConstrainedSystemOptions systemOptions;
             systemOptions.structures = m_options.structures;
+            if (constantPreload)
+                systemOptions.addStiffness = [&](linalg::BlockSparseMatrix& stiffness)
+                { differential.assemble(constantPreload->state(), stiffness, pool, cancellation); };
             assembledSystem =
                 std::make_unique<ConstrainedSystem>(model, selection, budget, pool, cancellation, sink, systemOptions);
         }
@@ -662,8 +628,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             // Assembled on the g set, then brought to the n set in place: nothing reads Kdgg afterwards (the forces
             // of a buckling shape are those of Kgg·φ alone), so no block of it is saved.
             kdnn.emplace(system.pattern(), budget, "differential stiffness");
-            differential.assemble(kept->values.span(), temperatures ? &temperatures->temperatures() : nullptr, *kdnn,
-                                  pool, cancellation);
+            differential.assemble(preload.state(), *kdnn, pool, cancellation);
             system.reduce(*kdnn);
         }
         // multilevel substructuring orders with supernodes of at most 256 columns (its separators' dense pencils): an
@@ -688,6 +653,8 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         BucklingSolve solve;
         solve.subcase = subcase.label;
         solve.preloadSubcase = preloadSubcase.label;
+        if (item.constantPreload)
+            solve.constantPreloadSubcase = deck[*item.constantPreload].label;
         solve.method = item.method;
         solve.eigenvalues.subcase = subcase.label;
         solve.eigenvalues.analysis = "buckling";

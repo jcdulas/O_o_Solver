@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
 #include "oos/base/ids/EntityId.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
@@ -49,9 +50,9 @@ public:
         // The non-structural mass set the subcase selects (NonStructMassSelection), added to the mass of the
         // elements; nothing: no selected set.
         std::optional<base::EntityId> nonStructuralMass;
-        // Buckling: the preload's g-set displacements and temperatures (null: none).
-        std::span<const double> preloadDisplacements;
-        const elements::ElementTemperatures* preloadTemperatures = nullptr;
+        // Buckling: the preload that the load factor multiplies; and the constant preload (ElementPencil::Inputs).
+        assembly::PreloadState preload;
+        assembly::PreloadState constantPreload;
         base::ThreadPool* pool = nullptr;
         const base::CancellationToken* cancellation = nullptr;
     };

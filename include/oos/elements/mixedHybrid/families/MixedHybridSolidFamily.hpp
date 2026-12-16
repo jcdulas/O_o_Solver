@@ -69,6 +69,8 @@ public:
                             base::DiagnosticSink& sink) const override;
     void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                               ElementVectorBlock& block) const override;
+    void computeFollowerStiffness(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                  ElementMatrixBlock& block) const override;
     void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                            base::DiagnosticSink& sink) const override;
     void computeThermalLoads(const ElementBatchView& view, ElementRange range, const ElementTemperatures& temperatures,

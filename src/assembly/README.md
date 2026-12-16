@@ -218,10 +218,12 @@ These rules are stated in the code where they are applied and tested on hand-mad
 - A FacePressureLoad written as a line load (its surfaceOrLine word is Line: a load per unit length along the edges of
   the element) is refused (`load-unsupported`), never applied as a pressure; a pressureTable without the column is
   read as pressures on faces.
-- The thermal expansion of a rigid element is not computed: under a thermal load, the rigid elements whose card gives
-  a non-zero expansion coefficient (rigidElementsTable's optional `alpha`) are an error
-  (`rigid-expansion-unsupported`, LoadVectorBuilder::checkThermalLoads); without a thermal load the coefficient plays
-  no part and is accepted.
+- The thermal expansion of a rigid element (rigidElementsTable's optional `alpha`) is a displacement of its dependent
+  DOFs, `u_m = Gm·u_n + u0` (`constraints/RigidExpansion`): the growth along the arms of the element, carried through
+  the chains. Linear statics on the full path adds it (`sol101/StaticSolution`: the n set takes the loads less
+  `Gmᵀ·Kgg·u0`), and with it the preloads of buckling and of prestressed modes; elsewhere (the condensed path, a trim,
+  superelements, the derivatives of a design point) such an element under a thermal load is an error
+  (`rigid-expansion-unsupported`, LoadVectorBuilder::checkThermalLoads).
 - A non-structural mass on a property reaches the elements whose property card is the one the card names
   (nonStructMassTable's optional `propertyType` against the `propType` of the element batches); a table without the
   column reaches every element of the property ID.
@@ -231,5 +233,7 @@ These rules are stated in the code where they are applied and tested on hand-mad
 `assemble/DifferentialStiffnessAssembler`: K_d of the g set under a preload, from the facet
 `ElementFamily::computeDifferentialStiffness` of every batch with stiffness (the inert types add nothing), assembled on
 the pattern of K in the order of the stiffness assembly; `check()` reports the element types without the facet.
+`assemble/PreloadState` is the state it comes from: the displacements, the temperatures and the pressures that follow
+their surface, whose load stiffness (`ElementFamily::computeFollowerStiffness`) is added element by element.
 The mass of an eigenvalue solution is `MassAssembler` on the pattern of K (its structural zeros kept), reduced to the n
 set by `MsetElimination::reduce` as K is.

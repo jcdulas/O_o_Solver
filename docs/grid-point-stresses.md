@@ -110,7 +110,7 @@ requests measure it:
 
 ```text
 NodeStressDiscontinuityOutput;All     (table ShellGridPoints, kind stressDiscontinuity)
-ElemStressDiscontinuityOutput;All     (one table per shell card, kind stressDiscontinuity)
+ElemStressDiscontinuityOutput;All     (one table per element card, and Model; kind stressDiscontinuity)
 ```
 
 With Δ the difference between the stress of a shell at a grid point and the stress of its sector there:
@@ -127,17 +127,54 @@ With Δ the difference between the stress of a shell at a grid point and the str
 
 A sector of one shell has no discontinuity. The element table has one row per element and fibre, at grid point 0.
 
+`ElemStressDiscontinuityOutput` also takes the solids, the plane elements and the axisymmetric elements. Their
+tables have one row per element and the columns `vonMises` and `relative`, read as above; the smoothed stress at a
+grid point is the mean over the elements of one property, because the stresses jump where the property changes. The
+solids of `MixedHybridFormulation` are treated the same way.
+
 This is an error indicator of the kind of Zienkiewicz and Zhu (*A simple error estimator and adaptive procedure for
 practical engineering analysis*, International Journal for Numerical Methods in Engineering 24, 1987): the distance
 between the stresses of the elements and a smoothed field. It decreases as the mesh is refined where the solution is
 smooth.
+
+### The error of the mesh
+
+`ElemStressDiscontinuityOutput` gives one more table, of element type `Model`, with one row per subcase. It gathers
+the discontinuities of all the elements asked for into one value, each element counting for its volume:
+
+| Column | Value |
+| --- | --- |
+| `volume` | the volume of the elements asked for that have a stress (their area times their thickness for the shells) |
+| `stress` | the root mean square over that volume of the von Mises value of the smoothed stress |
+| `vonMises` | the root mean square over that volume of the von Mises value of Δ |
+| `relative` | `vonMises` / √(`stress`² + `vonMises`²) |
+
+A run says the largest `relative` of its subcases in the information `mesh-error`. On a quarter of a thick cylinder
+under an internal pressure (radii 100 and 200, `n` elements through the wall), the value against the true error of
+the stresses at the corners of the elements:
+
+| Element | n | `relative` | True error |
+| --- | --- | --- | --- |
+| `PlaneStrainQuad4`, `SolidHexa` (8 nodes) | 4 | 18.7 % | 20.4 % |
+| | 8 | 9.8 % | 10.3 % |
+| | 16 | 5.0 % | 5.2 % |
+| `PlaneStrainTria3`, `SolidPenta` (6 nodes) | 8 | 12.5 % | 13.7 % |
+| `SolidTetra` (4 nodes) | 8 | 11.8 % | 13.7 % |
+| `PlaneStrainTria6` | 8 | 0.18 % | 0.42 % |
+| `SolidTetra` (10 nodes) | 8 | 0.24 % | 0.46 % |
+| `PlaneStrainQuad8` | 8 | 0.07 % | 0.25 % |
+| `SolidHexa` (20 nodes) | 8 | 0.04 % | 0.31 % |
+
+The estimate is close to the error of the linear elements. It is lower than the error of the quadratic elements, whose
+neighbours agree better with each other than with the exact solution: there, it ranks the elements and compares two
+meshes, but it is not a bound. It says nothing of the error of the model itself (its loads, supports and thicknesses).
 
 ### Refining a mesh from the indicator
 
 The solver does not change a mesh. A program that does reads the element table:
 
 1. run the analysis with `ElemStressDiscontinuityOutput;All`;
-2. take, for each element, the larger `relative` of its two fibres;
+2. take, for each element, its `relative` (for a shell, the larger of its two fibres);
 3. refine the elements above a target (0.05 to 0.10 is a common one) and run again.
 
 An element whose `relative` does not decrease from one mesh to the next is at a singularity (below): refining it

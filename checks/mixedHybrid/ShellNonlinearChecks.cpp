@@ -182,7 +182,7 @@ CHECK_CASE("shell: geometric stiffness of a uniform membrane force")
             const std::array<double, 2> d = gradient(x);
             return mh::SpaceVector{d[1], -d[0], 0.0};
         });
-    const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, preload, nullptr, nullptr, nullptr);
+    const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, preload, nullptr, nullptr);
     const double form = mh::dot(w, kg * w);
     // ∫ N : (∇w ⊗ ∇w) dA, N the (uniform) membrane force of the preload in the local frame
     const std::array<double, 8> r = mh::resultants(re, def, m, preload, nullptr, {0.0, 0.0}, -0.3, -0.4);
@@ -221,7 +221,7 @@ CHECK_CASE("shell: gradient of the geometric stiffness along a shape")
             x[k] = 1e-3 * std::cos(0.7 * static_cast<double>(k) - 0.2);
         }
         const mh::Vector g = mh::geometricStiffnessGradient(re, def, m, mh::prepareNonlinear(re, def), phi);
-        const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, x, nullptr, nullptr, nullptr);
+        const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, x, nullptr, nullptr);
         runner.expectNear(mh::dot(g, x) / mh::dot(phi, kg * phi), 1.0, 1e-10,
                           re.cornerCount == 4 ? "quadrilateral" : "triangle");
     }

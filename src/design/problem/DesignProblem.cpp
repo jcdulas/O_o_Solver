@@ -340,6 +340,9 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         // The derivatives of the load factors form the mass of the elements without a selected non-structural mass
         // set: such a selection is refused rather than analysed with it and differentiated without it.
         bucklingOptions.refusesSelectedMassSets = true;
+        bucklingOptions.refusesConstantPreload = true;
+        // Nor do they take the load stiffness of a pressure that follows its surface: the factors leave it out too.
+        bucklingOptions.followsPressures = false;
         condensedOptions(bucklingOptions);
         if (isCondensed && hasBucklingResponses())
         {
@@ -385,6 +388,7 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         // and of the mode shapes form their mass and its element rates with that set (EigenItems::readAddedMass,
         // ModalSystem, ModalItems, ModalHessian), the mass of the analysis. The condensed path still refuses it
         // (CondensedStatics).
+        modesOptions.refusesPreload = true;
         condensedOptions(modesOptions);
         for (const auto& definition : m_responses.parts().designResp1)
             if (definition.mode && definition.type != ResponseType::BucklingDisplacement)

@@ -58,6 +58,13 @@ public:
     // (ModelSnapshot::hasMaterialsAtTemperature, solutions::materialsAtTemperature); a snapshot whose base is marked is
     // marked without this call.
     void markMaterialsAtTemperature() noexcept { m_marksMaterialsAtTemperature = true; }
+    // The same with the constants of the materials element by element (ModelSnapshot::materialTemperatureField); the
+    // field of the base is kept without this call.
+    void setMaterialTemperatureField(std::shared_ptr<const MaterialTemperatureField> field)
+    {
+        m_marksMaterialsAtTemperature = true;
+        m_materialTemperatureField = std::move(field);
+    }
 
     [[nodiscard]] bool isEmpty() const noexcept { return m_columns.empty(); }
     [[nodiscard]] std::size_t cellCount() const noexcept;
@@ -76,6 +83,7 @@ public:
 private:
     std::vector<ColumnEdits> m_columns;
     bool m_marksMaterialsAtTemperature = false;
+    std::shared_ptr<const MaterialTemperatureField> m_materialTemperatureField;
 };
 
 // A float64 column O_o_Solver adds to a table of O_o_Model: its name and one value per row.

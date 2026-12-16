@@ -83,6 +83,10 @@ public:
     void checkPressureLoads(const elements::ElementBatchView& view,
                             std::span<const elements::ElementPressure> pressures,
                             base::DiagnosticSink& sink) const override;
+    // The load stiffness of the pressures on the elements kept: a replaced element has no differential stiffness.
+    void computeFollowerStiffness(const elements::ElementBatchView& view,
+                                  std::span<const elements::ElementPressure> pressures,
+                                  elements::ElementMatrixBlock& block) const override;
     void computePressureLoads(const elements::ElementBatchView& view,
                               std::span<const elements::ElementPressure> pressures,
                               elements::ElementVectorBlock& block) const override;

@@ -175,7 +175,7 @@ public:
             {
                 linalg::BlockSparseMatrix dgg(pencil.constraints().pattern(), m_budget, "buckling Hessian Kdgg");
                 assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                    .assemble(preload, temperatures, dgg, m_pool);
+                    .assemble({preload, temperatures}, dgg, m_pool);
                 return pencil.toAnalysisSet(std::move(dgg));
             }();
             for (const auto& [key, weight] : weights)

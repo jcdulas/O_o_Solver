@@ -358,14 +358,10 @@ std::optional<CondensedInterior> condenseInterior(const Matrix& stiffness, const
 
 Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                  const ShellElementMatrices& matrices, std::span<const double> x,
-                                 const Vector* momentTerm, const Vector* membraneTerm,
-                                 const PressureAt* followerPressureAt)
+                                 const Vector* momentTerm, const Vector* membraneTerm)
 {
     const NonlinearPreparation preparation = prepareNonlinear(re, def);
-    Matrix kg = evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true).tangent;
-    if (followerPressureAt && *followerPressureAt)
-        kg -= followerPressure(re, def, *followerPressureAt);
-    return kg;
+    return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true).tangent;
 }
 
 } // namespace oos::elements::mixedHybrid

@@ -60,4 +60,17 @@ struct PlaneGridPoints
                                                        std::span<const std::int32_t> gridRows,
                                                        std::span<const base::Mat3> cdFrames);
 
+// The temperature changes of the grid points of an element under a thermal load: the temperature of the load set less
+// that of the initial set, or the reference temperature of the material. Zero in a subcase with element deformations
+// alone; a grid point without a temperature is a problem.
+[[nodiscard]] Resolution<std::vector<double>> resolvePlaneTemperatures(const ElementBatchView& view, std::int64_t row,
+                                                                       std::span<const std::int32_t> gridRows,
+                                                                       std::span<const std::int32_t> gridIds,
+                                                                       double referenceTemperature,
+                                                                       const ElementTemperatures& temperatures);
+
+// The in-plane forces of the grid points (2 N values) on their translations in their displacement systems (3 N).
+[[nodiscard]] std::vector<double> planeForcesToDisplacementSystems(std::span<const double> forces, BasicPlane plane,
+                                                                   std::span<const base::Mat3> cdFrames);
+
 } // namespace oos::elements

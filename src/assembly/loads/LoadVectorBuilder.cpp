@@ -93,8 +93,8 @@ std::vector<base::EntityId> distinctSetIds(std::span<const std::int32_t> setIds)
 }
 
 // Reports the rigid elements whose card gives a thermal expansion coefficient (rigidElementsTable's `alpha`), under a
-// thermal load: their relations are those of a rigid body (u_m = Gm·u_n, RigidElimination), without the growth of
-// the element under its temperature, so the results would lack it. One diagnostic names the first of them and
+// thermal load, in an analysis that does not add their growth (addRigidExpansion): their relations are those of a rigid
+// body (u_m = Gm·u_n, RigidElimination), so the results would lack it. One diagnostic names the first of them and
 // their number. Nothing for a table without the column.
 void reportRigidExpansion(const input::ModelSnapshot& snapshot, base::DiagnosticSink& sink)
 {
@@ -127,9 +127,10 @@ void reportRigidExpansion(const input::ModelSnapshot& snapshot, base::Diagnostic
         base::concatenate(
             {std::to_string(elementCount), elementCount == 1 ? " rigid element has" : " rigid elements have",
              " a thermal expansion coefficient (the first, ", card, " ", std::to_string(elementId),
-             ") in a subcase with a thermal load (TemperatureSelection(LOAD)): this version of O_o_Solver keeps a "
-             "rigid element rigid under its temperature and does not compute its expansion; set ",
-             card, ".alphaCoefficient to 0 (or leave it blank) on these elements, or remove the thermal load"}));
+             ") in a subcase with a thermal load (TemperatureSelection(LOAD)): the expansion of the rigid elements is "
+             "computed in linear statics on the full path, not here (a condensation, a trim, superelements, the "
+             "derivatives of a design); run the full path, or set ",
+             card, ".alphaCoefficient to 0 (or leave it blank) on these elements"}));
     diagnostic.field = "alphaCoefficient";
     sink.report(std::move(diagnostic));
 }
@@ -853,6 +854,16 @@ void LoadVectorBuilder::checkLoads(base::EntityId loadSetId, const linalg::Block
     }
 }
 
+bool LoadVectorBuilder::hasGridPressure(base::EntityId loadSetId) const
+{
+    bool isFound = false;
+    if (!m_set->index().snapshot().hasTable(input::TableRole::Loads))
+        return isFound;
+    base::DiagnosticSink ignored; // reported where the loads are made
+    forEachGridPressureValue(loadSetId, ignored, [&](base::DofIndex, double) { isFound = true; });
+    return isFound;
+}
+
 LoadVectorBuilder::ElementDistributedLoads LoadVectorBuilder::elementDistributedLoads(base::EntityId loadSetId,
                                                                                       base::DiagnosticSink& sink) const
 {
@@ -990,16 +1001,18 @@ elements::ElementPressure LoadVectorBuilder::elementPressureOf(const PressureRow
         pressure.faceNodes = row.faceNodes;
     for (std::size_t c = 0; c < 4; ++c)
         pressure.cornerPressures[c] = std::isfinite(row.corners[c]) ? row.corners[c] : 0.0;
+    if (std::isfinite(row.tractionAngle))
+        pressure.tractionAngle = row.tractionAngle;
     return pressure;
 }
 
 void LoadVectorBuilder::checkThermalLoads(const elements::ElementTemperatures& temperatures,
-                                          base::DiagnosticSink& sink) const
+                                          base::DiagnosticSink& sink, bool takesRigidExpansion) const
 {
     for (const AssemblyBatch& batch : m_set->batches())
         batch.family->checkThermalLoads(batch.view, temperatures, sink);
     // A DEFORM alone has no temperature: the expansion of the rigid elements plays no part.
-    if (temperatures.hasTemperatureLoad)
+    if (temperatures.hasTemperatureLoad && !takesRigidExpansion)
         reportRigidExpansion(m_set->index().snapshot(), sink);
     // The elements of the DEFORM set: one-dimensional elements of the model (DEFORM applies to those only), never left
     // out without a word.
@@ -1197,6 +1210,8 @@ base::BudgetedBuffer<LoadVectorBuilder::CardValue> LoadVectorBuilder::distribute
                                      for (std::size_t c = 0; c < 3; ++c)
                                          value.direction[c] = std::isfinite(row.direction[c]) ? row.direction[c] : 0.0;
                                      value.scale = rowScale * term.factor;
+                                     // The angle of a traction on the side of an axisymmetric element.
+                                     value.x1 = std::isfinite(row.tractionAngle) ? row.tractionAngle : 0.0;
                                      // A pressure on a face of a solid: the face is part of its identity (the
                                      // same pressure on two faces of one element is two loads).
                                      if (row.hasFace)

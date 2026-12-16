@@ -1,5 +1,6 @@
 #include "oos/solutions/sol101/StaticLoadCases.hpp"
 
+#include "oos/assembly/constraints/RigidExpansion.hpp"
 #include "oos/assembly/loads/CompactLoadMatrix.hpp"
 #include "oos/assembly/loads/FieldPrecision.hpp"
 #include "oos/assembly/loads/TemperatureField.hpp"
@@ -944,7 +945,7 @@ void StaticLoadCases::addFamilyCase(LoadFamily family, std::size_t c, std::span<
         if (!field)
             return;
         base::DiagnosticSink thermalSink;
-        m_inputs.loads->checkThermalLoads(field->temperatures(), thermalSink);
+        m_inputs.loads->checkThermalLoads(field->temperatures(), thermalSink, m_inputs.takesRigidExpansion);
         const bool isApplicable = !thermalSink.hasErrors();
         for (base::Diagnostic& diagnostic : thermalSink.diagnostics())
             sink.report(std::move(diagnostic));
@@ -983,6 +984,23 @@ StaticLoadCases::VectorName StaticLoadCases::nameOf(std::size_t vector) const
         break;
     }
     return name;
+}
+
+void StaticLoadCases::addRigidGrowth(std::size_t vector, const assembly::RigidElimination& gm,
+                                     std::span<double> growthG, base::MemoryBudget& budget,
+                                     base::DiagnosticSink& sink) const
+{
+    const Vector& entry = m_vectors[vector];
+    const input::ModelSnapshot& snapshot = *m_inputs.snapshot;
+    if (entry.family != LoadFamily::Thermal || entry.source.source != assembly::BasisVector::Source::Case ||
+        !snapshot.hasTable(input::TableRole::RigidElements))
+        return;
+    const StaticSubcase& subcase = *m_inputs.cases[static_cast<std::size_t>(entry.source.index)];
+    const std::unique_ptr<assembly::TemperatureField> field =
+        initialStrainsOf(snapshot, *m_inputs.points, subcase, budget, sink);
+    if (field)
+        assembly::addRigidExpansion(snapshot.rigidElements(), gm, *m_inputs.dofMap, *m_inputs.points,
+                                    field->temperatures(), growthG);
 }
 
 void StaticLoadCases::basisVector(std::size_t vector, std::span<double> loadsG, std::span<double> enforcedG,

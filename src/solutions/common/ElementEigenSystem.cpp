@@ -19,7 +19,7 @@ ElementEigenSystem::ElementEigenSystem(const Inputs& inputs, base::MemoryBudget&
     {
         ConstrainedSystemOptions systemOptions;
         systemOptions.diagonalBlocks = [&](const assembly::RigidElimination& gm, const assembly::DofSets&)
-        { return elementDiagonalBlocks(model, gm, budget, inputs.pool, inputs.cancellation); };
+        { return elementDiagonalBlocks(model, gm, inputs.constantPreload, budget, inputs.pool, inputs.cancellation); };
         m_system = std::make_unique<ConstrainedSystem>(model, inputs.selection, budget, inputs.pool,
                                                        inputs.cancellation, sink, systemOptions);
     }
@@ -43,8 +43,8 @@ ElementEigenSystem::ElementEigenSystem(const Inputs& inputs, base::MemoryBudget&
     pencil.massOptions = assembly::MassAssemblyOptions::fromParams(model.params(), inputs.selection.subcase, sink);
     pencil.shares = m_shares.get();
     pencil.transform = inputs.transform;
-    pencil.preloadDisplacements = inputs.preloadDisplacements;
-    pencil.preloadTemperatures = inputs.preloadTemperatures;
+    pencil.preload = inputs.preload;
+    pencil.constantPreload = inputs.constantPreload;
     pencil.hasMassSource = inputs.transform == linalg::SpectralTransform::Buckling;
     pencil.pool = inputs.pool;
     pencil.cancellation = inputs.cancellation;

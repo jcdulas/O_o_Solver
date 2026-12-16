@@ -119,6 +119,35 @@ PointForceLoad;2;3;;0.5;0.;0.;1.
     np.testing.assert_allclose(weight["masses"], 200. * 50. * 1. * 1.6e-9, rtol=1e-9)
     np.testing.assert_allclose(weight["centres_of_gravity"][2][:2], (100., 25.), rtol=1e-9)
 
+    # A temperature-dependent modulus, halved at the temperature of the materials: the rod is twice as soft.
+    hot = directory / "hot.oos"
+    hot.write_text("""[executive]
+SolutionSequence;101
+[case]
+SubcaseStart;1
+SinglePointConstrSelection;1
+StaticLoadSelection;2
+TemperatureSelection;3;MaterialTemperature
+DisplacementOutput;All
+[model]
+Node;1;;0.;0.;0.
+Node;2;;3.;0.;0.
+Rod2;1;1;1;2
+RodProp;1;1;2.
+IsoMat;1;1000.;;0.3;1.
+IsoMatTemperature;1;4
+TableMaterial1;4;;;0.;1000.;100.;500.;EndTable
+DefaultTemperatureLoad;3;100.
+SinglePointConstrList;1;123456;1
+SinglePointConstrList;1;23456;2
+PointForceLoad;2;2;;10.;1.;0.;0.
+""", encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", oo_solver.SolverWarning)
+        run = oo_solver.model_from_reader(oo_model.read_model(hot)).run("statics")
+    table = next(t for t in run["nodal_tables"] if t["kind"] == "displacements")
+    np.testing.assert_allclose(table["values"][1, 0], 10. * 3. / (500. * 2.), rtol=1e-12)
+
     bar = directory / "axial.oos"
     bar.write_text("""[executive]
 SolutionSequence;101

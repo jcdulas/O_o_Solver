@@ -43,7 +43,7 @@ public:
     [[nodiscard]] FieldUse designFieldUse(const DesignedField& field) const override;
     [[nodiscard]] std::vector<std::string> propertyCards() const override
     {
-        return {"SolidProp", "IsoMat", "AnisoMat3D"};
+        return {"SolidProp", "IsoMat", "AnisoMat3D", "OrthoMat3D"};
     }
 
     void check(const ElementBatchView& view, base::DiagnosticSink& sink) const override;
@@ -113,6 +113,8 @@ public:
                             base::DiagnosticSink& sink) const override;
     void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                               ElementVectorBlock& block) const override;
+    [[nodiscard]] std::optional<PressureSurface> pressureSurfaceOf(const ElementBatchView& view,
+                                                                   const ElementPressure& pressure) const override;
     void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                            base::DiagnosticSink& sink) const override;
     void computeThermalLoads(const ElementBatchView& view, ElementRange range, const ElementTemperatures& temperatures,

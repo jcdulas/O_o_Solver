@@ -101,7 +101,8 @@ TableContract contractOf(TableRole role)
         return tableOf(
             role,
             {required("setId", INT32), required("card", TEXTS), required("elementId", INT32),
-             required("faceNodes", INT32_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS)},
+             required("faceNodes", INT32_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS),
+                        optional("tractionAngle", FLOAT64)},
             {"p1", "p2", "p3", "p4", "directionX", "directionY", "directionZ", "scale"});
     case TableRole::PressureFields:
         // O_o_Model contract 55: pressureTable(detail="fields"), a row per field (the rows of consecutive cards
@@ -115,7 +116,8 @@ TableContract contractOf(TableRole role)
                        {required("setId", INT32), required("card", TEXTS), required("elementCount", INT64),
                         required("elementList", INT32), required("eidRuns", INT32_LIST),
                         required("faceNodes", INT32_LIST), required("isUniform", BOOL), required("cornerCount", INT32),
-                        required("values", REAL_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS)},
+                        required("values", REAL_LIST), required("frameId", INT32), optional("surfaceOrLine", TEXTS),
+                        optional("tractionAngle", FLOAT64)},
                        {"directionX", "directionY", "directionZ", "scale"});
     case TableRole::LineLoads:
         // x2 and p2 as the solver reads them: a blank X2 is X1 (a concentrated load), a blank P2 is P1 (a uniform
@@ -191,6 +193,10 @@ TableContract contractOf(TableRole role)
                         optional("modeRepetition", INT32),
                         // The ComplexEigenMethod its ComplexEigenMethodSelection selects (contract 79).
                         optional("complexMethod", INT32),
+                        // The static subcases its StaticSubcaseSelection names: the one a buckling load factor
+                        // multiplies, and the one whose state stays constant (contract 80).
+                        optional("staticSubcaseSelection", INT32),
+                        optional("preloadSubcaseSelection", INT32),
                         // The element deformation set its DEFORM selects, effective: int32 as O_o_Model gives
                         // it (contract 59), float64 (NaN: none) as the snapshot adds it from the Case Control
                         // for an older O_o_Model; absent: no subcase selects one.

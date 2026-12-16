@@ -153,8 +153,59 @@ const withRigidStar = (alpha) => [...ROD, "Node;3;;4.;0.;0.", `RigidBodyStar;7;2
 const THERMAL_CONTROL = ["SubcaseStart;1", "SinglePointConstrSelection;1", "TemperatureSelection;3;TemperatureLoadPart",
   "DisplacementOutput;All"];
 
-test("a rigid element with a thermal expansion coefficient is refused under a thermal load", () => {
-  refuses(THERMAL_CONTROL, withRigidStar(";1.e-5"), "rigid-expansion-unsupported", "RigidBodyStar 7");
+test("a rigid element with a thermal expansion coefficient grows with its arms under a thermal load", () => {
+  // alpha = 3.e-5 from the reference temperature 5: 3.e-5 * 15 * 1 beyond the tip.
+  withModel(deckOf(THERMAL_CONTROL, withRigidStar(";3.e-5;5.")), (model) => {
+    const run = solver.run(model, "statics");
+    hasNoError(run);
+    near(displacement(run, 2), 6e-4, "tip under the temperature");
+    near(displacement(run, 3), 6e-4 + 4.5e-4, "the point the rigid element carries");
+  });
+  // Held at its other end, it compresses the rod: 6.e-4 + 4.5e-4 over 3 of length, N = -E A (that) / L.
+  withModel(deckOf(THERMAL_CONTROL, [...withRigidStar(";3.e-5;5."), "SpringDofInline;90;1.e12;3;1"]), (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(Math.abs(displacement(run, 3)) < 1e-11, "the held point");
+    near(displacement(run, 2), -4.5e-4, "the tip pushed back");
+  });
+});
+
+// An elastic cube, a star on one face, two bars in a chain from it, an interpolation on the other face and a rod from
+// its reference point, all of one coefficient: the assembly expands freely, every point by alpha * dT * x.
+for (const formulation of ["ClassicFormulation", "MixedHybridFormulation"])
+  test(`${formulation}: an assembly of one coefficient expands freely through its rigid elements`, () => {
+    const alpha = 2e-5, rise = 100, tail = ";2.e-5;50.";
+    const points = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+      [2, 0.5, 0.5], [3, 1, 2], [4, 1.5, 2.5], [-1, 0.4, 0.6], [-2, 0.4, 0.6]];
+    const bulk = ["SolidHexa;1;1;1;2;3;4;5;6;7;8", "SolidProp;1;1", "IsoMat;1;200000.;;0.3;1.e-9;2.e-5;50.",
+      ...points.map((x, i) => `Node;${i + 1};;${x.map((v) => Number.isInteger(v) ? `${v}.` : v).join(";")}`),
+      `RigidBodyStar;91;9;123456;2;3;6;7${tail}`, `RigidBar;92;9;10;123456;;;123456${tail}`,
+      `RigidBar;93;10;11;123456;;;123456${tail}`,
+      `RigidInterpolation;94;12;123456;1;1.;123;4;1;4;5;8;ThermalExpansion${tail}`, `RigidRod;95;12;13;;1${tail}`,
+      "SinglePointConstrList;1;123;1", "SinglePointConstrList;1;13;4", "SinglePointConstrList;1;1;5",
+      "SinglePointConstrList;1;23456;13", "DefaultTemperatureLoad;3;150.",
+      `Parameter;ElementFormulation;${formulation}`, "Parameter;GeometryDeclarations;Given"];
+    withModel(deckOf(THERMAL_CONTROL, bulk), (model) => {
+      const run = solver.run(model, "statics");
+      hasNoError(run);
+      points.forEach((x, i) => x.forEach((value, c) => {
+        if (i === 12 && c > 0) return; // held across the rod
+        assert.ok(Math.abs(displacement(run, i + 1, c) - alpha * rise * value) < 1e-12 * 4, `point ${i + 1}, ${c + 1}`);
+      }));
+    });
+  });
+
+test("the expansion of a rigid element is refused where the analysis does not compute it", () => {
+  // The derivatives of a design point solve on the stiffness alone.
+  const bulk = [...withRigidStar(";1.e-5"), "DesignVar;1;AREA;2.;0.5;5.", "DesignPropRelation1;1;RodProp;1;area;;;;1;1.",
+    "DesignResp1;10;TIP;Displacement;;;1;;2"];
+  oor.writeFile("/work/rigid-expansion.oos", deckOf(THERMAL_CONTROL, bulk));
+  const deck = oor.readModel("/work/rigid-expansion.oos", { strict: true });
+  try {
+    const problem = solver.optimizationFromReader(oor, deck, {}, { analyses: { statics: [1] } });
+    try {
+      assert.throws(() => problem.evaluate().gradients(), /rigid-expansion-unsupported|thermal expansion coefficient/);
+    } finally { problem.delete(); }
+  } finally { deck.delete(); }
 });
 
 test("a rigid element without expansion coefficient follows its point under a thermal load", () => {

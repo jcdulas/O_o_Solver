@@ -2,6 +2,7 @@
 
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/base/threading/CancellationToken.hpp"
@@ -16,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -37,8 +39,8 @@ namespace oos::solutions
 // by the update matrices (extend-add), WeightToMass applied to each element's mass rather than once to M_gg.
 // Deterministic: the same bits whatever the threads.
 //
-// B, the pencil's right-hand matrix: M for vibration, −K_d for buckling (K_d of the preload: its g-set displacements
-// and temperatures, as DifferentialStiffnessAssembler); the mass source of a buckling pencil (the multilevel
+// B, the pencil's right-hand matrix: M for vibration, −K_d for buckling (K_d of the preload, as
+// DifferentialStiffnessAssembler); with a constant preload K is K + K_d of that one; the mass source of a buckling pencil (the multilevel
 // substructuring's vibration basis) M.
 //
 // Memory: the placement (borrowed), the mass's diagonal on the equations when it is diagonal, a wave of pieces' terms
@@ -55,9 +57,10 @@ public:
         assembly::MassAssemblyOptions massOptions;
         const assembly::NonStructuralMassShares* shares = nullptr;
         linalg::SpectralTransform transform = linalg::SpectralTransform::Vibration;
-        // Buckling: the preload's displacements (one per g-set DOF of the DOF map) and temperatures (null: none).
-        std::span<const double> preloadDisplacements;
-        const elements::ElementTemperatures* preloadTemperatures = nullptr;
+        // Buckling: the preload that the load factor multiplies.
+        assembly::PreloadState preload;
+        // The preload that stays constant, whose differential stiffness is part of the stiffness K; empty: none.
+        assembly::PreloadState constantPreload;
         // Buckling: whether the mass source is asked (the multilevel substructuring's vibration basis); not given when
         // the analysis set has no mass.
         bool hasMassSource = false;
@@ -125,13 +128,20 @@ private:
                      std::vector<OffDiagonalTerm>* offDiagonal = nullptr, bool* isHeld = nullptr,
                      std::size_t limit = 0) const;
 
+    // The constant preload on the elements, or null.
+    [[nodiscard]] const assembly::PreloadOnElements* constantPreload() const noexcept
+    {
+        return m_constantPreload ? &*m_constantPreload : nullptr;
+    }
+
     Inputs m_inputs;
     Combination m_rightHandCombination;
     Source m_stiffness;
     Source m_rightHand;
     Source m_mass;
     Source m_shifted;
-    elements::NodalDisplacements m_preload{};                // buckling: the preload of K_d
+    assembly::PreloadOnElements m_preload{};                 // buckling: the preload of K_d
+    std::optional<assembly::PreloadOnElements> m_constantPreload;
     base::BudgetedBuffer<double> m_massDiagonal;             // per equation, when the mass is held (vibration)
     base::BudgetedBuffer<OffDiagonalTerm> m_massOffDiagonal; // by column then row
 };

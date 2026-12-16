@@ -43,7 +43,7 @@ enum class SolidIntegration : std::uint8_t
 
 // What a solid element reads from its SolidProp and its material:
 // - the constitutive matrix in the material system (IsoMat: isotropicSolidMatrix from E and NU; AnisoMat3D: G11-G66 as
-//   given), Voigt order of MaterialMatrices.hpp;
+//   given; OrthoMat3D: orthotropicSolidMatrix), Voigt order of MaterialMatrices.hpp;
 // - the density RHO (mass per unit volume);
 // - the material system CORDM (SolidProp: 0 the basic system, or a rectangular system), in which the material is
 //   given and the stresses and strains are output: `axes` has the material axes as columns, in the basic system;
@@ -51,6 +51,7 @@ enum class SolidIntegration : std::uint8_t
 // - the thermal expansion (IsoMat A, TREF; AnisoMat3D A1-A6, TREF): the thermal strain of a unit temperature change in
 //   the material system, in the engineering strains of the Voigt order (εx, εy, εz, γxy, γyz, γzx): (A, A, A, 0, 0, 0)
 //   for an IsoMat, (A1, ..., A6) for an AnisoMat3D (AnisoMat3D gives the coefficients of the strains in that order),
+//   (A1, A2, A3, 0, 0, 0) for an OrthoMat3D,
 //   and the reference temperature TREF of the material (the initial temperature of a subcase without
 //   TEMPERATURE(INITIAL)).
 //
@@ -90,6 +91,7 @@ struct SolidSectionColumns
     base::FixedListView<double> anisotropicTerms;
     base::FixedListView<double> anisotropicExpansions; // ai, when the table has it
     std::span<const double> anisotropicReferences;     // tref, when the table has it
+    const input::CardTable* orthotropic = nullptr;     // the OrthoMat3D card table, or null
 
     explicit SolidSectionColumns(const ElementBatchView& view);
 };
@@ -112,7 +114,7 @@ struct SolidSectionColumns
 // Problems: the SolidProp or its material missing or of another type; CORDM −1 or −2 (the element systems of the
 // solids, not supported yet), a missing or curvilinear CORDM; IN and ISOP other than above; STRESS = GAUSS but on a
 // 4-node SolidTetra (whose one Gauss point is its centroid); FCTN other than SMECH; an IsoMat with E ≤ 0 or NU outside
-// (−1, 0.5); an AnisoMat3D whose matrix is not positive definite; a material other than IsoMat and AnisoMat3D.
+// (−1, 0.5); an AnisoMat3D or an OrthoMat3D whose matrix is not positive definite; another material.
 [[nodiscard]] Resolution<SolidSection> resolveSolidSection(const ElementBatchView& view,
                                                            const SolidSectionColumns& columns, std::int64_t row,
                                                            SolidShape shape);

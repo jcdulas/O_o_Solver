@@ -257,7 +257,8 @@ export interface ElementTable {
   // The result element type of O_o_Model: the exact neutral card type ("ShellQuad4",
   // "ShellTria3"), or a layout of its own ("ShellQuad4Composite": the plies of a laminate; "ShellGridPoints": the
   // stresses of the shells at their grid points, whose ids are grid point IDs; "SolidGridPoints": those of the
-  // solids of MixedHybridFormulation).
+  // solids of MixedHybridFormulation; "Model": the one row of kind "stressDiscontinuity" that estimates the error of
+  // the mesh, under element ID 0).
   elementType: string;
   subcase: number;
   analysis: "static" | "modes" | "buckling" | "aeroelastic";

@@ -133,6 +133,17 @@ void ReplacedElementFamily::checkPressureLoads(const elements::ElementBatchView&
     m_inner->checkPressureLoads(view, pressures, sink);
 }
 
+void ReplacedElementFamily::computeFollowerStiffness(const elements::ElementBatchView& view,
+                                                     std::span<const elements::ElementPressure> pressures,
+                                                     elements::ElementMatrixBlock& block) const
+{
+    std::vector<elements::ElementPressure> kept; // bounded by the pressures of the batch
+    for (const elements::ElementPressure& pressure : pressures)
+        if (!isReplaced(view.elementId(pressure.elementRow)))
+            kept.push_back(pressure);
+    m_inner->computeFollowerStiffness(view, kept, block);
+}
+
 void ReplacedElementFamily::computePressureLoads(const elements::ElementBatchView& view,
                                                  std::span<const elements::ElementPressure> pressures,
                                                  elements::ElementVectorBlock& block) const

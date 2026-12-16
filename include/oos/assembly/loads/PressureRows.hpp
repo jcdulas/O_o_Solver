@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string_view>
 
@@ -34,6 +35,10 @@ struct PressureRow
     // edges of the element, not a pressure on its face). False for a table without the column (an earlier O_o_Model
     // writes none) and for the other cards (null).
     bool isLineLoad = false;
+    // An AxisymTractionLoad, whose faceNodes are the two ends of a side of an axisymmetric element and p1, p2 the
+    // tractions there: the degrees from the normal into the element. NaN for the other cards, and for a table without
+    // the column (before data contract 80).
+    double tractionAngle = std::numeric_limits<double>::quiet_NaN();
 };
 
 // The rows of pressureTable in either of O_o_Model's forms:
@@ -86,6 +91,8 @@ private:
     // The row of field `field` before its pressures and element: its card, set, face, system, direction, scale.
     [[nodiscard]] PressureRow fieldRow(std::int64_t field) const;
     void setCorners(std::int64_t field, std::int64_t k, PressureRow& row) const;
+    // The traction angle of the row (or the field) `row`, NaN when none.
+    [[nodiscard]] double tractionAngleAt(std::int64_t row) const;
     // Whether the row (or the field) `row` of the table is a FacePressureLoad written as a line load.
     [[nodiscard]] bool isLineLoadAt(std::int64_t row) const;
 
@@ -134,6 +141,7 @@ private:
     base::ValidityView m_validScales;
     // The surfaceOrLine words of the FacePressureLoad rows (isLineLoadAt); read only when the table has the column.
     bool m_hasSurfaceWords = false;
+    std::span<const double> m_tractionAngles; // empty for a table without the column
     base::DictionaryView m_surfaceWords;
     base::ValidityView m_validSurfaceWords;
     // The default form.

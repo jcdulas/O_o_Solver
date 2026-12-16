@@ -85,6 +85,8 @@ Resolution<PlaneElement::Data> PlaneElement::resolve(const ElementBatchView& vie
     element.youngModulus = material.value->youngModulus;
     element.poissonRatio = material.value->poissonRatio;
     element.density = material.value->density;
+    element.expansion = material.value->expansion;
+    element.referenceTemperature = material.value->referenceTemperature;
     element.nonStructuralMass = givenRealValue(columns.nonStructMass, columns.isNonStructMassGiven, pRow).value_or(0.0);
     if (!(element.youngModulus > 0.0))
         return Result::failure(elementProblem(
@@ -236,6 +238,49 @@ void PlaneElement::computeMass(const ElementBatchView& view, ElementRange range,
     }
 }
 
+void PlaneElement::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
+                                     base::DiagnosticSink& sink) const
+{
+    const Columns columns = columnsOf(view);
+    for (std::int64_t row = 0; row < view.rowCount(); ++row)
+    {
+        const Resolution<Data> data = resolve(view, columns, row);
+        if (!data)
+            continue; // check() reports the element itself
+        if (temperatures.load.ofElement(view.elementId(row)) != nullptr)
+        {
+            sink.report(elementProblem(view, row, problem_code::UNSUPPORTED_FIELD, "TemperatureSelection(LOAD)",
+                                       "expected temperatures at the grid points, found an element-wise one "
+                                       "(PlateTemperatureLoad), which this element does not take; give the grid points "
+                                       "their temperatures"));
+            continue;
+        }
+        Resolution<std::vector<double>> changes =
+            resolvePlaneTemperatures(view, row, data.value->gridRows, data.value->gridIds,
+                                     data.value->element.referenceTemperature, temperatures);
+        if (!changes)
+            sink.report(std::move(changes.problem));
+    }
+}
+
+void PlaneElement::computeThermalLoads(const ElementBatchView& view, ElementRange range,
+                                       const ElementTemperatures& temperatures, ElementVectorBlock& block) const
+{
+    const Columns columns = columnsOf(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const Data data = resolve(view, columns, row).required();
+        const std::vector<double> changes =
+            resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
+                                     temperatures)
+                .required();
+        const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
+        const std::vector<double> loads =
+            planeForcesToDisplacementSystems(planeThermalLoads(data.element, changes), data.element.plane, data.cdFrames);
+        block.append(row, dofs, loads);
+    }
+}
+
 std::vector<std::string> PlaneElement::outputColumns(ElementOutput output) const
 {
     switch (output)
@@ -281,7 +326,14 @@ void PlaneElement::recover(const ElementBatchView& view, ElementRange range, Ele
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const Data data = resolve(view, columns, row).required();
-        const std::vector<PlaneState3D> states = planeStates(data.element, data.inPlaneDisplacements(displacements));
+        const std::vector<double> changes =
+            displacements.temperatures == nullptr
+                ? std::vector<double>{}
+                : resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
+                                           *displacements.temperatures)
+                      .required();
+        const std::vector<PlaneState3D> states =
+            planeStates(data.element, data.inPlaneDisplacements(displacements), changes);
         const std::int32_t elementId = view.elementId(row);
         for (std::size_t k = 0; k < states.size(); ++k)
         {

@@ -72,6 +72,18 @@ public:
     [[nodiscard]] std::vector<std::string> outputColumns(ElementOutput output) const override;
     void recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                  const NodalDisplacements& displacements, ElementResultBlock& block) const override;
+    // The free strains of the temperatures at the grid points (planeThermalLoads, axisymThermalLoads); element-wise
+    // temperatures (PlateTemperatureLoad) are refused: these elements take those of their grid points.
+    void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
+                           base::DiagnosticSink& sink) const override;
+    void computeThermalLoads(const ElementBatchView& view, ElementRange range, const ElementTemperatures& temperatures,
+                             ElementVectorBlock& block) const override;
+    // AxisymTractionLoad: a traction on a side of the element, named by its two corners (axisymTractionLoads). Other
+    // pressures have no face here.
+    void checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                            base::DiagnosticSink& sink) const override;
+    void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                              ElementVectorBlock& block) const override;
 
     // Everything the facets need about one element: the grid points in the order of the shape (the corners first).
     struct Data

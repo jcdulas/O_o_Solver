@@ -5,6 +5,9 @@
 #include "oos/elements/planes/PlaneGrids.hpp"
 
 #include <array>
+#include <numbers>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -66,6 +69,30 @@ Resolution<PlaneGridPoints> axisymTriangleGridPoints(const ElementBatchView& vie
     return Result::success(std::move(points));
 }
 
+// The side of an element between two of its corners: their places in the order of the shape.
+struct Side
+{
+    std::size_t first = 0;
+    std::size_t second = 0;
+};
+
+// The side a traction names, or nothing when its two grid points are not two neighbouring corners.
+std::optional<Side> sideOf(PlaneShape shape, std::span<const std::int32_t> gridIds, const ElementPressure& pressure)
+{
+    if (!pressure.tractionAngle || pressure.faceNodes.size() != 2)
+        return std::nullopt;
+    const std::size_t corners = planeCornerCount(shape);
+    for (std::size_t c = 0; c < corners; ++c)
+    {
+        const std::size_t next = (c + 1) % corners;
+        if (gridIds[c] == pressure.faceNodes[0] && gridIds[next] == pressure.faceNodes[1])
+            return Side{c, next};
+        if (gridIds[next] == pressure.faceNodes[0] && gridIds[c] == pressure.faceNodes[1])
+            return Side{next, c};
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 AxisymElement::Columns::Columns(const ElementBatchView& view, bool hasProperty) : connectivity(view), materials(view)
@@ -121,6 +148,8 @@ Resolution<AxisymElement::Data> AxisymElement::resolve(const ElementBatchView& v
     element.youngModulus = material.value->youngModulus;
     element.poissonRatio = material.value->poissonRatio;
     element.density = material.value->density;
+    element.expansion = material.value->expansion;
+    element.referenceTemperature = material.value->referenceTemperature;
     if (!(element.youngModulus > 0.0))
         return Result::failure(
             elementProblem(view, row, problem_code::INVALID_FIELD, matIdField,
@@ -214,6 +243,92 @@ void AxisymElement::computeMass(const ElementBatchView& view, ElementRange range
     }
 }
 
+void AxisymElement::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
+                                     base::DiagnosticSink& sink) const
+{
+    const Columns columns = Columns(view, m_hasProperty);
+    for (std::int64_t row = 0; row < view.rowCount(); ++row)
+    {
+        const Resolution<Data> data = resolve(view, columns, row);
+        if (!data)
+            continue; // check() reports the element itself
+        if (temperatures.load.ofElement(view.elementId(row)) != nullptr)
+        {
+            sink.report(elementProblem(view, row, problem_code::UNSUPPORTED_FIELD, "TemperatureSelection(LOAD)",
+                                       "expected temperatures at the grid points, found an element-wise one "
+                                       "(PlateTemperatureLoad), which this element does not take; give the grid points "
+                                       "their temperatures"));
+            continue;
+        }
+        Resolution<std::vector<double>> changes =
+            resolvePlaneTemperatures(view, row, data.value->gridRows, data.value->gridIds,
+                                     data.value->element.referenceTemperature, temperatures);
+        if (!changes)
+            sink.report(std::move(changes.problem));
+    }
+}
+
+void AxisymElement::computeThermalLoads(const ElementBatchView& view, ElementRange range,
+                                       const ElementTemperatures& temperatures, ElementVectorBlock& block) const
+{
+    const Columns columns = Columns(view, m_hasProperty);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const Data data = resolve(view, columns, row).required();
+        const std::vector<double> changes =
+            resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
+                                     temperatures)
+                .required();
+        const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
+        const std::vector<double> loads =
+            planeForcesToDisplacementSystems(axisymThermalLoads(data.element, changes), data.element.plane, data.cdFrames);
+        block.append(row, dofs, loads);
+    }
+}
+
+void AxisymElement::checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                       base::DiagnosticSink& sink) const
+{
+    const Columns columns(view, m_hasProperty);
+    for (const ElementPressure& pressure : pressures)
+    {
+        const Resolution<Data> data = resolve(view, columns, pressure.elementRow);
+        if (!data || sideOf(data.value->element.shape, data.value->gridIds, pressure))
+            continue; // check() reports the element itself
+        base::Diagnostic diagnostic;
+        diagnostic.code = "unsupported-load";
+        diagnostic.card = std::string(pressure.card);
+        diagnostic.id = pressure.setId;
+        diagnostic.field = "elemId";
+        diagnostic.message = base::concatenate(
+            {"expected an AxisymTractionLoad between two neighbouring corners of ", view.card(), " ",
+             std::to_string(view.elementId(pressure.elementRow)),
+             ", found another card or another pair of grid points; give the traction on a side of the element"});
+        sink.report(std::move(diagnostic));
+    }
+}
+
+void AxisymElement::computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                         ElementVectorBlock& block) const
+{
+    constexpr double RADIANS_PER_DEGREE = std::numbers::pi / 180.0;
+    const Columns columns(view, m_hasProperty);
+    for (const ElementPressure& pressure : pressures)
+    {
+        const Data data = resolve(view, columns, pressure.elementRow).required();
+        const std::optional<Side> side = sideOf(data.element.shape, data.gridIds, pressure);
+        if (!side)
+            throw std::invalid_argument(
+                "AxisymElement: the loads facet was called on a traction checkPressureLoads() refuses");
+        const std::vector<double> loads =
+            axisymTractionLoads(data.element, side->first, side->second, pressure.cornerPressures[0],
+                                pressure.cornerPressures[1], *pressure.tractionAngle * RADIANS_PER_DEGREE);
+        const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
+        block.append(pressure.elementRow, dofs,
+                     planeForcesToDisplacementSystems(loads, data.element.plane, data.cdFrames));
+    }
+}
+
 std::vector<std::string> AxisymElement::outputColumns(ElementOutput output) const
 {
     switch (output)
@@ -239,8 +354,15 @@ void AxisymElement::recover(const ElementBatchView& view, ElementRange range, El
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const Data data = resolve(view, columns, row).required();
-        const std::vector<AxisymState> states = axisymStates(
-            data.element, planeDisplacementsOf(displacements, data.element.plane, data.gridRows, data.cdFrames));
+        const std::vector<double> changes =
+            displacements.temperatures == nullptr
+                ? std::vector<double>{}
+                : resolvePlaneTemperatures(view, row, data.gridRows, data.gridIds, data.element.referenceTemperature,
+                                           *displacements.temperatures)
+                      .required();
+        const std::vector<AxisymState> states =
+            axisymStates(data.element,
+                         planeDisplacementsOf(displacements, data.element.plane, data.gridRows, data.cdFrames), changes);
         const std::int32_t elementId = view.elementId(row);
         for (std::size_t k = 0; k < states.size(); ++k)
         {

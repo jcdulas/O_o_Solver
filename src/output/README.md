@@ -57,8 +57,9 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
   (`cornerResults`). The requests `NodeStressOutput`, `NodeStressDiscontinuityOutput` and
   `ElemStressDiscontinuityOutput` are kept apart (`GridPointStressRequests`): `ShellGridPointStresses` makes their
   tables from the corner stresses of every shell, cut into sectors around each grid point
-  ([docs/grid-point-stresses.md](../../docs/grid-point-stresses.md)); a recovery that does not see every shell (a
-  unit of the condensed path) clears them.
+  ([docs/grid-point-stresses.md](../../docs/grid-point-stresses.md)), `ContinuumStressDiscontinuities` the
+  discontinuity of the solids, the plane and the axisymmetric elements, and `StressErrorSums` gathers those of the
+  elements into the row `Model`; a recovery that does not see every element (a unit of the condensed path) clears them.
   A request the solver does not produce is a warning, never a refusal. Without a requests
   table, every table of every point and element is given. `elementSelectionOf(plan)` gives the
   `ElementOutputSelection` the static and modal recoveries share.

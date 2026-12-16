@@ -1064,7 +1064,7 @@ CHECK_CASE("shellpart: reference numbers, buckling of the stiffened strip")
     {
         const mh::ShellElementData& el = analysis.shell(ie);
         analysis.scatterInto(kg, el.dofs, el.signs,
-                             part.geometricStiffness(el, el.local(u), nullptr, nullptr, nullptr));
+                             part.geometricStiffness(el, el.local(u), nullptr, nullptr));
     }
     for (std::size_t il = 0; il < part.lineCount(); ++il)
     {

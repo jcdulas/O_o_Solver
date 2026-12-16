@@ -130,18 +130,41 @@ PlaneJacobianAt centreJacobian(const PlaneElementData& element)
     return jacobianAt(element, shapeAt(element.shape, centre.xi, centre.eta));
 }
 
-// K_uu, and for the PlaneQuad4 K_uα and K_αα, integrated on the stiffness rule.
+// The temperature change at a parent point, Σ N_i ΔT_i (0 without changes).
+double changeAt(const PlaneElementData& element, const std::vector<double>& changes, double xi, double eta)
+{
+    if (changes.empty())
+        return 0.0;
+    const PlaneShapeValues values = shapeAt(element.shape, xi, eta);
+    double change = 0.0;
+    for (std::size_t i = 0; i < changes.size(); ++i)
+        change += values.n[i] * changes[i];
+    return change;
+}
+
+// The free strain ε₀ of a temperature change along both in-plane axes: α ΔT, or (1 + ν) α ΔT with the normal strain
+// held (plane strain).
+double freeStrain(const PlaneElementData& element, double change)
+{
+    return (element.state == PlaneState::Strain ? 1.0 + element.poissonRatio : 1.0) * element.expansion * change;
+}
+
+// K_uu, and for the PlaneQuad4 K_uα and K_αα, integrated on the stiffness rule; with temperature changes the loads
+// f_u = ∫ Bᵀ D ε₀ t dA and f_α of the modes.
 struct StiffnessParts
 {
     PlaneMatrix kuu;
     IncompatibleModes modes;
     bool hasModes = false;
+    std::vector<double> thermal;
+    std::array<double, 4> thermalOfModes{};
 };
 
-StiffnessParts stiffnessParts(const PlaneElementData& element)
+StiffnessParts stiffnessParts(const PlaneElementData& element, const std::vector<double>& changes = {})
 {
     const std::size_t n = planeNodeCount(element.shape);
-    StiffnessParts parts{PlaneMatrix(2 * n), {}, element.shape == PlaneShape::Quad4};
+    StiffnessParts parts{
+        PlaneMatrix(2 * n), {}, element.shape == PlaneShape::Quad4, std::vector<double>(2 * n, 0.0), {}};
     const base::Mat3 d = materialMatrix(element);
     const PlaneJacobianAt centre = centreJacobian(element);
     base::MatN<4, 4> kaa;
@@ -164,9 +187,16 @@ StiffnessParts stiffnessParts(const PlaneElementData& element)
                     sum += b[k * 2 * n + r] * db[k * 2 * n + c];
                 parts.kuu(r, c) += factor * sum;
             }
+        // D ε₀: the same stress along both axes.
+        const double free = freeStrain(element, changeAt(element, changes, point.xi, point.eta));
+        const std::array<double, 2> thermalStress{(d(0, 0) + d(0, 1)) * free, (d(1, 0) + d(1, 1)) * free};
+        for (std::size_t c = 0; c < 2 * n; ++c)
+            parts.thermal[c] += factor * (b[c] * thermalStress[0] + b[2 * n + c] * thermalStress[1]);
         if (!parts.hasModes)
             continue;
         const base::MatN<3, 4> ba = incompatibleB(centre, j.det, point.xi, point.eta);
+        for (std::size_t c = 0; c < 4; ++c)
+            parts.thermalOfModes[c] += factor * (ba(0, c) * thermalStress[0] + ba(1, c) * thermalStress[1]);
         for (std::size_t r = 0; r < 2 * n; ++r)
             for (std::size_t c = 0; c < 4; ++c)
             {
@@ -213,21 +243,25 @@ std::array<double, 3> strainsAt(const PlaneElementData& element, const PlaneJaco
 }
 
 // The whole state from the in-plane strains: σ = D ε, and the normal component of the state (σ_n = ν (σ_a + σ_b) in
-// plane strain; ε_n = −ν/(1 − ν) (ε_a + ε_b) in plane stress).
-PlaneState3D stateOf(const PlaneElementData& element, const base::Mat3& d, const std::array<double, 3>& strains)
+// plane strain; ε_n = −ν/(1 − ν) (ε_a + ε_b) in plane stress), under a temperature change: σ = D (ε − ε₀), with
+// σ_n = ν (σ_a + σ_b) − E α ΔT and ε_n = α ΔT − ν/E (σ_a + σ_b).
+PlaneState3D stateOf(const PlaneElementData& element, const base::Mat3& d, const std::array<double, 3>& strains,
+                     double change = 0.0)
 {
+    const double free = freeStrain(element, change);
+    const std::array<double, 2> elastic{strains[0] - free, strains[1] - free};
     PlaneState3D state;
     state.strainA = strains[0];
     state.strainB = strains[1];
     state.shearStrain = strains[2];
-    state.stressA = d(0, 0) * strains[0] + d(0, 1) * strains[1];
-    state.stressB = d(1, 0) * strains[0] + d(1, 1) * strains[1];
+    state.stressA = d(0, 0) * elastic[0] + d(0, 1) * elastic[1];
+    state.stressB = d(1, 0) * elastic[0] + d(1, 1) * elastic[1];
     state.shearStress = d(2, 2) * strains[2];
     const double nu = element.poissonRatio;
     if (element.state == PlaneState::Strain)
-        state.stressN = nu * (state.stressA + state.stressB);
+        state.stressN = nu * (state.stressA + state.stressB) - element.youngModulus * element.expansion * change;
     else
-        state.strainN = -nu / (1.0 - nu) * (strains[0] + strains[1]);
+        state.strainN = element.expansion * change - nu / (1.0 - nu) * (elastic[0] + elastic[1]);
     return state;
 }
 
@@ -353,7 +387,19 @@ PlaneMatrix planeMass(const PlaneElementData& element, double addedNonStructural
     return mass;
 }
 
-std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std::vector<double>& q)
+std::vector<double> planeThermalLoads(const PlaneElementData& element, const std::vector<double>& changes)
+{
+    StiffnessParts parts = stiffnessParts(element, changes);
+    if (parts.hasModes)
+        for (std::size_t r = 0; r < parts.thermal.size(); ++r)
+            for (std::size_t k = 0; k < 4; ++k)
+                for (std::size_t m = 0; m < 4; ++m)
+                    parts.thermal[r] -= parts.modes.kua(r, k) * parts.modes.kaaInverse(k, m) * parts.thermalOfModes[m];
+    return parts.thermal;
+}
+
+std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std::vector<double>& q,
+                                      const std::vector<double>& changes)
 {
     const base::Mat3 d = materialMatrix(element);
     const PlaneJacobianAt centre = centreJacobian(element);
@@ -361,9 +407,11 @@ std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std
     const bool hasModes = element.shape == PlaneShape::Quad4;
     if (hasModes)
     {
-        // α = −K_αα⁻¹ K_αu q.
-        const StiffnessParts parts = stiffnessParts(element);
+        // α = −K_αα⁻¹ (K_αu q − f_α).
+        const StiffnessParts parts = stiffnessParts(element, changes);
         std::array<double, 4> kaq{};
+        for (std::size_t k = 0; k < 4; ++k)
+            kaq[k] = -parts.thermalOfModes[k];
         for (std::size_t k = 0; k < 4; ++k)
             for (std::size_t c = 0; c < q.size(); ++c)
                 kaq[k] += parts.modes.kua(c, k) * q[c];
@@ -374,20 +422,23 @@ std::vector<PlaneState3D> planeStates(const PlaneElementData& element, const std
     std::vector<PlaneState3D> states;
     const PlanePoint centrePoint = parentCentre(element.shape);
     states.push_back(
-        stateOf(element, d, strainsAt(element, centre, centrePoint.xi, centrePoint.eta, q, alpha, hasModes)));
+        stateOf(element, d, strainsAt(element, centre, centrePoint.xi, centrePoint.eta, q, alpha, hasModes),
+                changeAt(element, changes, centrePoint.xi, centrePoint.eta)));
     if (element.shape == PlaneShape::Tria3)
         return states;
     const std::vector<PlanePoint> corners = parentCorners(element.shape);
     if (element.shape == PlaneShape::Tria6)
     {
         for (const PlanePoint& corner : corners)
-            states.push_back(stateOf(element, d, strainsAt(element, centre, corner.xi, corner.eta, q, alpha, false)));
+            states.push_back(stateOf(element, d, strainsAt(element, centre, corner.xi, corner.eta, q, alpha, false),
+                                     changeAt(element, changes, corner.xi, corner.eta)));
         return states;
     }
     std::array<PlaneState3D, 4> atPoints{};
     const std::array<PlanePoint, 4> points = gaussPointsByCorner();
     for (std::size_t g = 0; g < 4; ++g)
-        atPoints[g] = stateOf(element, d, strainsAt(element, centre, points[g].xi, points[g].eta, q, alpha, hasModes));
+        atPoints[g] = stateOf(element, d, strainsAt(element, centre, points[g].xi, points[g].eta, q, alpha, hasModes),
+                              changeAt(element, changes, points[g].xi, points[g].eta));
     for (const PlanePoint& corner : corners)
         states.push_back(extrapolated(atPoints, corner));
     return states;

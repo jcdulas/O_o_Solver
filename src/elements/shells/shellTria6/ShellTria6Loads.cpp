@@ -18,6 +18,12 @@ void ShellTria6Element::computePressureLoads(const ElementBatchView& view, std::
     appendHigherOrderShellPressures<QuadraticTriangleShape>(view, pressures, block);
 }
 
+std::optional<PressureSurface> ShellTria6Element::pressureSurfaceOf(const ElementBatchView& view,
+                                                     const ElementPressure& pressure) const
+{
+    return shellPressureSurface(view, pressure.elementRow, 3, 6);
+}
+
 void ShellTria6Element::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                                          base::DiagnosticSink& sink) const
 {

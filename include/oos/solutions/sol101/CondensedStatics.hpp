@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/constraints/FormulationConstraints.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/loads/LoadBasis.hpp"
@@ -519,11 +520,13 @@ public:
         // a constraint set. The units to recover are decided as for statics (recoveredUnits, or the output plans).
         bool isCraigBampton = false;
         // Craig-Bampton: the modes the analysis asks of its reduced eigenvalue problem (the largest count of its
-        // subcases; 0: every mode of a range, not counted) and whether it is a buckling analysis (every unit then
-        // keeps its modes and projects its differential stiffness): what the memory plan estimates the phases after
-        // the condensation from (CondensedMemoryRecord::estimatedEigenBytes).
+        // subcases; 0: every mode of a range, not counted), whether it has a preload (every unit then keeps its modes
+        // and projects its differential stiffness) and the reduced matrices of a unit beside its stiffness (the mass,
+        // one per preload): what the memory plan estimates the phases after the condensation from
+        // (CondensedMemoryRecord::estimatedEigenBytes).
         std::size_t eigenModeCount = 0;
-        bool isBuckling = false;
+        bool hasPreload = false;
+        std::size_t reducedMatrixCount = 1;
         // The load basis handed over (StaticOptions::keepsLoadBasis; with keepsSystems): the interior factors of the
         // units that some case loads (a load pattern of their own) are kept as those of recovered units (while the
         // budget allows: FactorRetention), since the basis vectors are condensed with them after the condensation.
@@ -733,10 +736,14 @@ public:
         // False: the statically condensed model (no modal coordinate: the boundary mass M_aa alone), whose roots
         // bound the true ones from above (the cut-off of an ND request).
         bool includesModes = true;
-        // A buckling analysis: the g-set displacements of the preload (every unit recovered) and the temperatures of
-        // a thermal preload (null: none).
-        std::span<const double> preload;
-        const elements::ElementTemperatures* temperatures = nullptr;
+        // A buckling analysis: the preload that the load factor multiplies, its displacements with every unit
+        // recovered.
+        assembly::PreloadState preload;
+        // The preload that stays constant (the prestress of normal modes, the constant preload of buckling), whose
+        // differential stiffness is added to the stiffness; empty: none. The units' modes stay those of their elastic
+        // stiffness, and so does their static condensation: a Ritz basis that the differential stiffness is projected
+        // on, as in buckling.
+        assembly::PreloadState constantPreload;
     };
     // Its interface problem (kept for the recovery of the modes) and the eigenpairs of the reduced problem.
     struct EigenGroup
@@ -753,7 +760,7 @@ public:
     };
     // The pencil of the constraint set on the interface: K (the units' K* and K_qq, the interface elements, the
     // relations and constraints of the full path's sets, AutoSingularityConstr on the summed boundary blocks, as
-    // solveGroup), and the mass (vibration: the interface elements' and each unit's M_CB) or the differential stiffness
+    // solveGroup), with K_d of the constant preload if any, and the mass (vibration: the interface elements' and each unit's M_CB) or the differential stiffness
     // (buckling: the interface elements' and each unit's T_CBᵀ·K_d·T_CB from the preload, never cached), solved by the
     // block Lanczos solver (linalg::SparsePencil or BucklingPencil on the interface's symbolic factor). Throws as
     // solveGroup and the Lanczos solver.

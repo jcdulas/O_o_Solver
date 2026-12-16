@@ -26,6 +26,15 @@ struct SolidNodes
     std::array<std::int32_t, MAX_SOLID_NODES> rows{};
     std::array<base::Vec3, MAX_SOLID_NODES> positions{};
     std::array<base::Mat3, MAX_SOLID_NODES> cdFrames{};
+    // The mid-side nodes the element does not have, when it has some of them (a transition between meshes of linear and
+    // of quadratic elements): the row ABSENT_ROW and the ID 0, the position and the motion of the middle of the two
+    // corners of their edge, in the basic system. The edge is then straight and its displacement linear: the element of
+    // a variable number of nodes (K. J. Bathe, "Finite Element Procedures", 1996, section 5.3).
+    static constexpr std::int32_t ABSENT_ROW = -1;
+    bool hasAbsent = false;
+    [[nodiscard]] bool isAbsent(std::size_t node) const noexcept { return rows[node] == ABSENT_ROW; }
+    // The two corners of the edge of a mid-side node.
+    std::array<std::array<std::size_t, 2>, MAX_SOLID_NODES> ends{};
 };
 
 // The two shapes of one solid card: without and with its mid-side nodes (SolidHexa: Hexa8, Hexa20).
@@ -47,9 +56,8 @@ struct SolidConnectivity
 };
 
 // The grid points of the element of batch row `row`. The corners must be distinct grid points of the model; the
-// mid-side nodes are either all present or all absent (the input format lets a SolidHexa, SolidPenta, SolidTetra or
-// SolidPyramid leave out any of them, but the shape functions of an element with only some mid-side nodes are not
-// implemented: such an element is refused, problem unsupported-field on the first absent node).
+// mid-side nodes are all absent (the linear shape), all present, or some of them present (the quadratic shape, the
+// others SolidNodes::isAbsent).
 [[nodiscard]] Resolution<SolidNodes> resolveSolidNodes(const ElementBatchView& view,
                                                        const SolidConnectivity& connectivity, std::int64_t row,
                                                        SolidCardShapes shapes);

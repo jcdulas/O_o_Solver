@@ -81,7 +81,7 @@ const SCALAR_POINT_CARDS = ["ScalarPoint", "ExtraPoint"];
 // The material cards whose own fields the shells and solids read (beyond materialsTable), and the temperature-dependent
 // materials with their tables, which the analyses evaluate at the temperature of the subcases.
 const MATERIAL_CARDS = [
-  "IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D", "IsoMatTemperature", "TableMaterial1", "TableMaterial2",
+  "IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial1", "TableMaterial2",
   "TableMaterial3", "TableMaterial4",
 ];
 // The eigenvalue method cards and the column of their ID.
@@ -109,7 +109,8 @@ const PREREQUISITE_QUERIES = {
 // The load cards whose field formats the deck tolerance of the load basis reads.
 const LOAD_FORMAT_CARDS = ["PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad",
   "PointMomentLoad1", "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
-  "ShellPressureLoad", "FacePressureLoad", "LoadCombination"];
+  "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad",
+  "LoadCombination"];
 const LOAD_PRECISION_COLUMNS = ["id", "significantDigits"];
 // The aeroelastic model of a static aeroelastic trim, taken when the model has aerodynamic panels.
 const AERO_TABLES = ["aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",

@@ -261,6 +261,24 @@ void ElementFamily::computePressureLoads(const ElementBatchView& /*view*/,
     refuseFacet("pressure loads");
 }
 
+std::optional<PressureSurface> ElementFamily::pressureSurfaceOf(const ElementBatchView& /*view*/,
+                                                                const ElementPressure& /*pressure*/) const
+{
+    return std::nullopt;
+}
+
+void ElementFamily::computeFollowerStiffness(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                             ElementMatrixBlock& block) const
+{
+    for (const ElementPressure& pressure : pressures)
+    {
+        if (pressure.hasDirection)
+            continue;
+        if (const std::optional<PressureSurface> surface = pressureSurfaceOf(view, pressure))
+            appendFollowerStiffness(view, pressure.elementRow, *surface, pressure.cornerPressures, block);
+    }
+}
+
 void ElementFamily::checkLineLoads(const ElementBatchView& view, std::span<const ElementLineLoad> loads,
                                    base::DiagnosticSink& sink) const
 {

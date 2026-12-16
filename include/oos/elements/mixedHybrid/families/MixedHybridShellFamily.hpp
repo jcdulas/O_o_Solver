@@ -69,6 +69,8 @@ public:
                             base::DiagnosticSink& sink) const override;
     void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                               ElementVectorBlock& block) const override;
+    void computeFollowerStiffness(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                  ElementMatrixBlock& block) const override;
     // The free strains of the temperatures read as the card's other families read them (the change at the reference
     // surface, uniform or at the corners, and the gradient through the thickness).
     void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,

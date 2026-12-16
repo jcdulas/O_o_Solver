@@ -20,6 +20,8 @@ constexpr std::array<const char*, 4> CORNER_COLUMNS{"p1", "p2", "p3", "p4"};
 // load per unit length along the edges of the element ("Line"), and the word of the latter.
 constexpr const char* SURFACE_OR_LINE_COLUMN = "surfaceOrLine";
 constexpr std::string_view LINE_LOAD_WORD = "Line";
+// The optional column of the angle of an AxisymTractionLoad (data contract 80).
+constexpr const char* TRACTION_ANGLE_COLUMN = "tractionAngle";
 // One value of a field stands for the four corners (O_o_Model: a pressure a row when the four are equal).
 constexpr std::int32_t ONE_VALUE_FOR_FOUR = 1;
 constexpr std::int32_t FOUR_CORNERS = 4;
@@ -57,6 +59,8 @@ PressureRows::PressureRows(const input::LoadTable& loads, base::MemoryBudget& bu
         m_surfaceWords = table.dictionaryTexts(SURFACE_OR_LINE_COLUMN, base::NullPolicy::Allow);
         m_validSurfaceWords = table.validity(SURFACE_OR_LINE_COLUMN);
     }
+    if (table.hasColumn(TRACTION_ANGLE_COLUMN))
+        m_tractionAngles = table.values<double>(TRACTION_ANGLE_COLUMN, base::NullPolicy::Allow);
     if (!m_isFields)
     {
         m_rowCount = table.rowCount();
@@ -195,7 +199,14 @@ PressureRow PressureRows::rowOfTable(std::int64_t row) const
             m_validDirection[c].isValid(row) ? m_direction[c][index] : std::numeric_limits<double>::quiet_NaN();
     out.scale = m_scales[index];
     out.isLineLoad = isLineLoadAt(row);
+    out.tractionAngle = tractionAngleAt(row);
     return out;
+}
+
+double PressureRows::tractionAngleAt(std::int64_t row) const
+{
+    return m_tractionAngles.empty() ? std::numeric_limits<double>::quiet_NaN()
+                                    : m_tractionAngles[static_cast<std::size_t>(row)];
 }
 
 bool PressureRows::isLineLoadAt(std::int64_t row) const
@@ -220,6 +231,7 @@ PressureRow PressureRows::fieldRow(std::int64_t field) const
             m_validDirection[c].isValid(field) ? m_direction[c][index] : std::numeric_limits<double>::quiet_NaN();
     out.scale = m_scales[index];
     out.isLineLoad = isLineLoadAt(field);
+    out.tractionAngle = tractionAngleAt(field);
     return out;
 }
 

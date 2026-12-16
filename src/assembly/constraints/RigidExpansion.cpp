@@ -1,0 +1,143 @@
+#include "oos/assembly/constraints/RigidExpansion.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <utility>
+
+namespace oos::assembly
+{
+
+namespace
+{
+
+// The growth of one element at its grid points (their rows), in the basic system.
+using ElementGrowth = std::map<std::int32_t, base::Vec3>;
+
+bool isRigidElement(ConstraintSource source)
+{
+    return source == ConstraintSource::RigidBodyMulti || source == ConstraintSource::RigidBodyStar ||
+           source == ConstraintSource::RigidInterpolation || source == ConstraintSource::RigidBar ||
+           source == ConstraintSource::RigidRod;
+}
+
+double coefficientAt(const input::RigidTable& table, std::int64_t row)
+{
+    const double value = table.expansionCoefficients()[static_cast<std::size_t>(row)];
+    return table.expansionValidity().isValid(row) && std::isfinite(value) ? value : 0.0;
+}
+
+double referenceAt(const input::RigidTable& table, std::int64_t row)
+{
+    constexpr const char* COLUMN = "referenceTemperature";
+    const base::ContractReader& reader = table.reader();
+    if (!reader.hasColumn(COLUMN) || !reader.validity(COLUMN).isValid(row))
+        return 0.0;
+    const double value = reader.values<double>(COLUMN, base::NullPolicy::Allow)[static_cast<std::size_t>(row)];
+    return std::isfinite(value) ? value : 0.0;
+}
+
+// The growth of the element on the rows [begin, end) of the table.
+ElementGrowth growthOf(const input::RigidTable& table, std::int64_t begin, std::int64_t end, const DofMap& dofMap,
+                       const input::PointIndex& points, const elements::ElementTemperatures& temperatures)
+{
+    const double coefficient = coefficientAt(table, begin);
+    const double reference = referenceAt(table, begin);
+    // The arms start at the reference point of an interpolation (its dependent rows), at the first independent point
+    // of the others.
+    const bool isInterpolation = table.types()[begin] == "RigidInterpolation";
+    const base::DictionaryView roles = table.roles();
+    const std::span<const std::int32_t> ids = table.nodeIds();
+    std::optional<std::int32_t> origin;
+    for (std::int64_t row = begin; row < end && !origin; ++row)
+        if ((roles[row] == "dependent") == isInterpolation)
+            origin = points.findGrid(ids[static_cast<std::size_t>(row)]);
+    ElementGrowth growth;
+    if (!origin)
+        return growth;
+    const auto riseAt = [&](std::int32_t grid)
+    {
+        const std::optional<double> load = temperatures.load.atGridRow(grid);
+        const std::optional<double> initial = temperatures.initial.atGridRow(grid);
+        const double start = initial.value_or(reference);
+        return load.value_or(start) - start;
+    };
+    const double riseAtOrigin = riseAt(*origin);
+    const base::Vec3 from = dofMap.positionInBasic(*origin);
+    for (std::int64_t row = begin; row < end; ++row)
+        if (const std::optional<std::int32_t> grid = points.findGrid(ids[static_cast<std::size_t>(row)]))
+            growth[*grid] =
+                (coefficient * 0.5 * (riseAtOrigin + riseAt(*grid))) * (dofMap.positionInBasic(*grid) - from);
+    return growth;
+}
+
+// The growth at a DOF: the component of w of a translation, zero for a rotation.
+double componentOf(const ElementGrowth& growth, const DofMap& dofMap, base::DofIndex dof)
+{
+    const DofLabel label = dofMap.labelOf(dof);
+    if (label.kind != input::PointKind::Grid || label.component > 3)
+        return 0.0;
+    const auto found = growth.find(label.row);
+    if (found == growth.end())
+        return 0.0;
+    const base::Vec3 inFrame = dofMap.cdToBasic(label.row).transposed() * found->second;
+    return inFrame[static_cast<std::size_t>(label.component - 1)];
+}
+
+} // namespace
+
+bool hasRigidExpansion(const input::RigidTable& table)
+{
+    if (!table.hasExpansionCoefficients())
+        return false;
+    for (std::int64_t row = 0; row < table.rowCount(); ++row)
+        if (coefficientAt(table, row) != 0.0)
+            return true;
+    return false;
+}
+
+void addRigidExpansion(const input::RigidTable& table, const RigidElimination& gm, const DofMap& dofMap,
+                       const input::PointIndex& points, const elements::ElementTemperatures& temperatures,
+                       std::span<double> growthG)
+{
+    if (!hasRigidExpansion(table) || !temperatures.hasTemperatureLoad)
+        return;
+    // The elements that grow, by ID (the rows of an element are contiguous).
+    std::map<std::int32_t, ElementGrowth> growths; // bounded by the rigid elements
+    const std::span<const std::int32_t> ids = table.ids();
+    for (std::int64_t begin = 0, end = 0; begin < table.rowCount(); begin = end)
+    {
+        const std::int32_t id = ids[static_cast<std::size_t>(begin)];
+        while (end < table.rowCount() && ids[static_cast<std::size_t>(end)] == id)
+            ++end;
+        if (coefficientAt(table, begin) != 0.0)
+            growths.emplace(id, growthOf(table, begin, end, dofMap, points, temperatures));
+    }
+    // The growth of each relation alone, at its dependent DOF.
+    for (std::size_t i = 0; i < gm.rowCount(); ++i)
+    {
+        if (!isRigidElement(gm.sourceOf(i)))
+            continue;
+        const auto element = growths.find(gm.sourceIdOf(i));
+        if (element == growths.end())
+            continue;
+        double value = componentOf(element->second, dofMap, gm.mDofs()[i]);
+        for (const ConstraintTerm& term : gm.relationTerms(i))
+            value -= term.coefficient * componentOf(element->second, dofMap, term.dof);
+        growthG[static_cast<std::size_t>(gm.mDofs()[i])] += value;
+    }
+    // Through the chains: the children before their parents, the reverse of chainOrder.
+    const std::span<const std::int64_t> order = gm.chainOrder();
+    for (std::size_t k = order.size(); k-- > 0;)
+    {
+        const auto parent = static_cast<std::size_t>(order[k]);
+        double& value = growthG[static_cast<std::size_t>(gm.mDofs()[parent])];
+        for (const ConstraintTerm& term : gm.relationTerms(parent))
+            if (gm.isDependent(term.dof))
+                value += term.coefficient * growthG[static_cast<std::size_t>(term.dof)];
+    }
+}
+
+} // namespace oos::assembly

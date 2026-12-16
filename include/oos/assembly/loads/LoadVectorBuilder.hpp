@@ -65,7 +65,7 @@ namespace oos::assembly
 // singlePointConstrTable) would load nothing without a word. addLoads, addFamilyLoads and checkLoads report it; a
 // snapshot without load tables is not checked (nothing says which sets it has). Under a thermal load, the rigid
 // elements whose card gives a thermal expansion coefficient are refused ("rigid-expansion-unsupported",
-// checkThermalLoads): their expansion is not computed.
+// checkThermalLoads) unless the caller adds their growth (assembly::addRigidExpansion).
 //
 // PointsPressureLoad (a pressure on the triangle or quadrilateral of three or four grid points, no element) is applied
 // here, as the format defines it (forEachGridPressureValue); it belongs to the distributed family.
@@ -154,7 +154,7 @@ public:
         std::array<double, 3> direction{};
         std::string_view loadType;  // BeamDistributedLoad TYPE, empty for a pressure
         std::string_view scaleType; // BeamDistributedLoad SCALE, empty for a pressure
-        double x1 = 0.0;
+        double x1 = 0.0; // BeamDistributedLoad X1, or the angle of an AxisymTractionLoad
         double x2 = 0.0;
         std::array<std::int32_t, 4>
             faceGrids{};        // a face of grid points (G4 0 for a triangle): PointsPressureLoad, or a solid's face
@@ -171,7 +171,10 @@ public:
     // Reports the elements whose thermal load cannot be computed under `temperatures` (the families' checks), and,
     // with temperatures, the rigid elements that have a thermal expansion coefficient (their expansion is not
     // computed).
-    void checkThermalLoads(const elements::ElementTemperatures& temperatures, base::DiagnosticSink& sink) const;
+    // `takesRigidExpansion`: the caller adds the growth of the rigid elements (assembly::addRigidExpansion); without it
+    // a rigid element with an expansion coefficient is refused.
+    void checkThermalLoads(const elements::ElementTemperatures& temperatures, base::DiagnosticSink& sink,
+                           bool takesRigidExpansion = false) const;
     // Adds the thermal loads of every element under `temperatures` to `loadsG`. Precondition: checkThermalLoads()
     // found no error. Throws std::invalid_argument when the size of `loadsG` is not the g-set size.
     void addThermalLoads(const elements::ElementTemperatures& temperatures, std::span<double> loadsG) const;
@@ -226,7 +229,8 @@ public:
     };
     [[nodiscard]] ElementDistributedLoads elementDistributedLoads(base::EntityId loadSetId,
                                                                   base::DiagnosticSink& sink) const;
-
+    // Whether the set has a pressure applied to grid points alone (a PointsPressureLoad on no face of the formulation).
+    [[nodiscard]] bool hasGridPressure(base::EntityId loadSetId) const;
 
 private:
     void addConcentratedLoads(base::EntityId loadSetId, std::span<double> loadsG, base::DiagnosticSink& sink) const;

@@ -1,15 +1,13 @@
 #pragma once
 
 #include "oos/assembly/assemble/ElementSet.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
 #include "oos/base/threading/CancellationToken.hpp"
 #include "oos/base/threading/ThreadPool.hpp"
-#include "oos/elements/core/ElementFamily.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
 #include "oos/linalg/sparse/SparseAssembler.hpp"
-
-#include <span>
 
 namespace oos::assembly
 {
@@ -22,7 +20,8 @@ namespace oos::assembly
 // K + σ·K_d). The element types without differential stiffness (ElementFamily::isDifferentiallyInert: springs, bushes,
 // gaps, fasteners) add nothing. The order of the sums is that of StiffnessAssembler, whatever the number of threads.
 //
-// SOL 105 solves (K + λ·K_d)·φ = 0 with K_d of the preload at scale 1.
+// SOL 105 solves (K + λ·K_d)·φ = 0 with K_d of the preload at scale 1. A constant preload is added to the stiffness
+// itself, K + K_d, in both eigenvalue analyses.
 //
 // Thread-safety: const methods; assemble() may run concurrently on different targets. Ownership: borrows the set and
 // the DOF map, which must outlive it.
@@ -38,12 +37,10 @@ public:
     // (ElementFamily::checkDifferentialStiffness of every batch with stiffness).
     void check(base::DiagnosticSink& sink) const;
 
-    // Adds K_d to `target` (not cleared first). displacementsG: the preload displacements, one value per g-set DOF of
-    // the DOF map; temperatures: those of a thermal preload, or null. Preconditions: check() reported no error, and the
+    // Adds K_d of the preload to `target` (not cleared first). Preconditions: check() reported no error, and the
     // pattern of `target` couples the nodes of every element (ElementConnectivity). Throws std::invalid_argument when
-    // displacementsG is not of the g-set size, and as linalg::SparseAssembler.
-    void assemble(std::span<const double> displacementsG, const elements::ElementTemperatures* temperatures,
-                  linalg::BlockSparseMatrix& target, base::ThreadPool* pool = nullptr,
+    // the displacements of the preload are not of the g-set size, and as linalg::SparseAssembler.
+    void assemble(const PreloadState& preload, linalg::BlockSparseMatrix& target, base::ThreadPool* pool = nullptr,
                   const base::CancellationToken* cancellation = nullptr) const;
 
 private:

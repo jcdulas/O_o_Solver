@@ -149,7 +149,7 @@ namespace
 {
 bool isSolidDensity(const DesignedField& field)
 {
-    return (field.card == "IsoMat" || field.card == "AnisoMat3D") && field.column == "density";
+    return (field.card == "IsoMat" || field.card == "AnisoMat3D" || field.card == "OrthoMat3D") && field.column == "density";
 }
 // At stationary bubble displacement the condensed stiffness rate is -Sigma^T (dS/dnu) Sigma.
 // The scalar stress basis is orthonormal on the solid. In engineering Voigt notation, E*dS/dnu
@@ -366,6 +366,34 @@ void MixedHybridSolidFamily::computePressureLoads(const ElementBatchView& view,
     }
 }
 
+void MixedHybridSolidFamily::computeFollowerStiffness(const ElementBatchView& view,
+                                                      std::span<const ElementPressure> pressures,
+                                                      ElementMatrixBlock& block) const
+{
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const SolidPart& part = *model.solidPart();
+    const EntityLayout::Kind kind = kindOf(view);
+    for (const ElementPressure& pressure : pressures)
+    {
+        if (pressure.hasDirection)
+            continue;
+        const MixedSolid& solid = requiredSolid(model, view, pressure.elementRow);
+        std::vector<std::size_t> grids; // the corners of the face
+        for (const std::int32_t id : pressure.faceNodes)
+            grids.push_back(static_cast<std::size_t>(model.gridIndexOfRow(*view.index().points().findGrid(id))));
+        const std::size_t face = *part.localFaceOf(solid.partIndex, grids);
+        const SolidPart::SharedKernel kernel = kernelOf(model, solid, kind, AS_KEPT);
+        const Matrix onParameters = part.followerPressureStiffness(
+            *kernel, face,
+            model.solidFacePressure(solid, grids,
+                                    std::span<const double>(pressure.cornerPressures.data(), grids.size())));
+        const LocalMap map = solidMapOf(view, model, solid, kind);
+        Matrix local(map.toLocal.rows(), map.toLocal.rows());
+        local.setBlock(0, 0, onParameters);
+        block.append(pressure.elementRow, map.dofs, congruent(local, map));
+    }
+}
+
 void MixedHybridSolidFamily::checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
                                                base::DiagnosticSink& sink) const
 {
@@ -394,7 +422,7 @@ void MixedHybridSolidFamily::checkThermalLoads(const ElementBatchView& view, con
                 {"expected the expansion of a solid of ", MIXED_HYBRID_FORMULATION,
                  " to be the same along every direction under a temperature load, found different coefficients on "
                  "element ",
-                 std::to_string(solid->elementId), " (AnisoMat3D A1-A6); use ClassicFormulation for it"});
+                 std::to_string(solid->elementId), " (AnisoMat3D A1-A6, OrthoMat3D A1-A3); use ClassicFormulation for it"});
             sink.report(std::move(diagnostic));
         }
     }

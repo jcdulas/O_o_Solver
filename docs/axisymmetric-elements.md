@@ -48,8 +48,15 @@ among the two principal values of the r-z plane and the hoop value, the largest 
 the stresses, largest − smallest for the engineering strains) and the von Mises value (the forms of the plane
 elements). No forces.
 
-Not yet: thermal loads, pressures on the sides, differential stiffness, an anisotropic material, a material angle,
-harmonic (non-symmetric) loads. Each is refused with its diagnostic.
+**Loads.** The temperature changes of the grids give the free strain $\alpha\,\Delta T$ on the radial, axial and hoop
+strains, its loads $2\pi\int B^T D\,\boldsymbol\varepsilon_0\,r\,dA$ and the stresses
+$D(\boldsymbol\varepsilon-\boldsymbol\varepsilon_0)$. `AxisymTractionLoad` gives a traction per unit area on a side
+between two corners, linear from one to the other, along the normal into the element (0°) or turned from it by an angle,
+positive from the radius towards the axial direction: $f_i=2\pi\int N_i\,t\,r\,ds$ on the side and its middle grid,
+the forces of the whole ring.
+
+Not yet: element-wise temperatures (`PlateTemperatureLoad`), differential stiffness, an anisotropic material, a material
+angle, harmonic (non-symmetric) loads. Each is refused with its diagnostic.
 
 ## 5. Measured
 

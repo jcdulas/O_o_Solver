@@ -2088,7 +2088,7 @@ linalg::SymbolicFactor UnitSystem::interiorSymbolic(base::MemoryBudget& budget) 
 }
 
 linalg::SymmetricCsc UnitSystem::differentialStiffness(const UnitModel& model, const UnitDescription& description,
-                                                       const elements::NodalDisplacements& preload,
+                                                       const assembly::PreloadOnElements& preload,
                                                        base::MemoryBudget& budget, base::ThreadPool* pool) const
 {
     requireEquations("differentialStiffness");
@@ -2108,11 +2108,10 @@ linalg::SymmetricCsc UnitSystem::differentialStiffness(const UnitModel& model, c
                 std::vector<linalg::NodeDof> nodeDofs; // bounded by an element
                 elements.compute(
                     begin, end,
-                    [&preload](std::size_t, const assembly::AssemblyBatch& batch, elements::ElementRange range,
+                    [&preload](std::size_t batchIndex, const assembly::AssemblyBatch& batch, elements::ElementRange range,
                                elements::ElementMatrixBlock& block)
                     {
-                        if (batch.family->facets().has(elements::Facet::Stiffness))
-                            batch.family->computeDifferentialStiffness(batch.view, range, preload, block);
+                        preload.appendDifferentialStiffness(batchIndex, batch, range, block);
                     },
                     [&](const assembly::AssemblyBatch&, const elements::ElementMatrixBlock& block, std::size_t)
                     {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/constraints/RigidElimination.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/assembly/loads/LoadBasis.hpp"
@@ -59,6 +60,9 @@ public:
         // it.
         bool keepsFamilies = false;
         AppliedCaseLoads appliedLoads;
+        // Whether the caller adds the growth of the rigid elements under a thermal load (addRigidGrowth); without it a
+        // rigid element with an expansion coefficient is refused.
+        bool takesRigidExpansion = false;
     };
 
     // Where a compact row of the distributed loads acts: its element (with the corners of its face for a pressure on
@@ -120,6 +124,10 @@ public:
     // The name of basis vector `vector`.
     [[nodiscard]] VectorName nameOf(std::size_t vector) const;
     // Fills the g-set loads and enforced displacements of basis vector `vector` (both zeroed first).
+    // Adds to `growthG` (g set) the growth of the rigid elements of the basis vector `vector` at the dependent DOFs of
+    // `gm` (assembly::addRigidExpansion): nothing but for a vector of the thermal family.
+    void addRigidGrowth(std::size_t vector, const assembly::RigidElimination& gm, std::span<double> growthG,
+                        base::MemoryBudget& budget, base::DiagnosticSink& sink) const;
     void basisVector(std::size_t vector, std::span<double> loadsG, std::span<double> enforcedG,
                      base::MemoryBudget& budget, base::DiagnosticSink& sink) const;
     // Fills the exact loads and enforced displacements of case `c` (every family), for the deviation check of the deck

@@ -26,7 +26,7 @@
 // strain γ) and the von Mises value of the state.
 //
 // Facets: stiffness, mass (consistent, or the HRZ diagonal; NSM of the PlaneProp and of the NonStructMass cards),
-// recovery, derivatives (differenced). Not yet: thermal loads, pressures on the edges, differential stiffness (each
+// recovery, thermal loads, derivatives (differenced). Not yet: pressures on the edges, differential stiffness (each
 // refused with its diagnostic).
 //
 // Refused by check(): an unknown or repeated grid point, a PID that is not a PlaneProp, a material other than IsoMat,
@@ -70,6 +70,12 @@ public:
     [[nodiscard]] std::vector<std::string> outputColumns(ElementOutput output) const override;
     void recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                  const NodalDisplacements& displacements, ElementResultBlock& block) const override;
+    // The free strains of the temperatures at the grid points (planeThermalLoads, axisymThermalLoads); element-wise
+    // temperatures (PlateTemperatureLoad) are refused: these elements take those of their grid points.
+    void checkThermalLoads(const ElementBatchView& view, const ElementTemperatures& temperatures,
+                           base::DiagnosticSink& sink) const override;
+    void computeThermalLoads(const ElementBatchView& view, ElementRange range, const ElementTemperatures& temperatures,
+                             ElementVectorBlock& block) const override;
 
     // Everything the facets need about one element.
     struct Data

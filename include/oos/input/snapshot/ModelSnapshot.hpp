@@ -3,6 +3,7 @@
 #include "oos/base/arrow/ContractReader.hpp"
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/requests/OutputRequests.hpp"
+#include "oos/input/snapshot/MaterialTemperatureField.hpp"
 #include "oos/input/snapshot/OffsetDefinition.hpp"
 #include "oos/input/tables/CardTable.hpp"
 #include "oos/input/tables/ConstraintTable.hpp"
@@ -192,6 +193,12 @@ public:
     // the IsoMatTemperature and TableMaterial cards and the TEMPERATURE(MATERIAL) selection of such a snapshot, and
     // refuses them on another (no analysis would follow them).
     [[nodiscard]] bool hasMaterialsAtTemperature() const noexcept { return m_hasMaterialsAtTemperature; }
+    // For such a snapshot whose elements are at different temperatures, the constants of the materials element by
+    // element (its tables keep the values of the cards); null otherwise.
+    [[nodiscard]] const std::shared_ptr<const MaterialTemperatureField>& materialTemperatureField() const noexcept
+    {
+        return m_materialTemperatureField;
+    }
 
     // One batch per element card type present in the model, in the order they were given.
     [[nodiscard]] const std::vector<ElementBatch>& elementBatches() const noexcept { return m_elementBatches; }
@@ -313,6 +320,7 @@ private:
         OffsetDefinition offsetDefinition = OffsetDefinition::ElementOffsets;
         std::string unsupportedOffsetDefinition;
         bool hasMaterialsAtTemperature = false;
+        std::shared_ptr<const MaterialTemperatureField> materialTemperatureField;
         std::vector<ElementFormulationChoice> elementFormulations;
         std::string modelFormulation;
         std::optional<FormulationGeometry> formulationGeometry;
@@ -361,6 +369,7 @@ private:
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
     bool m_hasMaterialsAtTemperature = false;
+    std::shared_ptr<const MaterialTemperatureField> m_materialTemperatureField;
     std::vector<ElementFormulationChoice> m_elementFormulations;
     std::string m_modelFormulation;
     std::optional<FormulationGeometry> m_formulationGeometry;

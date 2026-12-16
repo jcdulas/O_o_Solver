@@ -70,8 +70,6 @@ struct ShellMaterial
 struct ShellMaterialColumns
 {
     IsotropicMaterialColumns isotropic;
-    std::span<const double> expansion, referenceTemperature; // a, tref of materialsTable
-    base::ValidityView isExpansionGiven, isReferenceTemperatureGiven;
     const input::CardTable* anisoMat2D = nullptr;
     const input::CardTable* orthoMat2D = nullptr;
 

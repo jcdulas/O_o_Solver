@@ -715,11 +715,13 @@ public:
                                         const Vector* momentTerm, const TemperatureAtPosition& temperatures,
                                         std::span<const double> fibres) const;
     // The geometric stiffness of a shell for its local preload unknowns x (with the thermal terms of the preload
-    // case, null without, and the pressure of the case when it follows the surface, null otherwise).
+    // case, null without).
     // Reference: the shells of tdnns/analysis.rs::Analysis::geometric_stiffness
     [[nodiscard]] Matrix geometricStiffness(const ShellElementData& element, std::span<const double> x,
-                                            const Vector* momentTerm, const Vector* membraneTerm,
-                                            const PressureAt* followerPressure) const;
+                                            const Vector* momentTerm, const Vector* membraneTerm) const;
+    // The load stiffness −∂f/∂u of a pressure that stays normal to the surface, given at the corners, on the local
+    // unknowns (followerPressure of ShellElementLoads.hpp): the surface of the grid points, as they move.
+    [[nodiscard]] Matrix followerStiffness(const ShellElementData& element, const std::array<double, 4>& corners) const;
     // The gradient of φᵀ·K_g(x)·φ with respect to the local preload unknowns x, φ local unknowns too (the geometric
     // stiffness without a following pressure; geometricStiffnessGradient of ShellNonlinear.hpp).
     [[nodiscard]] Vector geometricStiffnessGradient(const ShellElementData& element,

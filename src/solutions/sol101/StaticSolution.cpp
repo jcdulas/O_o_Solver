@@ -1,6 +1,7 @@
 #include "oos/solutions/common/StabilisationEnergy.hpp"
 #include "oos/solutions/sol101/StaticSolution.hpp"
 
+#include "oos/assembly/constraints/RigidExpansion.hpp"
 #include "oos/assembly/dofs/EntityForceCarry.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
@@ -2644,6 +2645,9 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                 caseInputs.spcs.push_back(&spcSets[s]);
             }
             caseInputs.mass = mass.get();
+            // The growth of the rigid elements is added to the basis below; the derivatives of a design point, which
+            // solve on the kept factor, do not have it.
+            caseInputs.takesRigidExpansion = !m_options.keepsSystems;
             caseInputs.appliedLoads = m_options.appliedLoads;
             caseInputs.tolerance = m_options.loadBasisTolerance;
             caseInputs.pool = pool;
@@ -2693,6 +2697,11 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         linalg::DenseMatrix enforcedOfBasis(budget, gSize, hasGroupEnforced ? k : 0,
                                             "load basis enforced displacements", pool);
         linalg::DenseMatrix rightHandSides(budget, equations, k, "static right-hand sides", pool);
+        // The growth u0 of the rigid elements under the temperatures of each vector, at the dependent DOFs: the
+        // displacements are u = Gm·u_n + u0, so that the n set takes the loads less Gmᵀ·Kgg·u0.
+        const bool hasRigidGrowth = !m_options.keepsSystems && snapshot.hasTable(input::TableRole::RigidElements) &&
+                                    assembly::hasRigidExpansion(snapshot.rigidElements());
+        linalg::DenseMatrix growthOfBasis(budget, gSize, hasRigidGrowth ? k : 0, "growth of the rigid elements", pool);
         std::vector<std::array<double, assembly::MAX_SUPPORT_DOFS>> accelerations(k); // bounded by the basis
         // A free body solved on its conditioned supports is refined (refineRelievedSolution).
         const bool isRefined = !solveSupports.empty();
@@ -2724,6 +2733,16 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                     BasisFixedRows::take(*fixedRows, b, loads.span());
                 std::copy(loads.data(), loads.data() + gSize, reduced.data());
                 gm.reduceToN(reduced.span());
+                if (hasRigidGrowth && loadCases.familyOf(b) == assembly::LoadFamily::Thermal)
+                {
+                    const std::span<double> growth(&growthOfBasis(0, b), gSize);
+                    loadCases.addRigidGrowth(b, gm, growth, budget, sink);
+                    base::BudgetedBuffer<double> forces(budget, gSize, "Kgg times the growth of the rigid elements");
+                    kgg.multiply(growth, forces.span());
+                    gm.reduceToN(forces.span());
+                    for (std::size_t dof = 0; dof < gSize; ++dof)
+                        reduced[dof] -= forces[dof];
+                }
                 bool hasEnforced = false;
                 for (std::size_t dof = 0; dof < gSize && isEnforcedFamily; ++dof)
                     hasEnforced = hasEnforced || enforced[dof] != 0.0;
@@ -2853,6 +2872,9 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                             if (enforcedOfBasis(dof, b) != 0.0)
                                 ug[dof] = enforcedOfBasis(dof, b);
                     gm.expandToG(ug);
+                    if (hasRigidGrowth)
+                        for (std::size_t dof = 0; dof < gSize; ++dof)
+                            ug[dof] += growthOfBasis(dof, b);
                     system.fillExcluded(ug);
                     if (isRegauged)
                     {
@@ -3082,9 +3104,12 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             }
         }
 
-        // 7. With the deck tolerance, the worst cases solved on their own and compared.
+        // 7. With the deck tolerance, the worst cases solved on their own and compared (not with the growth of rigid
+        // elements, which the load of a case alone does not hold).
         for (const assembly::LoadBasisReport& report : loadCases.reports())
         {
+            if (hasRigidGrowth)
+                break;
             for (std::size_t w = 0; w < report.worstCases.size(); ++w)
             {
                 const auto c = static_cast<std::size_t>(report.worstCases[w]);
