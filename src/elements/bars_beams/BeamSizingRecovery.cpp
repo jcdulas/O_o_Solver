@@ -109,9 +109,9 @@ std::vector<RecoveredRow> Kernel::recover(const ElementBatchView& view, ElementO
         const auto forces = forcesAt(ends, station, x, left);
         if (output == ElementOutput::Forces)
         {
-            row.count = 7;
+            row.count = 8;
             row.values = {forces.moment1, forces.moment2, forces.shear1, forces.shear2,
-                           forces.axial, forces.torque, 0.0};
+                          forces.axial,   forces.torque,  0.0,           0.0};
         }
         else
         {

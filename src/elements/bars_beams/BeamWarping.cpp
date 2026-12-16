@@ -210,6 +210,19 @@ BeamWarpingTorsion::BeamWarpingTorsion(const BeamSection& section, const Isotrop
             }
         }
     }
+    // The bimoment: the force on θ' at the first end of each part, and less that at the second end of the last one.
+    for (std::size_t p = 0; p + 1 < positions.size(); ++p)
+    {
+        const base::MatN<4> part = partOf(p);
+        for (std::size_t j = 0; j < 4; ++j)
+            for (std::size_t k = 0; k < 4; ++k)
+            {
+                const double value = m_nodes[p + k / 2].fromEnds(k % 2, j);
+                m_nodes[p].bimomentFromEnds[j] += part(1, k) * value;
+                if (p + 2 == positions.size())
+                    m_nodes[p + 1].bimomentFromEnds[j] -= part(3, k) * value;
+            }
+    }
 }
 
 std::array<double, 4> BeamWarpingTorsion::endForces(const std::array<double, 4>& ends) const
@@ -217,16 +230,28 @@ std::array<double, 4> BeamWarpingTorsion::endForces(const std::array<double, 4>&
     return m_stiffness * ends;
 }
 
+const BeamWarpingTorsion::Node& BeamWarpingTorsion::nodeAt(double position) const
+{
+    return *std::min_element(m_nodes.begin(), m_nodes.end(), [&](const Node& x, const Node& y)
+                             { return std::abs(x.position - position) < std::abs(y.position - position); });
+}
+
 double BeamWarpingTorsion::saintVenantTorque(double position, const std::array<double, 4>& ends) const
 {
-    // The stations are points: the nearest one.
-    const auto nearest =
-        std::min_element(m_nodes.begin(), m_nodes.end(), [&](const Node& x, const Node& y)
-                         { return std::abs(x.position - position) < std::abs(y.position - position); });
+    const Node& node = nodeAt(position);
     double twistRate = 0.0;
     for (std::size_t j = 0; j < 4; ++j)
-        twistRate += nearest->fromEnds(1, j) * ends[j];
-    return nearest->saintVenantStiffness * twistRate;
+        twistRate += node.fromEnds(1, j) * ends[j];
+    return node.saintVenantStiffness * twistRate;
+}
+
+double BeamWarpingTorsion::bimoment(double position, const std::array<double, 4>& ends) const
+{
+    const Node& node = nodeAt(position);
+    double value = 0.0;
+    for (std::size_t j = 0; j < 4; ++j)
+        value += node.bimomentFromEnds[j] * ends[j];
+    return value;
 }
 
 } // namespace oos::elements

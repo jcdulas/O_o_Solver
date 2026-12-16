@@ -55,6 +55,9 @@ public:
     // The torque of Saint-Venant G·J·θ' at a station of the section (its position from 0 to 1), from the end values.
     // The warping torque is the torque of the beam less this one.
     [[nodiscard]] double saintVenantTorque(double position, const std::array<double, 4>& ends) const;
+    // The bimoment B = −E·CW·θ'' there: the normal stress of the warping at a point of sectorial coordinate ω is
+    // B·ω/CW (Vlasov 1961, chapter I). It is the force conjugate to θ' at the first end of the part that follows.
+    [[nodiscard]] double bimoment(double position, const std::array<double, 4>& ends) const;
 
 private:
     // A point between two parts: its position, G·J there, and its θ and θ' from q (eliminated: 2 × 4).
@@ -63,7 +66,9 @@ private:
         double position = 0.0;
         double saintVenantStiffness = 0.0;
         base::MatN<2, 4> fromEnds{};
+        std::array<double, 4> bimomentFromEnds{};
     };
+    [[nodiscard]] const Node& nodeAt(double position) const; // the nearest one: the stations are points
     std::vector<Node> m_nodes; // bounded by the stations and the parts of a taper
     base::MatN<4> m_stiffness;
 };

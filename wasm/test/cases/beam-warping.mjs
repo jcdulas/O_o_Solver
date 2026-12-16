@@ -64,6 +64,10 @@ test("a Beam2 with restrained warping has the twist and the warping torque of th
         for (const row of rows) close(row.totalTorque, TORQUE, 1e-10, "total torque");
         close(rows[0].warpingTorque, TORQUE, 1e-10, "warping torque at the root");
         close(tip.warpingTorque, isTipRestrained ? TORQUE : TORQUE / Math.cosh(a), 1e-9, "warping torque at the tip");
+        // B = −E·CW·θ'': −T·tanh(αL)/α at the root, zero at a free tip; ∓T·tanh(αL/2)/α between two restrained ends.
+        const root = -(TORQUE / RATE) * (isTipRestrained ? Math.tanh(a / 2) : Math.tanh(a));
+        close(rows[0].bimoment, root, 1e-9, "bimoment at the root");
+        assert.ok(Math.abs(tip.bimoment - (isTipRestrained ? -root : 0)) < 1e-8 * Math.abs(root), "bimoment at the tip");
       });
     }
 });

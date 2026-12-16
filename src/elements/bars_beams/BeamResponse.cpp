@@ -88,7 +88,10 @@ BeamForces BeamResponse::forcesAt(double x) const
     forces.shear2 = force[2];
     forces.torque = moment[0];
     if (m_torsion)
+    {
         forces.warpingTorque = forces.torque - m_torsion->saintVenantTorque(x / length, m_twist);
+        forces.bimoment = m_torsion->bimoment(x / length, m_twist);
+    }
     forces.moment1 = moment[2];
     forces.moment2 = -moment[1];
     // The bending moments about the neutral axis (M1, M2 at the neutral axis, V1, V2 and the

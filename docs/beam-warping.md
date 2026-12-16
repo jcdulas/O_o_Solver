@@ -63,7 +63,19 @@ bending stiffness $E C_W$ under a tension $G J$. One element gives the exact twi
 cut in eight parts between two stations, each with the section of its middle.
 
 The forces of the beam give `totalTorque` and `warpingTorque`, the part of the torque carried by the bending of the
-flanges, $-(E C_W \theta'')'$; the rest is $G J \theta'$.
+flanges, $-(E C_W \theta'')'$; the rest is $G J \theta'$. They also give the `bimoment` $B = -E C_W \theta''$.
+
+## The stresses of the warping
+
+The normal stress of the warping at a point of the section is
+
+$$\sigma_\omega = \frac{B\,\omega}{C_W},$$
+
+with $\omega$ the sectorial coordinate of the point, which the property of the beam does not give. It is to be added to
+the stresses of the beam. For an I section of two equal flanges of width $b$ whose middles are $h$ apart, the four tips
+have $\omega = \pm b h/4$, and $C_W = I_f h^2/2$ with $I_f$ the inertia of one flange in its plane: each flange bends
+under the moment $B/h$. In the cantilever above, under an end torque $T$, the bimoment is the largest at the restrained
+end, $-T\tanh(\alpha)\,L/\alpha$.
 
 In buckling, the stiffness of the warping resists the twist of a torsional or lateral buckling mode. The beam takes the
 twist as linear between its ends in the differential stiffness, so these load factors converge with the mesh: 1.3 %
@@ -72,9 +84,8 @@ too high with 8 elements along a simply supported beam and 0.3 % with 16, agains
 
 ## Limits
 
-- The normal stresses of the warping are **not** in the stresses of the beam: they depend on the place in the section,
-  which the property does not describe. At an end whose warping is restrained they can be as large as the bending
-  stresses.
+- The normal stresses of the warping are **not** in the stresses of the beam, and have to be added from the bimoment
+  (above). At an end whose warping is restrained they can be as large as the bending stresses.
 - The warping adds no mass.
 - Refused, with a message: one warping point without the other, a grid point in place of a scalar point, a
   `BeamShapeProp`, a pin flag that releases the torsion, a distributed torque along the beam (divide the beam and give

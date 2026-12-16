@@ -32,6 +32,8 @@ struct BeamForces
     // The part of the torque carried by the restrained warping (BeamWarpingTorsion); 0 without warping points, the
     // torque being then that of Saint-Venant.
     double warpingTorque = 0.0;
+    // The bimoment of that warping (BeamWarpingTorsion::bimoment); 0 without warping points.
+    double bimoment = 0.0;
 };
 
 // The end forces of one bar or beam as a function of the displacements of its grid points (over
