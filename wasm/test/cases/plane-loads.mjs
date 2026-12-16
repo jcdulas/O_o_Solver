@@ -1,5 +1,4 @@
-// The thermal loads of the plane and axisymmetric elements, and the tractions on the sides of the latter, against closed
-// forms (S. P. Timoshenko and J. N. Goodier, "Theory of Elasticity", 3rd edition, McGraw-Hill, 1970, articles 28 and
+// The thermal loads of the plane and axisymmetric elements and the tractions on their sides, against closed forms (S. P. Timoshenko and J. N. Goodier, "Theory of Elasticity", 3rd edition, McGraw-Hill, 1970, articles 28 and
 // 150):
 // - a plane element of any shape that expands freely has no stress; held in its plane it has −E·α·ΔT/(1 − ν) in plane
 //   stress and −E·α·ΔT/(1 − 2ν) in plane strain; free in its plane and held across it, −E·α·ΔT across;
@@ -131,4 +130,38 @@ test("a traction on a side turns from the radius to the axis, and needs a side",
   // The opposite corner in place of the other end of the side.
   withModel(text.replace(/(AxisymTractionLoad;2;1;50\.;;\d+;)\d+/, (_, record) => `${record}13`), (model) =>
     assert.throws(() => solver.run(model, "statics"), /two neighbouring corners/));
+});
+
+// A pressure p on every side of one element of any shape: σ = −p in every direction of its plane, whatever the
+// order of the two points of a side.
+for (const state of ["Stress", "Strain"])
+  for (const shape of ["Tria3", "Quad4", "Tria6", "Quad8"])
+    test(`Plane${state}${shape} under a pressure around it`, () => {
+      const card = `Plane${state}${shape}`, { points, bulk } = patch(card), corners = shape.includes("Tria") ? 3 : 4;
+      const sides = Array.from({ length: corners }, (_, c) => [c + 1, ((c + 1) % corners) + 1])
+        .map(([a, b], c) => `AxisymTractionLoad;2;1;${real(PRESSURE)};;${c % 2 ? `${b};${a}` : `${a};${b}`}`);
+      withModel(deck(["StaticLoadSelection;2"], [...bulk, ...sides, "SinglePointConstrList;1;123456;1",
+        "SpringDofInline;9;1.;2;3"]), (model) => {
+        for (const row of stressesOf(solver.run(model, "statics"))) {
+          for (const name of ["oxx", "ozz"]) assert.ok(Math.abs(row[name] + PRESSURE) < 1e-6 * PRESSURE, `${name} ${row[name]}`);
+          assert.ok(Math.abs(row.shear) < 1e-6 * PRESSURE, `shear ${row.shear}`);
+        }
+      });
+    });
+
+test("the forces of a traction that varies along the edge of a plane element", () => {
+  // On the side from (0, 0) to (2, 0.2) of length L, from 10 to 40, at 90 degrees from the inward normal: along the side.
+  const { bulk } = patch("PlaneStressQuad8"), length = Math.hypot(2, 0.2), thickness = 0.5;
+  const text = deck(["StaticLoadSelection;2", "SinglePointConstrForceOutput;All"], [...bulk,
+    "AxisymTractionLoad;2;1;10.;40.;1;2;90.", "SinglePointConstrList;1;123456;1;Through;8"]);
+  withModel(text, (model) => {
+    const table = solver.run(model, "statics").nodalTables.find((t) => /singlePoint/i.test(t.kind));
+    const at = (id) => [0, 2].map((c) => -table.values[Array.from(table.ids).indexOf(id) * 6 + c]);
+    const along = ([x, z]) => Math.abs((2 * x + 0.2 * z) / length), across = ([x, z]) => Math.abs((0.2 * x - 2 * z) / length);
+    // ∫ N_i t ds of a quadratic side: L/6·t_A, L/6·t_B at its ends and L/3·(t_A + t_B) in its middle.
+    for (const [id, force] of [[1, 10 / 6], [2, 40 / 6], [5, 50 / 3]]) {
+      assert.ok(Math.abs(along(at(id)) - force * length * thickness) < 1e-9, `point ${id}: ${along(at(id))}`);
+      assert.ok(across(at(id)) < 1e-9, `point ${id} across`);
+    }
+  });
 });

@@ -2,11 +2,14 @@
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/planes/PlaneGrids.hpp"
+#include "oos/elements/planes/PlaneSides.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -277,6 +280,42 @@ void PlaneElement::computeThermalLoads(const ElementBatchView& view, ElementRang
         const std::vector<double> loads = planeForcesToDisplacementSystems(planeThermalLoads(data.element, changes),
                                                                            data.element.plane, data.cdFrames);
         block.append(row, dofs, loads);
+    }
+}
+
+void PlaneElement::checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                      base::DiagnosticSink& sink) const
+{
+    const Columns columns = columnsOf(view);
+    for (const ElementPressure& pressure : pressures)
+    {
+        const Resolution<Data> data = resolve(view, columns, pressure.elementRow);
+        if (data && !planeSideOf(m_shape, data.value->gridIds, pressure)) // check() reports the element itself
+            sink.report(planeSideProblem(view, pressure));
+    }
+}
+
+void PlaneElement::computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                                        ElementVectorBlock& block) const
+{
+    constexpr double RADIANS_PER_DEGREE = std::numbers::pi / 180.0;
+    const Columns columns = columnsOf(view);
+    for (const ElementPressure& pressure : pressures)
+    {
+        const Data data = resolve(view, columns, pressure.elementRow).required();
+        const std::optional<PlaneSide> side = planeSideOf(m_shape, data.gridIds, pressure);
+        if (!side)
+            throw std::invalid_argument(
+                "PlaneElement: the loads facet was called on a traction checkPressureLoads() refuses");
+        // The thickness is linear along the side, as it is over the element.
+        const double atFirst = data.element.cornerThickness[side->first];
+        const double atSecond = data.element.cornerThickness[side->second];
+        const std::vector<double> loads = planeSideTractionLoads(
+            m_shape, data.element.a, data.element.b, *side, {pressure.cornerPressures[0], pressure.cornerPressures[1]},
+            *pressure.tractionAngle * RADIANS_PER_DEGREE,
+            [&](double s, double) { return 0.5 * ((1.0 - s) * atFirst + (1.0 + s) * atSecond); });
+        block.append(pressure.elementRow, data.dofs(),
+                     planeForcesToDisplacementSystems(loads, data.element.plane, data.cdFrames));
     }
 }
 

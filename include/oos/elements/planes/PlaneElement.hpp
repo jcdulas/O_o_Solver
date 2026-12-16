@@ -76,6 +76,11 @@ public:
                            base::DiagnosticSink& sink) const override;
     void computeThermalLoads(const ElementBatchView& view, ElementRange range, const ElementTemperatures& temperatures,
                              ElementVectorBlock& block) const override;
+    // AxisymTractionLoad on a side, per unit area of the edge (the thickness times the length).
+    void checkPressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                            base::DiagnosticSink& sink) const override;
+    void computePressureLoads(const ElementBatchView& view, std::span<const ElementPressure> pressures,
+                              ElementVectorBlock& block) const override;
 
     // Everything the facets need about one element.
     struct Data

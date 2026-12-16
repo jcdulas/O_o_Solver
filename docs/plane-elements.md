@@ -88,8 +88,13 @@ modes; the stresses are $D(\boldsymbol\varepsilon-\boldsymbol\varepsilon_0)$, wi
 $\sigma_n=\nu(\sigma_a+\sigma_b)-E\alpha\Delta T$ in plane strain, and the strains are the total ones. A free element of
 any shape has no stress under a uniform change.
 
-Not yet: element-wise temperatures (`PlateTemperatureLoad`), pressures on the edges (give their forces at the grids),
-differential stiffness, an anisotropic material. Each is refused with its diagnostic.
+**Tractions on an edge.** `AxisymTractionLoad`, the record of the sides of the axisymmetric elements, gives a traction
+per unit area on the edge between two neighbouring corners, linear from one to the other, along the normal into the
+element turned by an angle from X towards the second axis (0: a pressure). Its loads are $\int N_i\,q\,t\,ds$, with the
+thickness $t$ of the element along the edge.
+
+Not yet: element-wise temperatures (`PlateTemperatureLoad`), differential stiffness, an anisotropic material. Each is
+refused with its diagnostic.
 
 ## 7. Measured
 

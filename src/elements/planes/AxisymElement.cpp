@@ -69,30 +69,6 @@ Resolution<PlaneGridPoints> axisymTriangleGridPoints(const ElementBatchView& vie
     return Result::success(std::move(points));
 }
 
-// The side of an element between two of its corners: their places in the order of the shape.
-struct Side
-{
-    std::size_t first = 0;
-    std::size_t second = 0;
-};
-
-// The side a traction names, or nothing when its two grid points are not two neighbouring corners.
-std::optional<Side> sideOf(PlaneShape shape, std::span<const std::int32_t> gridIds, const ElementPressure& pressure)
-{
-    if (!pressure.tractionAngle || pressure.faceNodes.size() != 2)
-        return std::nullopt;
-    const std::size_t corners = planeCornerCount(shape);
-    for (std::size_t c = 0; c < corners; ++c)
-    {
-        const std::size_t next = (c + 1) % corners;
-        if (gridIds[c] == pressure.faceNodes[0] && gridIds[next] == pressure.faceNodes[1])
-            return Side{c, next};
-        if (gridIds[next] == pressure.faceNodes[0] && gridIds[c] == pressure.faceNodes[1])
-            return Side{next, c};
-    }
-    return std::nullopt;
-}
-
 } // namespace
 
 AxisymElement::Columns::Columns(const ElementBatchView& view, bool hasProperty) : connectivity(view), materials(view)
@@ -292,18 +268,9 @@ void AxisymElement::checkPressureLoads(const ElementBatchView& view, std::span<c
     for (const ElementPressure& pressure : pressures)
     {
         const Resolution<Data> data = resolve(view, columns, pressure.elementRow);
-        if (!data || sideOf(data.value->element.shape, data.value->gridIds, pressure))
-            continue; // check() reports the element itself
-        base::Diagnostic diagnostic;
-        diagnostic.code = "unsupported-load";
-        diagnostic.card = std::string(pressure.card);
-        diagnostic.id = pressure.setId;
-        diagnostic.field = "elemId";
-        diagnostic.message = base::concatenate(
-            {"expected an AxisymTractionLoad between two neighbouring corners of ", view.card(), " ",
-             std::to_string(view.elementId(pressure.elementRow)),
-             ", found another card or another pair of grid points; give the traction on a side of the element"});
-        sink.report(std::move(diagnostic));
+        if (data &&
+            !planeSideOf(data.value->element.shape, data.value->gridIds, pressure)) // check() reports the element
+            sink.report(planeSideProblem(view, pressure));
     }
 }
 
@@ -315,13 +282,13 @@ void AxisymElement::computePressureLoads(const ElementBatchView& view, std::span
     for (const ElementPressure& pressure : pressures)
     {
         const Data data = resolve(view, columns, pressure.elementRow).required();
-        const std::optional<Side> side = sideOf(data.element.shape, data.gridIds, pressure);
+        const std::optional<PlaneSide> side = planeSideOf(data.element.shape, data.gridIds, pressure);
         if (!side)
             throw std::invalid_argument(
                 "AxisymElement: the loads facet was called on a traction checkPressureLoads() refuses");
         const std::vector<double> loads =
-            axisymTractionLoads(data.element, side->first, side->second, pressure.cornerPressures[0],
-                                pressure.cornerPressures[1], *pressure.tractionAngle * RADIANS_PER_DEGREE);
+            axisymTractionLoads(data.element, *side, {pressure.cornerPressures[0], pressure.cornerPressures[1]},
+                                *pressure.tractionAngle * RADIANS_PER_DEGREE);
         const std::vector<ElementDof> dofs = planeTranslationDofs(data.gridRows);
         block.append(pressure.elementRow, dofs,
                      planeForcesToDisplacementSystems(loads, data.element.plane, data.cdFrames));

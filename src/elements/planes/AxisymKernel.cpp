@@ -293,67 +293,11 @@ std::vector<double> axisymThermalLoads(const AxisymElementData& element, const s
     return loads;
 }
 
-std::vector<double> axisymTractionLoads(const AxisymElementData& element, std::size_t first, std::size_t second,
-                                        double tractionA, double tractionB, double angle)
+std::vector<double> axisymTractionLoads(const AxisymElementData& element, const PlaneSide& side,
+                                        const std::array<double, 2>& tractions, double angle)
 {
-    const std::size_t n = planeNodeCount(element.shape);
-    const std::size_t corners = planeCornerCount(element.shape);
-    // The grid point in the middle of the side: the mid-side nodes follow the corners, that of the side k, k + 1 at
-    // corners + k.
-    const std::size_t side = second == (first + 1) % corners ? first : second;
-    const std::optional<std::size_t> middle = n > corners ? std::optional<std::size_t>(corners + side) : std::nullopt;
-    // The side the element lies on: that of the middle of its corners.
-    double centreR = 0.0;
-    double centreZ = 0.0;
-    for (std::size_t c = 0; c < corners; ++c)
-    {
-        centreR += element.r[c] / static_cast<double>(corners);
-        centreZ += element.z[c] / static_cast<double>(corners);
-    }
-    std::vector<double> loads(2 * n, 0.0);
-    const GaussLegendreRule rule = gaussLegendreRule(4); // exact: N_i, t, r and the tangent of degrees 2, 1, 2 and 1
-    for (std::size_t g = 0; g < rule.count; ++g)
-    {
-        const double s = rule.abscissae[g]; // −1 at `first`, 1 at `second`
-        std::array<double, 3> values{0.5 * (1.0 - s), 0.5 * (1.0 + s), 0.0};
-        std::array<double, 3> slopes{-0.5, 0.5, 0.0};
-        const std::array<std::size_t, 3> nodes{first, second, middle.value_or(first)};
-        const std::size_t count = middle ? 3 : 2;
-        const double traction = values[0] * tractionA + values[1] * tractionB;
-        if (middle)
-        {
-            values = {0.5 * s * (s - 1.0), 0.5 * s * (s + 1.0), 1.0 - s * s};
-            slopes = {s - 0.5, s + 0.5, -2.0 * s};
-        }
-        double r = 0.0;
-        double z = 0.0;
-        double tangentR = 0.0;
-        double tangentZ = 0.0;
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            r += values[i] * element.r[nodes[i]];
-            z += values[i] * element.z[nodes[i]];
-            tangentR += slopes[i] * element.r[nodes[i]];
-            tangentZ += slopes[i] * element.z[nodes[i]];
-        }
-        // The normal times ds, into the element.
-        double normalR = -tangentZ;
-        double normalZ = tangentR;
-        if (normalR * (centreR - r) + normalZ * (centreZ - z) < 0.0)
-        {
-            normalR = -normalR;
-            normalZ = -normalZ;
-        }
-        const double forceR = std::cos(angle) * normalR - std::sin(angle) * normalZ;
-        const double forceZ = std::sin(angle) * normalR + std::cos(angle) * normalZ;
-        const double factor = TWO_PI * r * traction * rule.weights[g];
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            loads[2 * nodes[i]] += factor * values[i] * forceR;
-            loads[2 * nodes[i] + 1] += factor * values[i] * forceZ;
-        }
-    }
-    return loads;
+    return planeSideTractionLoads(element.shape, element.r, element.z, side, tractions, angle,
+                                  [](double, double radius) { return TWO_PI * radius; });
 }
 
 std::vector<AxisymState> axisymStates(const AxisymElementData& element, const std::vector<double>& q,

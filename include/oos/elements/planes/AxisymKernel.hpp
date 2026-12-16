@@ -15,6 +15,7 @@
 
 #include "oos/elements/planes/PlaneKernel.hpp"
 #include "oos/elements/planes/PlaneShapes.hpp"
+#include "oos/elements/planes/PlaneSides.hpp"
 
 #include <vector>
 
@@ -70,13 +71,10 @@ struct AxisymState
 [[nodiscard]] std::vector<double> axisymThermalLoads(const AxisymElementData& element,
                                                      const std::vector<double>& changes);
 
-// The equivalent loads (2 N values, of the whole ring) of a traction on the side between the corners `first` and
-// `second` (places in the order of the shape), per unit area of the surface of revolution, linear from `tractionA` to
-// `tractionB`, along the normal into the element turned by `angle` (radians) from r towards z; with the grid point
-// in the middle of the side when the shape has one: f_i = 2π ∫ N_i t r ds.
-[[nodiscard]] std::vector<double> axisymTractionLoads(const AxisymElementData& element, std::size_t first,
-                                                      std::size_t second, double tractionA, double tractionB,
-                                                      double angle);
+// The equivalent loads (2 N values, of the whole ring) of a traction on a side, per unit area of the surface of
+// revolution (planeSideTractionLoads, the width 2π r).
+[[nodiscard]] std::vector<double> axisymTractionLoads(const AxisymElementData& element, const PlaneSide& side,
+                                                      const std::array<double, 2>& tractions, double angle);
 
 // The states under the displacements q = (u_r, u_z) of the grid points: the centre, then each corner. `changes`: the
 // temperature changes of the grid points, whose free strains the stresses leave out; empty: none.
