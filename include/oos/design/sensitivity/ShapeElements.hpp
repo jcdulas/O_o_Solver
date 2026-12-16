@@ -64,13 +64,15 @@ struct DeformedRigidElement
 // matrices are differenced with respect to the designed quantity, here the positions along the basis vector).
 //
 // An element is reached by a shape basis when a grid point whose position its computations read moves: the grid points
-// of the DOFs of its stiffness matrix (of its mass matrix for an element without stiffness: PointMassInertia, CMASSi), and
-// the orientation point of the line elements and connectors whose card gives one (G0 of Bar2 and Beam2, GO of
-// Bushing and Gap2: the int32 column "orientationNode"), and the elements that read a coordinate system the basis
-// moves (DerivedGeometry: their int32 columns "frameId", "offsetFrameId", "matFrameId", and the "frameId", "matFrameId"
-// of their property). The matrices are those of ElementConnectivity (computed once, for every element of the set: about
-// 1 µs for a light element, 7 µs for a ShellQuad4), made only for a design model with shape variables. The derivatives
-// of every other element are zero: their computations read no moved position and no moved frame. The step of a basis is
+// of the DOFs of its stiffness matrix (of its mass matrix for an element without stiffness: PointMassInertia, CMASSi),
+// and the orientation point of the line elements and connectors whose card gives one (G0 of Bar2 and Beam2, GO of
+// Bushing and Gap2: the int32 column "orientationNode"), the grid points of the shells around a shell that shares its
+// normals with them (ShellQuad4, ShellTria3, ShellQuad8, ShellTria6: ShellDirectors), and the elements that read a
+// coordinate system the basis moves (DerivedGeometry: their int32 columns "frameId", "offsetFrameId", "matFrameId", and
+// the "frameId", "matFrameId" of their property). The matrices are those of ElementConnectivity (computed once, for
+// every element of the set: about 1 µs for a light element, 7 µs for a ShellQuad4), made only for a design model with
+// shape variables. The derivatives of every other element are zero: their computations read no moved position and no
+// moved frame. The step of a basis is
 // also bounded by the smallest distance between the grid points that define a direction or a frame it changes.
 //
 // Thread-safety: immutable once built. Ownership: owns its lists (bounded by the elements the shapes reach); borrows

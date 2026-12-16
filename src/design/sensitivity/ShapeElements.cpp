@@ -3,6 +3,7 @@
 #include "oos/base/math/Vec3.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
+#include "oos/elements/shells/ShellDirectors.hpp"
 
 #include <algorithm>
 #include <array>
@@ -160,6 +161,43 @@ void collectGeometryRows(const assembly::AssemblyBatch& batch, std::int64_t firs
     }
 }
 
+// Per batch of a set, the node table rows of each of its elements (rows), and of the elements around it whose geometry
+// its formulation reads (read).
+struct GeometryRows
+{
+    std::vector<std::vector<std::int32_t>> rows; // bounded by the batch's elements
+    std::vector<std::vector<std::int32_t>> read;
+};
+
+// The shells that share a normal at their grid points (ShellDirectors: the mean of the normals of the elements there)
+// read the positions of the shells around them: a grid point that moves turns the normals of its elements, and with
+// them the directors of their neighbours. Added to the rows each of them reads.
+void addDirectorNeighbours(const assembly::ElementSet& set, std::vector<GeometryRows>& geometry)
+{
+    const auto isDirectorShell = [&](std::size_t b)
+    {
+        const elements::ElementBatchView& view = set.batches()[b].view;
+        return view.formulation() == nullptr && elements::isDirectorShellCard(view.card());
+    };
+    std::map<std::int32_t, std::vector<std::int32_t>> around; // per grid point, those of the shells there
+    for (std::size_t b = 0; b < geometry.size(); ++b)
+        for (std::size_t row = 0; isDirectorShell(b) && row < geometry[b].rows.size(); ++row)
+        {
+            const std::vector<std::int32_t>& element = geometry[b].rows[row];
+            for (const std::int32_t grid : element)
+                around[grid].insert(around[grid].end(), element.begin(), element.end());
+        }
+    for (auto& [grid, rows] : around)
+    {
+        std::sort(rows.begin(), rows.end());
+        rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    }
+    for (std::size_t b = 0; b < geometry.size(); ++b)
+        for (std::size_t row = 0; isDirectorShell(b) && row < geometry[b].rows.size(); ++row)
+            for (const std::int32_t grid : geometry[b].rows[row])
+                geometry[b].read[row].insert(geometry[b].read[row].end(), around[grid].begin(), around[grid].end());
+}
+
 } // namespace
 
 ShapeElements::ShapeElements(const DesignModel& model, const FieldTargets& targets, const assembly::ElementSet& set)
@@ -195,16 +233,23 @@ ShapeElements::ShapeElements(const DesignModel& model, const FieldTargets& targe
     const std::map<std::int32_t, BasisSet> basesOfProperty = basesOfProperties(*m_snapshot, basesOfSystem);
     for (std::size_t b = 0; b < bases.size(); ++b)
         smallest[b] = std::min(smallest[b], derived.smallestSize(b));
-    std::vector<std::vector<std::int32_t>> rows; // per element of a batch: bounded by the batch's elements
-    std::vector<std::vector<std::int32_t>> read; // the grid points the formulation reads around each element
+    std::vector<GeometryRows> geometry(set.batches().size());
+    for (std::size_t b = 0; b < set.batches().size(); ++b)
+    {
+        const std::int64_t count = set.batches()[b].view.rowCount();
+        geometry[b].rows.resize(static_cast<std::size_t>(count));
+        geometry[b].read.resize(static_cast<std::size_t>(count));
+        for (std::int64_t first = 0; first < count; first += ELEMENTS_PER_CALL)
+            collectGeometryRows(set.batches()[b], first, std::min(count, first + ELEMENTS_PER_CALL), geometry[b].rows,
+                                geometry[b].read);
+    }
+    addDirectorNeighbours(set, geometry);
     for (std::size_t b = 0; b < set.batches().size(); ++b)
     {
         const assembly::AssemblyBatch& batch = set.batches()[b];
         const std::int64_t count = batch.view.rowCount();
-        rows.assign(static_cast<std::size_t>(count), {});
-        read.assign(static_cast<std::size_t>(count), {});
-        for (std::int64_t first = 0; first < count; first += ELEMENTS_PER_CALL)
-            collectGeometryRows(batch, first, std::min(count, first + ELEMENTS_PER_CALL), rows, read);
+        const std::vector<std::vector<std::int32_t>>& rows = geometry[b].rows;
+        const std::vector<std::vector<std::int32_t>>& read = geometry[b].read;
         const std::vector<BasisSet> framed = frameBasesOf(batch, basesOfSystem, basesOfProperty);
         for (std::int64_t row = 0; row < count; ++row)
         {
