@@ -139,6 +139,8 @@ register it in `ElementRegistry::standard()` after the card's default.
 ## Where to start reading
 
 - `core/ElementFamily.hpp`: the facets, the options, the contract of check() and of the facets.
+- `core/ModelBodies.hpp`: the bodies of a model, the sets of grid points that its elements and relations join, and whether
+  its supports alone can balance the loads of each.
 - `springs/springDofInline/`: the reference element without geometry (copy it for a scalar element).
 - `rods/RodFormulation.hpp` and `rods/rod2/`: a line element with stiffness, lumped and coupled mass and stress
   recovery with margins.

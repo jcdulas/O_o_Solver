@@ -166,9 +166,10 @@ the same example in the three languages.
 
 ## What is the status of the project?
 
-O_o_Solver is open source under the MIT licence. Its versions are numbered 0.2.x and its Python package is
-classified as beta. Each version is published as
+O_o_Solver is open source under the MIT licence. Its versions are numbered 0.x and its Python package is
+classified as beta: a new version may change results, and its release notes say which. Each version is published as
 [a release on GitHub](https://github.com/jcdulas/O_o_Solver/releases) (the WebAssembly packages) and as
-[`oo-solver` on PyPI](https://pypi.org/project/oo-solver/) (wheels for Linux and Windows, Python 3.10 to 3.14); a
-[vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) gives the C++ library. The sources, the tests and the
+[`oo-solver` on PyPI](https://pypi.org/project/oo-solver/) (wheels for Linux and Windows, Python 3.10 to 3.14).
+The C++ library is built [from the sources](../README.md#c-from-the-sources); a
+[vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has its version 0.2.3. The sources, the tests and the
 benchmark files are in the [repository](https://github.com/jcdulas/O_o_Solver).

@@ -19,6 +19,7 @@ and reads the results as arrays.
 **[Benchmark comparison](https://jcdulas.github.io/O_o_Solver/docs/structural-benchmark-comparison.html)** ·
 **[Comparing with another solver](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html)** ·
 [Composites](https://jcdulas.github.io/O_o_Solver/docs/composites.html) ·
+[Preloads](https://jcdulas.github.io/O_o_Solver/docs/preloads.html) ·
 [Derivative coverage](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html) ·
 [Static aeroelasticity](https://jcdulas.github.io/O_o_Solver/docs/static-aeroelasticity.html) ·
 [External aeroelastic coupling](https://jcdulas.github.io/O_o_Solver/docs/external-aeroelastic-coupling.html) ·
@@ -29,13 +30,17 @@ and reads the results as arrays.
 | Area | What the solver offers |
 | --- | --- |
 | Analyses | Linear statics with any number of load cases (SOL 101), normal modes (SOL 103), linear buckling (SOL 105), static aeroelastic trim and divergence with a doublet lattice below Mach 1 and panels of constant pressure above (SOL 144: thermal and enforced loads, scheduled and redundant control surfaces, user-defined aerodynamics of a trim variable); condensed components and superelements |
-| Elements | Shells of three, four, six and eight nodes, shear panels, tetrahedra, pentahedra, pyramids and hexahedra, rods, tubes, bars, beams, springs, bushings, gaps, masses, fasteners and welds, rigid and interpolation elements. Each in a classic formulation, and in a [mixed hybrid formulation](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html) that stays accurate on coarse and distorted meshes |
+| Preloads | Normal modes of a prestressed structure; buckling, with a constant preload beside the load that grows; pressures that follow the surface they act on; centrifugal forces, their stiffening and their softening ([preloads](https://jcdulas.github.io/O_o_Solver/docs/preloads.html)) |
+| Elements | Shells of three, four, six and eight nodes, shear panels, tetrahedra, pentahedra, pyramids and hexahedra, rods, tubes, bars, beams, springs, bushings, gaps, masses, fasteners and welds, rigid and interpolation elements, which may expand with the temperature. Solids take any of their mid-side nodes; an open section takes its [restrained warping](https://jcdulas.github.io/O_o_Solver/docs/beam-warping.html). [Plane stress and plane strain](https://jcdulas.github.io/O_o_Solver/docs/plane-elements.html) elements, [axisymmetric solids](https://jcdulas.github.io/O_o_Solver/docs/axisymmetric-elements.html) and a [curved beam](https://jcdulas.github.io/O_o_Solver/docs/curved-beam.html). All in a classic formulation; the shells, solids, rods, tubes, bars and beams also in a [mixed hybrid formulation](https://jcdulas.github.io/O_o_Solver/docs/mixed-hybrid-formulation-spec.html) that stays accurate on coarse and distorted meshes |
+| Materials | Isotropic (`IsoMat`), with constants that depend on the temperature of each element (`IsoMatTemperature`); orthotropic and anisotropic for shells (`OrthoMat2D`, `AnisoMat2D`) and solids (`OrthoMat3D`, `AnisoMat3D`) |
 | Composites | [Laminated shells](https://jcdulas.github.io/O_o_Solver/docs/composites.html) (`CompProp`) in both formulations: classical lamination theory with the transverse shear of the stack, ply stresses, strains, failure and bond indices (four criteria), ply thicknesses as design variables with their derivatives |
 | Design sensitivities | Sizing and shape variables; analytic derivatives of displacements, stresses, mass, natural frequencies, buckling load factors and trim results by the direct method or the adjoint method (the solver takes the one with the fewest solves); Jacobian-vector, vector-Jacobian and Hessian-vector products for external optimizers ([coverage and methods](https://jcdulas.github.io/O_o_Solver/docs/derivatives.html)); thousands of stress and buckling constraints aggregated into one by a Kreisselmeier-Steinhauser function or a p-norm, at one adjoint solve per subcase ([aggregated constraints](https://jcdulas.github.io/O_o_Solver/docs/optimization.html#aggregated-constraints)) |
+| Checks of the model | A model that cannot be computed is refused with the card, its ID and the field: a material without stiffness, a four-node shell with a re-entrant corner, an undefined set, an invalid parameter ([input checks](https://jcdulas.github.io/O_o_Solver/docs/static-inputs.html)). Messages tell what makes a result doubtful: a load on a component without stiffness, the deflection of a very slender bar held by the automatic constraint, warped shells, section values that look written in the wrong field, a parameter no analysis reads ([what a run tells](https://jcdulas.github.io/O_o_Solver/docs/comparing-solvers.html#what-a-run-tells)) |
+| Quality of the results | Stresses at grid points with their discontinuity between elements, and an estimate of the [error of the mesh](https://jcdulas.github.io/O_o_Solver/docs/grid-point-stresses.html#the-error-of-the-mesh); modal effective masses and grid point weight |
 | Strategy for size | A large model is solved by parts on one machine, not distributed over a cluster with MPI: the solver cuts the model into units from the structure of its stiffness matrix (or takes the components of the model), condenses them onto their boundaries side by side on every core, joins them in a small interface problem and recovers the interiors where results are asked. No factor of the whole model, the results of the full model to round-off in statics, Craig-Bampton for modes and buckling, and a cache that condenses again only what changed; asked by the `condensation` setting of an analysis (the full path is the default), from JavaScript, Python and C++ ([large models by condensation](https://jcdulas.github.io/O_o_Solver/docs/condensation.html)) |
 | Parallelism | Shared-memory threads on one machine for the assembly, the factorisation, the solves, the eigenvalue solvers, the recovery, the derivatives and the condensation of the components, with the same results on any number of threads ([threads](https://jcdulas.github.io/O_o_Solver/docs/threading.html)) |
-| Large models | A supernodal multifrontal LDLᵀ with nested-dissection ordering, AVX2 kernels, and a block Lanczos eigensolver with Sturm checks; multilevel substructuring or a factor in scratch files for the modes of a model whose factor does not fit the memory; every core by default. On a six-core desktop computer, the statics of a shell model of two million degrees of freedom take 12 s, its first ten modes about a minute ([measured scaling](https://jcdulas.github.io/O_o_Solver/docs/large-models.html)) |
-| Memory | Every large array of a run is reserved in a memory budget, and a run that would exceed it stops with a message instead of swapping. `estimate` says before the run how much memory each path needs and whether the run fits: 5 to 14 % above the smallest memory the runs of the benchmark were measured to pass in, on the full path ([will a run fit the memory?](https://jcdulas.github.io/O_o_Solver/docs/memory-estimate.html)) |
+| Large models | A supernodal multifrontal LDLᵀ with nested-dissection ordering, AVX2 kernels, and a block Lanczos eigensolver with Sturm checks; multilevel substructuring or a factor in scratch files for the modes of a model whose factor does not fit the memory; every core by default. On a six-core desktop computer, the statics of a shell model of two million degrees of freedom take about 10 s, its first ten modes about a minute ([measured scaling](https://jcdulas.github.io/O_o_Solver/docs/large-models.html)) |
+| Memory | Every large array of a run is reserved in a memory budget, and a run that would exceed it stops with a message instead of swapping. `estimate` says before the run how much memory each path needs and whether the run fits: at most 17 % above the smallest memory the runs of the benchmark were measured to pass in, on the full path ([will a run fit the memory?](https://jcdulas.github.io/O_o_Solver/docs/memory-estimate.html)) |
 | Interfaces | Python (results as NumPy arrays without copies), JavaScript/WebAssembly (a single-threaded and a shared-memory package), C++20 (vcpkg) |
 | Validation | More than 900 validation tests against closed-form solutions and published values, more than 3 000 input combination cases and more than 250 native kernel checks, run by the continuous integration on every change ([testing](https://jcdulas.github.io/O_o_Solver/docs/testing.html)); a published [benchmark comparison](https://jcdulas.github.io/O_o_Solver/docs/structural-benchmark-comparison.html) |
 
@@ -55,7 +60,8 @@ thread in parentheses and the peak memory of the process:
 Every size from 10 000 to 2 000 000 degrees of freedom, a block of solid elements and the check of each run against a
 closed-form value are in the [published results](https://jcdulas.github.io/O_o_Solver/docs/benchmarks/scaling/results.html);
 the [scaling benchmark](https://jcdulas.github.io/O_o_Solver/docs/benchmarks/scaling/README.html) generates its models
-and runs with the packages of PyPI, on any machine.
+and runs with the packages of PyPI, on any machine. Version 0.8.0 has reduced the memory of the normal modes since these
+measurements.
 
 ## Install
 
@@ -63,16 +69,39 @@ and runs with the packages of PyPI, on any machine.
 | --- | --- |
 | JavaScript / WebAssembly | Extract the [Model ZIP](https://github.com/jcdulas/O_o_Model/releases/download/v0.6.0/O_o_Model-wasm.zip) and [Solver ZIP](https://github.com/jcdulas/O_o_Solver/releases/download/v0.9.0/O_o_Solver-wasm.zip) into `model/` and `solver/`, respectively, next to your script. Use Node.js 24+ or a browser with Memory64 support. |
 | Python | Run `python -m pip install oo-solver==0.9.0` to get the Solver and its `oo-model` dependency. |
-| C++20 / vcpkg | Add `oo-solver` from the [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) and link `oos::api`. [Native CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod) |
+| C++20 | Build version 0.9.0 [from the sources](#c-from-the-sources) and link `oos::api`. The [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has version 0.2.3, with a [CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod). |
 
 Each [release](https://github.com/jcdulas/O_o_Solver/releases) also holds `O_o_Solver-wasm-threads.zip`, the
 shared-memory WebAssembly package whose analyses run on several threads ([threading guide](https://jcdulas.github.io/O_o_Solver/docs/threading.html)).
+
+Version 0.9.0 takes its models from version 0.6.0 of O_o_Model. The notes of each release say which results change for
+existing models and which models are now refused: read them before moving to a new version.
+
+### C++ from the sources
+
+With a C++20 compiler, CMake 3.25 or later and Ninja, install both libraries in one folder (`sdk` here):
+
+```bash
+git clone --branch v0.6.0 --depth 1 https://github.com/jcdulas/O_o_Model.git
+git clone --branch v0.9.0 --depth 1 https://github.com/jcdulas/O_o_Solver.git
+cmake -S O_o_Model -B build/model -G Ninja -DCMAKE_BUILD_TYPE=Release -DOOR_BUILD_TESTS=OFF -DOOR_FORMATS= -DCMAKE_INSTALL_PREFIX="$PWD/sdk"
+cmake --build build/model --target install
+cmake -S O_o_Solver -B build/solver -G Ninja -DCMAKE_BUILD_TYPE=Release -DOOS_WITH_MODEL=ON -DCMAKE_PREFIX_PATH="$PWD/sdk" -DCMAKE_INSTALL_PREFIX="$PWD/sdk"
+cmake --build build/solver --target install
+```
+
+Configure the application with `-DCMAKE_PREFIX_PATH` set to that folder, and link the solver in its `CMakeLists.txt`:
+
+```cmake
+find_package(oo-solver 0.9.0 CONFIG REQUIRED)
+target_link_libraries(my_application PRIVATE oos::api)
+```
 
 Applications can link an external optimizer to the [JavaScript, Python or C++ evaluation API](https://jcdulas.github.io/O_o_Solver/docs/optimization.html). The [client benchmark](https://jcdulas.github.io/O_o_Solver/docs/benchmarks/optimizer-api/README.html) exercises all three interfaces on identical inputs.
 
 ## Couple an external aerodynamic solver
 
-Use Solver 0.9.0 to couple a structural model to an external aerodynamic solver. Prepare the transfer once per model geometry.
+Couple a structural model to an external aerodynamic solver. Prepare the transfer once per model geometry.
 
 | Operation | JavaScript / WebAssembly | Python | C++20 |
 | --- | --- | --- | --- |
@@ -272,10 +301,12 @@ See [docs/mixed-hybrid-formulation-spec.md](https://jcdulas.github.io/O_o_Solver
 | `include/oos/<module>/`, `src/<module>/` | the library, in modules that each use only the ones before them: `base` → `linalg` → `input` → `elements` → `assembly` → `reduction` → `aero` → `output` → `solutions` → `design` → `api` |
 | `python/` | Native Python extension, public package and installed-wheel tests |
 | `wasm/` | the WebAssembly module: the embind interface (`src/Bindings.cpp`), the JavaScript wrapper (`js/`), its Node.js test (`test/`) |
-| `cmake/` | compiler warnings and the dense kernel families |
-| `docs/` | the table package format |
+| `native/` | the bridge that takes a model from O_o_Model in C++ (`modelFromDeck`) |
+| `checks/` | the native checks of the element and linear algebra kernels |
+| `cmake/` | compiler warnings, the dense kernel families and the installed CMake package |
+| `docs/` | the user guides, the element formulations, the benchmarks and the table package format |
 
-Each module has a `README.md` in `src/<module>/` that says what it holds and where to start reading.
+Each module but `api` has a `README.md` in `src/<module>/` that says what it holds and where to start reading.
 
 ## Build
 
@@ -308,7 +339,7 @@ The package is in `build/wasm/dist` (`oos_solver_core.js`, `.wasm`, `index.js`, 
 The `WebAssembly` workflow builds it on every push to `main` that changes the sources, runs the test suites on it
 (see [continuous integration](https://jcdulas.github.io/O_o_Solver/docs/testing.html#continuous-integration)) and, when they pass, publishes it as
 `O_o_Solver-wasm.zip` in two [releases](https://github.com/jcdulas/O_o_Solver/releases): `wasm-latest`, a pre-release
-that follows the branch, and one release kept for each version of `wasm/package.json` (`v0.2.1`, ...), made by the
+that follows the branch, and one release kept for each version of `wasm/package.json` (`v0.9.0`, ...), made by the
 first build of that version and not changed afterwards; the newest of these is the latest release of the repository.
 Raise the version in `wasm/package.json` to keep a new one. Each run also keeps the package 90 days as its
 `O_o_Solver-wasm` artifact.

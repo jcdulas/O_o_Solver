@@ -49,6 +49,8 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   over the materials of the snapshot (`input::ColumnOverlay`); several give the snapshot an
   `input::MaterialTemperatureField`, through which `elements::resolveIsotropicMaterial` reads the constants of each
   element at the mean temperature of its grid points (the units of a condensation are then not kept in its cache).
+- `common/AutomaticSupports`: the force taken by the automatic constraint of singular components, with the warning
+  `automatic-support-loaded` of a load that acts on nothing or on a component that should have moved.
 - `common/ProgressMonitor`: the stages ("connectivity", "assembly", "factorisation", "solve", "recovery") polled by
   the calling thread, which may report the progress and cancel the analysis.
 
