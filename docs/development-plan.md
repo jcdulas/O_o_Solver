@@ -27,11 +27,22 @@ out of it.
 | 5.5 | The materials at the temperature of each element | A bar with a temperature gradient |
 | 6.1 | Thermal loads of the plane and axisymmetric elements, tractions on the sides of the axisymmetric ones | A thick cylinder ([plane loads](../wasm/test/cases/plane-loads.mjs)) |
 | 6.2 | `OrthoMat3D`, in both formulations | Hooke's law ([solid materials](../wasm/test/cases/solid-materials.mjs)) |
-| 6.3 | The thermal expansion of the rigid elements, in statics on the full path | A free structure without stress |
+| 6.3 | The thermal expansion of the rigid elements, in statics on the full and the condensed paths, in a trim and in a design | A free structure without stress; the condensed path against the full one ([rigid expansion](../wasm/test/cases/rigid-expansion.mjs)) |
 | 6.4 | Solids with any of their mid-side nodes | A pulled bar ([transition solids](../wasm/test/cases/transition-solids.mjs)) |
 | 6.5 | An [estimate of the mesh error](grid-point-stresses.md#the-error-of-the-mesh) per element and per subcase | The error of the stresses of a thick cylinder |
 | 6.6 | Less memory in normal modes and buckling (below) | [Memory estimate benchmark](benchmarks/memory-estimate/results.md) |
 | 6.7 | The [warping of `Beam2`](beam-warping.md) | Twist, warping torque and buckling loads of an I section ([beam warping](../wasm/test/cases/beam-warping.mjs)) |
+
+A second round took the points this plan had left open:
+
+| Subject | Result | Checked by |
+| --- | --- | --- |
+| Softening of a rotating structure | $-\omega^2 M$ across the axis, in prestressed modes and in buckling ([preloads](preloads.md#rotating-structures)) | A mass on a rotating rod, exactly; turning blades ([rotating structures](../wasm/test/cases/rotating-structures.mjs)) |
+| Design derivatives of a prestress, of a constant preload and of the load stiffness | The gradients of eigenvalues, load factors and mode shapes ([preloads](preloads.md#in-a-design)) | Differences of whole analyses ([designs of preloaded structures](../wasm/test/cases/design-preloads.mjs)) |
+| Expansion of the rigid elements | On every path but superelements, external units and a load basis handed over | As 6.3 |
+| Tractions on the edges of the plane elements | `AxisymTractionLoad`, the record of the axisymmetric ones, on their edges ([plane elements](plane-elements.md)) | A pressure around an element of each shape |
+| Stresses of the warping of a beam | The bimoment, from which they follow where the sectorial coordinate is known ([beam warping](beam-warping.md#the-stresses-of-the-warping)) | The closed form of a cantilever |
+| A compressed factor | Measured, not taken (below) | |
 
 ### Where the work departed from the proposal
 
@@ -43,14 +54,30 @@ out of it.
   reads it, and that the store of the eigenvectors was five times too large for ten modes. Both are now held when they
   are used. Ten modes of the plate of a million degrees of freedom take 5.1 GB instead of 6.0 GB on the same machine,
   in the same time, with the same results; the smallest memory they run in went from 5.3 to 4.6 GB (estimates). More
-  than half of what is left is the factor itself: going further asks for a compressed
-  (low-rank) factor, a project of its own.
+  than half of what is left is the factor itself.
+- **A compressed factor.** Each block of 128 × 128 terms below the diagonal of the large panels would be kept as a
+  product of low rank, at a tolerance relative to the factor. The ranks measured on the factors of two families:
+
+  | Model | Equations | Factor | Left at $10^{-6}$ | at $10^{-8}$ | at $10^{-10}$ |
+  | --- | --- | --- | --- | --- | --- |
+  | Curved plate, `ShellQuad4` | 241 200 | 563 MB | 82 % | 87 % | 90 % |
+  | Curved plate, `ShellQuad4` | 1 001 232 | 2 743 MB | 74 % | 79 % | 83 % |
+  | Cube, `SolidHexa` | 104 544 | 936 MB | 89 % | 95 % | 99 % |
+
+  At $10^{-8}$, with a refinement of the solution to recover the digits lost, a million equations would save 0.6 GB of a
+  peak of 5.1 GB. The cost is another factorisation and other solves, and results that are no longer the same to the
+  bit. The out-of-core factor and the condensed path already run the models that do not fit, so it was not done. The
+  gain grows with the size of the model: to be measured again for models of several million equations.
 
 ### Defects found on the way, corrected
 
 - The eigenvalue solver could give a spurious load factor for a buckling problem whose two matrices are indefinite.
 - From Python, a material with temperature tables was read without them and without a word. The tables are now read, and
   a model that has them without their data is refused.
+- The shape derivatives of `ShellQuad4`, `ShellTria3`, `ShellQuad8` and `ShellTria6` left out the shells around a grid
+  point that moves, whose shared normals turn with it: 10 % of the gradient of a displacement on a curved shell.
+- In `MixedHybridFormulation`, an edge of shells between two points of one rigid element did not take its thermal
+  expansion.
 
 ### What changes in the results of existing models
 
@@ -59,20 +86,22 @@ A new minor version is proposed, with this list in its notes:
 - buckling factors of models whose bars or beams carry moments, shear forces or torque, or have offsets; of models whose
   shells or solids carry stresses that vary inside an element; and of models under pressure, unless
   `Parameter;FollowerStiffness;No` keeps its direction;
+- buckling factors of rotating structures, whose centrifugal forces now grow with the displacements, under the same
+  parameter; the load factors of a design problem under pressure, which did not follow it;
 - normal modes of a model whose subcase selects a static subcase: its prestress was ignored;
 - statics, modes and buckling of the ten-node tetrahedra with curved edges;
+- gradients of a design that moves the grid points of curved shells;
+- the table of the forces of `Beam2`, which has one more column, `bimoment`, its last;
 - `IsoMatTemperature` materials of a structure whose temperature varies: each element takes its own.
 
 ### What remains
 
 | Subject | State |
 | --- | --- |
-| Softening of a rotating structure ($-\omega^2 M$ in prestressed modes) | Not done: the stiffening of the rotation is taken, not this term |
-| Design derivatives of a prestress, of a constant preload and of the load stiffness of a pressure | Refused with a message, or the pressure keeps its direction, said |
-| Expansion of the rigid elements on the condensed path, in a trim and in a design | Refused with a message |
-| Pressures on the edges of the plane elements | No record of the model gives them |
-| Stresses of the warping of a beam | The property does not describe their distribution over the section |
-| A compressed factor, for the memory of the largest models | Not started |
+| Gyroscopic (Coriolis) forces of a rotating structure | Not taken: they ask for a complex eigenvalue solution |
+| Expansion of the rigid elements with superelements, external units or a load basis handed over | Refused with a message |
+| Second derivatives under a prestress, a constant preload or a rotation | By differences of gradients |
+| Warping stresses among the stresses of a beam | The property does not give the sectorial coordinate of its points |
 
 ## Basis of the plan
 

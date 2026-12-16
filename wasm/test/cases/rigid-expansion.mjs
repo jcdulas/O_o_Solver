@@ -25,7 +25,8 @@ POINTS.set(HUB, [35, 30, 8]).set(CHAIN[0], [130, 70, 5]).set(CHAIN[1], [150, 60,
 function deck(formulation, isHeld) {
   const tail = `;${ALPHA};20.`;
   const bulk = [`IsoMat;1;70000.;;0.3;2.7e-9;${ALPHA};20.`, "ShellProp;1;1;2.;1;;1", "DefaultTemperatureLoad;3;120.",
-    "Parameter;AutoSpc;Yes", `Parameter;ElementFormulation;${formulation}`, "Parameter;GeometryDeclarations;Given"];
+    "Parameter;AutoSpc;Yes", `Parameter;ElementFormulation;${formulation}`, "Parameter;GeometryDeclarations;Given",
+    ...(formulation === "ClassicFormulation" ? [] : ["Parameter;MixedHybridDegree;2"])];
   for (const [id, x] of POINTS) bulk.push(`Node;${id};;${x.map(real).join(";")}`);
   for (let j = 0; j < NY; ++j)
     for (let i = 0; i < NX; ++i)

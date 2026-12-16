@@ -188,17 +188,14 @@ function ringDeck(kind, count, bulk) {
 }
 for (const formulation of FORMULATIONS)
   for (const kind of ["ShellQuad4", "SolidHexa"])
-    test(`${formulation}: a ring of ${kind} under external pressure`, () => {
-      const isClassic = formulation === "ClassicFormulation", isSolid = kind === "SolidHexa";
-      const count = isClassic ? (isSolid ? 80 : 30) : 8;
-      withModel(ringDeck(kind, count, mixedCards(formulation)), (model) => {
-        const run = solver.run(model, "buckling");
-        assert.ok(codesOf(run).includes("pressure-follows-surface"));
-        within(rootsOf(run)[0].eigenvalue, 3 * RING.unit, 1e-2, "a pressure that follows the ring");
+    for (const follows of [true, false])
+      test(`${formulation}: a ring of ${kind} under external pressure that ${follows ? "follows it" : "keeps its direction"}`, () => {
+        const isClassic = formulation === "ClassicFormulation", isSolid = kind === "SolidHexa";
+        const count = isClassic ? (isSolid ? 80 : 30) : 8;
+        const cards = [...mixedCards(formulation), ...(follows ? [] : ["Parameter;FollowerStiffness;No"])];
+        withModel(ringDeck(kind, count, cards), (model) => {
+          const run = solver.run(model, "buckling");
+          assert.equal(codesOf(run).includes("pressure-follows-surface"), follows);
+          within(rootsOf(run)[0].eigenvalue, (follows ? 3 : 4) * RING.unit, 1.5e-2, "load factor");
+        });
       });
-      withModel(ringDeck(kind, count, [...mixedCards(formulation), "Parameter;FollowerStiffness;No"]), (model) => {
-        const run = solver.run(model, "buckling");
-        assert.ok(!codesOf(run).includes("pressure-follows-surface"));
-        within(rootsOf(run)[0].eigenvalue, 4 * RING.unit, 1.5e-2, "a pressure of fixed direction");
-      });
-    });

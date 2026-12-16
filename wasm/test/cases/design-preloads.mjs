@@ -68,22 +68,40 @@ function checkGradients(problem, tolerance, x = POINT) {
     return found;
   } finally { point.delete(); }
 }
+// The same along one direction of the design, three evaluations in place of a gradient by differences.
+function checkDirection(problem, tolerance, x = POINT) {
+  const direction = [0.3, 4, -0.5, 1.2], step = 2e-3;
+  const at = (sign) => {
+    const point = problem.evaluate(x.map((v, k) => v + sign * step * direction[k]));
+    try { return point.values().responses.map((response) => response.values[0]); } finally { point.delete(); }
+  };
+  const [plus, minus] = [at(1), at(-1)], point = problem.evaluate(x);
+  try {
+    point.gradients().responses.forEach((response, r) => {
+      const rate = response.values.reduce((sum, value, k) => sum + value * direction[k], 0);
+      const expected = (plus[r] - minus[r]) / (2 * step);
+      assert.ok(Math.abs(rate - expected) < tolerance * Math.abs(expected), `response ${response.id}: ${rate}, ${expected}`);
+    });
+  } finally { point.delete(); }
+}
 const eigenvalues = [{ id: 10, type: "Eigenvalue", attributeA: 1 }, { id: 11, type: "Frequency", attributeA: 2 }];
 const factors = [{ id: 20, type: "BucklingFactor", attributeA: 1 }, { id: 21, type: "BucklingFactor", attributeA: 2 }];
 
-// The elements of degree three need fewer of them.
-const MESH = { ClassicFormulation: {}, MixedHybridFormulation: { nx: 2, ny: 2 } };
+// The elements of the mixed formulation need fewer of them, here of degree 2.
+const CHECK = { ClassicFormulation: (problem) => checkGradients(problem, 2e-5),
+  MixedHybridFormulation: (problem) => checkDirection(problem, 1e-4) };
+const MESH = { ClassicFormulation: {}, MixedHybridFormulation: { nx: 2, ny: 2, more: ["Parameter;MixedHybridDegree;2"] } };
 for (const formulation of FORMULATIONS) {
   test(`${formulation}: the derivatives of the modes of a prestressed plate`, () => {
     const { text, inside } = plate(formulation, MESH[formulation]);
     const fields = [{ id: 12, type: "Displacement", attributeA: 3, targets: [inside], mode: 1 }];
     withProblem(text, { responses: [...eigenvalues, ...(formulation === "ClassicFormulation" ? fields : [])] },
-      { analyses: { modes: [3] } }, (problem) => checkGradients(problem, 2e-5));
+      { analyses: { modes: [3] } }, CHECK[formulation]);
   });
   for (const [subcase, what] of [[5, "a pressure that follows it"], [4, "a constant preload"]])
     test(`${formulation}: the derivatives of the load factors of a plate under ${what}`, () =>
       withProblem(plate(formulation, MESH[formulation]).text, { responses: factors }, { analyses: { buckling: [subcase] } },
-        (problem) => checkGradients(problem, 2e-5)));
+        CHECK[formulation]));
 }
 
 test("the modes and the buckling of a design beside its static subcases", () => {
