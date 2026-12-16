@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace oos::elements
 {
@@ -43,9 +44,8 @@ std::string formatValue(double value)
 
 // The information that the warping coefficient of BeamProp `propId` is not used: `value`, its first non-zero CW
 // (`field` 0 for CW(A), 1 for CW(B)). The Beam2 fields SA, SB are the scalar points of the warping DOFs; without
-// them the torsional stiffness of warping is left out, and CW enters the torsion equation only through the warping term
-// E·CW·d⁴θ/dx⁴ (Vlasov's thin-walled beam theory). check() refuses SA and SB, so no Beam2 has the warping DOFs, and
-// CW enters no matrix: the torsion is Saint-Venant's, G·J.
+// them the torsional stiffness of warping is left out: CW enters the torsion equation only through the warping term
+// E·CW·d⁴θ/dx⁴ (Vlasov's thin-walled beam theory), and the torsion is Saint-Venant's, G·J.
 base::Diagnostic ignoredWarping(std::int32_t propId, std::size_t field, double value)
 {
     base::Diagnostic diagnostic;
@@ -60,8 +60,55 @@ base::Diagnostic ignoredWarping(std::int32_t propId, std::size_t field, double v
          " is not used: the warping coefficient acts only through the warping DOFs of a Beam2 (its scalar points "
          "of warping), and a Beam2 without them has none (without them the torsional stiffness due to warping is "
          "not considered), so its torsion is G·J alone; nothing to do (remove the warping coefficients to drop this "
-         "note)"});
+         "note), or give the two warping points of the beams whose ends restrain the warping"});
     return diagnostic;
+}
+
+// The warping points of the element of batch row `row`, whose BeamProp has the coefficients `coefficients`, or the
+// problem of the card: two scalar points, a coefficient, and no pin flag that releases the torsion (the rate of twist
+// of a released end would have no meaning of its own).
+Resolution<BeamWarpingEnds> resolveWarpingEnds(const ElementBatchView& view, std::int64_t row,
+                                               const std::array<std::int32_t, 2>& pointIds,
+                                               std::span<const double> coefficients, const BeamGeometry& geometry)
+{
+    using Result = Resolution<BeamWarpingEnds>;
+    constexpr std::array<const char*, 2> FIELDS{"warpingPointA", "warpingPointB"};
+    BeamWarpingEnds warping;
+    for (std::size_t end = 0; end < 2; ++end)
+    {
+        if (pointIds[end] == 0)
+            return Result::failure(elementProblem(
+                view, row, problem_code::INVALID_FIELD, FIELDS[end],
+                base::concatenate({"expected the warping points of both ends or of none, found Beam2.", FIELDS[end],
+                                   " blank beside Beam2.", FIELDS[1 - end], " ", std::to_string(pointIds[1 - end]),
+                                   "; give a scalar point, constrained where the warping is restrained"})));
+        const std::optional<std::int32_t> point = view.index().points().findScalar(pointIds[end]);
+        if (!point)
+            return Result::failure(elementProblem(
+                view, row, problem_code::MISSING_POINT, FIELDS[end],
+                base::concatenate(
+                    {"expected the ID of a scalar point (its displacement is the rate of twist of the end), "
+                     "found ",
+                     std::to_string(pointIds[end]),
+                     ", which the model does not define as such; define it or correct the card"})));
+        warping.pointRows[end] = *point;
+    }
+    if (coefficients.size() < 2 || coefficients[0] < 0.0 || coefficients[1] < 0.0 ||
+        !(coefficients[0] + coefficients[1] > 0.0))
+        return Result::failure(elementProblem(
+            view, row, problem_code::INVALID_FIELD, FIELDS[0],
+            "expected a BeamProp with positive warping coefficients (BeamProp.warpingCoefficient) for a Beam2 with "
+            "warping points, found none; give the coefficients or remove Beam2.warpingPointA and "
+            "Beam2.warpingPointB"));
+    warping.coefficients = {coefficients[0], coefficients[1]};
+    constexpr std::array<std::size_t, 2> TORSION_DOFS{3, 9};
+    for (std::size_t end = 0; end < 2; ++end)
+        if (geometry.isReleased[TORSION_DOFS[end]])
+            return Result::failure(elementProblem(
+                view, row, problem_code::UNSUPPORTED_FIELD, end == 0 ? "pinFlagsA" : "pinFlagsB",
+                "a pin flag that releases the torsion (4) of a Beam2 with warping points is not supported: remove it, "
+                "or the warping points"));
+    return Result::success(warping);
 }
 
 } // namespace
@@ -108,28 +155,23 @@ Resolution<BeamData> Beam2Element::resolve(const ElementBatchView& view, const C
     if (!geometry)
         return Result::failure(std::move(geometry.problem));
     beam.geometry = *geometry.value;
-    // Warping needs SA and SB > 0, its DOFs the points SA, SB; without them the warping stiffness is left out, which
-    // is what this formulation computes.
-    if (columns.sa[r] != 0 || columns.sb[r] != 0)
-    {
-        const bool isSa = columns.sa[r] != 0;
-        return Result::failure(elementProblem(
-            view, row, problem_code::UNSUPPORTED_FIELD, isSa ? "warpingPointA" : "warpingPointB",
-            base::concatenate({"expected Beam2.warpingPointA and Beam2.warpingPointB blank, found the warping "
-                               "point ",
-                               isSa ? "Beam2.warpingPointA " : "Beam2.warpingPointB ",
-                               std::to_string(isSa ? columns.sa[r] : columns.sb[r]),
-                               "; the warping DOFs of Beam2 are not supported: remove Beam2.warpingPointA and "
-                               "Beam2.warpingPointB (the beam then warps freely and the BeamProp's "
-                               "BeamProp.warpingCoefficient is not used)"})));
-    }
+    const std::array<std::int32_t, 2> warpingPoints{columns.sa[r], columns.sb[r]};
+    const bool hasWarpingPoints = warpingPoints[0] != 0 || warpingPoints[1] != 0;
 
     const std::int32_t propId = columns.properties.propIds[r];
     if (columns.properties.valid.isValid(row))
     {
         const std::string_view type = columns.properties.types[row];
         if (type == "BeamShapeProp")
+        {
+            if (hasWarpingPoints)
+                return Result::failure(elementProblem(
+                    view, row, problem_code::UNSUPPORTED_FIELD, "warpingPointA",
+                    base::concatenate({"expected a BeamProp for a Beam2 with warping points, found the BeamShapeProp ",
+                                       std::to_string(propId),
+                                       "; give the section as a BeamProp with its warping coefficients"})));
             return resolveBeaml(view, columns, row, std::move(beam));
+        }
         if (type == "BeamLumpedAreaProp")
             return Result::failure(elementProblem(
                 view, row, problem_code::UNSUPPORTED_FIELD, "propId",
@@ -147,8 +189,8 @@ Resolution<BeamData> Beam2Element::resolve(const ElementBatchView& view, const C
         std::array<const char*, 4> fields;
         const char* what;
     };
-    // CW(A), CW(B) are not refused: without SA and SB (refused above) they are not used (ignoredWarping, reported by
-    // check() once per BeamProp).
+    // CW(A), CW(B) are not refused: without SA and SB they are not used (ignoredWarping, reported by check() once per
+    // BeamProp).
     const std::array<Refused, 2> refusedFields{{
         {&columns.s,
          {"BeamProp.shearRelief1", "BeamProp.shearRelief2", "", ""},
@@ -262,6 +304,14 @@ Resolution<BeamData> Beam2Element::resolve(const ElementBatchView& view, const C
                            base::concatenate({"BeamProp ", std::to_string(propId), ": ", problem->message})));
     if (!hasStablePinFlags(beam))
         return Result::failure(unstablePinFlags(view, row, beam.geometry));
+    if (hasWarpingPoints)
+    {
+        Resolution<BeamWarpingEnds> warping =
+            resolveWarpingEnds(view, row, warpingPoints, columns.cw[p], beam.geometry);
+        if (!warping)
+            return Result::failure(std::move(warping.problem));
+        beam.warping = *warping.value;
+    }
     return Result::success(beam);
 }
 
@@ -297,12 +347,19 @@ void Beam2Element::check(const ElementBatchView& view, base::DiagnosticSink& sin
 {
     const Columns columns(view);
     checkEveryRow(view, sink, [&](std::int64_t row) { return resolve(view, columns, row); });
-    // One information per BeamProp whose CW is given (ignoredWarping), in the order of the BeamProp table: whatever
-    // Beam2 uses it, CW enters no computation, and a note per element would repeat it for every beam of a section.
+    // One information per BeamProp whose CW no Beam2 uses (ignoredWarping), in the order of the BeamProp table: a note
+    // per element would repeat it for every beam of a section.
     if (columns.properties.table == nullptr)
         return;
+    std::vector<std::int32_t> warpingProps; // bounded by the elements with warping points
+    for (std::size_t r = 0; r < columns.sa.size(); ++r)
+        if (columns.sa[r] != 0 && columns.sb[r] != 0)
+            warpingProps.push_back(columns.properties.propIds[r]);
+    std::sort(warpingProps.begin(), warpingProps.end());
     for (std::size_t p = 0; p < columns.properties.tableIds.size(); ++p)
     {
+        if (std::binary_search(warpingProps.begin(), warpingProps.end(), columns.properties.tableIds[p]))
+            continue;
         const std::span<const double> cw = columns.cw[static_cast<std::int64_t>(p)];
         if (const std::optional<std::size_t> index = firstNonZero(cw))
             sink.report(ignoredWarping(columns.properties.tableIds[p], *index, cw[*index]));

@@ -5,11 +5,13 @@
 #include "oos/elements/bars_beams/BeamLineLoad.hpp"
 #include "oos/elements/bars_beams/BeamMass.hpp"
 #include "oos/elements/bars_beams/BeamSection.hpp"
+#include "oos/elements/bars_beams/BeamWarping.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/IsotropicMaterial.hpp"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -24,6 +26,7 @@ namespace oos::elements
 // - BeamSection: the section along the length;
 // - BeamFlexibility: the end stiffness and the fixed-end loads (flexibility method, shear flexibility);
 // - PinRelease: the condensation of the pin flags;
+// - BeamWarping: the torsion of a Beam2 with warping points, in place of G·J alone;
 // - BeamMass: lumped and coupled mass;
 // - BeamLineLoad: BeamDistributedLoad in the element system;
 // - BeamResponse: the end forces and the stress resultants along the element from the displacements.
@@ -36,6 +39,14 @@ struct BeamData
     BeamGeometry geometry;
     BeamSection section;
     IsotropicMaterial material;
+    // A Beam2 with its two warping points; its torsion is then that of BeamWarpingTorsion, and none of its pin flags
+    // releases the torsion (Beam2Element).
+    std::optional<BeamWarpingEnds> warping;
+
+    [[nodiscard]] BeamWarpingTorsion warpingTorsion() const
+    {
+        return BeamWarpingTorsion(section, material, geometry.length, warping.value().coefficients);
+    }
 };
 
 // The problem of a bar or beam that its geometry and section allow but its stiffness does not: pin flags on DOFs
@@ -45,8 +56,13 @@ struct BeamData
 [[nodiscard]] base::Diagnostic unstablePinFlags(const ElementBatchView& view, std::int64_t row,
                                                 const BeamGeometry& geometry);
 
-// The stiffness over the grid DOFs (pin flags condensed, offsets and CD systems applied).
+// The stiffness over the grid DOFs (pin flags condensed, offsets and CD systems applied), the torsion of a beam with
+// warping points left to beamWarpingStiffness().
 [[nodiscard]] base::MatN<12> beamStiffness(const BeamData& beam);
+// The DOFs of a beam with warping points: those of its grid points, then its two scalar points.
+[[nodiscard]] std::array<ElementDof, 14> beamWarpingDofs(const BeamData& beam);
+// Its stiffness over them: beamStiffness() with the torsion of G·J alone replaced by that of BeamWarpingTorsion.
+[[nodiscard]] base::MatN<14> beamWarpingStiffness(const BeamData& beam);
 // The mass over the grid DOFs; `addedMassPerLength` is the NSM cards' share (MassOptions); a Beam2 carries the
 // torsional inertia of its section, a Bar2 does not (BeamMass.hpp). The mass of the element between its end points
 // (the offset ends), carried to the grid points through the offsets when `isMassOnOffsets` (ModelParams
@@ -72,6 +88,11 @@ void appendBeamStiffness(ElementRange range, ElementMatrixBlock& block, Resolve&
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const BeamData beam = resolve(row);
+        if (beam.warping)
+        {
+            block.append(row, beamWarpingDofs(beam), beamWarpingStiffness(beam).values);
+            continue;
+        }
         const std::array<ElementDof, 12> dofs = beam.geometry.dofs();
         const base::MatN<12> stiffness = beamStiffness(beam);
         block.append(row, dofs, stiffness.values);

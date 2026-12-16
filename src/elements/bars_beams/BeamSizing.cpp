@@ -229,8 +229,8 @@ Matrix<12> Kernel::differential(std::span<const double> grid, const FreeStrains&
         const double position = BEAM_PRELOAD_STATIONS[station];
         const Station section = at(position);
         if (section.area.value > 0.0)
-            forces.wagner[station] = wagnerResultant(forces, position, section.area, section.inertia1,
-                                                     section.inertia2, section.neutral);
+            forces.wagner[station] =
+                wagnerResultant(forces, position, section.area, section.inertia1, section.inertia2, section.neutral);
     }
     const auto unit = beamEndDifferentialStiffness(1.0, m_beam.geometry.length);
     Matrix<12> result;

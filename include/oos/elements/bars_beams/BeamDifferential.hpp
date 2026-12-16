@@ -35,7 +35,9 @@ namespace oos::elements
 // Modelling choices of this formulation: the resultants are those of the element's ends without the line loads between
 // them (the moments linear, the other resultants constant along the element), so they converge with the mesh under a
 // distributed load; the shear flexibility gives no differential stiffness; the torsional stiffness it acts against is
-// G·J alone, without the warping of an open section, whose torsional buckling load is then a lower bound.
+// G·J alone, without the warping of an open section, whose torsional buckling load is then a lower bound, unless the
+// Beam2 has warping points (BeamWarping.hpp): the twist is taken linear between the ends here in both cases, so the
+// torsional buckling loads of a beam with warping points converge with the mesh.
 [[nodiscard]] base::MatN<12> beamEndDifferentialStiffness(double axialForce, double length);
 // That of every resultant of the preload, from the end forces of the element (BeamResponse, without line loads).
 [[nodiscard]] base::MatN<12> beamEndDifferentialStiffness(const BeamSection& section, double length,

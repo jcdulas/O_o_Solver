@@ -59,6 +59,7 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Plane and axisymmetric loads](../wasm/test/cases/plane-loads.mjs) | Thermal loads free and held, a thick cylinder under a pressure and a temperature |
 | [Solid materials](../wasm/test/cases/solid-materials.mjs) | The orthotropic solid material against Hooke's law |
 | [Mesh error](../wasm/test/cases/mesh-error.mjs) | The estimate of the mesh error against the error of the stresses of a thick cylinder |
+| [Warping of beams](../wasm/test/cases/beam-warping.mjs) | The twist, the warping torque and the buckling loads of an I section with restrained warping |
 | [Transition solids](../wasm/test/cases/transition-solids.mjs) | The solids with some of their mid-side grid points |
 | [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |

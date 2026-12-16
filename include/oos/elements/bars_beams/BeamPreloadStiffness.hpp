@@ -103,7 +103,8 @@ void addBeamPreloadStiffness(Matrix& k, const BeamPreloadForces<Scalar>& forces,
     for (std::size_t station = 0; station < BEAM_PRELOAD_STATIONS.size(); ++station)
     {
         const double s = BEAM_PRELOAD_STATIONS[station];
-        const double half = 0.5 * (0.5 * l); // ½ of the second variation's pair of terms, times the weight of the station
+        const double half =
+            0.5 * (0.5 * l); // ½ of the second variation's pair of terms, times the weight of the station
         const std::array<double, 4> slope{(-6.0 * s + 6.0 * s * s) / l, 1.0 - 4.0 * s + 3.0 * s * s,
                                           (6.0 * s - 6.0 * s * s) / l, -2.0 * s + 3.0 * s * s};
         const std::array<double, 4> curvature{(-6.0 + 12.0 * s) / (l * l), (-4.0 + 6.0 * s) / l,

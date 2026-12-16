@@ -85,7 +85,7 @@ bool beamDirection(const BeamData& beam, const ElementBatchView& view, std::int6
                     const DesignedField& field, Direction& into)
 {
     if (field.column == "warpingCoefficient")
-        return true; // This formulation has no warping DOFs.
+        return true; // It enters a beam with warping points only, whose derivatives are differenced.
     if (field.column == "shearFactor")
         return shearDirection(beam, field, into);
     if ((field.column == "neutralAxis" || field.column == "nsmCenter") && field.item >= 0 && field.item < 4)

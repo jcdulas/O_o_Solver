@@ -56,6 +56,15 @@ BeamResponse::BeamResponse(const BeamData& beam, const NodalDisplacements& displ
     for (std::size_t i = 0; i < 12; ++i)
         grid[i] = displacements.valueAt(dofs[i]);
     m_endForces = BeamEndForces(beam, loads, freeStrains).of(grid);
+    if (!beam.warping)
+        return;
+    const std::array<double, 12> ends = beam.geometry.endTransform() * grid;
+    m_twist = {ends[3], displacements.valueAt(ElementDof::scalar(beam.warping->pointRows[0])), ends[9],
+               displacements.valueAt(ElementDof::scalar(beam.warping->pointRows[1]))};
+    m_torsion.emplace(beam.warpingTorsion());
+    const std::array<double, 4> torsionForces = m_torsion->endForces(m_twist);
+    m_endForces[3] = torsionForces[0];
+    m_endForces[9] = torsionForces[2];
 }
 
 BeamResponse::BeamResponse(const BeamData& beam, const std::array<double, 12>& endForces,
@@ -78,6 +87,8 @@ BeamForces BeamResponse::forcesAt(double x) const
     forces.shear1 = force[1];
     forces.shear2 = force[2];
     forces.torque = moment[0];
+    if (m_torsion)
+        forces.warpingTorque = forces.torque - m_torsion->saintVenantTorque(x / length, m_twist);
     forces.moment1 = moment[2];
     forces.moment2 = -moment[1];
     // The bending moments about the neutral axis (M1, M2 at the neutral axis, V1, V2 and the

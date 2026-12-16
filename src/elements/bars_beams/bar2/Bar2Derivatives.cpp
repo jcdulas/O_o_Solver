@@ -1,5 +1,5 @@
-#include "oos/elements/bars_beams/BeamFieldDerivatives.hpp"
 #include "oos/elements/bars_beams/BarTorsionalInertia.hpp"
+#include "oos/elements/bars_beams/BeamFieldDerivatives.hpp"
 #include "oos/elements/bars_beams/bar2/Bar2Element.hpp"
 
 namespace oos::elements
@@ -73,8 +73,8 @@ bool Bar2Element::massFieldDerivative(const ElementBatchView& view, std::int64_t
 {
     if (!designFieldUse(field).changesMass) return true;
     const Columns columns(view);
-    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, field, nullptr,
-                                      options, barTorsionalInertiaOf(view.snapshot()), block);
+    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, field, nullptr, options,
+                                      barTorsionalInertiaOf(view.snapshot()), block);
 }
 
 bool Bar2Element::massFieldSecondDerivative(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
@@ -82,8 +82,8 @@ bool Bar2Element::massFieldSecondDerivative(const ElementBatchView& view, std::i
 {
     if (!designFieldUse(field).changesMass) return true;
     const Columns columns(view);
-    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, field, &field,
-                                      options, barTorsionalInertiaOf(view.snapshot()), block);
+    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, field, &field, options,
+                                      barTorsionalInertiaOf(view.snapshot()), block);
 }
 
 bool Bar2Element::massFieldMixedDerivative(const ElementBatchView& view, std::int64_t row,
@@ -92,8 +92,8 @@ bool Bar2Element::massFieldMixedDerivative(const ElementBatchView& view, std::in
 {
     if (!designFieldUse(first).changesMass || !designFieldUse(second).changesMass) return true;
     const Columns columns(view);
-    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, first, &second,
-                                      options, barTorsionalInertiaOf(view.snapshot()), block);
+    return BeamFieldDerivatives::mass(resolve(view, columns, row).required(), view, row, first, &second, options,
+                                      barTorsionalInertiaOf(view.snapshot()), block);
 }
 
 bool Bar2Element::recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,

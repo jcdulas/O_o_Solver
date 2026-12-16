@@ -21,7 +21,7 @@
 // Facets: stiffness, mass (lumped and coupled with ρ·A(x) + NSM(x) and the NSM cards), loads (BeamDistributedLoad),
 // recovery at the stations (end A, the intermediate stations whose SO is not NO, end B; one row per station with the
 // grid point ID at the ends, 0 between, the station number as the layer and X/XB as the position): forces (bending
-// moments, shears, axial force, total torque, warping torque 0) and stresses (the longitudinal stresses at C, D, E, F —
+// moments, shears, axial force, total torque, warping torque) and stresses (the longitudinal stresses at C, D, E, F —
 // axial plus bending — their maximum and minimum and the margins of safety). Thermal loads (BeamThermal, as Bar2). The
 // differential stiffness (BeamDifferential) and design derivatives (Beam2Derivatives.cpp).
 //
@@ -32,15 +32,21 @@
 // hypotheses there); the recovery points of the card are from the shear centre, those of a BeamStation from its
 // neutral axis.
 //
-// Not supported, refused by check() with a diagnostic (code unsupported-field): warping (SA or SB given: the warping
-// DOFs); the shear relief of taper S1, S2 not 0; the non-structural mass inertia NSI not 0; a BeamLumpedAreaProp; a
-// BeamShapeProp without a sections table (as the Bar2's BarShapeProp); a material other than IsoMat; OFFT with E or
-// an old numeric code. Other problems as Bar2.
+// The warping: SA and SB, two scalar points, hold the rate of twist dθ/dx of ends A and B, with the coefficients CW(A),
+// CW(B) of the BeamProp (linear between them). The torsion is then that of a thin-walled beam (BeamWarpingTorsion) in
+// place of G·J/L; a constrained point restrains the warping, a point shared by two collinear beams makes it continuous,
+// a free one leaves it free. The warping torque is in the forces; the normal stresses of the warping are not in the
+// stresses (the card does not give their distribution over the section); the warping adds no mass. Refused with warping
+// points: one end alone, a grid point, a BeamShapeProp, a pin flag 4, a distributed torque.
 //
-// Taken and not used: the warping coefficients CW(A), CW(B) of a BeamProp. Without SA and SB a Beam2 has no warping
-// DOF, and the input format then leaves the torsional stiffness of warping out, so CW enters no matrix and the torsion
-// is G·J alone (free warping: the warping torque of the recovery is 0). check() reports one information per BeamProp
-// with a CW (code ignored-field, the PID and the field), and a designed CW changes nothing (designFieldUse).
+// Not supported, refused by check() with a diagnostic (code unsupported-field): the shear relief of taper S1, S2 not 0;
+// the non-structural mass inertia NSI not 0; a BeamLumpedAreaProp; a BeamShapeProp without a sections table (as the
+// Bar2's BarShapeProp); a material other than IsoMat; OFFT with E or an old numeric code. Other problems as Bar2.
+//
+// Taken and not used: the warping coefficients CW(A), CW(B) of a BeamProp on a Beam2 without SA and SB. It has no
+// warping DOF, and the input format then leaves the torsional stiffness of warping out, so CW enters no matrix and the
+// torsion is G·J alone (free warping: the warping torque of the recovery is 0). check() reports one information per
+// BeamProp with a CW (code ignored-field, the PID and the field) that no Beam2 uses.
 //
 // A BeamShapeProp (a section type of the standard section library, its dimensions at end A and at up to nine stations
 // and end B, and NSM per station) is read from the sections table of the snapshot (bars_beams/TabulatedSection): one

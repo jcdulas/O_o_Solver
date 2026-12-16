@@ -24,6 +24,9 @@ struct Directions
 std::optional<Directions> directionsOf(const BeamData& beam, const ElementBatchView& view, std::int64_t row,
                                        const DesignedField& field, const DesignedField* other)
 {
+    // The closed forms below are those of the torsion G·J: a beam with warping points is differenced.
+    if (beam.warping)
+        return std::nullopt;
     auto a = beam_sizing::directionOf(beam, view, row, field);
     auto b = other ? beam_sizing::directionOf(beam, view, row, *other) : beam_sizing::zeroDirection(beam);
     if (!a || !b)

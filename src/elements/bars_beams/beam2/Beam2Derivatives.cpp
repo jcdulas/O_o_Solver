@@ -14,11 +14,11 @@ FieldUse Beam2Element::designFieldUse(const DesignedField& field) const
         use.changesDistributedLoads = true;
         return use;
     }
-    // BeamProp: the section properties of the stations enter every computation; NSM the mass only; CW(A), CW(B) none
-    // (no Beam2 has the warping DOFs SA, SB: Beam2Element.hpp).
+    // BeamProp: the section properties of the stations enter every computation; NSM the mass only; CW(A), CW(B)
+    // the stiffness and the recovery of a Beam2 with warping points (nothing without them: Beam2Element.hpp).
     if (field.card == "BeamProp" && field.column == "stationSection" && field.item >= 0 && field.item % 6 == 5)
         return FieldUse::massOnly();
-    return findFieldUse(field, {{"BeamProp", "warpingCoefficient", FieldUse::none()},
+    return findFieldUse(field, {{"BeamProp", "warpingCoefficient", FieldUse::stiffnessAndRecovery()},
                                 {"BeamProp", "stationStress", FieldUse::recoveryOnly()},
                                 {"BeamProp", "nsmCenter", FieldUse::massOnly()}});
 }

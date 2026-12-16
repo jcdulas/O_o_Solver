@@ -52,7 +52,8 @@ their own unused point fields have zero derivative. Neutral-axis movement also c
 from that axis. The mass-centre fields enter mass alone.
 
 Explicit Poisson ratio has no mechanical effect in this beam formulation when E and G are both specified.
-Structural damping and warping coefficients also have known zero mechanical rates in the supported formulation.
+Structural damping has a known zero mechanical rate. The warping coefficients have one on a `Beam2` without warping
+points; every derivative of a `Beam2` with [warping points](beam-warping.md) is differenced.
 Derived isotropic defaults, such as a blank G computed from E and Poisson ratio, retain the existing numerical
 chain rule. A material's summary-table copy and its card-table entry are recognized as the same independent field;
 they no longer disable an otherwise available analytic derivative.

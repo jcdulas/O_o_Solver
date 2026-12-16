@@ -502,7 +502,7 @@ These are properties of the formulation; the port reproduces them and does not t
 | WA, WB, OFFT | end offsets of the axis |
 | PA, PB (pin flags) | on a line alone: the released components of an end take an unknown of their own (an entity of the end) instead of the grid point's; on a line on a shell edge, refused (`unsupported-field`): the line has no displacement of its own there (not in the reference) |
 | BarProp C, D, E, F points | stress recovery points (section 10) |
-| BeamShapeProp, warping (SA, SB) | refused, as in `ClassicFormulation` |
+| BeamShapeProp, warping (SA, SB) | refused (`ClassicFormulation` takes both, not together) |
 
 ### 4.3 Solids
 

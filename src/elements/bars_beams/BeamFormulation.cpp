@@ -4,6 +4,7 @@
 #include "oos/elements/bars_beams/BeamFlexibility.hpp"
 #include "oos/elements/bars_beams/PinRelease.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 #include <variant>
@@ -64,6 +65,49 @@ base::MatN<12> beamStiffness(const BeamData& beam)
         endStiffness = release->condensedStiffness();
     }
     return symmetricCongruence(endStiffness, beam.geometry.endTransform());
+}
+
+std::array<ElementDof, 14> beamWarpingDofs(const BeamData& beam)
+{
+    std::array<ElementDof, 14> dofs;
+    const std::array<ElementDof, 12> gridDofs = beam.geometry.dofs();
+    std::copy(gridDofs.begin(), gridDofs.end(), dofs.begin());
+    for (std::size_t end = 0; end < 2; ++end)
+        dofs[12 + end] = ElementDof::scalar(beam.warping.value().pointRows[end]);
+    return dofs;
+}
+
+base::MatN<14> beamWarpingStiffness(const BeamData& beam)
+{
+    // K_w over [θ_A, θ'_A, θ_B, θ'_B], less the torsion G·J/L beamStiffness() has between θ_A and θ_B (the component T
+    // of the natural stiffness: the torsion is not coupled to the other components).
+    constexpr std::size_t TORQUE = 3;
+    base::MatN<4> torsion = beam.warpingTorsion().stiffness();
+    const double saintVenant =
+        BeamFlexibility(beam.section, beam.material, beam.geometry.length).naturalStiffness()(TORQUE, TORQUE);
+    torsion(0, 0) -= saintVenant;
+    torsion(2, 2) -= saintVenant;
+    torsion(0, 2) += saintVenant;
+    torsion(2, 0) += saintVenant;
+    // The twist of each end from the grid DOFs (the rows θx of T); the rates of twist are the scalar points.
+    const base::MatN<12> ends = beam.geometry.endTransform();
+    base::MatN<4, 14> map;
+    for (std::size_t j = 0; j < 12; ++j)
+    {
+        map(0, j) = ends(3, j);
+        map(2, j) = ends(9, j);
+    }
+    map(1, 12) = 1.0;
+    map(3, 13) = 1.0;
+    base::MatN<14> stiffness = base::congruence(torsion, map);
+    const base::MatN<12> others = beamStiffness(beam);
+    for (std::size_t i = 0; i < 12; ++i)
+        for (std::size_t j = 0; j < 12; ++j)
+            stiffness(i, j) += others(i, j);
+    for (std::size_t i = 0; i < 14; ++i)
+        for (std::size_t j = i + 1; j < 14; ++j)
+            stiffness(i, j) = stiffness(j, i) = 0.5 * (stiffness(i, j) + stiffness(j, i));
+    return stiffness;
 }
 
 base::MatN<12> beamGridMass(const BeamData& beam, double addedMassPerLength, MassFormulation formulation,

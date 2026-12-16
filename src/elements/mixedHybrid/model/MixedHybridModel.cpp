@@ -136,6 +136,14 @@ void readBeams(const ElementBatchView& view, std::vector<MixedLine>& lines, std:
         }
         const BeamData& beam = *resolved.value;
         const std::int32_t id = view.elementId(row);
+        if (beam.warping)
+        {
+            problems.emplace_back(row, elementDiagnostic(card, id, "unsupported-field", "warpingPointA",
+                                                         "the warping points of a Beam2 are not supported by "
+                                                         "MixedHybridFormulation: remove them, or solve the model with "
+                                                         "ClassicFormulation"));
+            continue;
+        }
         std::variant<LineSection, std::string> section = beamSection(beam);
         if (const std::string* message = std::get_if<std::string>(&section))
         {

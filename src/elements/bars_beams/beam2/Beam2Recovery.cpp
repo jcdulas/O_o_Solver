@@ -76,7 +76,8 @@ std::vector<std::string> Beam2Element::outputColumns(ElementOutput output) const
 
 // One row per station of output: end A, the intermediate stations whose SO is not NO, end B. The forces at a station
 // come from the equilibrium of the part between end A and the station (BeamResponse); the stresses use the section of
-// the station. Without warping the warping torque is 0 and the total torque is the Saint-Venant torque.
+// the station. Without warping points the warping torque is 0 and the total torque is the Saint-Venant torque; the
+// stresses never include those of the warping, whose distribution over the section the card does not give.
 //
 // The margins of safety (in tension and compression) of a Beam2 are written at one station only, the station of the
 // larger stress, the larger of |SMAX| and |SMIN| (the first station on a tie), and are undefined at the others
@@ -126,8 +127,8 @@ void Beam2Element::appendForcesRows(const ElementBatchView& view, std::int64_t r
         const BeamForces forces = forcesAt(station.position * beam.geometry.length);
         if (output == ElementOutput::Forces)
         {
-            const std::array<double, 7> values{
-                forces.moment1, forces.moment2, forces.shear1, forces.shear2, forces.axial, forces.torque, 0.0};
+            const std::array<double, 7> values{forces.moment1, forces.moment2, forces.shear1,       forces.shear2,
+                                               forces.axial,   forces.torque,  forces.warpingTorque};
             block.append(row, view.elementId(row), place, values);
             continue;
         }
@@ -180,6 +181,8 @@ bool Beam2Element::recoverySlopesOfOutputs(const ElementBatchView& view, std::in
     }
     const Columns columns(view);
     const BeamData beam = resolve(view, columns, row).required();
+    if (beam.warping)
+        return false; // two more DOFs: by recoveries at unit displacements
     const BeamEndForces endForces(beam, {});
     const std::array<ElementDof, 12> dofs = beam.geometry.dofs();
     // The rows of every output at rest, then at each unit displacement, one after the other in one block per output.
@@ -232,6 +235,8 @@ bool Beam2Element::recoverAtUnitDisplacements(const ElementBatchView& view, std:
     requireOutput(output);
     const Columns columns(view);
     const BeamData beam = resolve(view, columns, row).required();
+    if (beam.warping)
+        return false;
     const BeamEndForces endForces(beam, {});
     const std::array<ElementDof, 12> elementDofs = beam.geometry.dofs();
     dofs.assign(elementDofs.begin(), elementDofs.end());

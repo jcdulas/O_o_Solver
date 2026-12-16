@@ -29,6 +29,9 @@ struct BeamForces
     double shear2 = 0.0;
     double axial = 0.0;
     double torque = 0.0;
+    // The part of the torque carried by the restrained warping (BeamWarpingTorsion); 0 without warping points, the
+    // torque being then that of Saint-Venant.
+    double warpingTorque = 0.0;
 };
 
 // The end forces of one bar or beam as a function of the displacements of its grid points (over
@@ -58,6 +61,8 @@ private:
 // of loads between its ends):
 //
 // - end DOFs d = T·g (pin flags: the released DOFs from PinRelease::completeDisplacements);
+// - with warping points (a Beam2), the torques of the ends from the twists and the rates of twist of the two ends
+//   (BeamWarpingTorsion), no load between them entering the torsion (checkBeamLineLoads);
 // - end forces, the forces the grid points exert on the element, f_e = K·d − f (f the equivalent loads of
 //   BeamFlexibility, so that a loaded element gives its exact end moments, plus K·d_T, the load of the
 //   free thermal deformation of a subcase with a thermal load: BeamThermal);
@@ -84,6 +89,9 @@ private:
     const BeamData* m_beam;
     std::span<const BeamLineLoad> m_loads;
     std::array<double, 12> m_endForces{};
+    // With warping points: the torsion of the beam and its end values [θ_A, θ'_A, θ_B, θ'_B].
+    std::optional<BeamWarpingTorsion> m_torsion;
+    std::array<double, 4> m_twist{};
 };
 
 // The bending stresses at the recovery points C, D, E, F of a station: σ = E·(−y·χz + z·χy) with the curvatures of
