@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(oos VERSION 0.7.0 LANGUAGES CXX)
+project(oos VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,7 +58,7 @@ endif()
 
 option(OOS_WITH_MODEL "Build the native modelFromDeck bridge" OFF)
 if(OOS_WITH_MODEL AND NOT TARGET oor::core)
-    find_package(oo-model 0.4.0 CONFIG REQUIRED)
+    find_package(oo-model 0.5.0 CONFIG REQUIRED)
 endif()
 add_subdirectory(src)
 if(OOS_WITH_MODEL)

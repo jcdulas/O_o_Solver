@@ -7,9 +7,9 @@ orphan: true
 The defects found in O_o_Solver by comparing it with code_aster and with closed forms in linear statics (SOL 101),
 normal modes (SOL 103) and linear buckling (SOL 105), and the features worth adding, in the order proposed to do them.
 
-Status: every item of the two parts is done (December 2026), in the sources that follow version 0.7.0. The sections
-from [Basis of the plan](#basis-of-the-plan) on are the proposal as it was written; this first section says what came
-out of it.
+Status: every item of the two parts is done (December 2026) and released in version 0.8.0. The sections from
+[Basis of the plan](#basis-of-the-plan) on are the proposal as it was written; this first section says what came out
+of it.
 
 ## What was done
 
@@ -81,7 +81,7 @@ A second round took the points this plan had left open:
 
 ### What changes in the results of existing models
 
-A new minor version is proposed, with this list in its notes:
+From version 0.7.0 to version 0.8.0:
 
 - buckling factors of models whose bars or beams carry moments, shear forces or torque, or have offsets; of models whose
   shells or solids carry stresses that vary inside an element; and of models under pressure, unless
