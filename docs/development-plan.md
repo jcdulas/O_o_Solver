@@ -7,7 +7,72 @@ orphan: true
 The defects found in O_o_Solver by comparing it with code_aster and with closed forms in linear statics (SOL 101),
 normal modes (SOL 103) and linear buckling (SOL 105), and the features worth adding, in the order proposed to do them.
 
-Status: proposal of December 2026. Nothing listed here is done yet.
+Status: every item of the two parts is done (December 2026), in the sources that follow version 0.7.0. The sections
+from [Basis of the plan](#basis-of-the-plan) on are the proposal as it was written; this first section says what came
+out of it.
+
+## What was done
+
+| Item | Result | Checked by |
+| --- | --- | --- |
+| 1.1 | Not needed: lot 3 was done with it | |
+| 1.2 to 1.7 | The messages of [comparing solvers](comparing-solvers.md#what-a-run-tells); the parameter `Bar2TorsionalInertia` gives a `Bar2` the inertia of its section about its axis | [run messages](../wasm/test/cases/run-messages.mjs) |
+| 2.1 | An **eight**-point rule with positive weights for the stiffness of the ten-node tetrahedron | Positive eigenvalues up to $\nu = 0.4999$ with curved edges |
+| 2.2 | The modal effective masses and the grid point weight in Python | Python smoke tests |
+| 3.1 to 3.3 | Every force of the preload in the differential stiffness of bars and beams, in both formulations, with its derivatives | Lateral buckling under a tip force, under a uniform moment and of a right-angle frame within 0.5 % of the closed forms ([preload stiffness](../wasm/test/cases/preload-stiffness.mjs)) |
+| 4.1 to 4.3 | The stresses of the integration points in the differential stiffness of shells and solids, with its derivatives | A beam in bending with one element through its depth within 7 % of the critical moment |
+| 5.1, 5.2 | Modes and buckling about the state of a static subcase, on both paths ([preloads](preloads.md)) | Strings, beams, plates and columns against closed forms ([prestress](../wasm/test/cases/prestress.mjs)) |
+| 5.3 | The load stiffness of the pressures that follow their surface, in buckling and in prestressed modes | A ring under an external pressure: $3EI/R^3$, and $4EI/R^3$ when the pressure keeps its direction |
+| 5.4 | The differential stiffness of the offsets of bars and beams under every `OffsetDefinition` | A column loaded through an offset |
+| 5.5 | The materials at the temperature of each element | A bar with a temperature gradient |
+| 6.1 | Thermal loads of the plane and axisymmetric elements, tractions on the sides of the axisymmetric ones | A thick cylinder ([plane loads](../wasm/test/cases/plane-loads.mjs)) |
+| 6.2 | `OrthoMat3D`, in both formulations | Hooke's law ([solid materials](../wasm/test/cases/solid-materials.mjs)) |
+| 6.3 | The thermal expansion of the rigid elements, in statics on the full path | A free structure without stress |
+| 6.4 | Solids with any of their mid-side nodes | A pulled bar ([transition solids](../wasm/test/cases/transition-solids.mjs)) |
+| 6.5 | An [estimate of the mesh error](grid-point-stresses.md#the-error-of-the-mesh) per element and per subcase | The error of the stresses of a thick cylinder |
+| 6.6 | Less memory in normal modes and buckling (below) | [Memory estimate benchmark](benchmarks/memory-estimate/results.md) |
+| 6.7 | The [warping of `Beam2`](beam-warping.md) | Twist, warping torque and buckling loads of an I section ([beam warping](../wasm/test/cases/beam-warping.mjs)) |
+
+### Where the work departed from the proposal
+
+- **2.1.** The four-point rule is positive, but exact for the degree 2 only, and the patch test of an element with curved
+  edges needs the degree 3. The rule taken has eight points of positive weights and that degree.
+- **3.1.** The first factor of the 3D frame is 9.02, not the 8.7 of code_aster, whose beams leave the torque of the
+  preload out of their differential stiffness. Without that term O_o_Solver gives its value.
+- **6.6.** The profile showed that the basis of the eigenvalue solver was held during the factorisation, where nothing
+  reads it, and that the store of the eigenvectors was five times too large for ten modes. Both are now held when they
+  are used. Ten modes of the plate of a million degrees of freedom take 5.1 GB instead of 6.0 GB on the same machine,
+  in the same time, with the same results; the smallest memory they run in went from 5.3 to 4.6 GB (estimates). More
+  than half of what is left is the factor itself: going further asks for a compressed
+  (low-rank) factor, a project of its own.
+
+### Defects found on the way, corrected
+
+- The eigenvalue solver could give a spurious load factor for a buckling problem whose two matrices are indefinite.
+- From Python, a material with temperature tables was read without them and without a word. The tables are now read, and
+  a model that has them without their data is refused.
+
+### What changes in the results of existing models
+
+A new minor version is proposed, with this list in its notes:
+
+- buckling factors of models whose bars or beams carry moments, shear forces or torque, or have offsets; of models whose
+  shells or solids carry stresses that vary inside an element; and of models under pressure, unless
+  `Parameter;FollowerStiffness;No` keeps its direction;
+- normal modes of a model whose subcase selects a static subcase: its prestress was ignored;
+- statics, modes and buckling of the ten-node tetrahedra with curved edges;
+- `IsoMatTemperature` materials of a structure whose temperature varies: each element takes its own.
+
+### What remains
+
+| Subject | State |
+| --- | --- |
+| Softening of a rotating structure ($-\omega^2 M$ in prestressed modes) | Not done: the stiffening of the rotation is taken, not this term |
+| Design derivatives of a prestress, of a constant preload and of the load stiffness of a pressure | Refused with a message, or the pressure keeps its direction, said |
+| Expansion of the rigid elements on the condensed path, in a trim and in a design | Refused with a message |
+| Pressures on the edges of the plane elements | No record of the model gives them |
+| Stresses of the warping of a beam | The property does not describe their distribution over the section |
+| A compressed factor, for the memory of the largest models | Not started |
 
 ## Basis of the plan
 
