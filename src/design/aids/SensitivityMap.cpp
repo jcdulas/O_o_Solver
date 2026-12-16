@@ -560,16 +560,36 @@ private:
                                        family.computeMass(view, {row, row + 1}, options, block);
                                    });
             };
-            const auto differentialOf = [&](const elements::NodalDisplacements& preload)
+            // (a field moves no grid point: the load stiffness of the pressures does not change)
+            const elements::FieldUse use = family.designFieldUse(designed);
+            const auto differentialOf = [&](std::int32_t preload)
             {
-                return differenced(elements::EntityLayout::Kind::Static,
-                                   [&](const elements::ElementBatchView& view, elements::ElementMatrixBlock& block) {
-                                       family.computeDifferentialStiffness(view, {row, row + 1}, preload, block);
-                                   });
+                const assembly::PreloadState& state = m_preloadStates.at(preload);
+                const elements::NodalDisplacements displacements = state.onElements(m_dofMap).displacements;
+                std::vector<ElementMatrixDerivative> matrices; // at most two
+                if ((use.changesStiffness || use.changesLoads) && family.facets().has(elements::Facet::Differential) &&
+                    !family.isDifferentiallyInert())
+                    matrices.push_back(differenced(
+                        elements::EntityLayout::Kind::Static,
+                        [&](const elements::ElementBatchView& view, elements::ElementMatrixBlock& block)
+                        { family.computeDifferentialStiffness(view, {row, row + 1}, displacements, block); }));
+                if (use.changesMass && state.centrifugal != nullptr && family.facets().has(elements::Facet::Mass))
+                {
+                    elements::MassOptions options;
+                    options.formulation = state.centrifugal->formulation;
+                    options.addedNonStructuralMass = state.centrifugal->shares->sharesOf(element.ref.batch);
+                    matrices.push_back(
+                        differenced(elements::EntityLayout::Kind::Static,
+                                    [&](const elements::ElementBatchView& view, elements::ElementMatrixBlock& block)
+                                    {
+                                        family.computeCentrifugalStiffness(view, {row, row + 1}, options,
+                                                                           state.centrifugal->gradient, block);
+                                    }));
+                }
+                return matrices;
             };
-            for (const auto& [key, derivative] :
-                 m_eigen->elementDerivatives(family, family.designFieldUse(designed), stiffness,
-                                             m_modalSet ? modalStiffness : stiffness, massOf, differentialOf))
+            for (const auto& [key, derivative] : m_eigen->elementDerivatives(
+                     family, use, stiffness, m_modalSet ? modalStiffness : stiffness, massOf, differentialOf))
                 explicitOf(key)[e] += derivative;
         }
     }

@@ -25,8 +25,10 @@
 #include "oos/solutions/sol101/StaticSolution.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -52,9 +54,10 @@ struct ModesOptions
     // the selected set to its mass on the full path; a caller that would differentiate the modes without the set
     // refuses it rather than mix two masses (the design sensitivities form the set themselves and do not ask for it).
     bool refusesSelectedMassSets = false;
-    // Whether a subcase of a prestressed structure (StaticSubcaseSelection) is refused: the design sensitivities of
-    // its modes do not take the prestress.
-    bool refusesPreload = false;
+    // The g-set displacements of static subcases that the caller solved already, taken for the prestress of the modes
+    // in place of another static solution; not read when the g set of the modes is another one (the interior fields of
+    // the solids of an element formulation). On the condensed path they hold every unit. Not owned.
+    std::map<base::EntityId, std::span<const double>> givenPreloads;
     // The memory the result tables may take; nothing: half of the memory budget left when the recovery starts.
     std::optional<std::uint64_t> outputLimitBytes;
     // Fields read by design responses, added to the Case Control outputs.
@@ -113,6 +116,7 @@ struct ModesSolve
 {
     std::vector<base::EntityId> subcases;
     EigenMethod method;
+    std::optional<base::EntityId> preloadSubcase; // the static subcase that prestresses the structure, if any
     // The eigenvalues λ = ω², increasing (the rigid-body modes of a free structure first, rounded zeros of either
     // sign).
     std::vector<double> eigenvalues;

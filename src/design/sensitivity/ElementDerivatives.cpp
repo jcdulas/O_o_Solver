@@ -85,6 +85,24 @@ ElementMatrixDerivative ElementDerivatives::differentialStiffness(std::int64_t r
     return matrixDerivative(blocks, row, "differential stiffness matrices");
 }
 
+ElementMatrixDerivative ElementDerivatives::followerStiffness(std::int64_t row,
+                                                              const elements::ElementPressure& pressure) const
+{
+    std::array<elements::ElementMatrixBlock, FIELD_SIDE_COUNT> blocks;
+    for (std::size_t k = 0; k < FIELD_SIDE_COUNT; ++k)
+        m_family->computeFollowerStiffness(view(SIDES[k]), {&pressure, 1}, blocks[k]);
+    return matrixDerivative(blocks, row, "load stiffness matrices");
+}
+
+ElementMatrixDerivative ElementDerivatives::centrifugalStiffness(std::int64_t row, const elements::MassOptions& options,
+                                                                 const base::Mat3& gradient) const
+{
+    std::array<elements::ElementMatrixBlock, FIELD_SIDE_COUNT> blocks;
+    for (std::size_t k = 0; k < FIELD_SIDE_COUNT; ++k)
+        m_family->computeCentrifugalStiffness(view(SIDES[k]), {row, row + 1}, options, gradient, blocks[k]);
+    return matrixDerivative(blocks, row, "centrifugal stiffness matrices");
+}
+
 ElementVectorDerivative ElementDerivatives::thermalLoads(std::int64_t row,
                                                          const elements::ElementTemperatures& temperatures) const
 {

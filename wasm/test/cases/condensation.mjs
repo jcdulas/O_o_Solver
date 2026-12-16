@@ -1407,6 +1407,34 @@ test("the normal modes of a design on the condensed path are close to those of t
   });
 });
 
+test("the prestressed modes and the buckling under a constant preload of a design on the condensed path", () => {
+  // The in-plane load of subcase 2 stays; that of subcase 3 grows.
+  const n = PLATE_DIVISIONS, far = Array.from({ length: n + 1 }, (_, j) => 1000 + n * (n + 1) + j + 1);
+  const text = designedPlatePair().replaceAll(";;10.;1.;0.5;0.", ";;0.1;1.;0.5;0.")
+    .replace("[model]", ["SubcaseStart;3", "SinglePointConstrSelection;3",
+    "StaticLoadSelection;5", "SubcaseStart;7", "SinglePointConstrSelection;3", "EigenMethodSelection;9",
+    "StaticSubcaseSelection;2", "SubcaseStart;8", "SinglePointConstrSelection;3", "EigenMethodSelection;9",
+    "StaticSubcaseSelection;3", "StaticSubcaseSelection;2;Preload", "[model]"].join("\n")) +
+    ["LanczosEigenMethod;9;;;2", ...far.map((node) => `PointForceLoad;5;${node};;0.1;-1.;0.2;0.`), ""].join("\n");
+  const parts = { responses: [{ id: 20, type: "Eigenvalue", attributeA: 1, subcases: [7] },
+    { id: 21, type: "BucklingFactor", attributeA: 1, subcases: [8] }] };
+  const analyses = { statics: [1], modes: [7], buckling: [8] };
+  withDesignedPlates(text, (deck) => {
+    const full = solver.optimizationFromReader(oor, deck, parts, { analyses });
+    const condensed = solver.optimizationFromReader(oor, deck, parts, { analyses, condensation: "recommended" });
+    try {
+      assert.deepEqual(condensed.info.condensation.condensedUnits, [1]);
+      const reference = designValues(full, DESIGN_POINT), found = designValues(condensed, DESIGN_POINT);
+      for (const id of [20, 21]) {
+        const value = designDifference({ [id]: reference.values[id] }, found.values);
+        const rate = designDifference({ [id]: reference.gradients[id] }, found.gradients);
+        assert.ok(value < 2e-3, `value of ${id}: ${value}`);
+        assert.ok(rate < 2e-2, `gradient of ${id}: ${rate}`);
+      }
+    } finally { full.delete(); condensed.delete(); }
+  });
+});
+
 // The plate in one piece with a design: the thickness of the four elements of its clamped corner (their own property)
 // and the transverse position of a grid point of its far side are the variables, the transverse displacement of its
 // loaded corner the response.

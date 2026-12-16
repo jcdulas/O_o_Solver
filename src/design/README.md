@@ -923,11 +923,17 @@ condensed path (the same rules as for the statics).
   the eigenvalues of the subspace matrix D_j = Φᵀ(∂K/∂x_j − λ∂M/∂x_j)Φ (buckling: λΦᵀ(∂K/∂x_j + λ dK_d/dx_j)Φ, the
   preload part by the direct method), the one-sided derivatives along +x_j sorted to the cluster's modes in the order
   of their roots. `ElementDerivatives::mass` and `differentialStiffness` give the semi-analytic differences of the
-  element mass and differential stiffness, as `stiffness` does for K. The mass of the vibration derivatives and its
+  element mass and differential stiffness, as `stiffness` does for K. A preload that stays constant (the prestress of
+  a MODES subcase, the constant preload of a BUCK one) adds its K_d to K in all of these, and the loads that change
+  with the displacements (`solutions::FollowerLoads`) their load stiffness, whose derivative is explicit
+  (`SensitivityComputation::differentialDerivativesOf`). A single root of prestressed modes reads du/dx of its preload
+  through weights, as LAMA does; the constant preload of buckling, the repeated roots and the mode shapes read it by
+  the direct method (`addPreloadRates`, one static solve per variable). The preloads of the modes are solved with the
+  static subcases of the point (`DesignProblem::evaluateAnalyses`, `ModesOptions::givenPreloads`). The mass of the vibration derivatives and its
   element rates carry the non-structural mass set the MODES subcase selects (its share per unit length or area on
   every side of a perturbation), as the modal solution's mass does; a BUCK subcase that selects one is refused at
   the analysis of the design point. Per single root of EIGN and FreqList the gradients
-  of the Rayleigh quotient's parts at fixed φ, ∇(φᵀKφ) and ∇(φᵀMφ) (`DesignGradients::rayleigh`).
+  of the Rayleigh quotient's parts at fixed φ, ∇(φᵀKφ) and ∇(φᵀMφ) (`DesignGradients::rayleigh`), without a prestress.
 - **`approximation/`** — the Rayleigh quotient approximation of a root (Canfield, "High-quality approximation of
   eigenvalues in structural optimization", AIAA J. 28(6), 1990): λ̃ = (λ0 + ∇U·Δx) / (1 + ∇T·Δx), FreqList from λ̃; under
   APRCOD 1 with ATTB blank and under APRCOD 2 for EIGN and FreqList of a single root; ATTB 1 the direct form, 2 the

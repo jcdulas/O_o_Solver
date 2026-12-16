@@ -123,7 +123,9 @@ void ModalItems::prepare()
         if (std::none_of(m_modes.begin(), m_modes.end(), [&](const Mode& mode) { return mode.solve == solveIndex; }))
             continue;
         const auto& solve = m_in.results->solves[solveIndex];
-        const ModalSystem pencil(model, solve.subcases.front(), budget, m_in.pool);
+        const assembly::PreloadState prestress =
+            solve.preloadSubcase ? m_in.preloads->at(*solve.preloadSubcase) : assembly::PreloadState{};
+        const ModalSystem pencil(model, solve.subcases.front(), budget, m_in.pool, true, prestress);
         const auto& system = pencil.constraints();
         const auto& options = pencil.massOptions();
         const auto& selection = pencil.selection();
@@ -264,8 +266,10 @@ elements::MassOptions ModalItems::massOptionsOf(const Mode& mode, const ElementR
 
 void ModalItems::addElement(std::size_t quantity, const ElementRef& element, const elements::FieldUse& use,
                             const ElementMatrixDerivative& stiffness, const MassOf& massOf,
-                            const elements::DesignedField* field, const LazyFieldPerturbation& perturbation)
+                            const DifferentialOf& differentialOf, const elements::DesignedField* field,
+                            const LazyFieldPerturbation& perturbation)
 {
+    std::map<std::int32_t, std::vector<ElementMatrixDerivative>> differential; // by prestress
     // ∂M_e/∂v by solve: its mass formulation and the non-structural mass set its subcases select.
     std::map<std::size_t, ElementMatrixDerivative> masses;
     for (Item& item : m_items)
@@ -273,6 +277,14 @@ void ModalItems::addElement(std::size_t quantity, const ElementRef& element, con
         const Mode& mode = m_modes[item.mode];
         const auto shape = shapeOf(mode);
         double rate = -product(stiffness, item.adjoint.span(), shape);
+        if (const std::optional<std::int32_t> preload = m_in.results->solves[mode.solve].preloadSubcase)
+        {
+            auto [found, isNew] = differential.try_emplace(*preload);
+            if (isNew)
+                found->second = differentialOf(*preload);
+            for (const ElementMatrixDerivative& matrix : found->second)
+                rate -= product(matrix, item.adjoint.span(), shape);
+        }
         if (use.changesMass)
         {
             auto [found, isNew] = masses.try_emplace(mode.solve);
@@ -290,8 +302,56 @@ void ModalItems::addElement(std::size_t quantity, const ElementRef& element, con
     }
 }
 
+std::optional<std::int32_t> ModalItems::preloadOf(std::int32_t subcase) const
+{
+    for (const solutions::ModesSubcaseResult& result : m_in.results->subcases)
+        if (result.subcase == subcase)
+            return m_in.results->solves[result.solve].preloadSubcase;
+    return std::nullopt;
+}
+
+bool ModalItems::needsPreloadRate(std::int32_t subcase) const
+{
+    return std::any_of(m_items.begin(), m_items.end(), [&](const Item& item)
+                       { return m_in.results->solves[m_modes[item.mode].solve].preloadSubcase == subcase; });
+}
+
+void ModalItems::projectPreloadRate(std::int32_t subcase, std::span<const double> displacements, std::size_t column,
+                                    bool byQuantity)
+{
+    if (!needsPreloadRate(subcase))
+        return;
+    const assembly::DofMap& map = *m_in.staticDofMap;
+    const auto rateOfPreload =
+        elements::NodalDisplacements::ofGSet(displacements, static_cast<std::size_t>(map.gridCount()),
+                                             static_cast<std::size_t>(map.scalarCount()), &map.entities());
+    for (const assembly::AssemblyBatch& batch : m_in.staticSet->batches())
+    {
+        const elements::ElementFamily& family = *batch.family;
+        if (!family.facets().has(elements::Facet::Differential) || family.isDifferentiallyInert())
+            continue;
+        elements::ElementMatrixBlock block;
+        family.computeDifferentialStiffness(batch.view, elements::wholeBatch(batch.view), rateOfPreload, block);
+        for (std::size_t e = 0; e < block.size(); ++e)
+        {
+            const ElementMatrixDerivative matrix{{block.dofs(e).begin(), block.dofs(e).end()},
+                                                 {block.matrix(e).begin(), block.matrix(e).end()}};
+            for (Item& item : m_items)
+            {
+                const Mode& mode = m_modes[item.mode];
+                if (m_in.results->solves[mode.solve].preloadSubcase == subcase)
+                    (byQuantity ? item.byQuantity : item.byVariable)[column] -=
+                        product(matrix, item.adjoint.span(), shapeOf(mode));
+            }
+        }
+    }
+}
+
 void ModalItems::addExplicitParts(const std::vector<FieldValue>& quantities, LinearisedItems& linearised) const
 {
+    for (const Item& item : m_items)
+        for (const auto& [column, rate] : item.byVariable)
+            linearised.at(item.key).explicitPart.emplace_back(column, rate);
     for (const Item& item : m_items)
         for (const auto& [quantity, rate] : item.byQuantity)
             for (const auto& [column, slope] : quantities[quantity].gradient)

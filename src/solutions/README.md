@@ -161,7 +161,7 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
 `sol101/EigenPreloads` is what the two share: the static subcases an eigenvalue subcase names (`preloadSelectionOf`:
 `staticSubcaseSelection`, and `preloadSubcaseSelection` from data contract 80), the options of their static solution
 (`shareWithPreload`) and the state each gives (`SolvedPreload`): displacements, initial strains and the loads that
-change with the displacements, pressures and rotations (`Parameter;FollowerStiffness`). `assembly::PreloadState` carries it, and
+change with the displacements, pressures and rotations (`sol101/FollowerLoads`, `Parameter;FollowerStiffness`). `assembly::PreloadState` carries it, and
 `PreloadOnElements::appendDifferentialStiffness` makes the differential stiffness of an element from it, for every way
 of assembling. The state a load factor multiplies makes the second matrix of the buckling pencil; a constant one (the
 variant Preload, the prestress of normal modes) is added to the stiffness: to Kgg before the m set is eliminated

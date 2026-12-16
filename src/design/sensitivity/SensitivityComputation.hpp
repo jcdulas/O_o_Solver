@@ -53,6 +53,7 @@
 #include "oos/reduction/external/ExternalLoadSource.hpp"
 #include "oos/reduction/external/ExternalUnitAssembly.hpp"
 #include "oos/reduction/external/ReplacedElements.hpp"
+#include "oos/solutions/sol101/FollowerLoads.hpp"
 #include "oos/solutions/sol101/StaticSolution.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
@@ -61,6 +62,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <map>
 #include <optional>
@@ -430,11 +432,11 @@ public:
             m_eigen = std::make_unique<EigenItems>(EigenItems::Inputs{
                 inputs.modes, inputs.buckling, &m_dofMap, modalMap, &m_set,
                 inputs.overlaid->hasTable(input::TableRole::Params) ? &inputs.overlaid->params() : nullptr,
-                m_variableCount, &budget, inputs.overlaid.get(), inputs.pool});
+                m_variableCount, &budget, inputs.overlaid.get(), inputs.pool, &m_preloadStates});
         if (inputs.modes != nullptr)
-            m_modal = std::make_unique<ModalItems>(ModalItems::Inputs{inputs.overlaid, inputs.modes,
-                                                                      m_modalSet ? &*m_modalSet : &m_set, modalMap,
-                                                                      inputs.kernel, inputs.pool, &budget});
+            m_modal = std::make_unique<ModalItems>(
+                ModalItems::Inputs{inputs.overlaid, inputs.modes, m_modalSet ? &*m_modalSet : &m_set, modalMap,
+                                   inputs.kernel, inputs.pool, &budget, &m_preloadStates, &m_set, &m_dofMap});
         // The items of the SAERO subcases (TrimItems), on the trim's linearisation.
         if (inputs.trim != nullptr)
             m_trim = std::make_unique<TrimItems>(TrimItems::Inputs{
@@ -625,19 +627,39 @@ protected:
                 if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
                     response != nullptr && response->definition().type == ResponseType::Divergence)
                     item.subcase = 0;
-                // A LAMA item reads the displacements of its preload subcase (EigenItems: the weights of K_d(u)). An
-                // equation item takes the subcase its arguments read once its weights are chained (labelEquationItem).
-                if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
-                    m_eigen && response != nullptr &&
-                    (response->definition().type == ResponseType::BucklingFactor ||
-                     response->definition().type == ResponseType::BucklingDisplacement))
-                    if (const std::optional<std::int32_t> preload = m_eigen->preloadOf(values[p].items[i].subcase))
-                        item.subcase = *preload;
                 // An item that failed or was not evaluated has no gradient.
                 item.isWanted = isWanted(p, i) && values[p].isOk(i);
+                // An eigenvalue item reads the displacements of its preload subcase (EigenItems: the weights of
+                // K_d(u)). An equation item takes the subcase its arguments read once its weights are chained
+                // (labelEquationItem).
+                if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
+                    m_eigen && response != nullptr)
+                    readPreloadsOf(response->definition().type, values[p].items[i], item);
                 // The explicit parts start empty (sparse rows: an absent column is 0).
             }
         }
+    }
+
+    // The subcase whose displacements an eigenvalue item reads through its weights, into `item`, and the preload whose
+    // rates it takes by the direct method, among m_ratedPreloads: a static subcase that the sensitivities then read.
+    void readPreloadsOf(ResponseType type, const ResponseItem& label, ItemLinearisation& item)
+    {
+        std::optional<std::int32_t> rated;
+        if (type == ResponseType::BucklingFactor || type == ResponseType::BucklingDisplacement)
+        {
+            if (const std::optional<std::int32_t> preload = m_eigen->preloadOf(label.subcase, true))
+                item.subcase = *preload;
+            rated = m_eigen->constantPreloadOf(label.subcase);
+        }
+        else if (type == ResponseType::Eigenvalue || type == ResponseType::Frequency)
+        {
+            if (const std::optional<std::int32_t> preload = m_eigen->preloadOf(label.subcase, false))
+                item.subcase = *preload;
+        }
+        else if (label.mode != 0 && m_modal)
+            rated = m_modal->preloadOf(label.subcase);
+        if (rated && item.isWanted)
+            m_ratedPreloads.insert(*rated);
     }
 
     // The subcases the needed items are in, their displacements, temperatures, loads and constraint sets.
@@ -648,6 +670,7 @@ protected:
             for (const ItemLinearisation& item : m_linearised.items[p])
                 if (item.subcase != 0 && item.isWanted)
                     used.insert(item.subcase);
+        used.insert(m_ratedPreloads.begin(), m_ratedPreloads.end());
         // The aids that need every analysed subcase whatever the items (displacement derivatives, hints).
         if (m_preparesEverySubcase)
             used.insert(m_in.subcases.begin(), m_in.subcases.end());
@@ -1291,6 +1314,8 @@ protected:
                 continue;
             m_pseudoLoads->addConstraintLoad(q, s, made.load);
             const std::int32_t label = m_subcases[s].subcase.label;
+            if (needsPreloadRate(label))
+                projectPreloadRate(label, made.d, q, true);
             for (std::size_t r = 0; r < m_linearised.items.size(); ++r)
                 for (std::size_t i = 0; i < m_linearised.items[r].size(); ++i)
                 {
@@ -3237,13 +3262,10 @@ protected:
                 const auto& modalStiffness = m_modalSet ? enriched : terms.stiffness;
                 const auto modalMass = [&](const elements::MassOptions& options)
                 { return massDerivativeOf(modalMatrices, options, modalCounts); };
+                const auto differentialOf = [&](std::int32_t preload)
+                { return differentialDerivativesOf(preload, element, use, isShape, designed, differences); };
                 if (m_eigen)
-                    m_eigen->addElement(q, family, use, terms.stiffness, modalStiffness, modalMass,
-                                        [&](const elements::NodalDisplacements& preload)
-                                        {
-                                            return differentialDerivativeOf(family, batch.view, element.row, designed,
-                                                                            differences, preload);
-                                        });
+                    m_eigen->addElement(q, family, use, terms.stiffness, modalStiffness, modalMass, differentialOf);
                 if (m_trim)
                     m_trim->addElement(q, family, batch.view.elementId(element.row), use, terms.stiffness,
                                        [&](const elements::MassOptions& options)
@@ -3257,7 +3279,8 @@ protected:
                                            return mass;
                                        });
                 if (m_modal && !m_modal->isEmpty())
-                    m_modal->addElement(q, element, use, modalStiffness, modalMass, designed, perturbation);
+                    m_modal->addElement(q, element, use, modalStiffness, modalMass, differentialOf, designed,
+                                        perturbation);
                 m_report.analyticDerivatives += modalCounts.analytic;
                 m_report.elementDerivatives += modalCounts.differenced;
             }
@@ -3893,36 +3916,140 @@ protected:
         return differences().differentialStiffness(row, preload);
     }
 
-    // The eigenvalue items (EigenItems): their roots grouped (repeated roots), the preloads of the LAMA
-    // items, and the weights of the LAMA items of single roots (their preload part, solved by the orders of the static
-    // items).
+    // dK_d/dv of an element under the preload of a static subcase at fixed displacements: that of its forces, then
+    // those of its load stiffness, of each pressure that follows its surface (a shape alone moves it) and of its
+    // centrifugal forces.
+    [[nodiscard]] std::vector<ElementMatrixDerivative> differentialDerivativesOf(
+        std::int32_t preload, const ElementRef& element, const elements::FieldUse& use, bool isShape,
+        const elements::DesignedField* designed, const ElementDifferences& differences) const
+    {
+        const assembly::AssemblyBatch& batch = m_set.batches()[element.batch];
+        const elements::ElementFamily& family = *batch.family;
+        const assembly::PreloadState& state = m_preloadStates.at(preload);
+        std::vector<ElementMatrixDerivative> matrices; // bounded by the pressures on the element
+        const auto keep = [&](ElementMatrixDerivative matrix)
+        {
+            if (!matrix.isEmpty())
+                matrices.push_back(std::move(matrix));
+        };
+        if ((use.changesStiffness || use.changesLoads) && family.facets().has(elements::Facet::Differential) &&
+            !family.isDifferentiallyInert())
+            keep(differentialDerivativeOf(family, batch.view, element.row, designed, differences,
+                                          state.onElements(m_dofMap).displacements));
+        if (isShape && state.pressures != nullptr)
+            for (const elements::ElementPressure& pressure : (*state.pressures)[element.batch])
+                if (pressure.elementRow == element.row)
+                    keep(differences().followerStiffness(element.row, pressure));
+        if (use.changesMass && state.centrifugal != nullptr && family.facets().has(elements::Facet::Mass))
+        {
+            elements::MassOptions options;
+            options.formulation = state.centrifugal->formulation;
+            options.addedNonStructuralMass = state.centrifugal->shares->sharesOf(element.batch);
+            keep(differences().centrifugalStiffness(element.row, options, state.centrifugal->gradient));
+        }
+        return matrices;
+    }
+
+    // The preloads of the eigenvalue analyses as the differential stiffness reads them, by static subcase (the trimmed
+    // ones too): the displacements of the evaluation, its temperatures and its loads that change with the
+    // displacements.
+    void preparePreloadStates()
+    {
+        if (!m_eigen)
+            return;
+        const input::ParamTable* params =
+            m_in.overlaid->hasTable(input::TableRole::Params) ? &m_in.overlaid->params() : nullptr;
+        base::DiagnosticSink reported; // the analysis said what follows the displacements
+        for (const SubcaseState& state : m_subcases)
+        {
+            if (state.isCombination())
+                continue;
+            const solutions::FollowerLoads& loads = m_followerLoads.emplace_back(
+                *m_in.overlaid, m_set, m_dofMap, params, state.subcase, m_budget, reported);
+            m_preloadStates[state.subcase.label] = {state.displacements.span(),
+                                                    state.temperatures ? &state.temperatures->temperatures() : nullptr,
+                                                    loads.pressures(), loads.centrifugal()};
+        }
+    }
+
+    // Whether an eigenvalue or modal item takes the rates of a preload by the direct method, and their part for one
+    // column (EigenItems::projectPreloadRate).
+    [[nodiscard]] bool needsPreloadRate(std::int32_t subcase) const
+    {
+        return (m_eigen && m_eigen->needsPreloadRate(subcase)) || (m_modal && m_modal->needsPreloadRate(subcase));
+    }
+    void projectPreloadRate(std::int32_t subcase, std::span<const double> displacements, std::size_t column,
+                            bool byQuantity)
+    {
+        if (m_eigen)
+            m_eigen->projectPreloadRate(subcase, displacements, column, byQuantity);
+        if (m_modal)
+            m_modal->projectPreloadRate(subcase, displacements, column, byQuantity);
+    }
+
+    // The eigenvalue items (EigenItems): their roots grouped (repeated roots), the preloads, and the weights of the
+    // items of single roots (their preload part, solved by the orders of the static items).
     void lineariseEigenItems()
     {
+        preparePreloadStates();
         if (!m_eigen || m_eigen->isEmpty())
             return;
         m_eigen->formClusters();
-        for (const SubcaseState& state : m_subcases)
-            m_eigen->setPreload(state.subcase.label, state.nodal(m_dofMap), state.displacements.span());
         m_eigen->prepareBucklingShapes(m_in.kernel, m_trim != nullptr);
         m_report.factorisations += static_cast<std::int32_t>(m_eigen->shapeFactorisations());
         m_report.solves += static_cast<std::int64_t>(m_eigen->shapeSolves());
-        for (auto& [key, weights] : m_eigen->bucklingWeights())
+        for (auto& [key, weights] : m_eigen->preloadWeights())
             m_linearised.at(key).weights = std::move(weights);
         m_report.eigenvalueItems = static_cast<std::int64_t>(m_eigen->itemCount());
         m_report.repeatedRoots = static_cast<std::int64_t>(m_eigen->repeatedClusterCount());
     }
 
-    // The preload parts of the repeated buckling roots (the direct method on the preload's system) and the explicit
-    // parts of every eigenvalue item, once the pseudo-loads are complete.
+    // The preload rates (the direct method on the systems of the preloads) and the explicit parts of every eigenvalue
+    // item, once the pseudo-loads are complete.
     void finishEigenItems()
     {
-        if (!m_eigen || m_eigen->isEmpty())
-            return;
         for (std::size_t s = 0; s < m_subcases.size(); ++s)
-            if (!m_subcases[s].isAeroelastic && m_eigen->needsPreloadRate(m_subcases[s].subcase.label))
-                m_report.solves +=
-                    m_eigen->addPreloadTerms(m_subcases[s].subcase.label, systemOf(m_subcases[s]), *m_pseudoLoads, s);
-        m_eigen->addExplicitParts(m_quantities, m_linearised);
+            if (!m_subcases[s].isAeroelastic && needsPreloadRate(m_subcases[s].subcase.label))
+                addPreloadRates(s);
+        if (m_eigen && !m_eigen->isEmpty())
+            m_eigen->addExplicitParts(m_quantities, m_linearised);
+    }
+
+    // du_j = K⁻¹·b_j of every variable with a pseudo-load in the static subcase of index `s`, given to the items that
+    // read the rates of this preload. Every unit of the condensed path is recovered: every element's K_d reads its
+    // displacements.
+    void addPreloadRates(std::size_t s)
+    {
+        std::vector<std::size_t> variables; // bounded by the design variables
+        for (std::size_t j = 0; j < m_pseudoLoads->variableCount(); ++j)
+            if (m_pseudoLoads->hasLoad(j, s))
+                variables.push_back(j);
+        const SensitivitySystem& system = systemOf(m_subcases[s]);
+        const auto equations = static_cast<std::size_t>(system.equationCount());
+        base::BudgetedBuffer<double> vectorG(m_budget, gSize(), "preload derivative");
+        base::BudgetedBuffer<double> column(m_budget, equations, "preload equations");
+        for (std::size_t first = 0; first < variables.size(); first += SENSITIVITY_BLOCK_COLUMNS)
+        {
+            const std::size_t count = std::min(SENSITIVITY_BLOCK_COLUMNS, variables.size() - first);
+            linalg::DenseMatrix rightHandSides(m_budget, equations, count, "preload right-hand sides");
+            for (std::size_t b = 0; b < count; ++b)
+            {
+                m_pseudoLoads->assemble(variables[first + b], s, vectorG.span());
+                system.toEquations(vectorG.span(), column.span());
+                for (std::size_t e = 0; e < equations; ++e)
+                    rightHandSides(e, b) = column[e];
+            }
+            if (equations > 0)
+                system.solve(rightHandSides.view());
+            m_report.solves += static_cast<std::int64_t>(count);
+            for (std::size_t b = 0; b < count; ++b)
+            {
+                for (std::size_t e = 0; e < equations; ++e)
+                    column[e] = rightHandSides(e, b);
+                system.fromEquations(column.span(), vectorG.span());
+                projectPreloadRate(m_subcases[s].subcase.label, vectorG.span(), variables[first + b], false);
+            }
+        }
     }
 
     // The items of the SAERO subcases (TrimItems): the static items of those subcases with their weights,
@@ -4699,6 +4826,11 @@ protected:
     std::map<std::size_t, std::unordered_map<base::DofIndex, std::vector<std::pair<std::size_t, double>>>>
         m_gmTermIndex;
     std::unique_ptr<LinearityIndicator> m_linearity; // of the design point's snapshot, built on first use
+    // The preloads of the eigenvalue analyses by static subcase (preparePreloadStates) with what they borrow, and
+    // those whose rates are taken by the direct method (readPreloadsOf).
+    std::deque<solutions::FollowerLoads> m_followerLoads;
+    std::map<std::int32_t, assembly::PreloadState> m_preloadStates;
+    std::set<std::int32_t> m_ratedPreloads;
     std::unique_ptr<EigenItems> m_eigen;             // the EIGN, FREQ, LAMA items, with eigenvalue solves
     std::unique_ptr<ModalItems> m_modal;             // displacement and recovered fields of vibration modes
     std::unique_ptr<TrimItems> m_trim;               // the items of the SAERO subcases

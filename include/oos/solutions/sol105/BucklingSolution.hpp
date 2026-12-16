@@ -50,12 +50,9 @@ struct BucklingOptions
     // the selected set in their inertial loads on the full path; a caller that differentiates the load factors
     // without the set (the design sensitivities) refuses it.
     bool refusesSelectedMassSets = false;
-    // Whether a buckling subcase with a constant preload (StaticSubcaseSelection with the variant Preload) is refused:
-    // the design sensitivities of its load factors do not take it.
-    bool refusesConstantPreload = false;
-    // Whether the pressures of the preloads follow the surface they act on, where the model says so (Parameter
-    // FollowerStiffness, SolvedPreload).
-    bool followsPressures = true;
+    // Static subcases solved beside the preloads, their displacements kept with the preloads' (a design problem whose
+    // normal modes they prestress).
+    std::vector<base::EntityId> keptSubcases;
     // The memory the result tables of the buckling shapes may take; nothing: half of the budget left at the recovery.
     std::optional<std::uint64_t> outputLimitBytes;
     std::int64_t recoveryRangeElements = output::ElementResultBuilder::RANGE_ELEMENTS;

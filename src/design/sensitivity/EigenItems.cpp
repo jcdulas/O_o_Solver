@@ -51,14 +51,48 @@ std::size_t EigenItems::repeatedClusterCount() const noexcept
         std::count_if(m_clusters.begin(), m_clusters.end(), [](const Cluster& c) { return c.modes.size() > 1; }));
 }
 
-std::optional<std::int32_t> EigenItems::preloadOf(std::int32_t bucklingSubcase) const
+std::optional<std::int32_t> EigenItems::preloadOf(std::int32_t subcase, bool isBuckling) const
 {
-    if (m_in.buckling == nullptr)
-        return std::nullopt;
-    for (const solutions::BucklingSolve& solve : m_in.buckling->solves)
-        if (solve.subcase == bucklingSubcase)
-            return solve.preloadSubcase;
+    if (isBuckling && m_in.buckling != nullptr)
+        for (const solutions::BucklingSolve& solve : m_in.buckling->solves)
+            if (solve.subcase == subcase)
+                return solve.preloadSubcase;
+    if (!isBuckling && m_in.modes != nullptr)
+        for (const solutions::ModesSubcaseResult& result : m_in.modes->subcases)
+            if (result.subcase == subcase)
+                return m_in.modes->solves[result.solve].preloadSubcase;
     return std::nullopt;
+}
+
+std::optional<std::int32_t> EigenItems::constantPreloadOf(std::int32_t bucklingSubcase) const
+{
+    if (m_in.buckling != nullptr)
+        for (const solutions::BucklingSolve& solve : m_in.buckling->solves)
+            if (solve.subcase == bucklingSubcase)
+                return solve.constantPreloadSubcase;
+    return std::nullopt;
+}
+
+std::vector<EigenItems::PreloadTerm> EigenItems::preloadTermsOf(const Solve& solve, double root)
+{
+    std::vector<PreloadTerm> terms; // at most two
+    if (solve.isBuckling)
+        terms.push_back({solve.preloadSubcase, false, root});
+    if (solve.constantSubcase)
+        terms.push_back({*solve.constantSubcase, true, 1.0});
+    return terms;
+}
+
+const assembly::PreloadState& EigenItems::preloadState(std::int32_t subcase) const
+{
+    if (m_in.preloads != nullptr)
+        if (const auto found = m_in.preloads->find(subcase); found != m_in.preloads->end())
+            return found->second;
+    // no remedy: the sensitivities read the preload of every eigenvalue solve; a missing one is a bug.
+    throw base::OptimisationError(
+        base::concatenate({"the sensitivity of the eigenvalues of a preloaded structure: the displacements of its "
+                           "static subcase ",
+                           std::to_string(subcase), " were not read"}));
 }
 
 void EigenItems::add(const ItemKey& key, ResponseType type, const ResponseItem& label, double value)
@@ -80,6 +114,7 @@ void EigenItems::add(const ItemKey& key, ResponseType type, const ResponseItem& 
                 if (candidate.subcase == label.subcase)
                 {
                     solve.preloadSubcase = candidate.preloadSubcase;
+                    solve.constantSubcase = candidate.constantPreloadSubcase;
                     for (const output::EigenvalueRow& row : candidate.eigenvalues.rows)
                         solve.roots.push_back(row.eigenvalue);
                     solve.shapes = &candidate.eigenvectors;
@@ -93,6 +128,7 @@ void EigenItems::add(const ItemKey& key, ResponseType type, const ResponseItem& 
                 {
                     const solutions::ModesSolve& candidate = m_in.modes->solves[result.solve];
                     solve.roots = candidate.eigenvalues;
+                    solve.constantSubcase = candidate.preloadSubcase;
                     solve.shapes = &candidate.eigenvectors;
                     solve.scales = &candidate.scales;
                 }
@@ -222,7 +258,9 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
                 requested[item.mode].push_back(&item);
         if (requested.empty())
             continue;
-        ModalSystem pencil(model, solve.subcase, budget, m_in.pool, false);
+        const assembly::PreloadState constant =
+            solve.constantPreloadSubcase ? preloadState(*solve.constantPreloadSubcase) : assembly::PreloadState{};
+        ModalSystem pencil(model, solve.subcase, budget, m_in.pool, false, constant);
         const auto& selection = pencil.selection();
         const auto n = static_cast<std::size_t>(selection.keptDofCount());
         // The geometric stiffness of the n set, in its node blocks as the stiffness of the pencil is.
@@ -230,8 +268,7 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
         {
             linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
             assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                .assemble({m_preloadVectors.at(solve.preloadSubcase), m_preloads.at(solve.preloadSubcase).temperatures},
-                          gg, m_in.pool);
+                .assemble(preloadState(solve.preloadSubcase), gg, m_in.pool);
             return pencil.toAnalysisSet(std::move(gg));
         }();
         const linalg::BlockProduct geometricProduct(geometric, selection, budget);
@@ -347,13 +384,6 @@ void EigenItems::formClusters()
     }
 }
 
-void EigenItems::setPreload(std::int32_t subcase, const elements::NodalDisplacements& preload,
-                            std::span<const double> displacementsG)
-{
-    m_preloads[subcase] = preload;
-    m_preloadVectors[subcase] = displacementsG;
-}
-
 std::vector<double> EigenItems::normalisedShape(const Solve& solve, std::size_t mode) const
 {
     const linalg::DenseMatrix& shapes = *solve.shapes;
@@ -387,16 +417,24 @@ EigenItems::SolveConstraints& EigenItems::constraintsOf(std::size_t solveIndex)
             base::concatenate({"the sensitivities of the eigenvalues of subcase ", std::to_string(solve.subcase),
                                " under a shape: the subcase is not found again in the model"}));
     const solutions::StaticSubcase& subcase = subcases.front();
+    const assembly::DofMap& dofMap = made.model->dofMap();
+    const assembly::DifferentialStiffnessAssembler differential(made.model->elementSet(), dofMap);
+    // K with the differential stiffness of the constant preload, as the solution assembles it.
+    const ExtendedPreload constant =
+        solve.constantSubcase ? ExtendedPreload(preloadState(*solve.constantSubcase), dofMap) : ExtendedPreload{};
+    solutions::ConstrainedSystemOptions options;
+    if (solve.constantSubcase)
+        options.addStiffness = [&](linalg::BlockSparseMatrix& stiffness)
+        { differential.assemble(constant.state(), stiffness, m_in.pool); };
     made.system = std::make_unique<solutions::ConstrainedSystem>(
         *made.model,
         solutions::ConstraintSelection{subcase.label, subcase.spc, subcase.mpc, std::nullopt, subcase.contact}, budget,
-        m_in.pool, nullptr, sink);
+        m_in.pool, nullptr, sink, options);
     if (made.system->gm().rowCount() == 0)
     {
         made.system.reset();
         return made;
     }
-    const assembly::DofMap& dofMap = made.model->dofMap();
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     if (solve.shapes->rows() != gSize)
         throw std::logic_error(
@@ -405,15 +443,7 @@ EigenItems::SolveConstraints& EigenItems::constraintsOf(std::size_t solveIndex)
     // The second matrix: the mass of the vibration, the differential stiffness of the preload.
     linalg::BlockSparseMatrix second(made.system->pattern(), budget, "eigenvalue shape second matrix");
     if (solve.isBuckling)
-    {
-        const auto preload = m_preloadVectors.find(solve.preloadSubcase);
-        if (preload == m_preloadVectors.end())
-            throw std::logic_error("EigenItems: the preload of a buckling solve was not read (a bug of O_o_Solver)");
-        const auto nodal = m_preloads.find(solve.preloadSubcase);
-        assembly::DifferentialStiffnessAssembler(made.model->elementSet(), dofMap)
-            .assemble({preload->second, nodal != m_preloads.end() ? nodal->second.temperatures : nullptr}, second,
-                      m_in.pool);
-    }
+        differential.assemble(preloadState(solve.preloadSubcase), second, m_in.pool);
     else
     {
         const assembly::MassAssemblyOptions options =
@@ -590,13 +620,16 @@ bool EigenItems::addProductWeights(const elements::ElementFamily& family, const 
     return true;
 }
 
-std::vector<std::pair<ItemKey, SparseVector>> EigenItems::bucklingWeights() const
+std::vector<std::pair<ItemKey, SparseVector>> EigenItems::preloadWeights() const
 {
-    // The LAMA items whose cluster has one mode, and the modes they read.
+    // The items of one mode whose preload they read through their weights, and the modes they read.
     std::vector<const Item*> items; // bounded by the items
     for (const Item& item : m_items)
-        if (item.type == ResponseType::BucklingFactor && m_clusters[item.cluster].modes.size() == 1)
+    {
+        const Solve& solve = m_solves[item.solve];
+        if (m_clusters[item.cluster].modes.size() == 1 && (solve.isBuckling || solve.constantSubcase))
             items.push_back(&item);
+    }
     std::vector<std::pair<ItemKey, SparseVector>> result;
     if (items.empty())
         return result;
@@ -612,16 +645,18 @@ std::vector<std::pair<ItemKey, SparseVector>> EigenItems::bucklingWeights() cons
     std::fill(unit.data(), unit.data() + gSize, 0.0);
     const elements::NodalDisplacements displacements =
         elements::NodalDisplacements::ofGSet(unit.span(), gridCount, scalarCount, &dofMap.entities());
-    // The shape of each item as displacements (the solve's columns are whole g-set vectors, not normalised).
+    // The shape of each item as displacements (the solve's columns are whole g-set vectors, not normalised; those of
+    // normal modes may hold interior fields that no differential stiffness reads).
     std::vector<elements::NodalDisplacements> shapes; // bounded by the items
     shapes.reserve(items.size());
     for (const Item* item : items)
     {
         const Solve& solve = m_solves[item->solve];
-        OOS_ASSERT(solve.shapes->rows() == gSize);
+        const assembly::DofMap& ofShape = solve.isBuckling ? dofMap : *m_in.modalDofMap;
+        OOS_ASSERT(solve.shapes->rows() == static_cast<std::size_t>(ofShape.gSetSize()));
         const std::span<const double> column(solve.shapes->data() + item->mode * solve.shapes->leadingDimension(),
-                                             gSize);
-        shapes.push_back(elements::NodalDisplacements::ofGSet(column, gridCount, scalarCount, &dofMap.entities()));
+                                             solve.shapes->rows());
+        shapes.push_back(elements::NodalDisplacements::ofGSet(column, gridCount, scalarCount, &ofShape.entities()));
     }
     std::vector<std::vector<std::pair<base::DofIndex, double>>> weights(items.size());
     for (const assembly::AssemblyBatch& batch : m_in.set->batches())
@@ -639,6 +674,7 @@ std::vector<std::pair<ItemKey, SparseVector>> EigenItems::bucklingWeights() cons
                 continue;
             const std::vector<elements::ElementDof> elementDofs(layout.dofs(0).begin(), layout.dofs(0).end());
             const std::vector<base::DofIndex> dofs = dofsOf(elementDofs);
+            const std::vector<base::DofIndex> modalDofs = dofsOf(elementDofs, true);
             const std::size_t n = dofs.size();
             for (std::size_t k = 0; k < n; ++k)
             {
@@ -652,13 +688,14 @@ std::vector<std::pair<ItemKey, SparseVector>> EigenItems::bucklingWeights() cons
                 for (std::size_t i = 0; i < items.size(); ++i)
                 {
                     const Solve& solve = m_solves[items[i]->solve];
+                    const std::vector<base::DofIndex>& ofShape = solve.isBuckling ? dofs : modalDofs;
                     double sum = 0.0;
                     for (std::size_t r = 0; r < n; ++r)
                     {
                         double product = 0.0;
                         for (std::size_t c = 0; c < n; ++c)
-                            product += matrix[r * n + c] * shapeValue(solve, items[i]->mode, dofs[c]);
-                        sum += shapeValue(solve, items[i]->mode, dofs[r]) * product;
+                            product += matrix[r * n + c] * shapeValue(solve, items[i]->mode, ofShape[c]);
+                        sum += shapeValue(solve, items[i]->mode, ofShape[r]) * product;
                     }
                     if (sum != 0.0)
                         weights[i].emplace_back(dofs[k], sum);
@@ -668,10 +705,12 @@ std::vector<std::pair<ItemKey, SparseVector>> EigenItems::bucklingWeights() cons
     }
     for (std::size_t i = 0; i < items.size(); ++i)
     {
-        const double root = m_solves[items[i]->solve].roots[items[i]->mode];
+        const Solve& solve = m_solves[items[i]->solve];
+        const double root = solve.roots[items[i]->mode];
+        const double factor = solve.isBuckling ? root * root : items[i]->scale; // the header gives both
         SparseVector vector = std::move(weights[i]);
         for (auto& entry : vector)
-            entry.second *= root * root; // c = λ²·∇_u(φᵀ·K_d·φ)
+            entry.second *= factor;
         compressSparse(vector);
         result.emplace_back(items[i]->key, std::move(vector));
     }
@@ -685,10 +724,8 @@ void EigenItems::projectElement(const elements::ElementFamily& family, const ele
 {
     // The mass derivative per modal solve (its formulation), the differential stiffness at fixed u per preload.
     std::map<std::size_t, ElementMatrixDerivative> mass;
-    std::map<std::int32_t, ElementMatrixDerivative> differential;
+    std::map<std::int32_t, std::vector<ElementMatrixDerivative>> differential;
     const bool hasMass = use.changesMass && family.facets().has(elements::Facet::Mass);
-    const bool hasDifferential = (use.changesStiffness || use.changesLoads) &&
-                                 family.facets().has(elements::Facet::Differential) && !family.isDifferentiallyInert();
     std::vector<double> energy(1, 0.0);
     for (std::size_t c = 0; c < m_clusters.size(); ++c)
     {
@@ -726,20 +763,21 @@ void EigenItems::projectElement(const elements::ElementFamily& family, const ele
                 }
             }
         }
-        if (solve.isBuckling && hasDifferential)
+        for (const PreloadTerm& term : preloadTermsOf(solve, cluster.root))
         {
-            const auto preload = m_preloads.find(solve.preloadSubcase);
-            if (preload == m_preloads.end())
-                // no remedy: the analysis reads the preload of every buckling solve; a missing one is a bug.
-                throw base::OptimisationError(
-                    base::concatenate({"the sensitivity of the load factors of subcase ", std::to_string(solve.subcase),
-                                       ": the displacements of its preload subcase ",
-                                       std::to_string(solve.preloadSubcase), " were not read"}));
-            auto [found, isNew] = differential.try_emplace(solve.preloadSubcase);
+            auto [found, isNew] = differential.try_emplace(term.subcase);
             if (isNew)
-                found->second = differentialOf(preload->second);
-            if (!found->second.isEmpty())
-                addProjection(cluster, dofsOf(found->second.dofs), found->second.values, cluster.root, targetOf(c));
+                found->second = differentialOf(term.subcase);
+            for (const ElementMatrixDerivative& matrix : found->second)
+            {
+                const std::vector<base::DofIndex> dofs = dofsOf(matrix.dofs, !solve.isBuckling);
+                addProjection(cluster, dofs, matrix.values, term.factor, targetOf(c));
+                if (!keepsEnergies)
+                    continue;
+                energy[0] = 0.0;
+                addProjection(cluster, dofs, matrix.values, 1.0, energy);
+                energiesOf(c, energy[0], 0.0);
+            }
         }
     }
 }
@@ -748,18 +786,22 @@ void EigenItems::addElement(std::size_t quantity, const elements::ElementFamily&
                             const ElementMatrixDerivative& stiffness, const ElementMatrixDerivative& modalStiffness,
                             const MassOf& massOf, const DifferentialOf& differentialOf)
 {
-    std::map<std::int32_t, ElementMatrixDerivative> rates;
+    std::map<std::int32_t, std::vector<ElementMatrixDerivative>> rates; // by preload
+    const auto ratesOf = [&](std::int32_t subcase) -> const std::vector<ElementMatrixDerivative>&
+    {
+        auto [entry, added] = rates.try_emplace(subcase);
+        if (added)
+            entry->second = differentialOf(subcase);
+        return entry->second;
+    };
     for (auto& item : m_shapeItems)
     {
         double value = shapeProduct(item, dofsOf(stiffness.dofs), stiffness.values, true);
-        if ((use.changesStiffness || use.changesLoads) && family.facets().has(elements::Facet::Differential) &&
-            !family.isDifferentiallyInert())
-        {
-            auto [entry, added] = rates.try_emplace(item.solve->preloadSubcase);
-            if (added)
-                entry->second = differentialOf(m_preloads.at(item.solve->preloadSubcase));
-            value += shapeProduct(item, dofsOf(entry->second.dofs), entry->second.values);
-        }
+        for (const ElementMatrixDerivative& matrix : ratesOf(item.solve->preloadSubcase))
+            value += shapeProduct(item, dofsOf(matrix.dofs), matrix.values);
+        if (item.solve->constantPreloadSubcase)
+            for (const ElementMatrixDerivative& matrix : ratesOf(*item.solve->constantPreloadSubcase))
+                value += shapeProduct(item, dofsOf(matrix.dofs), matrix.values, true);
         if (value != 0.0)
             item.byQuantity[quantity] += value;
     }
@@ -806,14 +848,20 @@ std::vector<std::pair<ItemKey, double>> EigenItems::elementDerivatives(
             continue;
         const double factor = (solve.isBuckling ? cluster.root : 1.0) * item.scale;
         const std::size_t m = cluster.modes.size();
+        if (solve.isBuckling && solve.constantSubcase)
+            throw base::OptimisationError(base::concatenate(
+                {"the sensitivity map of the load factors of subcase ", std::to_string(solve.subcase),
+                 ": the buckling has a constant preload (StaticSubcaseSelection with the variant Preload), whose "
+                 "change with each element needs an adjoint of its own, which this version does not form; take the "
+                 "gradients of a design problem instead"}));
         if (m == 1)
         {
             result.emplace_back(item.key, factor * matrix[0]);
             continue;
         }
-        if (solve.isBuckling)
+        if (solve.isBuckling || solve.constantSubcase)
             throw base::OptimisationError(base::concatenate(
-                {"the sensitivity map of the load factors of subcase ", std::to_string(solve.subcase),
+                {"the sensitivity map of the eigenvalues of subcase ", std::to_string(solve.subcase),
                  ": the root of mode ", std::to_string(item.mode + 1), " is repeated (", std::to_string(m),
                  " modes), whose derivative along one element's value needs the preload derivatives of the "
                  "pairs of its modes, which this version does not form; map a single root"}));
@@ -831,15 +879,23 @@ std::vector<std::pair<ItemKey, double>> EigenItems::elementDerivatives(
 
 bool EigenItems::needsPreloadRate(std::int32_t subcase) const
 {
-    if (std::any_of(m_shapeItems.begin(), m_shapeItems.end(),
-                    [&](const auto& item) { return item.solve->preloadSubcase == subcase; }))
+    if (std::any_of(m_shapeItems.begin(), m_shapeItems.end(), [&](const auto& item)
+                    { return item.solve->preloadSubcase == subcase || item.solve->constantPreloadSubcase == subcase; }))
         return true;
     return std::any_of(m_clusters.begin(), m_clusters.end(),
                        [&](const Cluster& cluster)
                        {
                            const Solve& solve = m_solves[cluster.solve];
-                           return solve.isBuckling && solve.preloadSubcase == subcase && cluster.modes.size() > 1;
+                           const std::vector<PreloadTerm> terms = preloadTermsOf(solve, cluster.root);
+                           return std::any_of(terms.begin(), terms.end(), [&](const PreloadTerm& term)
+                                              { return term.subcase == subcase && takesRate(solve, cluster, term); });
                        });
+}
+
+// Whether a cluster takes the rate of a preload by the direct method: the weights of its items take it otherwise.
+bool EigenItems::takesRate(const Solve& solve, const Cluster& cluster, const PreloadTerm& term)
+{
+    return cluster.modes.size() > 1 || (solve.isBuckling && term.isConstant);
 }
 
 void EigenItems::projectPreloadRate(std::int32_t subcase, std::span<const double> displacements, std::size_t column,
@@ -858,62 +914,29 @@ void EigenItems::projectPreloadRate(std::int32_t subcase, std::span<const double
         for (std::size_t e = 0; e < block.size(); ++e)
         {
             const auto dofs = dofsOf(block.dofs(e));
+            const auto modalDofs = dofsOf(block.dofs(e), true);
             for (auto& item : m_shapeItems)
+            {
+                double& rate = (byQuantity ? item.byQuantity : item.byVariable)[column];
                 if (item.solve->preloadSubcase == subcase)
-                    (byQuantity ? item.byQuantity : item.byVariable)[column] +=
-                        shapeProduct(item, dofs, block.matrix(e));
+                    rate += shapeProduct(item, dofs, block.matrix(e));
+                if (item.solve->constantPreloadSubcase == subcase)
+                    rate += shapeProduct(item, dofs, block.matrix(e), true);
+            }
             for (auto& cluster : m_clusters)
             {
                 const Solve& solve = m_solves[cluster.solve];
-                if (!solve.isBuckling || solve.preloadSubcase != subcase || cluster.modes.size() < 2)
-                    continue;
-                auto& target = byQuantity ? cluster.byQuantity[column] : cluster.preloadByVariable[column];
-                target.resize(cluster.modes.size() * cluster.modes.size(), 0.0);
-                addProjection(cluster, dofs, block.matrix(e), byQuantity ? cluster.root : 1.0, target);
+                for (const PreloadTerm& term : preloadTermsOf(solve, cluster.root))
+                {
+                    if (term.subcase != subcase || !takesRate(solve, cluster, term))
+                        continue;
+                    auto& target = byQuantity ? cluster.byQuantity[column] : cluster.preloadByVariable[column];
+                    target.resize(cluster.modes.size() * cluster.modes.size(), 0.0);
+                    addProjection(cluster, solve.isBuckling ? dofs : modalDofs, block.matrix(e), term.factor, target);
+                }
             }
         }
     }
-}
-
-std::int64_t EigenItems::addPreloadTerms(std::int32_t preloadSubcase, const SensitivitySystem& system,
-                                         const PseudoLoads& loads, std::size_t subcase)
-{
-    if (!needsPreloadRate(preloadSubcase))
-        return 0;
-    std::vector<std::size_t> variables; // bounded by the design variables
-    for (std::size_t j = 0; j < loads.variableCount(); ++j)
-        if (loads.hasLoad(j, subcase))
-            variables.push_back(j);
-    const assembly::DofMap& dofMap = *m_in.dofMap;
-    const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
-    const auto equations = static_cast<std::size_t>(system.equationCount());
-    base::BudgetedBuffer<double> vectorG(*m_in.budget, gSize, "LAMA preload derivative");
-    base::BudgetedBuffer<double> column(*m_in.budget, equations, "LAMA preload equations");
-    std::int64_t solves = 0;
-    for (std::size_t first = 0; first < variables.size(); first += SENSITIVITY_BLOCK_COLUMNS)
-    {
-        const std::size_t count = std::min(SENSITIVITY_BLOCK_COLUMNS, variables.size() - first);
-        linalg::DenseMatrix rightHandSides(*m_in.budget, equations, count, "LAMA preload right-hand sides");
-        for (std::size_t b = 0; b < count; ++b)
-        {
-            loads.assemble(variables[first + b], subcase, vectorG.span());
-            system.toEquations(vectorG.span(), column.span());
-            for (std::size_t e = 0; e < equations; ++e)
-                rightHandSides(e, b) = column[e];
-        }
-        // du_j in every unit (the condensed path recovers them all: every element's K_d reads its displacements).
-        if (equations > 0)
-            system.solve(rightHandSides.view());
-        solves += static_cast<std::int64_t>(count);
-        for (std::size_t b = 0; b < count; ++b)
-        {
-            for (std::size_t e = 0; e < equations; ++e)
-                column[e] = rightHandSides(e, b);
-            system.fromEquations(column.span(), vectorG.span());
-            projectPreloadRate(preloadSubcase, vectorG.span(), variables[first + b], false);
-        }
-    }
-    return solves;
 }
 
 void EigenItems::addExplicitParts(const std::vector<FieldValue>& quantities, LinearisedItems& linearised) const
@@ -940,6 +963,8 @@ void EigenItems::addExplicitParts(const std::vector<FieldValue>& quantities, Lin
             for (const auto& [quantity, matrix] : cluster.byQuantity)
                 for (const auto& [column, gradient] : quantities[quantity].gradient)
                     row.emplace_back(column, factor * matrix[0] * gradient);
+            for (const auto& [column, matrix] : cluster.preloadByVariable)
+                row.emplace_back(column, factor * matrix[0]);
             continue;
         }
         // A repeated root: D_j for each variable, its eigenvalues sorted, the rank-th to the item.
@@ -958,7 +983,7 @@ void EigenItems::addExplicitParts(const std::vector<FieldValue>& quantities, Lin
             if (const auto preload = cluster.preloadByVariable.find(j); preload != cluster.preloadByVariable.end())
             {
                 for (std::size_t k = 0; k < m * m; ++k)
-                    matrix[k] += cluster.root * preload->second[k];
+                    matrix[k] += preload->second[k];
                 isNonZero = true;
             }
             if (!isNonZero)
@@ -988,7 +1013,8 @@ std::vector<RayleighGradient> EigenItems::rayleighParts(
         const Cluster& cluster = m_clusters[item.cluster];
         const Solve& solve = m_solves[cluster.solve];
         const auto found = wanted.find(item.key);
-        if (solve.isBuckling || cluster.modes.size() != 1 || found == wanted.end())
+        // (the quotient of a prestressed structure changes with its preload too, which these parts do not hold)
+        if (solve.isBuckling || solve.constantSubcase || cluster.modes.size() != 1 || found == wanted.end())
             continue;
         RayleighGradient part;
         part.responseId = found->second.first;

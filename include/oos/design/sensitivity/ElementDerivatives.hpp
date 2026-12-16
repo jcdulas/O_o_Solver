@@ -68,6 +68,12 @@ public:
     // the buckling load factors: the explicit part, the preload's own derivative being taken apart).
     [[nodiscard]] ElementMatrixDerivative differentialStiffness(std::int64_t row,
                                                                 const elements::NodalDisplacements& preload) const;
+    // The derivative of the load stiffness of one pressure on the element of a row (computeFollowerStiffness), and of
+    // that of its centrifugal forces (computeCentrifugalStiffness): empty when the element has none.
+    [[nodiscard]] ElementMatrixDerivative followerStiffness(std::int64_t row,
+                                                            const elements::ElementPressure& pressure) const;
+    [[nodiscard]] ElementMatrixDerivative centrifugalStiffness(std::int64_t row, const elements::MassOptions& options,
+                                                               const base::Mat3& gradient) const;
     // df_e/dv of the thermal loads of the element of a row under `temperatures` (empty for an element without
     // thermal load).
     [[nodiscard]] ElementVectorDerivative thermalLoads(std::int64_t row,

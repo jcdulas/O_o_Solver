@@ -10,6 +10,7 @@
 #include "oos/design/sensitivity/StaticSensitivity.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
+#include "oos/solutions/sol101/EigenPreloads.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,17 @@ const input::ModelSnapshot& requireSnapshot(const std::shared_ptr<const input::M
             "DesignProblem: expected a model snapshot, found none; take one with "
             "O_o_Solver.take_snapshot");
     return *snapshot;
+}
+
+bool contains(const std::vector<std::int32_t>& subcases, std::int32_t subcase)
+{
+    return std::find(subcases.begin(), subcases.end(), subcase) != subcases.end();
+}
+
+void addOnce(std::vector<std::int32_t>& subcases, std::int32_t subcase)
+{
+    if (!contains(subcases, subcase))
+        subcases.push_back(subcase);
 }
 
 // `outputs` with the requests of `extra` added (the union of their members).
@@ -266,11 +278,32 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
     solutions::StaticOptions staticOptions = options;
     if (analyses.statics && !analyses.statics->empty())
         staticOptions.subcases = *analyses.statics;
+    // The static subcases that prestress the structure of the MODES subcases: solved with the static ones, on factors
+    // kept for the derivatives, and read by the modal solution.
+    const std::vector<std::int32_t> prestressing =
+        analyses.modes ? solutions::prestressSubcasesOf(overlaid, *analyses.modes) : std::vector<std::int32_t>{};
+    for (const std::int32_t subcase : prestressing)
+    {
+        if (analyses.aeroelastic && contains(*analyses.aeroelastic, subcase))
+            throw base::OptimisationError(base::concatenate(
+                {"the normal modes of the design problem are prestressed by subcase ", std::to_string(subcase),
+                 ", a SAERO subcase: a trimmed state prestresses no modes; name a static subcase "
+                 "(StaticSubcaseSelection)"}));
+        if (!staticOptions.subcases.empty() && !contains(staticOptions.subcases, subcase))
+            staticOptions.subcases.push_back(subcase);
+        staticOptions.keptDisplacements.push_back(subcase);
+    }
+    if (isCondensed && !prestressing.empty())
+        for (const reduction::UnitPlan& unit : options.condensation->units())
+            if (unit.decision == reduction::UnitDecision::Condensed) // the prestress of every element
+                staticOptions.alsoRecoveredUnits.push_back(unit.unitId);
     PreparedStatics statics = prepareStatics(evaluation.point, overlaid, staticOptions, needsDisplacements);
+    const auto isAnalysedStatic = [&](std::int32_t subcase)
+    { return analyses.statics->empty() || contains(*analyses.statics, subcase); };
     std::vector<std::int32_t> staticSubcases;
     if (analyses.statics)
         for (const std::int32_t subcase : statics.subcases)
-            if (std::find(eigenSubcases.begin(), eigenSubcases.end(), subcase) == eigenSubcases.end())
+            if (!contains(eigenSubcases, subcase) && isAnalysedStatic(subcase))
                 staticSubcases.push_back(subcase);
     // The units a point drives (their design stamps) and those recover= names, recovered by the eigenvalue analyses
     // too: the derivatives read the mode shapes of their elements.
@@ -283,7 +316,7 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         eigen.cacheModelTag = options.cacheModelTag;
         eigen.designStamps = statics.options.designStamps;
         eigen.recoversDrivenUnits = true;
-        eigen.alsoRecoveredUnits = options.alsoRecoveredUnits;
+        eigen.alsoRecoveredUnits = statics.options.alsoRecoveredUnits;
     };
     if (analyses.aeroelastic)
     {
@@ -340,9 +373,7 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         // The derivatives of the load factors form the mass of the elements without a selected non-structural mass
         // set: such a selection is refused rather than analysed with it and differentiated without it.
         bucklingOptions.refusesSelectedMassSets = true;
-        bucklingOptions.refusesConstantPreload = true;
-        // Nor do they take the load stiffness of a pressure that follows its surface: the factors leave it out too.
-        bucklingOptions.followsPressures = false;
+        bucklingOptions.keptSubcases = prestressing;
         condensedOptions(bucklingOptions);
         if (isCondensed && hasBucklingResponses())
         {
@@ -364,15 +395,17 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         for (const solutions::BucklingSolve& solve : buckling.solves)
         {
             evaluation.bucklingSubcases.push_back(solve.subcase);
-            if (std::find(evaluation.preloadSubcases.begin(), evaluation.preloadSubcases.end(), solve.preloadSubcase) ==
-                evaluation.preloadSubcases.end())
-                evaluation.preloadSubcases.push_back(solve.preloadSubcase);
+            addOnce(evaluation.preloadSubcases, solve.preloadSubcase);
+            if (solve.constantPreloadSubcase)
+                addOnce(evaluation.preloadSubcases, *solve.constantPreloadSubcase);
         }
         evaluation.buckling.emplace(std::move(buckling));
     }
-    else if (!staticSubcases.empty())
+    else if (!staticSubcases.empty() || !prestressing.empty())
     {
         statics.options.subcases = staticSubcases;
+        for (const std::int32_t subcase : prestressing)
+            addOnce(statics.options.subcases, subcase);
         evaluation.results = solutions::StaticSolution(overlaid, statics.options).run(budget);
     }
     if (analyses.modes)
@@ -388,7 +421,13 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         // and of the mode shapes form their mass and its element rates with that set (EigenItems::readAddedMass,
         // ModalSystem, ModalItems, ModalHessian), the mass of the analysis. The condensed path still refuses it
         // (CondensedStatics).
-        modesOptions.refusesPreload = true;
+        for (const std::int32_t subcase : prestressing)
+        {
+            addOnce(evaluation.preloadSubcases, subcase);
+            for (const solutions::KeptDisplacements& kept : evaluation.results.keptDisplacements)
+                if (kept.subcase == subcase)
+                    modesOptions.givenPreloads.emplace(subcase, kept.values.span());
+        }
         condensedOptions(modesOptions);
         for (const auto& definition : m_responses.parts().designResp1)
             if (definition.mode && definition.type != ResponseType::BucklingDisplacement)
@@ -403,10 +442,13 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         // The diagnostics of the analyses together (the warnings of a point, whatever its analysis).
         evaluation.results.diagnostics.insert(evaluation.results.diagnostics.end(), modes.diagnostics.begin(),
                                               modes.diagnostics.end());
+        // (the tables of a prestress that the modal solution solved itself are those of the static solution)
         for (auto& table : modes.arrays.nodalTables)
-            evaluation.results.arrays.nodalTables.push_back(std::move(table));
+            if (!contains(prestressing, table.subcase))
+                evaluation.results.arrays.nodalTables.push_back(std::move(table));
         for (auto& table : modes.arrays.elementTables)
-            evaluation.results.arrays.elementTables.push_back(std::move(table));
+            if (!contains(prestressing, table.subcase))
+                evaluation.results.arrays.elementTables.push_back(std::move(table));
         modes.arrays = output::ResultArrays{};
         evaluation.modes.emplace(std::move(modes));
     }

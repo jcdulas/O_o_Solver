@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -464,6 +465,7 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     for (const std::size_t s : context.group)
         solve.subcases.push_back(context.subcases[s].subcase.label);
     solve.method = method;
+    solve.preloadSubcase = first.preloadLabel();
     solve.analysisSetSize = solved.equationCount;
     solve.modalCoordinateCount = solved.modalCoordinateCount;
     results.largestAnalysisSetSize = std::max(results.largestAnalysisSetSize, solve.analysisSetSize);
@@ -688,10 +690,6 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             }
         }
         modal.preload = prestressOf(snapshot, deck, subcase, sink);
-        if (modal.preload && m_options.refusesPreload)
-            sink.report(subcaseProblem(subcase.label, base::Severity::Error, "unsupported-selection",
-                                       "StaticSubcaseSelection in the normal modes of a design problem: their "
-                                       "derivatives do not take a prestress; remove it, or run the modes alone"));
         if (modal.preload && modal.plan.of(output::OutputKind::GridPointForces).isRequested)
         {
             sink.report(subcaseProblem(subcase.label, base::Severity::Information, "output-not-produced",
@@ -723,9 +721,17 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
 
     // The static solution of the subcases that prestress the structure, with the results they ask for.
     StaticOptions staticOptions;
+    std::map<base::EntityId, std::span<const double>> given; // the preloads the caller gives, on this g set
     for (const ModalSubcase& modal : subcases)
-        if (modal.preload)
+    {
+        if (!modal.preload)
+            continue;
+        const auto displacements = m_options.givenPreloads.find(modal.preload->label);
+        if (displacements != m_options.givenPreloads.end() && displacements->second.size() == gSize)
+            given.insert(*displacements);
+        else
             keepDisplacementsOf(modal.preload->label, staticOptions);
+    }
     if (!staticOptions.keptDisplacements.empty())
     {
         results.timings.setup += watch.lap();
@@ -735,6 +741,12 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         results.preload = StaticSolution(snapshot, staticOptions).run(budget);
         results.arrays = std::move(results.preload.arrays);
         results.timings.preload += watch.lap();
+    }
+    for (const auto& [subcase, displacements] : given)
+    {
+        base::BudgetedBuffer<double> kept(budget, gSize, "prestress displacements");
+        std::copy(displacements.begin(), displacements.end(), kept.data());
+        results.preload.keptDisplacements.push_back({subcase, std::move(kept)});
     }
 
     // 2. The solves: one per constraint set and method.
@@ -996,6 +1008,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         for (const std::size_t s : group)
             solve.subcases.push_back(subcases[s].subcase.label);
         solve.method = method;
+        solve.preloadSubcase = first.preloadLabel();
         solve.analysisSetSize = ordering.equationCount();
         results.largestAnalysisSetSize = std::max(results.largestAnalysisSetSize, solve.analysisSetSize);
         linalg::EigenSolution solution;

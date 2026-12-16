@@ -107,11 +107,18 @@ path the units keep the modes and the static shapes of their elastic stiffness, 
 projected: a direction inside a unit that only the prestress stiffens, such as that across a string, is held there.
 Keep such a part whole (`fullUnits`).
 
+## In a design
+
+The gradients of `EIGN`, `FREQ`, `LAMA` and of the mode shapes take all of this: the change of the preloads with the
+design, of a constant one too, and that of the load stiffness with the shape and the mass. A single vibration root reads
+its prestress by the order chosen for the gradients, adjoint or direct; a constant preload in buckling, a repeated root
+and a mode shape solve one static problem per design variable. The second derivatives under a prestress, a constant
+preload or a rotation are differences of gradients.
+
 ## Limits
 
 - The state of the preload is linear: the displacements before buckling are small and grow with the load. A structure
   that changes shape much before it buckles (a shallow arch, an imperfect shell) needs a nonlinear analysis.
 - The modes of a rotating structure have no gyroscopic forces (above).
 - The grid point forces of prestressed modes are not produced.
-- A design problem takes no constant preload nor prestress, and its pressures keep their direction
-  (`pressure-keeps-direction`): its load factors are then those of `Parameter;FollowerStiffness;No`.
+- A trimmed state (SAERO) prestresses the buckling of a design problem, not its normal modes.

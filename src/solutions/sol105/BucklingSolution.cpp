@@ -289,12 +289,11 @@ void solveCondensed(const CondensedBucklingContext& context)
         const reduction::ModeRequest modeRequest = condensed.chooseModeRequest(
             groupInputs, reference, referenceLanczos, record, budget, sink, options.cutoffFactor);
         condensed.reduceModes(modeRequest, record, true, budget, sink);
-        const SolvedPreload preload(context.snapshot, context.model, preloadSubcase, results.preload, budget, sink,
-                                    options.followsPressures);
+        const SolvedPreload preload(context.snapshot, context.model, preloadSubcase, results.preload, budget, sink);
         std::optional<SolvedPreload> constantPreload;
         if (item.constantPreload)
             constantPreload.emplace(context.snapshot, context.model, context.deck[*item.constantPreload],
-                                    results.preload, budget, sink, options.followsPressures);
+                                    results.preload, budget, sink);
         if (progress != nullptr)
             progress->advance();
         results.timings.assembly += context.watch.lap();
@@ -484,11 +483,6 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             item.constantPreload = findPreloadSubcase(deck, *entry.preloads.constant, subcase.label, sink);
             if (!item.constantPreload)
                 continue;
-            if (m_options.refusesConstantPreload)
-                sink.report(subcaseProblem(
-                    subcase.label, base::Severity::Error, "unsupported-selection",
-                    "StaticSubcaseSelection with the variant Preload in a design problem: the derivatives of its load "
-                    "factors do not take a constant preload; remove it, or run the buckling analysis alone"));
         }
         item.plan = output::OutputPlan::forSubcase(snapshot, subcase.tableId, sink, m_options.cornerResults);
         item.plan.addRequired(m_options.requiredOutputs);
@@ -515,9 +509,13 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         const bool isPreload =
             std::any_of(cases.begin(), cases.end(), [d](const BucklingCase& item)
                         { return (item.preloadIndex == d && item.deckIndex == d) || item.constantPreload == d; });
-        if ((!selections[d].method || isPreload) && !m_options.trimPreloads.contains(deck[d].label))
+        const std::vector<base::EntityId>& kept = m_options.keptSubcases;
+        const bool isKept = std::find(kept.begin(), kept.end(), deck[d].label) != kept.end();
+        if ((!selections[d].method || isPreload || isKept) && !m_options.trimPreloads.contains(deck[d].label))
             staticOptions.subcases.push_back(deck[d].label);
     }
+    for (const base::EntityId subcase : m_options.keptSubcases)
+        keepDisplacementsOf(subcase, staticOptions);
     for (const BucklingCase& item : cases)
     {
         keepDisplacementsOf(deck[item.preloadIndex].label, staticOptions);
@@ -567,12 +565,10 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         // K of the buckling subcase's constraints, K_d of the preload, both on the pattern of K, reduced to the n set.
         base::ProgressCounter* progress = beginStage(m_options.monitor, "assembly", 1);
         const ConstraintSelection selection{subcase.label, subcase.spc, subcase.mpc, std::nullopt, subcase.contact};
-        const SolvedPreload preload(snapshot, model, preloadSubcase, results.preload, budget, sink,
-                                    m_options.followsPressures);
+        const SolvedPreload preload(snapshot, model, preloadSubcase, results.preload, budget, sink);
         std::optional<SolvedPreload> constantPreload;
         if (item.constantPreload)
-            constantPreload.emplace(snapshot, model, deck[*item.constantPreload], results.preload, budget, sink,
-                                    m_options.followsPressures);
+            constantPreload.emplace(snapshot, model, deck[*item.constantPreload], results.preload, budget, sink);
         const bool isSubstructuring = m_options.eigenSolver.solver == EigenSolver::Substructuring;
         // multilevel substructuring and the factor out of core take their pencil from the elements: no
         // matrix of the analysis set assembled, K_d made element by element from the preload's displacements; the SPC

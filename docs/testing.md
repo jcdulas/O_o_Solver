@@ -57,6 +57,7 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Buckling under the whole preload](../wasm/test/cases/preload-stiffness.mjs) | Lateral buckling of strips, eccentric columns and frames of bars, shells and solids against closed forms |
 | [Prestress and pressures](../wasm/test/cases/prestress.mjs) | Modes of beams, strings and plates in tension, a constant preload in buckling, a ring under a pressure that follows it or not, on every path |
 | [Rotating structures](../wasm/test/cases/rotating-structures.mjs) | A mass on a rotating rod and turning blades of beams, shells and solids against closed forms, on every path |
+| [Designs of preloaded structures](../wasm/test/cases/design-preloads.mjs) | The gradients of modes, load factors and mode shapes under a prestress, a constant preload, pressures that follow and a rotation, against differences of whole analyses |
 | [Plane and axisymmetric loads](../wasm/test/cases/plane-loads.mjs) | Thermal loads free and held, a thick cylinder under a pressure and a temperature |
 | [Solid materials](../wasm/test/cases/solid-materials.mjs) | The orthotropic solid material against Hooke's law |
 | [Mesh error](../wasm/test/cases/mesh-error.mjs) | The estimate of the mesh error against the error of the stresses of a thick cylinder |

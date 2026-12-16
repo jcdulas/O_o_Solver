@@ -166,6 +166,8 @@ public:
             if (std::none_of(roots.begin(), roots.end(), [&](const auto& root) { return root.solve == solve; }))
                 continue;
             const auto& solution = m_evaluation.analysis.modes->solves[solve];
+            if (solution.preloadSubcase)
+                return std::nullopt; // the second tangents of a prestress are not formed here
             const detail::ModalSystem system(*m_model, solution.subcases.front(), m_budget, m_pool);
             if (!prepareFields(system))
                 return std::nullopt;

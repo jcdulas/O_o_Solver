@@ -1,5 +1,6 @@
 #include "ModalSystem.hpp"
 
+#include "oos/assembly/assemble/DifferentialStiffnessAssembler.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
@@ -9,6 +10,15 @@
 
 namespace oos::design::detail
 {
+
+ExtendedPreload::ExtendedPreload(const assembly::PreloadState& state, const assembly::DofMap& dofMap) : m_state(state)
+{
+    const auto size = static_cast<std::size_t>(dofMap.gSetSize());
+    if (state.isEmpty() || state.displacements.size() >= size)
+        return;
+    m_extended.assign(state.displacements.begin(), state.displacements.end());
+    m_extended.resize(size, 0.0);
+}
 
 std::optional<std::size_t> modalNormalisationPivot(const solutions::EigenMethod& method,
                                                   std::span<const double> shape,
@@ -44,7 +54,7 @@ std::optional<std::size_t> modalNormalisationPivot(const solutions::EigenMethod&
 }
 
 ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t subcase, base::MemoryBudget& budget,
-                         base::ThreadPool* pool, bool needsMass)
+                         base::ThreadPool* pool, bool needsMass, const assembly::PreloadState& constantPreload)
 {
     base::DiagnosticSink sink; // the analysis of the subcase reported the problems of its selections and parameters
     const auto subcases = solutions::staticSubcasesOf(model.snapshot(), {subcase}, sink);
@@ -52,7 +62,14 @@ ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t sub
     m_selectedMass = selected.nonStructuralMass;
     const solutions::ConstraintSelection selection{selected.label, selected.spc, selected.mpc, std::nullopt,
                                                    selected.contact};
-    m_constraints = std::make_unique<solutions::ConstrainedSystem>(model, selection, budget, pool, nullptr, sink);
+    const assembly::DifferentialStiffnessAssembler differential(model.elementSet(), model.dofMap());
+    const ExtendedPreload constant(constantPreload, model.dofMap());
+    solutions::ConstrainedSystemOptions options;
+    if (!constantPreload.isEmpty())
+        options.addStiffness = [&](linalg::BlockSparseMatrix& stiffness)
+        { differential.assemble(constant.state(), stiffness, pool); };
+    m_constraints =
+        std::make_unique<solutions::ConstrainedSystem>(model, selection, budget, pool, nullptr, sink, options);
     m_ordering = std::make_unique<solutions::FsetOrdering>(m_constraints->graph(), model.dofMap(),
         m_constraints->solveSets(), assembly::DofSet::F, linalg::OrderingMethod::Automatic, budget, pool);
     m_blocks.emplace(m_constraints->pattern(), m_ordering->selection(), budget);

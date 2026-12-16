@@ -9,6 +9,7 @@
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/linalg/eigen/BorderedEigenSystem.hpp"
 #include "oos/linalg/sparse/BlockProduct.hpp"
+#include "oos/solutions/sol101/FollowerLoads.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -110,6 +111,8 @@ public:
             if (std::none_of(weights.begin(), weights.end(), [&](const auto& item) { return item.first.first == s; }))
                 continue;
             const auto& solve = m_evaluation.analysis.buckling->solves[s];
+            if (solve.constantPreloadSubcase)
+                return std::nullopt; // its second tangents are not formed here
             m_preloadSystem = nullptr;
             m_trimCase.reset();
             const auto& trim = m_evaluation.analysis.trim;
@@ -166,6 +169,12 @@ public:
             const auto strains = solutions::initialStrainsOf(*m_evaluation.analysis.snapshot, model.index().points(),
                                                              cases.front(), m_budget, sink);
             const auto* temperatures = strains ? &strains->temperatures() : nullptr;
+            // The load stiffness of the pressures is that of the analysis, the same for every sizing; that of a
+            // rotation moves with the mass.
+            const solutions::FollowerLoads followers(*m_evaluation.analysis.snapshot, model.elementSet(),
+                                                     model.dofMap(), model.params(), cases.front(), m_budget, sink);
+            if (followers.centrifugal() != nullptr)
+                return std::nullopt;
             detail::DifferentialMatrixRates differential(model, matrices.targets(), temperatures);
             if (!differential.prepare(preload))
                 return std::nullopt;
@@ -175,7 +184,7 @@ public:
             {
                 linalg::BlockSparseMatrix dgg(pencil.constraints().pattern(), m_budget, "buckling Hessian Kdgg");
                 assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
-                    .assemble({preload, temperatures}, dgg, m_pool);
+                    .assemble({preload, temperatures, followers.pressures()}, dgg, m_pool);
                 return pencil.toAnalysisSet(std::move(dgg));
             }();
             for (const auto& [key, weight] : weights)

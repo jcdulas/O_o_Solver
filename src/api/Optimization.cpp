@@ -190,8 +190,9 @@ bool needsFullShapeColumns(const design::DesignEvaluation& evaluation, const Opt
             return true;
         if (a.buckling)
             for (const auto& solve : a.buckling->solves)
-                if (std::find(a.aeroelasticSubcases.begin(), a.aeroelasticSubcases.end(), solve.preloadSubcase) ==
-                    a.aeroelasticSubcases.end())
+                if (solve.constantPreloadSubcase ||
+                    std::find(a.aeroelasticSubcases.begin(), a.aeroelasticSubcases.end(), solve.preloadSubcase) ==
+                        a.aeroelasticSubcases.end())
                     return true;
         return false;
     }

@@ -2,6 +2,7 @@
 
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/design/responses/DesignResp1Response.hpp"
@@ -17,6 +18,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace oos::design::detail
@@ -37,6 +40,11 @@ public:
         linalg::KernelKind kernel;
         base::ThreadPool* pool;
         base::MemoryBudget* budget;
+        // The prestress of the solves by static subcase (filled before prepare()), and the DOF map and element set it
+        // was solved on: those of the modes but for the interior fields of the solids.
+        const std::map<std::int32_t, assembly::PreloadState>* preloads = nullptr;
+        const assembly::ElementSet* staticSet = nullptr;
+        const assembly::DofMap* staticDofMap = nullptr;
     };
 
     explicit ModalItems(Inputs inputs);
@@ -45,9 +53,19 @@ public:
     void prepare();
 
     using MassOf = std::function<ElementMatrixDerivative(const elements::MassOptions&)>;
+    // The derivatives of the differential stiffness of the element under the preload of a static subcase, at fixed
+    // displacements (EigenItems::DifferentialOf).
+    using DifferentialOf = std::function<std::vector<ElementMatrixDerivative>(std::int32_t)>;
+    // The static subcase that prestresses the modes of a MODES subcase, or nothing.
+    [[nodiscard]] std::optional<std::int32_t> preloadOf(std::int32_t subcase) const;
+    // The preload rates, as EigenItems': whether an item reads du/dx of a prestress, and its part for one column.
+    [[nodiscard]] bool needsPreloadRate(std::int32_t subcase) const;
+    void projectPreloadRate(std::int32_t subcase, std::span<const double> displacements, std::size_t column,
+                            bool byQuantity);
     void addElement(std::size_t quantity, const ElementRef& element, const elements::FieldUse& use,
                     const ElementMatrixDerivative& stiffness, const MassOf& massOf,
-                    const elements::DesignedField* field, const LazyFieldPerturbation& perturbation);
+                    const DifferentialOf& differentialOf, const elements::DesignedField* field,
+                    const LazyFieldPerturbation& perturbation);
     void addExplicitParts(const std::vector<FieldValue>& quantities, LinearisedItems& linearised) const;
 
     [[nodiscard]] std::int64_t solveCount() const noexcept { return static_cast<std::int64_t>(m_items.size()); }
@@ -72,6 +90,7 @@ private:
         base::BudgetedBuffer<double> adjoint;
         double multiplier = 0.0;
         std::map<std::size_t, double> byQuantity;
+        std::map<std::size_t, double> byVariable; // the preload rates
     };
 
     [[nodiscard]] std::span<const double> shapeOf(const Mode& mode) const;

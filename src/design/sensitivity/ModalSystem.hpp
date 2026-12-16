@@ -2,19 +2,21 @@
 
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/base/ids/EntityId.hpp"
 #include "oos/linalg/sparse/BlockProduct.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
 #include "oos/linalg/sparse/OwnedBlocks.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
 #include "oos/solutions/common/ConstrainedSystem.hpp"
-#include "oos/solutions/common/FsetOrdering.hpp"
 #include "oos/solutions/common/EigenMethod.hpp"
+#include "oos/solutions/common/FsetOrdering.hpp"
 
 #include <cstddef>
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace oos::design::detail
 {
@@ -25,10 +27,33 @@ namespace oos::design::detail
     const solutions::EigenMethod& method, std::span<const double> shape,
     const linalg::DofSelection& selection, const assembly::DofMap& dofMap);
 
+// A preload on the DOFs of an analysis that has entity DOFs after those it was solved on (the interior fields of the
+// solids in normal modes), where it is zero: no differential stiffness reads them. Borrows what the state names.
+class ExtendedPreload
+{
+public:
+    ExtendedPreload() = default;
+    ExtendedPreload(const assembly::PreloadState& state, const assembly::DofMap& dofMap);
+
+    [[nodiscard]] assembly::PreloadState state() const noexcept
+    {
+        assembly::PreloadState extended = m_state;
+        if (!m_extended.empty())
+            extended.displacements = m_extended;
+        return extended;
+    }
+
+private:
+    assembly::PreloadState m_state;
+    std::vector<double> m_extended; // one value per g-set DOF, empty when the state holds them all
+};
+
 // The original vibration pencil on the solved equations, shared by modal field gradients and eigenvalue Hessians.
 // It borrows the analysis model and budget. Dependent DOFs use the same Gm reduction as the eigensolution, and the
 // mass carries the non-structural mass set the subcase selects (NonStructMassSelection), as the eigensolution's does:
-// K − λ·M is then the pencil the modes of the analysis satisfy.
+// K − λ·M is then the pencil the modes of the analysis satisfy. `constantPreload` (empty: none): the static state whose
+// differential stiffness the analysis adds to K (a prestress, the constant preload of buckling), on the DOFs of the
+// static analysis.
 //
 // The matrices stay in the node blocks the assembly left them in: their products and the bordered systems made from
 // them read the blocks on the solved equations (linalg::BlockProduct, linalg::BorderedEigenSystem); the scalar copies
@@ -39,7 +64,7 @@ class ModalSystem
 {
 public:
     ModalSystem(const solutions::AnalysisModel& model, std::int32_t subcase, base::MemoryBudget& budget,
-                base::ThreadPool* pool, bool needsMass = true);
+                base::ThreadPool* pool, bool needsMass = true, const assembly::PreloadState& constantPreload = {});
 
     [[nodiscard]] const solutions::ConstrainedSystem& constraints() const noexcept { return *m_constraints; }
     [[nodiscard]] const linalg::DofSelection& selection() const noexcept { return m_ordering->selection(); }

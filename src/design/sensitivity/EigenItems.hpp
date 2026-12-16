@@ -6,6 +6,7 @@
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
+#include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/design/model/DesignRelations.hpp"
@@ -57,6 +58,15 @@ namespace oos::design::detail
 // u), so that the direct, adjoint and chained orders of StaticSensitivity solve it as any static item: the item's
 // subcase becomes its preload's.
 //
+// The loads of a preload that change with the displacements (a pressure that follows its surface, a rotation:
+// assembly::PreloadState) add a load stiffness K_L to K_d, which does not depend on u: it has an explicit part alone.
+//
+// A preload that stays constant, the prestress of normal modes or the constant preload of buckling, adds its K_d⁰ to
+// the stiffness: ∂K/∂v becomes ∂K/∂v + ∂K_d⁰/∂v|_u0 + K_d⁰(du0/dv) in the formulas above, and the buckling shapes are
+// normalised by φᵀ·(K + K_d⁰)·φ = 1. The last part is the item φᵀ·K_d(du0)·φ for a single vibration root, solved as
+// the LAMA items are; in buckling, whose items read the preload of the load factor already, du0 is made by the direct
+// method (preload rates, below).
+//
 // Repeated roots (the subspace eigenproblem of the derivatives; Haftka & Gürdal, "Elements of
 // Structural Optimization", §7.3.2; Seyranian, Lund & Olhoff, Struct. Optim. 8, 1994). The roots of a solve within
 // REPEATED_ROOT_TOLERANCE of each other form a cluster Φ (m modes): along one variable x_j the m roots split with the
@@ -74,6 +84,9 @@ namespace oos::design::detail
 class EigenItems
 {
 public:
+    // The state of each preload, by static subcase.
+    using PreloadStates = std::map<std::int32_t, assembly::PreloadState>;
+
     // Two roots of one solve are taken as one repeated root when they differ by less than this share of their
     // magnitude: the Lanczos roots of a symmetric structure's double root agree to about 1e-12, and two distinct roots
     // closer than 1e-6 are, for a derivative, one root split by the design (their own derivatives, valid in a step
@@ -99,6 +112,8 @@ public:
         // element formulation (addFormulationShapeTerms).
         const input::ModelSnapshot* snapshot = nullptr;
         base::ThreadPool* pool = nullptr;
+        // The preloads of the solves by static subcase, on `dofMap` (filled before the items are differentiated).
+        const PreloadStates* preloads = nullptr;
     };
 
     explicit EigenItems(const Inputs& inputs);
@@ -109,8 +124,11 @@ public:
     [[nodiscard]] std::size_t itemCount() const noexcept { return m_items.size() + m_shapeItems.size(); }
     [[nodiscard]] std::size_t repeatedClusterCount() const noexcept;
 
-    // The static subcase whose displacements the LAMA items of a BUCK subcase read (its preload), or nothing.
-    [[nodiscard]] std::optional<std::int32_t> preloadOf(std::int32_t bucklingSubcase) const;
+    // The static subcase whose displacements the weights of an eigenvalue item read: the preload of a LAMA item's BUCK
+    // subcase, the prestress of an EIGN or FREQ item's MODES subcase; or nothing.
+    [[nodiscard]] std::optional<std::int32_t> preloadOf(std::int32_t subcase, bool isBuckling) const;
+    // The constant preload of a BUCK subcase, whose derivative its items take by the direct method, or nothing.
+    [[nodiscard]] std::optional<std::int32_t> constantPreloadOf(std::int32_t bucklingSubcase) const;
 
     // Registers an EIGN, FREQ or LAMA item: `label` its subcase, its layer the mode taken (1-based), `value` the
     // evaluation's (checked against the solve's root). Throws OptimisationError when the item does not match the
@@ -123,18 +141,17 @@ public:
     [[nodiscard]] std::size_t shapeFactorisations() const { return m_shapeFactorisations; }
     [[nodiscard]] std::size_t shapeSolves() const { return m_shapeItems.size(); }
 
-    // The preload displacements (and temperatures) of a static subcase, for the differential stiffness at fixed u, and
-    // the same displacements on the g set (the static solution's, which must outlive the items).
-    void setPreload(std::int32_t subcase, const elements::NodalDisplacements& preload,
-                    std::span<const double> displacementsG);
-    // The weights c = λ²·∇_u(φᵀ·K_d(u)·φ) of the LAMA items whose cluster has one mode (the others take their preload
-    // part by preloadTerms()), on the g set, by item.
-    [[nodiscard]] std::vector<std::pair<ItemKey, SparseVector>> bucklingWeights() const;
+    // The weights c of the items whose cluster has one mode (the others take their preload part by the preload
+    // rates), on the g set, by item: λ²·∇_u(φᵀ·K_d(u)·φ) of a LAMA, dr/dλ·∇_u(φᵀ·K_d(u)·φ) of an EIGN or FREQ of a
+    // prestressed structure.
+    [[nodiscard]] std::vector<std::pair<ItemKey, SparseVector>> preloadWeights() const;
 
-    // The derivatives of a mass matrix (for a mass formulation) and of a differential stiffness (at a preload) of one
-    // element, as a caller differentiates them (the family's closed forms, else the differences of its facets).
+    // The derivatives of a mass matrix (for a mass formulation) and of the differential stiffness of one element under
+    // the preload of a static subcase at fixed displacements, its load stiffness included (one matrix per term, on
+    // DOFs of its own), as a caller differentiates them (the family's closed forms, else the differences of its
+    // facets).
     using MassOf = std::function<ElementMatrixDerivative(const elements::MassOptions&)>;
-    using DifferentialOf = std::function<ElementMatrixDerivative(const elements::NodalDisplacements&)>;
+    using DifferentialOf = std::function<std::vector<ElementMatrixDerivative>(std::int32_t)>;
 
     // The contribution of one element of `family` a designed quantity reaches: `use` what the quantity changes in it,
     // `stiffness` its dK/dv as the caller differentiated it (empty when the quantity does not change the stiffness),
@@ -150,14 +167,13 @@ public:
         const elements::ElementFamily& family, const elements::FieldUse& use, const ElementMatrixDerivative& stiffness,
         const ElementMatrixDerivative& modalStiffness, const MassOf& massOf, const DifferentialOf& differentialOf);
 
-    // The preload part of the LAMA clusters of several modes (the direct method): for every variable with a
-    // pseudo-load in the preload subcase (`loads`, its index `subcase`), du_j = K⁻¹·b_j on `system`, then
-    // Φᵀ·K_d(du_j)·Φ. Returns the solves made.
+    // The preload rates: whether an item reads du/dx of the displacements of a static subcase for each design
+    // variable (the clusters of several modes, the constant preload of buckling, the buckling shapes), and their part
+    // for one column, K_d(du) projected on the shapes: `column` a design variable, or a designed quantity when
+    // `byQuantity`.
     [[nodiscard]] bool needsPreloadRate(std::int32_t subcase) const;
     void projectPreloadRate(std::int32_t subcase, std::span<const double> displacements, std::size_t column,
                             bool byQuantity);
-    std::int64_t addPreloadTerms(std::int32_t preloadSubcase, const SensitivitySystem& system, const PseudoLoads& loads,
-                                 std::size_t subcase);
 
     // A shape (designed quantity `quantity`, its perturbation and the formulation model of each side) that moves the
     // relations of an element formulation (its ties and observer relations, functions of the positions: u = T(v)·u_n).
@@ -186,7 +202,8 @@ private:
     {
         bool isBuckling = false;
         std::int32_t subcase = 0;
-        std::int32_t preloadSubcase = 0;
+        std::int32_t preloadSubcase = 0;             // of a BUCK subcase: what the load factor multiplies
+        std::optional<std::int32_t> constantSubcase; // the prestress of modes, the constant preload of buckling
         std::vector<double> roots; // λ in the solve's order (bounded by the modes found)
         const linalg::DenseMatrix* shapes = nullptr;
         const std::vector<double>* scales = nullptr; // φ_normalised = shapes(:, m) / scales[m]
@@ -210,14 +227,25 @@ private:
         std::vector<std::size_t> modes; // the solve's columns, in the order of the roots
         double root = 0.0;              // λ (their mean)
         // Per designed quantity, Φᵀ·(∂K/∂v − λ·∂M/∂v)·Φ or Φᵀ·(∂K/∂v + λ·∂K_d/∂v|_u)·Φ (m × m row-major), empty when
-        // the quantity reaches none of its elements; per variable the preload part Φᵀ·K_d(du_j)·Φ of a buckling
-        // cluster of several modes.
+        // the quantity reaches none of its elements (with their constant preload beside K); per variable the preload
+        // rates (projectPreloadRate), in the same terms.
         std::map<std::size_t, std::vector<double>> byQuantity;
         std::map<std::size_t, std::vector<double>> preloadByVariable;
         // A vibration root of one mode: per designed quantity φᵀ·∂K/∂v·φ and φᵀ·∂M/∂v·φ apart (the Rayleigh quotient).
         std::map<std::size_t, std::pair<double, double>> energiesByQuantity;
     };
 
+    // A preload of a solve, its differential stiffness taken `factor` times beside K in the projections of a cluster
+    // of root `root`: λ for that of the load factor, 1 for a constant one.
+    struct PreloadTerm
+    {
+        std::int32_t subcase = 0;
+        bool isConstant = false;
+        double factor = 1.0;
+    };
+    [[nodiscard]] static std::vector<PreloadTerm> preloadTermsOf(const Solve& solve, double root);
+    [[nodiscard]] static bool takesRate(const Solve& solve, const Cluster& cluster, const PreloadTerm& term);
+    [[nodiscard]] const assembly::PreloadState& preloadState(std::int32_t subcase) const;
     [[nodiscard]] double shapeValue(const Solve& solve, std::size_t mode, base::DofIndex dof) const;
     // Reads the non-structural mass set the MODES subcase `subcase` selects (NonStructMassSelection; the subcases of
     // one solve select the same) and keeps the mass it adds to each element for the solve `solveIndex` (m_addedMass):
@@ -233,7 +261,7 @@ private:
                        double factor, std::vector<double>& target) const;
     [[nodiscard]] std::vector<base::DofIndex> dofsOf(std::span<const elements::ElementDof> dofs,
                                                      bool modal = false) const;
-    // The share of the element of batch row `row` in the weights of the LAMA items (bucklingWeights) from its
+    // The share of the element of batch row `row` in the weights of the LAMA items (preloadWeights) from its
     // family's product differentialStiffnessPreloadGradient, `shapes` the items' columns as displacements; false
     // (nothing added) when the family has none.
     bool addProductWeights(const elements::ElementFamily& family, const elements::ElementBatchView& view,
@@ -283,8 +311,6 @@ private:
     std::vector<Solve> m_solves;
     std::vector<Item> m_items;
     std::vector<Cluster> m_clusters;
-    std::map<std::int32_t, elements::NodalDisplacements> m_preloads;
-    std::map<std::int32_t, std::span<const double>> m_preloadVectors;
     std::map<std::size_t, SolveConstraints> m_solveConstraints; // by solve
     // By modal solve whose subcase selects a non-structural mass set: the mass it adds to the rows of each batch of
     // the design point's element set (Inputs::set).
