@@ -78,10 +78,11 @@ A `FacePressureLoad` written as a line load is refused rather than applied as so
 A rigid element with a thermal expansion coefficient (`alphaCoefficient`, `referenceTemperature`) grows under a thermal
 load: each arm, from its first independent point, by α·ΔT times its length, ΔT the mean of the temperatures of its two
 ends less the initial or the reference temperature. An assembly of one coefficient then expands without stress through
-its rigid elements. The condensed path, the aeroelastic trim, superelements and the gradients of a design do not compute
-it and refuse it (`rigid-expansion-unsupported`).
+its rigid elements. The full and the condensed paths, the aeroelastic trim and the gradients of a design take it. Analyses
+with superelements, with external units or that hand over their load basis refuse it (`rigid-expansion-unsupported`). In a
+design, a shape that changes the arms of a `RigidInterpolation` that expands and the compliance are refused too.
 
-The checks are in `wasm/test/cases/review-assembly.mjs`.
+The checks are in `wasm/test/cases/review-assembly.mjs` and `wasm/test/cases/rigid-expansion.mjs`.
 
 ## Parameters with an invalid value
 

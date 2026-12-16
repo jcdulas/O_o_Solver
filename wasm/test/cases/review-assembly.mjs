@@ -194,20 +194,6 @@ for (const formulation of ["ClassicFormulation", "MixedHybridFormulation"])
     });
   });
 
-test("the expansion of a rigid element is refused where the analysis does not compute it", () => {
-  // The derivatives of a design point solve on the stiffness alone.
-  const bulk = [...withRigidStar(";1.e-5"), "DesignVar;1;AREA;2.;0.5;5.", "DesignPropRelation1;1;RodProp;1;area;;;;1;1.",
-    "DesignResp1;10;TIP;Displacement;;;1;;2"];
-  oor.writeFile("/work/rigid-expansion.oos", deckOf(THERMAL_CONTROL, bulk));
-  const deck = oor.readModel("/work/rigid-expansion.oos", { strict: true });
-  try {
-    const problem = solver.optimizationFromReader(oor, deck, {}, { analyses: { statics: [1] } });
-    try {
-      assert.throws(() => problem.evaluate().gradients(), /rigid-expansion-unsupported|thermal expansion coefficient/);
-    } finally { problem.delete(); }
-  } finally { deck.delete(); }
-});
-
 test("a rigid element without expansion coefficient follows its point under a thermal load", () => {
   withModel(deckOf(THERMAL_CONTROL, withRigidStar("")), (model) => {
     const run = solver.run(model, "statics");

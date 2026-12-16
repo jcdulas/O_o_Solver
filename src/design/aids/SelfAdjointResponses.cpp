@@ -91,7 +91,7 @@ std::set<std::int32_t> SelfAdjointResponses::subcasesWithEnforcedDisplacements(c
         if (subcase.isCombination)
             continue;
         const assembly::SpcSet spc(constraints, snapshot.findLoads(), dofMap, subcase.spc, subcase.load, budget, sink);
-        if (!spc.enforcedDisplacements().empty())
+        if (!spc.enforcedDisplacements().empty() || solutions::hasRigidGrowth(snapshot, subcase))
             enforced.insert(subcase.label);
     }
     return enforced;

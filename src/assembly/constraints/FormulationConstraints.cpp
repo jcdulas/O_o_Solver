@@ -476,7 +476,7 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
             base::DofIndex pivot = -1;
             for (const auto& [dof, coefficient] : row.coefficients)
             {
-                if (dofMap.labelOf(dof).kind != input::PointKind::Entity)
+                if (isGrowthKey(dof) || dofMap.labelOf(dof).kind != input::PointKind::Entity)
                     continue;
                 largest = std::max(largest, std::fabs(coefficient));
                 const bool isEligible = isFree[static_cast<std::size_t>(dof)] != 0 &&
@@ -562,16 +562,25 @@ bool FormulationConstraints::isUserDependent(base::DofIndex dof) const noexcept
     return std::binary_search(m_userDofs.begin(), m_userDofs.end(), dof);
 }
 
+double FormulationConstraints::growthAt(base::DofIndex dof, std::span<const double> displacementsG) const noexcept
+{
+    double growth = displacementsG[static_cast<std::size_t>(dof)];
+    for (const ConstraintTerm& term : userRowOf(dof))
+        growth -= term.coefficient * displacementsG[static_cast<std::size_t>(term.dof)];
+    return growth;
+}
+
 void FormulationConstraints::substituteUserRows(SparseRow& coefficients) const
 {
     // The rows are resolved: one pass replaces every dependent DOF.
     std::vector<std::pair<base::DofIndex, double>> dependents; // bounded by one row
     for (const auto& [dof, coefficient] : coefficients)
-        if (isUserDependent(dof))
+        if (!isGrowthKey(dof) && isUserDependent(dof))
             dependents.emplace_back(dof, coefficient);
     for (const auto& [dof, coefficient] : dependents)
     {
         coefficients.erase(dof);
+        coefficients[growthKeyOf(dof)] += coefficient;
         for (const ConstraintTerm& term : userRowOf(dof))
             coefficients[term.dof] += coefficient * term.coefficient;
     }
@@ -592,10 +601,14 @@ void FormulationConstraints::addRelation(FormulationRelations& relations, const 
         coefficients[m_dofMap->dofOf(term.dof)] += term.coefficient;
     substituteUserRows(coefficients);
     std::vector<FormulationTerm> resolved; // bounded by one relation
+    std::vector<ConstraintTerm> growth;
     resolved.reserve(coefficients.size());
     for (const auto& [dof, coefficient] : coefficients)
-        resolved.push_back({elementDofOf(m_dofMap->labelOf(dof)), coefficient});
-    relations.add(dependent, resolved);
+        if (isGrowthKey(dof))
+            growth.push_back({dofOfGrowthKey(dof), coefficient});
+        else
+            resolved.push_back({elementDofOf(m_dofMap->labelOf(dof)), coefficient});
+    relations.add(dependent, resolved, growth);
 }
 
 std::vector<FormulationConstraints::ConstraintRow> FormulationConstraints::constraintRowsOn(
@@ -648,6 +661,7 @@ void FormulationConstraints::eliminateRows(std::vector<ConstraintRow>& rows, std
     // it. A row without an unknown (pivot −1) is left out.
     std::vector<std::pair<base::DofIndex, SparseRow>> eliminated; // bounded by the rows
     std::vector<FormulationTerm> relation;
+    std::vector<ConstraintTerm> growth;
     for (std::size_t index = 0; index < rows.size(); ++index)
     {
         SparseRow& coefficients = rows[index].coefficients;
@@ -671,14 +685,18 @@ void FormulationConstraints::eliminateRows(std::vector<ConstraintRow>& rows, std
                                    "layout)");
         SparseRow substitute;
         relation.clear();
+        growth.clear();
         for (const auto& [dof, coefficient] : coefficients)
         {
             if (dof == pivots[index] || coefficient == 0.0)
                 continue;
             substitute[dof] = -coefficient / own->second;
-            relation.push_back({elementDofOf(m_dofMap->labelOf(dof)), -coefficient / own->second});
+            if (isGrowthKey(dof))
+                growth.push_back({dofOfGrowthKey(dof), -coefficient / own->second});
+            else
+                relation.push_back({elementDofOf(m_dofMap->labelOf(dof)), -coefficient / own->second});
         }
-        relations.add(elementDofOf(m_dofMap->labelOf(pivots[index])), relation);
+        relations.add(elementDofOf(m_dofMap->labelOf(pivots[index])), relation, growth);
         eliminated.emplace_back(pivots[index], std::move(substitute));
     }
 }
@@ -733,7 +751,7 @@ FormulationRelations FormulationConstraints::relationsOn(const elements::Formula
         }
     }
     // The edges and faces a glued contact ties: the rows of the glue, as this set has them (already on independent
-    // DOFs).
+    // DOFs, without the growth of a rigid element under the face: a shape has none).
     const std::size_t firstGluedBoundary = m_tieCount + m_followedDofs.size();
     for (std::size_t i = firstGluedBoundary; i < firstGluedBoundary + m_gluedBoundaryCount; ++i)
     {

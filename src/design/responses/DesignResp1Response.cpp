@@ -1082,8 +1082,8 @@ double DesignResp1Response::selfAdjointValue(std::int32_t subcase, ResponseConte
             "analysis of the design problem, which computes them");
     if (context.hasEnforcedDisplacements(subcase))
         refuse(
-            "the subcase enforces displacements (SinglePointConstr D or EnforcedMotionConstr), so the work of its "
-            "loads is not the "
+            "the subcase enforces displacements (SinglePointConstr D, EnforcedMotionConstr, or rigid elements that "
+            "expand under its temperatures), so the work of its loads is not the "
             "compliance "
             "and the displacement is not its adjoint (design/aids/SelfAdjointResponses); constrain displacements "
             "instead, or remove the enforced values");

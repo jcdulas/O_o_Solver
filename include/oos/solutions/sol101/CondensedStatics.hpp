@@ -923,6 +923,8 @@ private:
     // The units to recover (before the condensation: the factor retention needs them), and the diagnostic of the
     // outputs of the others (after it: the points whose forces need a recovery come from the units' equations).
     void decideRecoveredUnits(const Inputs& inputs);
+    // The growth of the rigid elements of each load case (Loads::growths), with the relations of its constraint set.
+    void makeRigidGrowths(base::MemoryBudget& budget);
     void reportUnrecoveredOutputs(const Inputs& inputs, base::DiagnosticSink& sink);
     // Step 7, some unit not recovered: the points and elements the outputs may take (outputPlanOf), listed once.
     void listKnownOutputs(base::MemoryBudget& budget);

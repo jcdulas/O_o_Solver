@@ -64,7 +64,7 @@ contact pairs is refused by the assembly (`assembly::requireGlueContract`) rathe
 card asks for that the assembly must not take for something else; a table without one (an earlier O_o_Model, a table
 built by hand) is read as before: `surfaceOrLine` of `pressureTable` and `pressureFields` (a FacePressureLoad written
 as a line load is refused), `alpha` of `rigidElementsTable` (the thermal expansion coefficient of a rigid element,
-refused under a thermal load) and `propertyType` of `nonStructMassTable` (the property card a non-structural mass
+by which it grows under a thermal load) and `propertyType` of `nonStructMassTable` (the property card a non-structural mass
 names, matched with the `propType` of the element batches).
 
 ## Where to start reading

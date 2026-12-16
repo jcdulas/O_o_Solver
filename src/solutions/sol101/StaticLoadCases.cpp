@@ -282,7 +282,19 @@ struct SetPair
     base::EntityId first = 0;
     base::EntityId second = 0;
     base::EntityId third = 0;
+    base::EntityId growth = 0; // the first case of the same growth of the rigid elements (growthKeyOf)
 };
+
+// The first case whose rigid elements grow as those of case `c`: two cases of the same temperatures have different
+// thermal loads when the relations of their constraint sets carry the growth differently.
+base::EntityId growthKeyOf(std::span<const assembly::RigidGrowth> growths, std::size_t c)
+{
+    if (growths.empty())
+        return 0;
+    const auto found = std::find_if(growths.begin(), growths.end(), [&](const assembly::RigidGrowth& growth)
+                                    { return growth.dofs == growths[c].dofs && growth.values == growths[c].values; });
+    return static_cast<base::EntityId>(found - growths.begin());
+}
 
 constexpr double UNKNOWN_PRECISION = std::numeric_limits<double>::quiet_NaN();
 
@@ -832,7 +844,7 @@ void StaticLoadCases::addFamily(LoadFamily family, base::MemoryBudget& budget)
                 return std::nullopt;
             const InitialStrainKey key = initialStrainKeyOf(subcase);
             return SetPair{key.temperatureLoad.value_or(0), key.temperatureInitial.value_or(-1),
-                           key.deformation.value_or(0)};
+                           key.deformation.value_or(0), growthKeyOf(m_inputs.growths, c)};
         };
         // The cases without a load share the row of "no key", which is not used.
         base::BudgetedBuffer<SetPair> keys(budget, cases, "load set keys");
@@ -851,8 +863,8 @@ void StaticLoadCases::addFamily(LoadFamily family, base::MemoryBudget& budget)
             {
                 const auto l = static_cast<std::size_t>(left);
                 const auto r = static_cast<std::size_t>(right);
-                return std::tie(hasKey[l], keys[l].first, keys[l].second, keys[l].third) <
-                       std::tie(hasKey[r], keys[r].first, keys[r].second, keys[r].third);
+                return std::tie(hasKey[l], keys[l].first, keys[l].second, keys[l].third, keys[l].growth) <
+                       std::tie(hasKey[r], keys[r].first, keys[r].second, keys[r].third, keys[r].growth);
             },
             budget);
         // The rows of the keyed cases, numbered by first appearance among them.
@@ -945,12 +957,15 @@ void StaticLoadCases::addFamilyCase(LoadFamily family, std::size_t c, std::span<
         if (!field)
             return;
         base::DiagnosticSink thermalSink;
-        m_inputs.loads->checkThermalLoads(field->temperatures(), thermalSink, m_inputs.takesRigidExpansion);
+        m_inputs.loads->checkThermalLoads(field->temperatures(), thermalSink,
+                                          m_inputs.takesRigidExpansion || !m_inputs.growths.empty());
         const bool isApplicable = !thermalSink.hasErrors();
         for (base::Diagnostic& diagnostic : thermalSink.diagnostics())
             sink.report(std::move(diagnostic));
         if (isApplicable)
             m_inputs.loads->addThermalLoads(field->temperatures(), loadsG);
+        if (!m_inputs.growths.empty())
+            m_inputs.growths[c].addForces(-1.0, loadsG);
         return;
     }
     case LoadFamily::Enforced:
@@ -987,8 +1002,8 @@ StaticLoadCases::VectorName StaticLoadCases::nameOf(std::size_t vector) const
 }
 
 void StaticLoadCases::addRigidGrowth(std::size_t vector, const assembly::RigidElimination& gm,
-                                     std::span<double> growthG, base::MemoryBudget& budget,
-                                     base::DiagnosticSink& sink) const
+                                     const assembly::FormulationRelations* formulation, std::span<double> growthG,
+                                     base::MemoryBudget& budget, base::DiagnosticSink& sink) const
 {
     const Vector& entry = m_vectors[vector];
     const input::ModelSnapshot& snapshot = *m_inputs.snapshot;
@@ -1000,7 +1015,7 @@ void StaticLoadCases::addRigidGrowth(std::size_t vector, const assembly::RigidEl
         initialStrainsOf(snapshot, *m_inputs.points, subcase, budget, sink);
     if (field)
         assembly::addRigidExpansion(snapshot.rigidElements(), gm, *m_inputs.dofMap, *m_inputs.points,
-                                    field->temperatures(), growthG);
+                                    field->temperatures(), growthG, formulation);
 }
 
 void StaticLoadCases::basisVector(std::size_t vector, std::span<double> loadsG, std::span<double> enforcedG,

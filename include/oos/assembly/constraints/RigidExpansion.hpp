@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/constraints/FormulationRelations.hpp"
 #include "oos/assembly/constraints/RigidElimination.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/elements/core/ElementTemperatures.hpp"
@@ -27,9 +28,11 @@ namespace oos::assembly
 // dependent DOF of another adds the growth of that one (the chains of RigidElimination).
 //
 // Adds u0 to `growthG` (g set), at the dependent DOFs of `gm` alone. A point without a temperature has that of the
-// reference: no growth.
+// reference: no growth. `formulation`: the relations of the element formulation among those of `gm` (null: none),
+// whose terms on the dependent DOFs of a rigid element were replaced by its own (FormulationRelations::growthTerms):
+// an edge of shells between two points of a star grows with them.
 void addRigidExpansion(const input::RigidTable& table, const RigidElimination& gm, const DofMap& dofMap,
                        const input::PointIndex& points, const elements::ElementTemperatures& temperatures,
-                       std::span<double> growthG);
+                       std::span<double> growthG, const FormulationRelations* formulation);
 
 } // namespace oos::assembly

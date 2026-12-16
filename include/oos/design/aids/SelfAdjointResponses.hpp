@@ -58,8 +58,9 @@ public:
     // W = Σ_g |F_g|.
     [[nodiscard]] static double forceMagnitude(std::span<const GridForce> forces) noexcept;
 
-    // The subcases of `subcases` whose constraints enforce a displacement (SPC D or EnforcedMotionConstr not zero), on
-    // the snapshot of `index`. Throws as SpcSet and StaticSubcases (problems of the model, as the analysis meets them).
+    // The subcases of `subcases` whose constraints enforce a displacement (SPC D or EnforcedMotionConstr not zero, or
+    // rigid elements that grow under its temperatures), on the snapshot of `index`. Throws as SpcSet and StaticSubcases
+    // (problems of the model, as the analysis meets them).
     [[nodiscard]] static std::set<std::int32_t> subcasesWithEnforcedDisplacements(
         const elements::SnapshotIndex& index, std::span<const std::int32_t> subcases, base::MemoryBudget& budget);
 };

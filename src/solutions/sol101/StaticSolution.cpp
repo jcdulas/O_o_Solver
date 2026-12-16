@@ -2645,9 +2645,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                 caseInputs.spcs.push_back(&spcSets[s]);
             }
             caseInputs.mass = mass.get();
-            // The growth of the rigid elements is added to the basis below; the derivatives of a design point, which
-            // solve on the kept factor, do not have it.
-            caseInputs.takesRigidExpansion = !m_options.keepsSystems;
+            caseInputs.takesRigidExpansion = true; // added to the basis below
             caseInputs.appliedLoads = m_options.appliedLoads;
             caseInputs.tolerance = m_options.loadBasisTolerance;
             caseInputs.pool = pool;
@@ -2699,8 +2697,12 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         linalg::DenseMatrix rightHandSides(budget, equations, k, "static right-hand sides", pool);
         // The growth u0 of the rigid elements under the temperatures of each vector, at the dependent DOFs: the
         // displacements are u = Gm·u_n + u0, so that the n set takes the loads less Gmᵀ·Kgg·u0.
-        const bool hasRigidGrowth = !m_options.keepsSystems && snapshot.hasTable(input::TableRole::RigidElements) &&
-                                    assembly::hasRigidExpansion(snapshot.rigidElements());
+        const bool hasRigidGrowth =
+            snapshot.hasTable(input::TableRole::RigidElements) && assembly::hasRigidExpansion(snapshot.rigidElements());
+        const std::shared_ptr<const assembly::FormulationConstraints> formulation =
+            system.sharedFormulationConstraints();
+        const assembly::FormulationRelations* formulationRelations =
+            formulation != nullptr ? &formulation->relations() : nullptr;
         linalg::DenseMatrix growthOfBasis(budget, gSize, hasRigidGrowth ? k : 0, "growth of the rigid elements", pool);
         std::vector<std::array<double, assembly::MAX_SUPPORT_DOFS>> accelerations(k); // bounded by the basis
         // A free body solved on its conditioned supports is refined (refineRelievedSolution).
@@ -2736,7 +2738,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                 if (hasRigidGrowth && loadCases.familyOf(b) == assembly::LoadFamily::Thermal)
                 {
                     const std::span<double> growth(&growthOfBasis(0, b), gSize);
-                    loadCases.addRigidGrowth(b, gm, growth, budget, sink);
+                    loadCases.addRigidGrowth(b, gm, formulationRelations, growth, budget, sink);
                     base::BudgetedBuffer<double> forces(budget, gSize, "Kgg times the growth of the rigid elements");
                     kgg.multiply(growth, forces.span());
                     gm.reduceToN(forces.span());

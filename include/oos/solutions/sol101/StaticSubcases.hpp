@@ -88,6 +88,10 @@ struct InitialStrainKey
 };
 [[nodiscard]] InitialStrainKey initialStrainKeyOf(const StaticSubcase& subcase);
 
+// Whether rigid elements of the model grow under the temperatures of the subcase: its displacements are then not those
+// of its loads alone, as with an enforced displacement (assembly::RigidGrowth).
+[[nodiscard]] bool hasRigidGrowth(const input::ModelSnapshot& snapshot, const StaticSubcase& subcase);
+
 // The initial strains of a key (assembly::TemperatureField: its temperatures and its element deformations), or null
 // for an empty key. Its problems go to `sink`.
 [[nodiscard]] std::unique_ptr<assembly::TemperatureField> initialStrainsOf(const input::ModelSnapshot& snapshot,

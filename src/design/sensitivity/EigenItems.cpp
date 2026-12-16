@@ -489,8 +489,8 @@ void EigenItems::addFormulationShapeTerms(std::size_t quantity, const FieldPertu
         std::vector<std::vector<double>> residuals;   // R_a
         for (const std::size_t mode : cluster.modes)
         {
-            derivatives.push_back(dependentDerivative(made.system->gm(), formulation.relations(), sides, perturbation,
-                                                      normalisedShape(solve, mode)));
+            derivatives.push_back(
+                dependentDerivative(made.system->gm(), formulation, sides, perturbation, normalisedShape(solve, mode)));
             const auto& [stiffness, other] = made.products.at(mode);
             // (K − λ·M)·φ or (K + λ·K_d)·φ.
             const double factor = solve.isBuckling ? cluster.root : -cluster.root;

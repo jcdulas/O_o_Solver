@@ -39,8 +39,12 @@ class FormulationRelations
 public:
     explicit FormulationRelations(const DofMap& dofMap) : m_dofMap(&dofMap) {}
 
-    // Appends the relation u_dependent = Σ terms. The terms with a zero coefficient are left out.
-    void add(const elements::ElementDof& dependent, std::span<const FormulationTerm> terms);
+    // Appends the relation u_dependent = Σ terms. The terms with a zero coefficient are left out. `growthTerms`: the
+    // DOFs that a relation of the model makes dependent and that the terms replace by that relation's, with their
+    // coefficients: the relation also takes the growth of those DOFs when the rigid elements expand
+    // (addRigidExpansion).
+    void add(const elements::ElementDof& dependent, std::span<const FormulationTerm> terms,
+             std::span<const ConstraintTerm> growthTerms = {});
 
     [[nodiscard]] bool empty() const noexcept { return m_dependents.empty(); }
     [[nodiscard]] std::size_t rowCount() const noexcept { return m_dependents.size(); }
@@ -50,6 +54,11 @@ public:
     [[nodiscard]] std::span<const ConstraintTerm> row(std::size_t i) const noexcept
     {
         return {m_terms.data() + m_offsets[i], m_offsets[i + 1] - m_offsets[i]};
+    }
+    // The growth terms of row i.
+    [[nodiscard]] std::span<const ConstraintTerm> growthTerms(std::size_t i) const noexcept
+    {
+        return {m_growthTerms.data() + m_growthOffsets[i], m_growthOffsets[i + 1] - m_growthOffsets[i]};
     }
     [[nodiscard]] static constexpr ConstraintSource sourceOf(std::size_t) noexcept
     {
@@ -62,6 +71,8 @@ private:
     std::vector<base::DofIndex> m_dependents;
     std::vector<std::size_t> m_offsets{0};
     std::vector<ConstraintTerm> m_terms;
+    std::vector<std::size_t> m_growthOffsets{0};
+    std::vector<ConstraintTerm> m_growthTerms;
 };
 
 } // namespace oos::assembly

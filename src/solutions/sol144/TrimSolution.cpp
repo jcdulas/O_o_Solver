@@ -11,6 +11,8 @@
 #include "oos/aero/trim/RedundantTrimRule.hpp"
 #include "oos/aero/trim/TrimCorrections.hpp"
 #include "oos/aero/trim/UserVectors.hpp"
+#include "oos/assembly/constraints/FormulationConstraints.hpp"
+#include "oos/assembly/constraints/RigidGrowth.hpp"
 #include "oos/base/errors/UnsupportedCardError.hpp"
 
 #include <array>
@@ -1499,6 +1501,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                     if (loadColumnOf[x] != NO_COLUMN)
                         equations(k, x) += userSupportLoads(k, loadColumnOf[x]);
                 }
+            // (The growth of the rigid elements under the temperatures enters u_0 as the enforced displacements do.)
             // What loads the structure beside the air and the inertia: the applied loads P of the subcase's LOAD, the
             // equivalent loads P_T of its thermal load, and the enforced displacements Y of its constrained DOFs,
             // which load the free ones by −K·Y. The structure deformed by them, u_0 = K_ll⁻¹·(P + P_T − K·Y) + Y, adds
@@ -1517,11 +1520,21 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             base::BudgetedBuffer<double> thermal(budget, temperatures ? gSize : 0, "trim thermal loads");
             base::BudgetedBuffer<double> fixedLoads(budget, hasFixedLoads && !condensed ? gSize : 0,
                                                     "trim fixed loads");
+            assembly::RigidGrowth growth;         // of the rigid elements, on the full path
             std::vector<double> appliedPressures; // bounded by the boxes, empty without fixed loads
             std::vector<double> constant;         // bounded by the supports
             std::vector<std::vector<elements::ElementLineLoad>> lineLoads; // bounded by the batches
             linalg::DenseMatrix fixedDisplacements(budget, hasFixedLoads ? gSize : 0, hasFixedLoads ? 1 : 0,
                                                    "trim fixed load displacements");
+            // The displacements the solve of the full path leaves out: those enforced, then the growth.
+            const auto addFixed = [&](std::span<double> displacements)
+            {
+                if (!enforcedValues.empty())
+                    addEnforced(*structure, displacements);
+                growth.addTo(displacements);
+                if (!growth.isEmpty() && system->formulationConstraints() != nullptr)
+                    system->formulationConstraints()->fillExcluded(displacements);
+            };
             // On the condensed path u_0 is the subcase's own load case (CondensedStatics::solveCases, its units
             // recovered: the trimmed state adds it), P and P_T read from it.
             if (hasFixedLoads && condensed)
@@ -1550,11 +1563,21 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 if (temperatures)
                 {
                     std::fill(thermal.data(), thermal.data() + gSize, 0.0);
-                    loadBuilder->checkThermalLoads(*temperatureView, sink);
+                    loadBuilder->checkThermalLoads(*temperatureView, sink, true);
                     stopOnErrors(sink, "the thermal loads");
                     loadBuilder->addThermalLoads(*temperatureView, thermal.span());
                     for (std::size_t dof = 0; dof < gSize; ++dof)
                         fixedLoads[dof] += thermal[dof];
+                    // The rigid elements grow by u0: the structure opposes K·u0, and u0 joins the displacements below.
+                    if (snapshot.hasTable(input::TableRole::RigidElements))
+                        growth = assembly::rigidGrowthOf(snapshot.rigidElements(), structure->gm(),
+                                                         system->formulationConstraints() != nullptr
+                                                             ? &system->formulationConstraints()->relations()
+                                                             : nullptr,
+                                                         dofMap, model.index().points(), *temperatureView, budget);
+                    assembly::makeGrowthForces(model.elementSet(), dofMap, {&growth, 1}, m_options.pool,
+                                               m_options.cancellation);
+                    growth.addForces(-1.0, fixedLoads.span());
                 }
                 stopOnErrors(sink, "the applied loads");
                 if (!enforcedValues.empty())
@@ -1574,8 +1597,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 const linalg::DenseMatrix noAccelerations(budget, r, 0, "no support accelerations");
                 structure->solve(appliedColumn.view(), noAccelerations.view(), fixedDisplacements.view(), false,
                                  budget);
-                if (!enforcedValues.empty())
-                    addEnforced(*structure, std::span<double>(&fixedDisplacements(0, 0), gSize));
+                addFixed(std::span<double>(&fixedDisplacements(0, 0), gSize));
             }
             if (hasFixedLoads)
             {
@@ -2022,8 +2044,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                 linalg::DenseMatrix trimmed(budget, gSize, 1, "trimmed displacements of the solve");
                 structure->solve((interfaceUserLoads ? interfaceLoads : boxLoads).view(), supportAccelerations.view(),
                                  trimmed.view(), true, budget);
-                if (!enforcedValues.empty() && !condensed)
-                    addEnforced(*structure, std::span<double>(&trimmed(0, 0), gSize));
+                if (!condensed)
+                    addFixed(std::span<double>(&trimmed(0, 0), gSize));
                 // The condensed path's load cases at the trimmed values: the displacements of the force vectors and
                 // u_0, and their factors, which the forces of the units not recovered read.
                 std::vector<CondensedStatics::CaseWeight> caseWeights; // bounded by the force vectors of the case

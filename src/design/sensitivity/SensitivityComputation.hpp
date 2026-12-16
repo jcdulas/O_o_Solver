@@ -174,7 +174,9 @@ struct SubcaseState
     // Forces read as tractions along the edges of the shells of the element formulation: loads that follow the
     // positions of the grid points of these edges (assembly::LoadVectorBuilder::readsForcesAlongEdges).
     bool hasEdgeReadForces = false;
-    bool hasEnforcedDisplacements = false;                     // SPC D or EnforcedMotionConstr not zero
+    // SPC D or EnforcedMotionConstr not zero, or rigid elements that grow under the temperatures: displacements that
+    // no load of the subcase gives. The total displacements hold them: −∂K/∂v·u takes their part.
+    bool hasEnforcedDisplacements = false;
     std::optional<base::BudgetedBuffer<double>> elementForces; // Kgg·u, for ESE item 3 and the self-adjoint items
     double totalEnergy = 0.0;
     // A SAERO subcase: its displacements are the trimmed state, its items are differentiated on the trim's
@@ -736,7 +738,8 @@ protected:
             // FreeBodySupport).
             auto spc = std::make_unique<assembly::SpcSet>(constraints, snapshot.findLoads(), m_dofMap, subcase.spc,
                                                           subcase.load, m_budget, sink);
-            state.hasEnforcedDisplacements = !spc->enforcedDisplacements().empty();
+            state.hasEnforcedDisplacements =
+                !spc->enforcedDisplacements().empty() || solutions::hasRigidGrowth(snapshot, subcase);
             std::vector<base::DofIndex> support = assembly::supportDofsOf(snapshot, m_dofMap, subcase.tableId, sink);
             std::size_t group = groups.size();
             for (std::size_t g = 0; g < groups.size(); ++g)
@@ -1324,7 +1327,7 @@ protected:
             sideRelations(formulation, models, sink);
         const assembly::FormulationRelations& base = formulation.relations();
         // D on the dependent DOFs.
-        FormulationShapeTerms made{dependentDerivative(gm, base, sides, perturbation, u),
+        FormulationShapeTerms made{dependentDerivative(gm, formulation, sides, perturbation, u),
                                    std::vector<double>(size, 0.0), std::vector<double>(size, 0.0)};
         std::vector<double>& d = made.d;
         std::vector<std::size_t> rowOf(base.rowCount(), SIZE_MAX); // the row of Gm of each formulation row
@@ -1652,11 +1655,12 @@ protected:
         SubcaseState& state = stateOf(label.subcase);
         const ResponseValues& values = valuesAt(key.response);
         if (state.hasEnforcedDisplacements)
-            throw base::OptimisationError(base::concatenate(
-                {"the sensitivity of response ", std::to_string(values.id), " (", values.label, ") in subcase ",
-                 std::to_string(label.subcase),
-                 ": the subcase enforces displacements, so the displacement is not the adjoint vector of its "
-                 "compliance; constrain displacements instead"}));
+            throw base::OptimisationError(
+                base::concatenate({"the sensitivity of response ", std::to_string(values.id), " (", values.label,
+                                   ") in subcase ", std::to_string(label.subcase),
+                                   ": the subcase enforces displacements (or its rigid elements expand), so the "
+                                   "displacement is not the adjoint vector of its "
+                                   "compliance; constrain displacements instead"}));
         // Inertia relief: the solve takes P − M·D·ü_r, the relieving loads moving with the design (the mass and
         // ü_r = (Dᵀ·M·D)⁻¹·Dᵀ·P), so K·u is not P, u is not the adjoint vector of Pᵀu and the explicit part
         // uᵀ·∂P/∂v would read the load part before the relief projects it (SelfAdjointResponses.hpp refuses both
@@ -3026,6 +3030,16 @@ protected:
                     "constraint equations with the responses of a SAERO subcase only, and none is "
                     "differentiated here; keep the grid points of the element moving together, or leave the "
                     "buckling responses out of these gradients");
+            // Its growth under the temperatures changes with its arms and its weights.
+            const bool isExpanding = table.hasExpansionCoefficients() &&
+                                     table.expansionValidity().isValid(element.beginRow) &&
+                                     table.expansionCoefficients()[static_cast<std::size_t>(element.beginRow)] != 0.0 &&
+                                     std::any_of(m_subcases.begin(), m_subcases.end(), [&](const SubcaseState& state)
+                                                 { return solutions::hasRigidGrowth(*m_in.overlaid, state.subcase); });
+            if (isExpanding)
+                unsupported(
+                    "the derivative of its thermal expansion with the length of its arms is unavailable; keep "
+                    "its grid points moving together, or set its expansion coefficient to 0");
             base::DiagnosticSink sink;
             if (!assembly::RigidElementEquations(m_dofMap).interpolationDerivative(
                     table, element.beginRow, element.endRow, velocity, rates.emplace_back(), sink))

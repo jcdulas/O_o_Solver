@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace oos::assembly
 {
@@ -86,6 +87,28 @@ double componentOf(const ElementGrowth& growth, const DofMap& dofMap, base::DofI
     return inFrame[static_cast<std::size_t>(label.component - 1)];
 }
 
+// Adds to each relation the growth of the dependent DOFs its terms name, the children before their parents (the reverse
+// of chainOrder). `takesFormulation` false: the relations of the model alone, as if those of the element formulation
+// had no growth.
+void carryThroughChains(const RigidElimination& gm, std::span<double> growthG, bool takesFormulation)
+{
+    std::map<base::DofIndex, std::size_t> rowsOfFormulation; // bounded by the relations of the formulation
+    for (std::size_t i = 0; i < gm.rowCount() && !takesFormulation; ++i)
+        if (gm.sourceOf(i) == ConstraintSource::Formulation)
+            rowsOfFormulation.emplace(gm.mDofs()[i], i);
+    const std::span<const std::int64_t> order = gm.chainOrder();
+    for (std::size_t k = order.size(); k-- > 0;)
+    {
+        const auto parent = static_cast<std::size_t>(order[k]);
+        if (!takesFormulation && gm.sourceOf(parent) == ConstraintSource::Formulation)
+            continue;
+        double& value = growthG[static_cast<std::size_t>(gm.mDofs()[parent])];
+        for (const ConstraintTerm& term : gm.relationTerms(parent))
+            if (gm.isDependent(term.dof) && rowsOfFormulation.count(term.dof) == 0)
+                value += term.coefficient * growthG[static_cast<std::size_t>(term.dof)];
+    }
+}
+
 } // namespace
 
 bool hasRigidExpansion(const input::RigidTable& table)
@@ -100,7 +123,7 @@ bool hasRigidExpansion(const input::RigidTable& table)
 
 void addRigidExpansion(const input::RigidTable& table, const RigidElimination& gm, const DofMap& dofMap,
                        const input::PointIndex& points, const elements::ElementTemperatures& temperatures,
-                       std::span<double> growthG)
+                       std::span<double> growthG, const FormulationRelations* formulation)
 {
     if (!hasRigidExpansion(table) || !temperatures.hasTemperatureLoad)
         return;
@@ -128,16 +151,17 @@ void addRigidExpansion(const input::RigidTable& table, const RigidElimination& g
             value -= term.coefficient * componentOf(element->second, dofMap, term.dof);
         growthG[static_cast<std::size_t>(gm.mDofs()[i])] += value;
     }
-    // Through the chains: the children before their parents, the reverse of chainOrder.
-    const std::span<const std::int64_t> order = gm.chainOrder();
-    for (std::size_t k = order.size(); k-- > 0;)
+    // The relations of the formulation take the growth their terms stand for: that of the relations of the model alone.
+    if (formulation != nullptr && !formulation->empty())
     {
-        const auto parent = static_cast<std::size_t>(order[k]);
-        double& value = growthG[static_cast<std::size_t>(gm.mDofs()[parent])];
-        for (const ConstraintTerm& term : gm.relationTerms(parent))
-            if (gm.isDependent(term.dof))
-                value += term.coefficient * growthG[static_cast<std::size_t>(term.dof)];
+        std::vector<double> ofModel(growthG.begin(), growthG.end());
+        carryThroughChains(gm, ofModel, false);
+        for (std::size_t i = 0; i < formulation->rowCount(); ++i)
+            for (const ConstraintTerm& term : formulation->growthTerms(i))
+                growthG[static_cast<std::size_t>(formulation->dependentDof(i))] +=
+                    term.coefficient * ofModel[static_cast<std::size_t>(term.dof)];
     }
+    carryThroughChains(gm, growthG, true);
 }
 
 } // namespace oos::assembly

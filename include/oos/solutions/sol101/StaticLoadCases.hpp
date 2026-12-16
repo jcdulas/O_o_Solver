@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oos/assembly/constraints/RigidElimination.hpp"
+#include "oos/assembly/constraints/RigidGrowth.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/assembly/loads/LoadBasis.hpp"
@@ -63,6 +64,9 @@ public:
         // Whether the caller adds the growth of the rigid elements under a thermal load (addRigidGrowth); without it a
         // rigid element with an expansion coefficient is refused.
         bool takesRigidExpansion = false;
+        // Or the growth of each case already made (one per case, or none): −K·u0 is then among its thermal loads, and
+        // the caller adds u0 to the displacements alone (assembly::RigidGrowth). Owned by the caller.
+        std::span<const assembly::RigidGrowth> growths;
     };
 
     // Where a compact row of the distributed loads acts: its element (with the corners of its face for a pressure on
@@ -125,8 +129,10 @@ public:
     [[nodiscard]] VectorName nameOf(std::size_t vector) const;
     // Fills the g-set loads and enforced displacements of basis vector `vector` (both zeroed first).
     // Adds to `growthG` (g set) the growth of the rigid elements of the basis vector `vector` at the dependent DOFs of
-    // `gm` (assembly::addRigidExpansion): nothing but for a vector of the thermal family.
-    void addRigidGrowth(std::size_t vector, const assembly::RigidElimination& gm, std::span<double> growthG,
+    // `gm` (assembly::addRigidExpansion, `formulation` its relations of the element formulation): nothing but for a
+    // vector of the thermal family.
+    void addRigidGrowth(std::size_t vector, const assembly::RigidElimination& gm,
+                        const assembly::FormulationRelations* formulation, std::span<double> growthG,
                         base::MemoryBudget& budget, base::DiagnosticSink& sink) const;
     void basisVector(std::size_t vector, std::span<double> loadsG, std::span<double> enforcedG,
                      base::MemoryBudget& budget, base::DiagnosticSink& sink) const;

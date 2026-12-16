@@ -8,6 +8,8 @@
 #include "oos/assembly/constraints/GlueConstraints.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/constraints/RigidElimination.hpp"
+#include "oos/assembly/constraints/RigidExpansion.hpp"
+#include "oos/assembly/constraints/RigidGrowth.hpp"
 #include "oos/assembly/dofs/DofSets.hpp"
 #include "oos/base/errors/CacheError.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
@@ -387,6 +389,14 @@ std::optional<std::int32_t> nodeOfPoint(const assembly::DofMap& dofMap, base::En
     return dofMap.findNode(nodeId);
 }
 
+// Whether a growth moves a DOF of a node.
+bool isOnNode(const assembly::DofMap& dofMap, const assembly::RigidGrowth& growth, std::int32_t node)
+{
+    const auto first = static_cast<base::DofIndex>(dofMap.dofsOfNode(node).first);
+    const auto found = std::lower_bound(growth.dofs.begin(), growth.dofs.end(), first);
+    return found != growth.dofs.end() && *found < first + static_cast<base::DofIndex>(dofMap.dofsOfNode(node).count);
+}
+
 // The DOFs of a node of the model: six for a grid point, one for a scalar point, up to six for an entity node.
 std::int64_t dofCountOfNode(const assembly::DofMap& dofMap, std::int32_t node)
 {
@@ -527,6 +537,9 @@ struct CondensedStatics::Loads
     base::BudgetedBuffer<double> loadValues;
     base::BudgetedBuffer<double> enforcedValues;
     bool hasEnforced = false;
+    // The growth of the rigid elements of each load case; empty without one. Its forces −K·u0 are among the thermal
+    // loads, u0 is added to the displacements of the case as it is handed over.
+    std::vector<assembly::RigidGrowth> growths;
     std::vector<std::uint8_t> isThermalVector; // bounded by the interface's basis
     // Two g-set vectors the load vectors of the patterns are made in, one at a time (makeVector), zero elsewhere.
     base::BudgetedBuffer<double> loadsG;
@@ -936,7 +949,9 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
         if (inputs.externalUnits != nullptr)
             inputs.externalUnits->addMass(*loads.mass);
     }
+    makeRigidGrowths(budget);
     StaticLoadCases::Inputs caseInputs;
+    caseInputs.growths = loads.growths;
     caseInputs.snapshot = &snapshot;
     caseInputs.points = &model.index().points();
     caseInputs.dofMap = &dofMap;
@@ -2137,6 +2152,15 @@ void CondensedStatics::decideRecoveredUnits(const Inputs& inputs)
                 }
         }
     };
+    // The units whose points a rigid element moves: the force of a unit not recovered on its boundary is that of the
+    // loads of the interior alone, which leaves out the part of K·u0 on the boundary.
+    for (CondensedUnit& unit : units.units)
+        for (const base::EntityId nodeId : unit.description.nodeIds)
+            if (const std::optional<std::int32_t> node = nodeOfPoint(dofMap, nodeId);
+                node &&
+                std::any_of(m_loads->growths.begin(), m_loads->growths.end(),
+                            [&](const assembly::RigidGrowth& growth) { return isOnNode(dofMap, growth, *node); }))
+                unit.isRecovered = true;
     // The units a design point drives, whose pseudo-loads read the displacements of their elements.
     if (inputs.recoversDrivenUnits)
         for (CondensedUnit& unit : units.units)
@@ -2857,6 +2881,52 @@ void addElementForces(const assembly::ElementSet& set, const assembly::DofMap& d
 }
 
 } // namespace
+
+void CondensedStatics::makeRigidGrowths(base::MemoryBudget& budget)
+{
+    const Inputs& inputs = m_inputs;
+    const input::ModelSnapshot& snapshot = *inputs.snapshot;
+    const AnalysisModel& model = *inputs.model;
+    const assembly::DofMap& dofMap = model.dofMap();
+    // Left out, and then refused with the loads: the external units, whose stiffness is their plugin's, and the load
+    // basis handed over, whose reader adds no growth.
+    if (inputs.externalUnits != nullptr || inputs.handsOverLoadBasis ||
+        !snapshot.hasTable(input::TableRole::RigidElements) || !assembly::hasRigidExpansion(snapshot.rigidElements()))
+        return;
+    const input::RigidTable& rigidElements = snapshot.rigidElements();
+    const input::ConstraintTable* constraints =
+        snapshot.hasTable(input::TableRole::Spc) ? &snapshot.constraints() : nullptr;
+    const assembly::FastenerConstraints* fasteners = m_units->fasteners.get();
+    base::DiagnosticSink ignored; // the constraint sets and the loads report their problems
+    std::vector<assembly::RigidGrowth> growths(inputs.solved.size());
+    for (std::size_t c = 0; c < growths.size(); ++c)
+    {
+        const StaticSubcase& subcase = inputs.subcases[inputs.solved[c]];
+        const std::unique_ptr<assembly::TemperatureField> field =
+            initialStrainsOf(snapshot, model.index().points(), subcase, budget, ignored);
+        if (!field || !field->temperatures().hasTemperatureLoad)
+            continue;
+        // The relations of the constraint set of the case, as solveGroup makes them.
+        const assembly::SpcSet& spc = inputs.spcSets[inputs.solved[c]];
+        const assembly::MpcEquations mpc(constraints, dofMap, subcase.mpc, budget, ignored);
+        const assembly::GlueContext glueContext{&rigidElements, &mpc,         fasteners,
+                                                spc.sbDofs(),   spc.sgDofs(), dofMap.formulation()};
+        const assembly::GlueConstraints glue(snapshot, subcase.contact, subcase.label, dofMap, glueContext, budget,
+                                             ignored);
+        const std::unique_ptr<assembly::FormulationConstraints> formulation =
+            formulationConstraintsOf(snapshot, model, &rigidElements, mpc, fasteners, glue, spc, budget, ignored);
+        const assembly::FormulationRelations* formulationRows =
+            formulation != nullptr ? &formulation->relations() : nullptr;
+        const assembly::RigidElimination gm(&rigidElements, &mpc, dofMap, budget, ignored, fasteners, &glue,
+                                            assembly::ConstraintRowFilter{}, formulationRows);
+        if (ignored.hasErrors())
+            continue;
+        growths[c] = assembly::rigidGrowthOf(rigidElements, gm, formulationRows, dofMap, model.index().points(),
+                                             field->temperatures(), budget);
+    }
+    assembly::makeGrowthForces(model.elementSet(), dofMap, growths, inputs.pool, inputs.cancellation);
+    m_loads->growths = std::move(growths);
+}
 
 std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVisitor& visit, base::MemoryBudget& budget,
                                          base::DiagnosticSink& sink)
@@ -4379,16 +4449,24 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
                         for (const base::DofIndex dof : group.supports)
                             unitDisplacements(static_cast<std::size_t>(dof), c) = 0.0;
                     }
-                    // The element formulation: the values the cases keep, then the excluded rotations of the unit's
-                    // points (those of its interior points exact: every shell there is the unit's).
-                    if (formulationConstraints != nullptr)
-                        for (std::size_t c = 0; c < count; ++c)
+                    // The element formulation: the values the cases keep, then the growth of the rigid elements (the
+                    // values at the points of other units mean nothing, with or without it) and the excluded rotations
+                    // of the unit's points (those of its interior points exact: every shell there is the unit's).
+                    for (std::size_t c = 0; c < count; ++c)
+                    {
+                        for (std::size_t k = 0; formulationConstraints != nullptr && k < m_unitOutputs[u].kept.size();
+                             ++k)
                         {
-                            for (const auto& [local, row] : m_unitOutputs[u].kept)
-                                keptValues(row, first + c) = unitDisplacements(
-                                    static_cast<std::size_t>(unit.modelDofOfLocal[local]), c);
-                            formulationConstraints->fillExcluded(std::span<double>(&unitDisplacements(0, c), gSize));
+                            const auto& [local, row] = m_unitOutputs[u].kept[k];
+                            keptValues(row, first + c) =
+                                unitDisplacements(static_cast<std::size_t>(unit.modelDofOfLocal[local]), c);
                         }
+                        const std::span<double> ofCase(&unitDisplacements(0, c), gSize);
+                        if (!loads.growths.empty())
+                            loads.growths[caseIndices[first + c]].addTo(ofCase);
+                        if (formulationConstraints != nullptr)
+                            formulationConstraints->fillExcluded(ofCase);
+                    }
                     part.displacements = linalg::DenseMatrix();
                     GroupInputs::UnitCases unitCases;
                     unitCases.unit = u;
@@ -4697,13 +4775,21 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
                 batchDisplacements(static_cast<std::size_t>(dof), c) = 0.0;
         }
 
+        // The values of the interiors recovered unit by unit that the cases read, then the growth of the rigid
+        // elements.
+        for (std::size_t c = 0; c < count; ++c)
+        {
+            for (std::size_t row = 0; formulationConstraints != nullptr && row < keptValues.rows(); ++row)
+                batchDisplacements(static_cast<std::size_t>(m_keptDofs[row]), c) = keptValues(row, first + c);
+            if (!loads.growths.empty())
+                loads.growths[caseIndices[first + c]].addTo(std::span<double>(&batchDisplacements(0, c), gSize));
+        }
+
         // The element formulation (every unit recovered): the excluded rotations filled from the solution (recovered
         // unit by unit, with the interior values of the units' elements at the interface's grid points: listKeptDofs),
         // and the reactions of its derived supports carried to their grid points (the full path's, StaticSolution).
         for (std::size_t c = 0; formulationConstraints != nullptr && c < count; ++c)
         {
-            for (std::size_t row = 0; row < keptValues.rows(); ++row)
-                batchDisplacements(static_cast<std::size_t>(m_keptDofs[row]), c) = keptValues(row, first + c);
             formulationConstraints->fillExcluded(std::span<double>(&batchDisplacements(0, c), gSize));
             spc.carryDerivedReactions(std::span<double>(&batchSpcForces(0, c), gSize));
         }
@@ -4765,6 +4851,9 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
                 if (needsMpcForces)
                     addElementForces(model.elementSet(), dofMap, displacements, units.excludedElements.span(),
                                      elementForces.span(), inputs.cancellation);
+                // K·u less the K·u0 that the loads are less too.
+                if (needsMpcForces && !loads.growths.empty())
+                    loads.growths[caseIndices[caseInGroup]].addForces(-1.0, elementForces.span());
                 std::size_t unrecovered = 0;
                 for (std::size_t u = 0; u < units.units.size(); ++u)
                 {
@@ -5861,6 +5950,15 @@ CondensedStatics::CaseLoads CondensedStatics::solveCases(const LoadGroup& group,
     };
     solveOnInterface(group, local, enforcedLocal.view(), hasUnitEnforced, patternLoadsOf, recoversUnits,
                      result.displacements.view(), budget);
+    // The growth of the rigid elements: added to the displacements, its forces taken back from the thermal loads.
+    for (std::size_t c = 0; c < columns && !loads.growths.empty(); ++c)
+    {
+        const std::span<double> displacements(&result.displacements(0, c), gSize);
+        loads.growths[caseOf[c]].addTo(displacements);
+        if (group.constraints->formulation != nullptr)
+            group.constraints->formulation->fillExcluded(displacements);
+        loads.growths[caseOf[c]].addForces(1.0, std::span<double>(&result.thermal(0, c), gSize));
+    }
     return result;
 }
 

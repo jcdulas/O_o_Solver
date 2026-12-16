@@ -30,11 +30,13 @@ std::array<assembly::FormulationRelations, FIELD_SIDE_COUNT> sideRelations(
 }
 
 std::vector<double> dependentDerivative(const assembly::RigidElimination& gm,
-                                        const assembly::FormulationRelations& relations,
+                                        const assembly::FormulationConstraints& constraints,
                                         const std::array<assembly::FormulationRelations, FIELD_SIDE_COUNT>& sides,
                                         const FieldPerturbation& perturbation, std::span<const double> values)
 {
-    // ∂(Σ c_mj·values_j)/∂v of each formulation row, on its row of Gm.
+    // ∂(Σ c_mj·values_j)/∂v of each formulation row, on its row of Gm, the growth it takes from the rigid elements
+    // among its terms.
+    const assembly::FormulationRelations& relations = constraints.relations();
     std::vector<double> source(gm.rowCount(), 0.0);
     for (std::size_t k = 0; k < relations.rowCount(); ++k)
     {
@@ -43,8 +45,12 @@ std::vector<double> dependentDerivative(const assembly::RigidElimination& gm,
             continue;
         std::array<double, FIELD_SIDE_COUNT> sums{};
         for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
+        {
             for (const assembly::ConstraintTerm& term : sides[side].row(k))
                 sums[side] += term.coefficient * values[static_cast<std::size_t>(term.dof)];
+            for (const assembly::ConstraintTerm& term : sides[side].growthTerms(k))
+                sums[side] += term.coefficient * constraints.growthAt(term.dof, values);
+        }
         source[*row] = perturbation.derivative(sums[0], sums[1], sums[2], sums[3]);
     }
     std::vector<double> derivative(values.size(), 0.0);

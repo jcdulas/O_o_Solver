@@ -313,6 +313,20 @@ test("the design derivatives of a trim hold with thermal loads that move with th
   [1, 2, 3, 5, 7, 8].forEach((id) => assertMoves(gradients, id));
 });
 
+test("the design derivatives of a trim hold with a rigid strut that expands", () => {
+  // The rod under the tip stops at a rigid bar that goes on to the tip and grows under the temperature.
+  const HEAD = 901, expanding = POST.map((card) => card.replace(`502;5;${POST_NODE};${TIP_NODE}`, `502;5;${POST_NODE};${HEAD}`));
+  const text = slidingWing({ caseLines: ["TemperatureSelection;7;TemperatureLoadPart"], extra: [...expanding,
+    `Node;${HEAD};;${real(CHORD)};${real(0.75 * SPAN)};-0.25`,
+    `RigidBar;950;${TIP_NODE};${HEAD};123456;;;123456;2.e-4;0.`, "DefaultTemperatureLoad;7;10."] });
+  const gradients = checkGradients(text, {
+    variables: [WING_VARIABLES[0], { id: 2, initialValue: 0.01, lower: 0.005, upper: 0.02 }],
+    relations: [THICKNESS, ROD_AREA],
+    responses: wingResponses([{ id: 7, type: "Stress", propertyType: "Elements", attributeA: 2, targets: [502] }]),
+  });
+  [1, 2, 3, 5, 7].forEach((id) => assertMoves(gradients, id));
+});
+
 test("the design derivatives of a trim hold with enforced displacements, by the load set and the constraints", () => {
   // The root pitched by an enforced rotation about the y axis: the wing's incidence changes from its root outwards.
   const rootNodes = Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, 0));

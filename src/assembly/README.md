@@ -220,10 +220,14 @@ These rules are stated in the code where they are applied and tested on hand-mad
   read as pressures on faces.
 - The thermal expansion of a rigid element (rigidElementsTable's optional `alpha`) is a displacement of its dependent
   DOFs, `u_m = Gm·u_n + u0` (`constraints/RigidExpansion`): the growth along the arms of the element, carried through
-  the chains. Linear statics on the full path adds it (`sol101/StaticSolution`: the n set takes the loads less
-  `Gmᵀ·Kgg·u0`), and with it the preloads of buckling and of prestressed modes; elsewhere (the condensed path, a trim,
-  superelements, the derivatives of a design point) such an element under a thermal load is an error
-  (`rigid-expansion-unsupported`, LoadVectorBuilder::checkThermalLoads).
+  the chains, the relations of the element formulation included (`FormulationRelations::growthTerms`: an edge of shells
+  between two points of a star). Linear statics on the full path adds it (`sol101/StaticSolution`: the n set takes the
+  loads less `Gmᵀ·Kgg·u0`). The condensed path and the trim take it as a load `−K·u0` and a displacement `u0` to add to
+  the solution (`constraints/RigidGrowth`, one per load case), so that the reactions are the same; the units whose points
+  it moves are recovered. The derivatives of a design point need nothing more, `−∂K/∂v·u` on the whole displacement, but
+  for a shape that changes the arms of an element that expands, which is refused, and the compliance, whose adjoint is
+  not the displacement. With superelements, external units or a load basis handed over, such an element under a thermal
+  load is an error (`rigid-expansion-unsupported`, LoadVectorBuilder::checkThermalLoads).
 - A non-structural mass on a property reaches the elements whose property card is the one the card names
   (nonStructMassTable's optional `propertyType` against the `propType` of the element batches); a table without the
   column reaches every element of the property ID.

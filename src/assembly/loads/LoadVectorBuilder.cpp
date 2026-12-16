@@ -128,8 +128,8 @@ void reportRigidExpansion(const input::ModelSnapshot& snapshot, base::Diagnostic
             {std::to_string(elementCount), elementCount == 1 ? " rigid element has" : " rigid elements have",
              " a thermal expansion coefficient (the first, ", card, " ", std::to_string(elementId),
              ") in a subcase with a thermal load (TemperatureSelection(LOAD)): the expansion of the rigid elements is "
-             "computed in linear statics on the full path, not here (a condensation, a trim, superelements, the "
-             "derivatives of a design); run the full path, or set ",
+             "not computed with superelements, external units or a load basis handed over; run the analysis without "
+             "them, or set ",
              card, ".alphaCoefficient to 0 (or leave it blank) on these elements"}));
     diagnostic.field = "alphaCoefficient";
     sink.report(std::move(diagnostic));

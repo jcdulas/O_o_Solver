@@ -82,6 +82,7 @@ hand. They run in the fast suite with its watchdog.
 
 | Suite | Main checks |
 | --- | --- |
+| [Expansion of the rigid elements](../wasm/test/cases/rigid-expansion.mjs) | A plate, its stars, bars and interpolation growing freely; held, the condensed path against the full path; the gradients of a design |
 | [Input and assembly](../wasm/test/cases/review-assembly.mjs) | Selected constraint, multipoint constraint, load and temperature sets that no card defines; a pressure written as a line load; the thermal expansion of a rigid element; a non-structural mass by property card; the system of a beam spline |
 | [Elements](../wasm/test/cases/review-elements.mjs) | The transverse shear of a laminate whose plies leave their shear moduli blank, of a `ShellQuad8` without shear material and of a ply |
 | [Solutions](../wasm/test/cases/review-solutions.mjs) | Enforced displacements subcase by subcase on the full path and in a trim, the grouping of the subcases of a superelement run, the default preload of a buckling subcase, a buckling range below zero |

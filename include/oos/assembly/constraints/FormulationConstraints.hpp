@@ -103,6 +103,10 @@ public:
     // weights times its other values.
     void moveExcludedWeights(std::span<double> weightsG) const;
 
+    // The growth of a DOF that a relation of the model makes dependent in a g-set displacement vector: its value less
+    // that its relation gives it (zero but for a rigid element that expands).
+    [[nodiscard]] double growthAt(base::DofIndex dof, std::span<const double> displacementsG) const noexcept;
+
     // The rows of this set's ties and observer relations on another formulation model of the same layout (the model of
     // a shape perturbation of the design sensitivities: its grid points moved), on the same dependent DOFs in the same
     // order: the ties asked of `model` with this set's held components, the observer relations from its
@@ -122,7 +126,12 @@ private:
         int firstComponent = 4; // 4: the rotations of a corner; 1: the translations of a mid-side grid point
         std::array<double, 3> direction{};
     };
+    // The coefficients of a row by g-DOF, and by the key of its growth (growthKeyOf, a negative number) for each DOF
+    // of a relation of the model that the row of that relation replaced.
     using SparseRow = std::map<base::DofIndex, double>;
+    [[nodiscard]] static constexpr base::DofIndex growthKeyOf(base::DofIndex dof) noexcept { return -1 - dof; }
+    [[nodiscard]] static constexpr base::DofIndex dofOfGrowthKey(base::DofIndex key) noexcept { return -1 - key; }
+    [[nodiscard]] static constexpr bool isGrowthKey(base::DofIndex key) noexcept { return key < 0; }
     // A constraint Σ_j a_j·u_j = 0 eliminated as a relation on one of its unknowns: its coefficients by g-DOF, and
     // whether it reaches grid components the model's relations move (its unknown must then be read by no relation).
     struct ConstraintRow

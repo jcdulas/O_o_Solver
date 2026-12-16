@@ -31,11 +31,12 @@ namespace oos::design::detail
 // The derivative of a g-set vector `values` that satisfies the relations of `gm` (a solution, a mode shape) with
 // respect to the shape at fixed independent values: on the dependent DOF m of row i of Gm,
 //     D_m = Σ_j (∂c_mj/∂v)·values_j + Σ_j c_mj·D_j,
-// the first sum over the formulation's rows (`relations`, on their sides `sides`), the second over each row's own terms
+// the first sum over the formulation's rows (those of `constraints`, on their sides `sides`, with the growth of the
+// rigid elements they take: FormulationRelations::growthTerms), the second over each row's own terms
 // (RigidElimination::relationTerms: a relation of the model whose independent DOF a formulation row makes dependent
 // follows it), by passes until it holds (one per level of the chains); zero on the other DOFs.
 [[nodiscard]] std::vector<double> dependentDerivative(
-    const assembly::RigidElimination& gm, const assembly::FormulationRelations& relations,
+    const assembly::RigidElimination& gm, const assembly::FormulationConstraints& constraints,
     const std::array<assembly::FormulationRelations, FIELD_SIDE_COUNT>& sides, const FieldPerturbation& perturbation,
     std::span<const double> values);
 

@@ -1102,6 +1102,28 @@ test("thermal loads and enforced displacements of a trim act on the condensed pa
     assertSameTrim(onBothPaths(text, (run) => run), [...WING_NODES, 900], label);
 });
 
+test("a rigid strut that grows under the temperature loads a trimmed wing as its foot raised by as much", () => {
+  // A rigid bar under the tip, of coefficient EXPANSION, on a rod to the ground.
+  const RISE = 1000, strut = [`Node;900;;${CHORD}.;${SPAN}.;-${2 * STRUT_LENGTH}.`,
+    `Node;901;;${CHORD}.;${SPAN}.;-${STRUT_LENGTH}.`, "Rod2;500;5;900;901", `RodProp;5;2;${STRUT_AREA}`,
+    `IsoMat;2;${STRUT_MODULUS};;0.3`];
+  const bar = (tail) => `RigidBar;950;${TIP_NODE};901;123456;;;123456${tail}`;
+  const grown = edgeSplineWing({ caseLines: ["TemperatureSelection;7;TemperatureLoadPart"], extra: [...strut, GROUNDED,
+    bar(`;${EXPANSION};0.`), "DefaultTemperatureLoad;7;0.", `NodeTemperatureLoad;7;901;${RISE}.;${TIP_NODE};${RISE}.`] });
+  const raised = edgeSplineWing({ extra: [...strut, bar(""), "SinglePointConstrList;1;12456;900",
+    `SinglePointConstr;1;900;3;${EXPANSION * RISE * STRUT_LENGTH}`] });
+  const runs = onBothPaths(grown, (run) => run), reference = withRun(raised, (run) => run);
+  assertSameTrim(runs, [...WING_NODES, 900, 901], "grown strut");
+  for (const run of [runs.full, runs.condensed]) {
+    assert.ok(largestDifference(nodalValues(run, "displacements", WING_NODES),
+      nodalValues(reference, "displacements", WING_NODES)) < 1e-8);
+    assert.ok(largestDifference(run.aeroelastic.subcases[0].pressures, reference.aeroelastic.subcases[0].pressures) <
+      1e-8);
+    const [tip, foot] = [TIP_NODE, 901].map((id) => nodalValues(run, "displacements", [id])[2]);
+    assert.ok(Math.abs(tip - foot - EXPANSION * RISE * STRUT_LENGTH) < 1e-10, "the strut is longer");
+  }
+});
+
 test("a force vector beside enforced displacements of the load set is refused on the condensed path, naming it", () => {
   const text = edgeSplineWing({ ...INTERIOR_LOADS, extra: [...INTERIOR_LOADS.extra, ...STRUT,
     "SinglePointConstrList;1;12456;900", "EnforcedMotionConstr;9;900;3;0.01"] });

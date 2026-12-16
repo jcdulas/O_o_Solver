@@ -65,7 +65,7 @@ namespace oos::assembly
 // singlePointConstrTable) would load nothing without a word. addLoads, addFamilyLoads and checkLoads report it; a
 // snapshot without load tables is not checked (nothing says which sets it has). Under a thermal load, the rigid
 // elements whose card gives a thermal expansion coefficient are refused ("rigid-expansion-unsupported",
-// checkThermalLoads) unless the caller adds their growth (assembly::addRigidExpansion).
+// checkThermalLoads) unless the caller adds their growth (assembly::addRigidExpansion, assembly::RigidGrowth).
 //
 // PointsPressureLoad (a pressure on the triangle or quadrilateral of three or four grid points, no element) is applied
 // here, as the format defines it (forEachGridPressureValue); it belongs to the distributed family.

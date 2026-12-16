@@ -1,5 +1,6 @@
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
+#include "oos/assembly/constraints/RigidExpansion.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 
 #include <algorithm>
@@ -75,6 +76,12 @@ InitialStrainKey initialStrainKeyOf(const StaticSubcase& subcase)
     key.temperatureInitial = subcase.temperatureLoad ? subcase.temperatureInitial : std::nullopt;
     key.deformation = subcase.deformation;
     return key;
+}
+
+bool hasRigidGrowth(const input::ModelSnapshot& snapshot, const StaticSubcase& subcase)
+{
+    return initialStrainKeyOf(subcase).temperatureLoad && snapshot.hasTable(input::TableRole::RigidElements) &&
+           assembly::hasRigidExpansion(snapshot.rigidElements());
 }
 
 std::unique_ptr<assembly::TemperatureField> initialStrainsOf(const input::ModelSnapshot& snapshot,
