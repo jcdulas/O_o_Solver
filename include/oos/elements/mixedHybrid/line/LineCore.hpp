@@ -98,6 +98,14 @@ struct LineAxialPoint
     double polarRatio = 0.0;
 };
 
+// The mass a point of the rule of a line stands for, and the displacement of its centre (3 × n_l, global components),
+// the rotation of the section on its arm included. Not in the reference.
+struct LineMassPoint
+{
+    Matrix displacement;
+    double mass = 0.0;
+};
+
 // A line element: its stiffness on the unknowns of its kinematics (with their signs) and the rotations of its two
 // grids.
 // Reference: src/tdnns/line.rs::LineData
@@ -112,6 +120,8 @@ struct LineData
     Matrix stiffness;
     // n_l × n_l, symmetric; when asked.
     std::optional<Matrix> mass;
+    // The points of the mass, with it.
+    std::vector<LineMassPoint> massPoints;
     // One per point of the rule.
     std::vector<LineAxialPoint> axial;
     // The moment coefficients from the local unknowns, M_σ⁻¹ (G + C) (3 (degree + 1) × n_l; rows of the components

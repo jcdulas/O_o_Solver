@@ -87,6 +87,9 @@ public:
     void computeFollowerStiffness(const elements::ElementBatchView& view,
                                   std::span<const elements::ElementPressure> pressures,
                                   elements::ElementMatrixBlock& block) const override;
+    void computeCentrifugalStiffness(const elements::ElementBatchView& view, elements::ElementRange range,
+                                     const elements::MassOptions& options, const base::Mat3& gradient,
+                                     elements::ElementMatrixBlock& block) const override;
     void computePressureLoads(const elements::ElementBatchView& view,
                               std::span<const elements::ElementPressure> pressures,
                               elements::ElementVectorBlock& block) const override;

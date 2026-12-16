@@ -2,6 +2,10 @@
 
 #include "ElementMatrixSource.hpp"
 
+#include <cstddef>
+#include <utility>
+#include <vector>
+
 namespace oos::assembly
 {
 
@@ -18,7 +22,11 @@ void DifferentialStiffnessAssembler::assemble(const PreloadState& state, linalg:
                                               base::ThreadPool* pool, const base::CancellationToken* cancellation) const
 {
     const PreloadOnElements preload = state.onElements(*m_dofMap);
-    const ElementMatrixSource source(*m_set, m_set->batchesWith(elements::Facet::Stiffness), *m_dofMap,
+    std::vector<std::size_t> reached; // bounded by the number of card types
+    for (std::size_t b = 0; b < m_set->batches().size(); ++b)
+        if (preload.reaches(m_set->batches()[b]))
+            reached.push_back(b);
+    const ElementMatrixSource source(*m_set, std::move(reached), *m_dofMap,
                                      [&preload](std::size_t batchIndex, const AssemblyBatch& batch,
                                                 elements::ElementRange range, elements::ElementMatrixBlock& block)
                                      { preload.appendDifferentialStiffness(batchIndex, batch, range, block); });

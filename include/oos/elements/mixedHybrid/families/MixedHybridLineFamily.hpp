@@ -51,6 +51,8 @@ public:
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
+    void computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range, const MassOptions& options,
+                                     const base::Mat3& gradient, ElementMatrixBlock& block) const override;
     // ∫ A μ ds along the axis of the line (μ the length of an offset axis over that of its edge): the momentum of a
     // unit translation of the line with a unit density and no non-structural mass. A line on an edge of shells moves
     // with the unknowns of that edge, which carry part of a rigid translation.

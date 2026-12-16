@@ -234,6 +234,8 @@ simply supported plate (hard support) is exact with shear on 2 × 2 elements.
   leave out the torque or the bending moments give other factors for frames in space.
 - Pressures in buckling follow the surface they act on, unless `Parameter;FollowerStiffness;No` keeps their direction
   ([preloads](preloads.md#pressures-that-follow-the-surface)): 3 against 4 times EI/R³ for a ring.
+- Modes of a rotating structure: the stiffening by the tension and the softening −ω²·M are both taken, unless the same
+  parameter is `No`; the gyroscopic forces are not ([preloads](preloads.md#rotating-structures)).
 - Buckling without a load factor: the warning `no-buckling-mode` (an information when the method gives a range).
 - Mass: the classic elements use a lumped mass unless the model sets `Parameter;CoupledMass;1`; consistent and lumped
   masses give frequencies that bracket the converged one differently. The mixed formulation always uses its consistent

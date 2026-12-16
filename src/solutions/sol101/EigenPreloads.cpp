@@ -1,6 +1,6 @@
 #include "oos/solutions/sol101/EigenPreloads.hpp"
 
-#include "oos/assembly/loads/LoadVectorBuilder.hpp"
+#include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/base/arrow/ContractReader.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/input/tables/ParamTable.hpp"
@@ -116,17 +116,10 @@ SolvedPreload::SolvedPreload(const input::ModelSnapshot& snapshot, const Analysi
         return;
 
     const assembly::LoadVectorBuilder loads(model.elementSet(), model.dofMap(), budget);
-    elements::BodyAcceleration field;
-    loads.addInertialAffineAcceleration(*subcase.load, field);
-    if (std::any_of(field.gradient.values.begin(), field.gradient.values.end(),
-                    [](double value) { return value != 0.0; }))
-        sink.report(preloadNote(subcase.label, "rotation-without-softening",
-                                " has a rotation: its centrifugal forces stiffen the structure through their stresses, "
-                                "but their own change with the displacements (the softening −ω²·M across the axis) is "
-                                "left out; a mode that moves towards or away from the axis at a pulsation near ω is "
-                                "given too high"));
     if (!hasFollowerStiffness(snapshot))
         return;
+    if (followsPressures)
+        readRotation(model, subcase, loads, budget, sink);
     base::DiagnosticSink reported; // the static solution of the subcase reported the problems of its loads
     m_pressures = loads.elementDistributedLoads(*subcase.load, reported).pressures;
     bool hasPressure = false;
@@ -162,6 +155,33 @@ SolvedPreload::SolvedPreload(const input::ModelSnapshot& snapshot, const Analysi
                                 " has PointsPressureLoad on grid points: they are taken as forces of a fixed "
                                 "direction, without the load stiffness of a pressure that follows its surface; give "
                                 "ShellPressureLoad or FacePressureLoad on the elements for it"));
+}
+
+void SolvedPreload::readRotation(const AnalysisModel& model, const StaticSubcase& subcase,
+                                 const assembly::LoadVectorBuilder& loads, base::MemoryBudget& budget,
+                                 base::DiagnosticSink& sink)
+{
+    elements::BodyAcceleration field;
+    loads.addInertialAffineAcceleration(*subcase.load, field);
+    const assembly::MassAssemblyOptions mass =
+        assembly::MassAssemblyOptions::fromParams(model.params(), subcase.label, sink);
+    assembly::CentrifugalField centrifugal;
+    centrifugal.gradient = field.gradient;
+    centrifugal.gradient += field.gradient.transposed();
+    centrifugal.gradient *= 0.5 * mass.weightToMass;
+    if (std::all_of(centrifugal.gradient.values.begin(), centrifugal.gradient.values.end(),
+                    [](double value) { return value == 0.0; }))
+        return;
+    m_shares = std::make_unique<assembly::NonStructuralMassShares>(model.elementSet(), subcase.nonStructuralMass,
+                                                                   budget, sink);
+    centrifugal.formulation = mass.formulation;
+    centrifugal.shares = m_shares.get();
+    m_centrifugal = centrifugal;
+    sink.report(preloadNote(subcase.label, "rotation-softening",
+                            " has a rotation: its centrifugal forces grow with the distance to the axis, and their "
+                            "load stiffness −ω²·M across the axis is in the differential stiffness; the gyroscopic "
+                            "(Coriolis) forces of a vibration are not; give Parameter;FollowerStiffness;No for "
+                            "centrifugal forces that do not change with the displacements"));
 }
 
 std::vector<std::int64_t> condensedUnitsOf(const reduction::CondensationPlan& plan)

@@ -56,6 +56,8 @@ public:
     [[nodiscard]] std::size_t elementsPerAssemblyPiece() const noexcept override { return 4; }
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
+    void computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range, const MassOptions& options,
+                                     const base::Mat3& gradient, ElementMatrixBlock& block) const override;
     // ∫ t μ0 dA on the rule of the element: the thickness of the section over the surface of the element (μ0 the area
     // of the reference surface of an offset section over that of the grid points). The displacement of a shell is not
     // that of its grid points alone (its edges and its interior carry part of a rigid translation), so its lumped

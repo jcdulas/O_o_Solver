@@ -547,8 +547,10 @@ std::variant<LineData, std::string> lineCore(const LineSource& source, std::span
                     displacement(r, col) = (col < nxk ? kin.displacement(r, col) : 0.0) + spin[r];
             }
             inertia += displacement.transposed() * (perLength * mu * w);
-            if (mass)
-                *mass += transposeTimes(displacement, displacement) * (perLength * mu * w);
+            if (!mass)
+                return;
+            *mass += transposeTimes(displacement, displacement) * (perLength * mu * w);
+            data.massPoints.push_back({std::move(displacement), perLength * mu * w});
         };
         if (sp.neutralAxis == sp.massCentre)
             addMassAt(sp.massPerLength, sp.neutralAxis);

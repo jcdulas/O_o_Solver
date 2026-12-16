@@ -71,6 +71,28 @@ The run says `pressure-follows-surface` when it takes this term. `Parameter;Foll
 forces that keep their direction in space. A pressure along a vector (`FacePressureLoad` with a direction) never has it,
 nor do the forces of `PointsPressureLoad` on grid points (`grid-pressure-keeps-direction`).
 
+## Rotating structures
+
+The centrifugal forces of a rotation (`RotationalForceLoad`) act twice on the stiffness. They stretch the structure, and
+this tension stiffens it through the stresses, as any other load. They also grow with the distance to the axis: a mass
+$m$ that moves outwards by $u$ is pulled by $m\,\omega^2 u$ more, which takes $\omega^2 M$ off the stiffness across the axis.
+Both are in $K_d$, and the run says `rotation-softening`. For a mass on a rod of stiffness $k$ and length $L$, held at the
+distance $a$ from the axis:
+
+| Motion | Eigenvalue |
+| --- | --- |
+| Along the rod | $k/m - \omega^2$ |
+| Across it, in the plane of rotation | $\omega^2 a/L$ |
+| Along the axis | $\omega^2 (a + L)/L$ |
+
+In buckling the load factor multiplies both terms, as it multiplies the centrifugal forces, so the critical speed is
+$\omega\sqrt{\lambda}$. The term takes the mass matrix of the preload (`CoupledMass`, `WeightToMass`, the non-structural mass
+its subcase selects). `Parameter;FollowerStiffness;No` leaves it out.
+
+The gyroscopic (Coriolis) forces are not taken: they couple the modes of a rotating structure and make them complex. They
+vanish for a motion along the axis, such as the flapping of a blade, and are small where one direction of motion is
+much stiffer than the other.
+
 ## What each element brings
 
 - Bars and beams: the axial force, both bending moments, the shear forces and the torque of the preload. A beam in
@@ -89,8 +111,7 @@ Keep such a part whole (`fullUnits`).
 
 - The state of the preload is linear: the displacements before buckling are small and grow with the load. A structure
   that changes shape much before it buckles (a shallow arch, an imperfect shell) needs a nonlinear analysis.
-- A rotation (`RotationalForceLoad`) stiffens through its stresses; the change of the centrifugal forces with the
-  displacements is left out, which `rotation-without-softening` says.
+- The modes of a rotating structure have no gyroscopic forces (above).
 - The grid point forces of prestressed modes are not produced.
 - A design problem takes no constant preload nor prestress, and its pressures keep their direction
   (`pressure-keeps-direction`): its load factors are then those of `Parameter;FollowerStiffness;No`.

@@ -158,7 +158,7 @@ assembly::NodeDiagonalBlockSet elementDiagonalBlocks(const AnalysisModel& model,
     const auto batches = model.elementSet().batches();
     std::vector<Piece> pieces; // bounded by the elements over PIECE_ROWS
     for (std::size_t b = 0; b < batches.size(); ++b)
-        if (batches[b].family->facets().has(elements::Facet::Stiffness))
+        if (batches[b].family->facets().has(elements::Facet::Stiffness) || (preload && preload->reaches(batches[b])))
             for (std::int64_t first = 0; first < batches[b].view.rowCount(); first += PIECE_ROWS)
                 pieces.push_back({b, {first, std::min(first + PIECE_ROWS, batches[b].view.rowCount())}, {}});
     const std::size_t threads = pool != nullptr ? pool->threadCount() : 1;
@@ -176,7 +176,8 @@ assembly::NodeDiagonalBlockSet elementDiagonalBlocks(const AnalysisModel& model,
                     Piece& piece = pieces[p];
                     const assembly::AssemblyBatch& batch = batches[piece.batch];
                     scratch.block.clear();
-                    batch.family->computeStiffness(batch.view, piece.range, scratch.block);
+                    if (batch.family->facets().has(elements::Facet::Stiffness))
+                        batch.family->computeStiffness(batch.view, piece.range, scratch.block);
                     if (preload)
                         preload->appendDifferentialStiffness(piece.batch, batch, piece.range, scratch.block);
                     for (std::size_t e = 0; e < scratch.block.size(); ++e)

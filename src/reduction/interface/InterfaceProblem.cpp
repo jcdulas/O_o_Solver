@@ -1079,9 +1079,8 @@ namespace
 void stiffnessOf(const InterfaceInputs& inputs, std::size_t batchIndex, const assembly::AssemblyBatch& batch,
                  elements::ElementRange range, elements::ElementMatrixBlock& block)
 {
-    if (!batch.family->facets().has(elements::Facet::Stiffness))
-        return;
-    batch.family->computeStiffness(batch.view, range, block);
+    if (batch.family->facets().has(elements::Facet::Stiffness))
+        batch.family->computeStiffness(batch.view, range, block);
     if (inputs.constantPreload != nullptr)
         inputs.constantPreload->appendDifferentialStiffness(batchIndex, batch, range, block);
 }

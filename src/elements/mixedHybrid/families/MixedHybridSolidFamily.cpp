@@ -145,6 +145,33 @@ void MixedHybridSolidFamily::computeMass(const ElementBatchView& view, ElementRa
     }
 }
 
+void MixedHybridSolidFamily::computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range,
+                                                         const MassOptions& options, const base::Mat3& gradient,
+                                                         ElementMatrixBlock& block) const
+{
+    static_cast<void>(options); // as computeMass
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const EntityLayout::Kind kind = kindOf(view);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const MixedSolid& solid = requiredSolid(model, view, row);
+        const SolidPart::SharedKernel kernel = kernelOf(model, solid, kind, WITH_MASS);
+        const LocalMap map = solidMapOf(view, model, solid, kind);
+        Matrix mass = model.solidPart()->localMass(solid.partIndex, *kernel, kind);
+        // The interior fields of a modal analysis are no displacement vectors: the field acts on their coupling with
+        // the parameters, −∫ ρ φ·(G·u) dV = −(M·A) whole (the symmetric part below takes half of it, hence the
+        // factor), and their own small motion is left out.
+        const std::size_t parameters = kernel->parameterCount();
+        for (std::size_t i = parameters; i < mass.rows(); ++i)
+            for (std::size_t q = 0; q < parameters; ++q)
+            {
+                mass(i, q) *= 2.0;
+                mass(q, i) *= 2.0;
+            }
+        block.append(row, map.dofs, congruent(localCentrifugalStiffness(mass, parameters / 3, gradient), map));
+    }
+}
+
 namespace
 {
 bool isSolidDensity(const DesignedField& field)

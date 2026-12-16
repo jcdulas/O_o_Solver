@@ -234,6 +234,7 @@ These rules are stated in the code where they are applied and tested on hand-mad
 `ElementFamily::computeDifferentialStiffness` of every batch with stiffness (the inert types add nothing), assembled on
 the pattern of K in the order of the stiffness assembly; `check()` reports the element types without the facet.
 `assemble/PreloadState` is the state it comes from: the displacements, the temperatures and the pressures that follow
-their surface, whose load stiffness (`ElementFamily::computeFollowerStiffness`) is added element by element.
+their surface, whose load stiffness (`ElementFamily::computeFollowerStiffness`) is added element by element, as is that of
+the centrifugal forces of a rotation, from the mass of the elements (`computeCentrifugalStiffness`).
 The mass of an eigenvalue solution is `MassAssembler` on the pattern of K (its structural zeros kept), reduced to the n
 set by `MsetElimination::reduce` as K is.

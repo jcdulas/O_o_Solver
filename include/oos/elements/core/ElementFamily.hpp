@@ -399,6 +399,14 @@ public:
     virtual void computeFollowerStiffness(const ElementBatchView& view, std::span<const ElementPressure> pressures,
                                           ElementMatrixBlock& block) const;
 
+    // Appends the load stiffness of the inertial loads of each element of the range under an acceleration field of
+    // gradient `gradient` (symmetric, in the basic system, times the mass factor of the model): −½ (M·A + Aᵀ·M), M the
+    // mass matrix under `options` (CentrifugalStiffness.hpp). A term of the differential stiffness of a preload with a
+    // rotation; nothing for a family without mass or an element whose mass is zero.
+    virtual void computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range,
+                                             const MassOptions& options, const base::Mat3& gradient,
+                                             ElementMatrixBlock& block) const;
+
     // Reports a diagnostic for every line load the loads facet cannot process (by default every one: the element takes
     // no line load). The loads name rows of this batch.
     virtual void checkLineLoads(const ElementBatchView& view, std::span<const ElementLineLoad> loads,

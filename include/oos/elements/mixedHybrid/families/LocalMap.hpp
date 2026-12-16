@@ -34,6 +34,11 @@ struct LocalMap
 // Tᵀ f.
 [[nodiscard]] std::vector<double> onDofs(const Vector& local, const LocalMap& map);
 
+// The load stiffness of an acceleration field of gradient `gradient` (basic system) on the local unknowns, from their
+// mass: −½ (M·A + Aᵀ·M) (centrifugalStiffness), the first 3 · vectorCount unknowns being the components x, y, z of
+// displacement vectors in the basic system, the others without an acceleration.
+[[nodiscard]] Matrix localCentrifugalStiffness(const Matrix& mass, std::size_t vectorCount, const base::Mat3& gradient);
+
 // The local unknowns from the model's displacements: x_local = T u.
 [[nodiscard]] Vector localUnknowns(const LocalMap& map, const NodalDisplacements& displacements);
 

@@ -547,6 +547,31 @@ void MixedHybridLineFamily::computeMass(const ElementBatchView& view, ElementRan
     }
 }
 
+void MixedHybridLineFamily::computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range,
+                                                        const MassOptions& options, const base::Mat3& gradient,
+                                                        ElementMatrixBlock& block) const
+{
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    Matrix field(3, 3);
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            field(i, j) = gradient(i, j);
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const MixedLine& line = requiredLine(model, view, row);
+        const double added = options.addedNonStructuralMass.empty()
+                                 ? 0.0
+                                 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
+        const LineData data = lineDataOf(model, line, true, added);
+        // −∫ m u_mᵀ·G·u_m ds, u_m the displacement of the centre of mass of the section.
+        Matrix stiffness(data.dofs.size(), data.dofs.size());
+        for (const LineMassPoint& point : data.massPoints)
+            stiffness += transposeTimes(point.displacement, field) * point.displacement * -point.mass;
+        const LocalMap map = lineMapOf(view, model, line, data);
+        block.append(row, map.dofs, congruent(stiffness, map));
+    }
+}
+
 bool MixedHybridLineFamily::computeVolumes(const ElementBatchView& view, ElementRange range,
                                            std::span<double> volumes) const
 {

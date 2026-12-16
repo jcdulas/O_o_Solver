@@ -28,13 +28,15 @@ constexpr std::uint64_t TERMS_PER_ELEMENT = 128;
 // mass (CoupledMass) has tens.
 constexpr std::size_t MASS_OFF_DIAGONAL_TERMS = 4;
 
-// The facets a combination needs.
-std::vector<elements::Facet> facetsOf(Combination combination)
+// The facets a combination needs; `isPulled`: a preload has a rotation, whose centrifugal forces put the mass in the
+// differential stiffness.
+std::vector<elements::Facet> facetsOf(Combination combination, bool isPulled)
 {
     std::vector<elements::Facet> facets; // at most two
-    if (combination.stiffness != 0.0 || combination.differential != 0.0)
+    const bool hasStiffness = combination.stiffness != 0.0 || combination.differential != 0.0;
+    if (hasStiffness)
         facets.push_back(elements::Facet::Stiffness);
-    if (combination.mass != 0.0)
+    if (combination.mass != 0.0 || (hasStiffness && isPulled))
         facets.push_back(elements::Facet::Mass);
     return facets;
 }
@@ -59,11 +61,9 @@ void computeRun(const ElementPencil::Inputs& inputs, const assembly::PreloadOnEl
     work.mass.clear();
     work.differential.clear();
     if (combination.stiffness != 0.0 && facets.has(elements::Facet::Stiffness))
-    {
         batch.family->computeStiffness(batch.view, range, work.stiffness);
-        if (constantPreload != nullptr)
-            constantPreload->appendDifferentialStiffness(batchIndex, batch, range, work.constantDifferential);
-    }
+    if (combination.stiffness != 0.0 && constantPreload != nullptr)
+        constantPreload->appendDifferentialStiffness(batchIndex, batch, range, work.constantDifferential);
     if (combination.mass != 0.0 && facets.has(elements::Facet::Mass))
     {
         elements::MassOptions options;
@@ -71,7 +71,7 @@ void computeRun(const ElementPencil::Inputs& inputs, const assembly::PreloadOnEl
         options.addedNonStructuralMass = inputs.shares->sharesOf(batchIndex);
         batch.family->computeMass(batch.view, range, options, work.mass);
     }
-    if (combination.differential != 0.0 && facets.has(elements::Facet::Stiffness))
+    if (combination.differential != 0.0)
         preload.appendDifferentialStiffness(batchIndex, batch, range, work.differential);
 }
 
@@ -254,7 +254,7 @@ void ElementPencil::multiply(Combination combination, linalg::ConstDenseMatrixVi
              std::to_string(y.columns)}));
     for (std::size_t b = 0; b < columns; ++b)
         std::fill_n(&y(0, b), y.rows, 0.0);
-    const std::vector<elements::Facet> facets = facetsOf(combination);
+    const std::vector<elements::Facet> facets = facetsOf(combination, isPulled());
     const std::vector<passes::ElementPiece> pieces = passes::elementPieces(*m_inputs.model, facets, PIECE_ROWS);
     // Per slot of a wave: the piece's terms (an equation and its value per column), in element order.
     struct Terms
@@ -320,7 +320,7 @@ void ElementPencil::sumDiagonal(Combination combination, std::span<double> diago
     const assembly::DofMap& dofMap = m_inputs.model->dofMap();
     const ElementPlacement& elements = *m_inputs.elements;
     std::fill(diagonal.begin(), diagonal.end(), 0.0);
-    const std::vector<elements::Facet> facets = facetsOf(combination);
+    const std::vector<elements::Facet> facets = facetsOf(combination, isPulled());
     const std::vector<passes::ElementPiece> pieces = passes::elementPieces(*m_inputs.model, facets, PIECE_ROWS);
     struct Terms
     {

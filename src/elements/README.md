@@ -330,6 +330,7 @@ buckling problem is (K + λ K_d) φ = 0.
 | `ShearPanel4` | the mean shear flow q̄ as Nxy on the bilinear functions of the panel (the rods of F1, SensitivityPerturbation and the varying flows left out) | `shearPanel4/ShearPanel4Panel::differentialStiffness`, `ShearPanel4Differential.cpp` |
 | `SolidHexa`, `SolidPenta`, `SolidTetra`, `SolidPyramid` | the initial-stress stiffness ∫ ∇Nᵀ·σ·∇N dV, σ the stress at each point of the mass rule: that of the recovery at the corners interpolated between them (the 8-node hexahedron with its incompatible modes, the reduced 20-node one), or that of the displacements at the point | `solids/SolidIsoparametric` (`buildInitialStressStiffness`), `SolidElementKernel`, `<card>Differential.cpp` |
 | the pressures of the preload on shells and solids | the load stiffness −∂f/∂u of a pressure that stays normal to its surface, its symmetric part: 3·EI/R³ for a ring | `core/FollowerPressure`, `ElementFamily::pressureSurfaceOf`, `computeFollowerStiffness` |
+| the centrifugal forces of the preload on every element with a mass | −½ (M·A + Aᵀ·M), A the gradient of the acceleration field on the displacements: −ω²·M across the axis of a rotation | `core/CentrifugalStiffness`, `ElementFamily::computeCentrifugalStiffness` |
 | `CELASi`, `Bushing`, `Bushing1D`, `Gap2`, `Fastener`, `Weld`, masses | none (`isDifferentiallyInert`: scalar or local springs whose force does not turn; no stiffness) | `core/ElementFamily` |
 
 A family with stiffness and without the facet is refused by the default `checkDifferentialStiffness`

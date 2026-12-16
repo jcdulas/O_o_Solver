@@ -133,6 +133,11 @@ private:
     {
         return m_constantPreload ? &*m_constantPreload : nullptr;
     }
+    // Whether a preload has a rotation: the elements with a mass alone are then in its differential stiffness too.
+    [[nodiscard]] bool isPulled() const noexcept
+    {
+        return m_preload.centrifugal != nullptr || (m_constantPreload && m_constantPreload->centrifugal != nullptr);
+    }
 
     Inputs m_inputs;
     Combination m_rightHandCombination;

@@ -60,6 +60,8 @@ public:
     [[nodiscard]] std::size_t elementsPerAssemblyPiece() const noexcept override { return 1; }
     void computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                      ElementMatrixBlock& block) const override;
+    void computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range, const MassOptions& options,
+                                     const base::Mat3& gradient, ElementMatrixBlock& block) const override;
     // The volume of the kernel of each solid (the sum of the weights of its rule, the Jacobian of the element in
     // them): the kernels are those the stiffness keeps.
     [[nodiscard]] bool computeVolumes(const ElementBatchView& view, ElementRange range,

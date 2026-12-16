@@ -441,38 +441,58 @@ bool MixedHybridShellFamily::stiffnessFieldDerivative(const ElementBatchView& vi
     return true;
 }
 
+namespace
+{
+
+// The mass of a shell on its local unknowns: the consistent mass whatever options.formulation asks (spec section 8),
+// with the mass per area that the NSM cards add (that of the property is in the section).
+Matrix localMassOf(const MixedHybridModel& model, const MixedShell& shell, std::int64_t row, const MassOptions& options)
+{
+    const double added =
+        options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
+    // PERFORMANCE: the mass of an element the part keeps with it is read where it is kept (a second use of the
+    // mass: shellElementOf copies the matrices and forms the tables of the points again). The added mass is
+    // integrated on these tables: it takes the element whole.
+    const std::shared_ptr<const ShellElementData> kept = model.shellPart()->keptElement(shell.partIndex);
+    if (kept && kept->matrices.mass.has_value() && added == 0.0)
+        return *kept->matrices.mass;
+    const ShellElementData element = shellElementOf(model, shell, WITH_MASS);
+    if (!element.matrices.mass)
+        throw std::logic_error("MixedHybridShellFamily: the ShellPart was built without the masses");
+    Matrix mass = *element.matrices.mass;
+    if (added != 0.0)
+        mass += addedMassOf(*model.shellPart(), element, added);
+    return mass;
+}
+
+} // namespace
+
 void MixedHybridShellFamily::computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& options,
                                          ElementMatrixBlock& block) const
 {
-    // The consistent mass whatever options.formulation asks (spec section 8), with the mass per area that the NSM
-    // cards add (that of the property is in the section).
     const MixedHybridModel& model = MixedHybridModel::of(view.index());
     for (std::int64_t row = range.first; row < range.last; ++row)
     {
         const MixedShell& shell = requiredShell(model, view, row);
-        const double added = options.addedNonStructuralMass.empty()
-                                 ? 0.0
-                                 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-        // PERFORMANCE: the mass of an element the part keeps with it is read where it is kept (a second use of the
-        // mass: shellElementOf copies the matrices and forms the tables of the points again). The added mass is
-        // integrated on these tables: it takes the element whole.
-        const std::shared_ptr<const ShellElementData> kept = model.shellPart()->keptElement(shell.partIndex);
-        Matrix mass;
-        if (kept && kept->matrices.mass.has_value() && added == 0.0)
-        {
-            mass = *kept->matrices.mass;
-        }
-        else
-        {
-            const ShellElementData element = shellElementOf(model, shell, WITH_MASS);
-            if (!element.matrices.mass)
-                throw std::logic_error("MixedHybridShellFamily: the ShellPart was built without the masses");
-            mass = *element.matrices.mass;
-            if (added != 0.0)
-                mass += addedMassOf(*model.shellPart(), element, added);
-        }
         const LocalMap map = shellMapOf(view, model, shell);
-        block.append(row, map.dofs, congruent(mass, map));
+        block.append(row, map.dofs, congruent(localMassOf(model, shell, row, options), map));
+    }
+}
+
+void MixedHybridShellFamily::computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range,
+                                                         const MassOptions& options, const base::Mat3& gradient,
+                                                         ElementMatrixBlock& block) const
+{
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const ShellPart& part = *model.shellPart();
+    for (std::int64_t row = range.first; row < range.last; ++row)
+    {
+        const MixedShell& shell = requiredShell(model, view, row);
+        // The displacement functions come first among the local unknowns, then the rotations.
+        const std::size_t functions = part.referenceElement(part.element(shell.partIndex)).h1Count;
+        const Matrix mass = localMassOf(model, shell, row, options);
+        const LocalMap map = shellMapOf(view, model, shell);
+        block.append(row, map.dofs, congruent(localCentrifugalStiffness(mass, functions, gradient), map));
     }
 }
 

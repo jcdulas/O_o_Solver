@@ -1,5 +1,8 @@
 #include "oos/elements/mixedHybrid/families/LocalMap.hpp"
 
+#include "oos/elements/core/CentrifugalStiffness.hpp"
+
+#include <cstdint>
 #include <utility>
 
 namespace oos::elements::mixedHybrid
@@ -79,6 +82,22 @@ std::vector<double> onDofs(const Vector& local, const LocalMap& map)
         for (std::size_t j = 0; j < map.dofs.size(); ++j)
             values[j] += map.toLocal(i, j) * local[i];
     return values;
+}
+
+Matrix localCentrifugalStiffness(const Matrix& mass, std::size_t vectorCount, const base::Mat3& gradient)
+{
+    std::vector<TranslationUnknowns> translations; // one per function of the displacement
+    for (std::size_t j = 0; j < vectorCount; ++j)
+    {
+        const auto first = static_cast<std::int32_t>(3 * j);
+        translations.push_back({{first, first + 1, first + 2}, gradient});
+    }
+    const std::size_t n = mass.rows();
+    const std::vector<double> values = centrifugalStiffness(mass.values(), n, translations);
+    Matrix stiffness(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+        stiffness.setRow(i, std::span<const double>(values).subspan(i * n, n));
+    return stiffness;
 }
 
 Vector localUnknowns(const LocalMap& map, const NodalDisplacements& displacements)

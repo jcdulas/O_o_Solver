@@ -144,6 +144,16 @@ void ReplacedElementFamily::computeFollowerStiffness(const elements::ElementBatc
     m_inner->computeFollowerStiffness(view, kept, block);
 }
 
+void ReplacedElementFamily::computeCentrifugalStiffness(const elements::ElementBatchView& view,
+                                                        elements::ElementRange range,
+                                                        const elements::MassOptions& options,
+                                                        const base::Mat3& gradient,
+                                                        elements::ElementMatrixBlock& block) const
+{
+    for (const elements::ElementRange run : keptRuns(view, range))
+        m_inner->computeCentrifugalStiffness(view, run, options, gradient, block);
+}
+
 void ReplacedElementFamily::computePressureLoads(const elements::ElementBatchView& view,
                                                  std::span<const elements::ElementPressure> pressures,
                                                  elements::ElementVectorBlock& block) const

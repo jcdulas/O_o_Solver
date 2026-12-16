@@ -1,6 +1,7 @@
 #include "oos/elements/core/ElementFamily.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/elements/core/CentrifugalStiffness.hpp"
 
 #include <algorithm>
 #include <array>
@@ -276,6 +277,43 @@ void ElementFamily::computeFollowerStiffness(const ElementBatchView& view, std::
             continue;
         if (const std::optional<PressureSurface> surface = pressureSurfaceOf(view, pressure))
             appendFollowerStiffness(view, pressure.elementRow, *surface, pressure.cornerPressures, block);
+    }
+}
+
+void ElementFamily::computeCentrifugalStiffness(const ElementBatchView& view, ElementRange range,
+                                                const MassOptions& options, const base::Mat3& gradient,
+                                                ElementMatrixBlock& block) const
+{
+    if (!facets().has(Facet::Mass))
+        return;
+    ElementMatrixBlock masses;
+    computeMass(view, range, options, masses);
+    std::vector<TranslationUnknowns> translations; // bounded by the grid points of an element
+    std::vector<std::int32_t> grids;               // of each of them
+    for (std::size_t e = 0; e < masses.size(); ++e)
+    {
+        const std::span<const double> mass = masses.matrix(e);
+        if (std::all_of(mass.begin(), mass.end(), [](double value) { return value == 0.0; }))
+            continue;
+        const std::span<const ElementDof> dofs = masses.dofs(e);
+        translations.clear();
+        grids.clear();
+        for (std::size_t i = 0; i < dofs.size(); ++i)
+        {
+            if (dofs[i].kind != input::PointKind::Grid || dofs[i].component > 3)
+                continue;
+            const auto found = std::find(grids.begin(), grids.end(), dofs[i].row);
+            const auto k = static_cast<std::size_t>(found - grids.begin());
+            if (found == grids.end())
+            {
+                const base::Mat3 frame = view.displacementFrame(dofs[i].row);
+                grids.push_back(dofs[i].row);
+                translations.push_back({{}, frame.transposed() * gradient * frame});
+                translations.back().places.fill(TranslationUnknowns::ABSENT);
+            }
+            translations[k].places[static_cast<std::size_t>(dofs[i].component) - 1] = static_cast<std::int32_t>(i);
+        }
+        block.append(masses.elementRow(e), dofs, centrifugalStiffness(mass, dofs.size(), translations));
     }
 }
 
