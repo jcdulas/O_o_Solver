@@ -23,12 +23,22 @@ namespace oos::assembly
 // The grid components an SPC set holds (sb and sg), with their enforced values, for the formulation.
 [[nodiscard]] std::vector<elements::HeldGridComponent> heldGridComponentsOf(const SpcSet& spc, const DofMap& dofMap);
 
+// How a formulation takes the supports whose reaction the loads of their body alone give (DeterminateSupports): at
+// their grid points, or along the edges as every other one (a part of a structure, whose other parts may hold it: a
+// superelement and what it is joined to).
+enum class SupportReading : std::uint8_t
+{
+    PointsWhenDeterminate,
+    AlongEdges
+};
+
 // `spc` with the supports the formulation derives from it (FormulationModel::deriveSupports: the entity DOFs of the
 // edges and faces whose grid points hold a direction, docs/mixed-hybrid-formulation-spec.md section 5.6); `spc`
 // itself when `model` is null.
 [[nodiscard]] SpcSet withFormulationSupports(const SpcSet& spc, const DofMap& dofMap,
                                              const elements::FormulationModel* model, elements::EntityLayout::Kind kind,
-                                             base::MemoryBudget& budget, base::DiagnosticSink& sink);
+                                             base::MemoryBudget& budget, base::DiagnosticSink& sink,
+                                             SupportReading reading = SupportReading::PointsWhenDeterminate);
 
 class GlueConstraints;
 

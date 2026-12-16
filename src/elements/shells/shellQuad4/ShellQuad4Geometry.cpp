@@ -1,4 +1,5 @@
 #include "ShellQuad4Kernel.hpp"
+#include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/shells/shellQuad4/ShellQuad4.hpp"
 
 #include <cmath>
@@ -17,6 +18,9 @@ using quad4_detail::NODE_XI;
 constexpr double PARALLEL_DIAGONALS_FACTOR = 1.0e-12;
 // A nodal normal is undefined when ‖s × t‖ ≤ this factor · ‖s‖·‖t‖ (two edges at a node along one line).
 constexpr double DEGENERATE_NORMAL_FACTOR = 1.0e-12;
+// A corner is re-entrant when the area of its two sides is negative beyond this share of that of the diagonals: a
+// corner of 180 degrees, to a rounding of the coordinates, is not.
+constexpr double REENTRANT_CORNER_FACTOR = 1.0e-6;
 
 [[nodiscard]] Vector3<double> vectorOf(const base::Vec3& v)
 {
@@ -82,6 +86,21 @@ ShellQuad4GeometryResult buildShellQuad4Geometry(const std::array<base::Vec3, 4>
                        "grid points do not span a plane: correct their positions or the order of "
                        "ShellQuad4.node1-ShellQuad4.node4");
     const Vector3<double> k = scaledBy(diagonalCross, 1.0 / crossLength);
+
+    // The Jacobian of a bilinear map on a plane is linear along its edges, so that it is positive everywhere when it is
+    // at the four corners, where it is the area of the parallelogram of the two sides. The rule of the element has its
+    // points inside: it may see none of the part that a re-entrant corner folds over.
+    for (std::size_t a = 0; a < 4; ++a)
+    {
+        const Vector3<double> toNext = difference(x[(a + 1) % 4], x[a]);
+        const Vector3<double> toPrevious = difference(x[(a + 3) % 4], x[a]);
+        if (dotOf(crossOf(toNext, toPrevious), k) < -REENTRANT_CORNER_FACTOR * crossLength)
+            return refused(std::string("node").append(std::to_string(a + 1)),
+                           base::concatenate({"expected a convex quadrilateral, found the corner ShellQuad4.node",
+                                              std::to_string(a + 1),
+                                              " re-entrant; reorder ShellQuad4.node1-ShellQuad4.node4 around the "
+                                              "element, or cut it into two ShellTria3"}));
+    }
 
     // The reference direction of the material angle and of the output: G1→G2 projected on the plane normal to e_z.
     const Vector3<double> e12 = difference(x[1], x[0]);

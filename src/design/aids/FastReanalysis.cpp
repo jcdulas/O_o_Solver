@@ -258,6 +258,10 @@ public:
                         .assemble(*mass, m_in.pool);
                 }
                 loads.addLoads(*state.subcase.load, mass.get(), applied, m_budget, sink);
+                if (state.hasSpreadReactions)
+                    solutions::addReactionLoads(
+                        set, trialMap, state.subcase, [&]() -> const linalg::SparsePattern&
+                        { return system.pattern(); }, m_in.pool, m_budget, applied);
             }
             std::vector<double> every = applied;
             if (state.temperatures)

@@ -404,6 +404,7 @@ StaticLoadCases::StaticLoadCases(Inputs inputs, base::MemoryBudget& budget, base
             if (checkedSources.insert(source).second)
                 m_inputs.loads->checkLoads(source, m_inputs.mass, budget, sink);
     }
+    addGivenLoads(budget);
     m_familyCoefficients.resize(assembly::ALL_LOAD_FAMILIES.size());
     if (m_inputs.keepsFamilies)
         m_descriptions.resize(assembly::ALL_LOAD_FAMILIES.size());
@@ -418,6 +419,35 @@ StaticLoadCases::StaticLoadCases(Inputs inputs, base::MemoryBudget& budget, base
             for (std::size_t i = 0; i < alpha.rows(); ++i)
                 m_coefficients(first + i, c) = alpha(i, c);
         first += alpha.rows();
+    }
+}
+
+void StaticLoadCases::addGivenLoads(base::MemoryBudget& budget)
+{
+    m_givenLoads.resize(caseCount());
+    for (std::size_t c = 0; c < caseCount(); ++c)
+    {
+        const StaticSubcase& subcase = *m_inputs.cases[c];
+        std::vector<AppliedCaseLoads::Entry>& given = m_givenLoads[c];
+        if (subcase.label == m_inputs.appliedLoads.subcase)
+            given.assign(m_inputs.appliedLoads.entries.begin(), m_inputs.appliedLoads.entries.end());
+        const assembly::DeterminateSupports& supports = m_inputs.spcs[c]->determinateSupports();
+        if (!supports.hasSpreadReactions() || (!subcase.load && given.empty()))
+            continue;
+        // The reactions balance the mechanical loads: the thermal loads, and those of the enforced displacements of an
+        // isostatic body, have no resultant.
+        const auto gSize = static_cast<std::size_t>(m_inputs.dofMap->gSetSize());
+        base::BudgetedBuffer<double> loads(budget, gSize, "loads the determinate supports balance");
+        base::DiagnosticSink unreported; // the problems of the loads are reported when the basis vectors are made
+        for (const LoadFamily family : {LoadFamily::Concentrated, LoadFamily::Distributed, LoadFamily::Inertial})
+            addFamilyCase(family, c, loads.span(), {}, budget, unreported);
+        base::BudgetedBuffer<double> pointLoads(budget, gSize, "point loads of the determinate supports");
+        for (const AppliedCaseLoads::Entry& entry : given)
+            pointLoads[static_cast<std::size_t>(entry.dof)] += entry.value;
+        if (subcase.load)
+            m_inputs.loads->addPointLoads(*subcase.load, pointLoads.span());
+        for (const auto& [dof, value] : supports.reactionLoads(loads.span(), pointLoads.span(), *m_inputs.dofMap))
+            given.push_back({dof, value});
     }
 }
 
@@ -575,11 +605,13 @@ void StaticLoadCases::addFamily(LoadFamily family, base::MemoryBudget& budget)
     // (assembly::LoadBasis::Input::isCombinationOfSets), never from a column per case, which would hold every value of
     // every case (6 000 cases of a pressure on the whole skin: the skin's values 6 000 times, read three times each,
     // and the rank test and the check on them). With the deck tolerance the cases are taken one column each.
-    const bool hasApplied = family == LoadFamily::Concentrated && !m_inputs.appliedLoads.entries.empty();
+    const bool hasApplied =
+        family == LoadFamily::Concentrated &&
+        std::any_of(m_givenLoads.begin(), m_givenLoads.end(), [](const auto& given) { return !given.empty(); });
     const auto applied = [&](std::size_t c) -> std::span<const AppliedCaseLoads::Entry>
     {
-        if (hasApplied && m_inputs.cases[c]->label == m_inputs.appliedLoads.subcase)
-            return m_inputs.appliedLoads.entries;
+        if (hasApplied)
+            return m_givenLoads[c];
         return {};
     };
     bool isCombinationOfSets = false;
@@ -937,9 +969,9 @@ void StaticLoadCases::addFamilyCase(LoadFamily family, std::size_t c, std::span<
                                     base::DiagnosticSink& sink) const
 {
     const StaticSubcase& subcase = *m_inputs.cases[c];
-    if (family == LoadFamily::Concentrated && subcase.label == m_inputs.appliedLoads.subcase)
-        for (const auto& entry : m_inputs.appliedLoads.entries)
-            loadsG[entry.dof] += entry.value;
+    if (family == LoadFamily::Concentrated)
+        for (const auto& entry : m_givenLoads[c])
+            loadsG[static_cast<std::size_t>(entry.dof)] += entry.value;
     switch (family)
     {
     case LoadFamily::Concentrated:

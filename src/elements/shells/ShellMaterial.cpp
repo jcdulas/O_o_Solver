@@ -200,7 +200,8 @@ ShellMaterialColumns::ShellMaterialColumns(const ElementBatchView& view) : isotr
 }
 
 Resolution<ShellMaterial> resolveShellMaterial(const ElementBatchView& view, const ShellMaterialColumns& columns,
-                                               std::int64_t row, std::int32_t matId, const std::string& matIdField)
+                                               std::int64_t row, std::int32_t matId, const std::string& matIdField,
+                                               MaterialUse use)
 {
     using Result = Resolution<ShellMaterial>;
     const std::optional<std::int32_t> materialRow = view.index().findMaterialRow(matId);
@@ -213,7 +214,7 @@ Resolution<ShellMaterial> resolveShellMaterial(const ElementBatchView& view, con
     if (type == "IsoMat")
     {
         Resolution<IsotropicMaterial> isotropic =
-            resolveIsotropicMaterial(view, columns.isotropic, row, matId, matIdField.c_str());
+            resolveIsotropicMaterial(view, columns.isotropic, row, matId, matIdField.c_str(), use);
         if (!isotropic)
             return Result::failure(std::move(isotropic.problem));
         return Result::success(isoMatMaterial(matId, *isotropic.value));
@@ -233,6 +234,38 @@ Resolution<ShellMaterial> resolveShellMaterial(const ElementBatchView& view, con
                        base::concatenate({"expected a IsoMat, AnisoMat2D or OrthoMat2D for material ",
                                           std::to_string(matId), ", found a ", type, "; ", view.card(),
                                           " takes the shell materials (IsoMat, AnisoMat2D, OrthoMat2D)"})));
+}
+
+std::optional<base::Diagnostic> planeStiffnessProblem(const ElementBatchView& view, std::int64_t row,
+                                                      const ShellMaterial& material, bool isPly,
+                                                      const std::string& matIdField)
+{
+    const std::string id = std::to_string(material.matId);
+    if (material.type == ShellMaterialType::IsoMat && material.e1 == 0.0 && !isPly)
+        return elementProblem(
+            view, row, problem_code::INVALID_FIELD, matIdField,
+            base::concatenate({"expected a Young's modulus on IsoMat ", id,
+                               ", found none: the shell would have no stiffness here; give IsoMat.youngsModulus, or "
+                               "an AnisoMat2D for a membrane that carries the shear alone"}));
+    if (storesNoNegativeEnergy(material.planeStress))
+        return std::nullopt;
+    const char* condition = "poissonRatio between -1 and 1 (two moduli E and G give it as E/2G - 1)";
+    const char* card = "IsoMat ";
+    if (material.type == ShellMaterialType::AnisoMat2D)
+    {
+        condition = "a positive definite stiffness matrix";
+        card = "AnisoMat2D ";
+    }
+    else if (material.type == ShellMaterialType::OrthoMat2D)
+    {
+        condition = "poissonRatio12 squared below youngsModulus1 / youngsModulus2, and shearModulus12 not negative";
+        card = "OrthoMat2D ";
+    }
+    return elementProblem(view, row, problem_code::INVALID_FIELD, matIdField,
+                          base::concatenate({"expected a stable material, found ", card, id,
+                                             ", whose plane-stress matrix gives a negative energy to some strains; it "
+                                             "needs ",
+                                             condition, ": correct the material"}));
 }
 
 } // namespace oos::elements

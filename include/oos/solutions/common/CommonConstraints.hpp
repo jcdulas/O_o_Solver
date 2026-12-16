@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/constraints/FormulationConstraints.hpp"
 #include "oos/assembly/constraints/FormulationRelations.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
@@ -66,11 +67,11 @@ struct CommonConstraints
     // grid points alone). Reports the problems of the SPC sets and of the contact tables to `sink` (those of the
     // formulation's constraints are the constraint sets' own, reported by the analysis). `stiffenedComponents`: the
     // connectivity's (assembly::ElementConnectivity::stiffenedComponents), which the formulation's observer relations
-    // read; empty without a formulation.
-    [[nodiscard]] static CommonConstraints of(const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap,
-                                              std::span<const StaticSubcase> subcases, base::MemoryBudget& budget,
-                                              base::DiagnosticSink& sink,
-                                              std::span<const std::uint8_t> stiffenedComponents = {});
+    // read; empty without a formulation. `reading`: that of the analysis (assembly::withFormulationSupports).
+    [[nodiscard]] static CommonConstraints of(
+        const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap, std::span<const StaticSubcase> subcases,
+        base::MemoryBudget& budget, base::DiagnosticSink& sink, std::span<const std::uint8_t> stiffenedComponents = {},
+        assembly::SupportReading reading = assembly::SupportReading::PointsWhenDeterminate);
 };
 
 } // namespace oos::solutions

@@ -253,6 +253,7 @@ std::vector<input::LoadTerm> LoadVectorBuilder::termsOf(base::EntityId loadSetId
 
 std::shared_ptr<const LoadVectorBuilder::EdgeForces> LoadVectorBuilder::edgeForcesOf(base::EntityId setId) const
 {
+    using GridLoadKind = elements::FormulationModel::GridLoadKind;
     static const std::shared_ptr<const EdgeForces> NONE = std::make_shared<const EdgeForces>();
     const elements::FormulationModel* formulation = m_dofMap->formulation();
     if (formulation == nullptr)
@@ -262,41 +263,51 @@ std::shared_ptr<const LoadVectorBuilder::EdgeForces> LoadVectorBuilder::edgeForc
     if (found != m_edgeForces->bySet.end())
         return found->second;
 
-    // The forces of the grid points of the set, in the basic system (the rows forEachConcentratedValue applies).
+    // The forces of the grid points of the set, then their moments, in the basic system (the rows
+    // forEachConcentratedValue applies).
     const base::ContractReader& table = m_set->index().snapshot().loads().loads();
     const std::span<const std::int32_t> targets = table.values<std::int32_t>("targetId", base::NullPolicy::Allow);
     const base::ValidityView validTargets = table.validity("targetId");
-    std::array<std::span<const double>, 3> components;
-    const std::array<const char*, 3> names{"fx", "fy", "fz"};
-    for (std::size_t c = 0; c < 3; ++c)
-        components[c] = table.values<double>(names[c], base::NullPolicy::Allow);
-    std::vector<elements::FormulationModel::GridForce> forces;
-    std::vector<std::int64_t> forceRows;
-    for (const std::int64_t row : m_loadRows.rowsOf(setId))
-    {
-        const auto index = static_cast<std::size_t>(row);
-        if (!isOneOf(m_loadCards[row], NODAL_CARDS) || !validTargets.isValid(row))
-            continue;
-        const std::optional<input::PointRef> point = m_dofMap->points().find(targets[index]);
-        if (!point || point->kind != input::PointKind::Grid)
-            continue;
-        const auto valueOf = [&](std::size_t c)
-        { return std::isfinite(components[c][index]) ? components[c][index] : 0.0; };
-        const base::Vec3 force(valueOf(0), valueOf(1), valueOf(2));
-        if (force[0] == 0.0 && force[1] == 0.0 && force[2] == 0.0)
-            continue;
-        forces.push_back({point->row, force});
-        forceRows.push_back(row);
-    }
     auto read = std::make_shared<EdgeForces>();
-    if (!forces.empty())
+    for (const GridLoadKind kind : {GridLoadKind::Force, GridLoadKind::Moment})
     {
-        const elements::FormulationModel::EdgeForceReading reading = formulation->readForcesAlongEdges(forces);
+        const bool isMoment = kind == GridLoadKind::Moment;
+        std::array<std::span<const double>, 3> components;
+        const std::array<const char*, 3> names =
+            isMoment ? std::array<const char*, 3>{"mx", "my", "mz"} : std::array<const char*, 3>{"fx", "fy", "fz"};
+        for (std::size_t c = 0; c < 3; ++c)
+            components[c] = table.values<double>(names[c], base::NullPolicy::Allow);
+        std::vector<elements::FormulationModel::GridForce> forces;
+        std::vector<std::int64_t> forceRows;
+        for (const std::int64_t row : m_loadRows.rowsOf(setId))
+        {
+            const auto index = static_cast<std::size_t>(row);
+            if (!isOneOf(m_loadCards[row], NODAL_CARDS) || !validTargets.isValid(row))
+                continue;
+            const std::optional<input::PointRef> point = m_dofMap->points().find(targets[index]);
+            if (!point || point->kind != input::PointKind::Grid)
+                continue;
+            const auto valueOf = [&](std::size_t c)
+            { return std::isfinite(components[c][index]) ? components[c][index] : 0.0; };
+            const base::Vec3 force(valueOf(0), valueOf(1), valueOf(2));
+            if (force[0] == 0.0 && force[1] == 0.0 && force[2] == 0.0)
+                continue;
+            forces.push_back({point->row, force});
+            forceRows.push_back(row);
+        }
+        if (forces.empty())
+            continue;
+        const elements::FormulationModel::EdgeForceReading reading = formulation->readForcesAlongEdges(forces, kind);
+        std::vector<std::int64_t>& rows = isMoment ? read->momentRows : read->rows;
+        std::vector<std::pair<base::DofIndex, double>>& loads = isMoment ? read->momentLoads : read->loads;
+        std::size_t& concentratedCount = isMoment ? read->concentratedMomentCount : read->concentratedCount;
+        std::int64_t& firstConcentratedRow = isMoment ? read->firstConcentratedMomentRow : read->firstConcentratedRow;
         for (std::size_t i = 0; i < forces.size(); ++i)
         {
             if (reading.isTaken[i])
-                read->rows.push_back(forceRows[i]);
-            if (i < reading.isConcentratedOnSolid.size() && reading.isConcentratedOnSolid[i])
+                rows.push_back(forceRows[i]);
+            // A moment at a grid point of solids alone acts on nothing: FormulationConstraints refuses it.
+            if (!isMoment && i < reading.isConcentratedOnSolid.size() && reading.isConcentratedOnSolid[i])
             {
                 if (read->onSolidCount == 0 || forceRows[i] < read->firstOnSolidRow)
                     read->firstOnSolidRow = forceRows[i];
@@ -304,15 +315,15 @@ std::shared_ptr<const LoadVectorBuilder::EdgeForces> LoadVectorBuilder::edgeForc
             }
             if (i >= reading.isConcentrated.size() || !reading.isConcentrated[i])
                 continue;
-            if (read->concentratedCount == 0 || forceRows[i] < read->firstConcentratedRow)
-                read->firstConcentratedRow = forceRows[i];
-            ++read->concentratedCount;
+            if (concentratedCount == 0 || forceRows[i] < firstConcentratedRow)
+                firstConcentratedRow = forceRows[i];
+            ++concentratedCount;
         }
-        std::sort(read->rows.begin(), read->rows.end());
-        read->loads.reserve(reading.loads.size());
+        std::sort(rows.begin(), rows.end());
+        loads.reserve(reading.loads.size());
         for (const elements::FormulationRelationTerm& load : reading.loads)
-            read->loads.emplace_back(m_dofMap->dofOf(load.dof), load.coefficient);
-        read->edgeCount = reading.edgeCount;
+            loads.emplace_back(m_dofMap->dofOf(load.dof), load.coefficient);
+        (isMoment ? read->momentEdgeCount : read->edgeCount) = reading.edgeCount;
     }
     m_edgeForces->bySet.emplace(setId, read);
     return read;
@@ -413,11 +424,14 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
             const std::array<double, 3> moment = intoCd(rotation, valueOf(3), valueOf(4), valueOf(5));
             const bool isReadAlongEdges =
                 std::binary_search(edgeForces->rows.begin(), edgeForces->rows.end(), row);
+            const bool isMomentReadAlongEdges =
+                std::binary_search(edgeForces->momentRows.begin(), edgeForces->momentRows.end(), row);
             for (int k = 0; k < 3; ++k)
             {
                 if (!isReadAlongEdges)
                     visit(m_dofMap->gridDof(point->row, k + 1), force[static_cast<std::size_t>(k)], row, term);
-                visit(m_dofMap->gridDof(point->row, k + 4), moment[static_cast<std::size_t>(k)], row, term);
+                if (!isMomentReadAlongEdges)
+                    visit(m_dofMap->gridDof(point->row, k + 4), moment[static_cast<std::size_t>(k)], row, term);
             }
         }
         if (edgeForces->onSolidCount > 0)
@@ -447,6 +461,35 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
             note.severity = base::Severity::Information;
             sink.report(std::move(note));
         }
+        if (edgeForces->concentratedMomentCount > 0)
+        {
+            base::Diagnostic note = loadProblem(
+                "point-moments-on-shells", cards[edgeForces->firstConcentratedMomentRow], setId,
+                base::concatenate(
+                    {"load set ", std::to_string(setId), ": ", std::to_string(edgeForces->concentratedMomentCount),
+                     " moments at grid points of the shells stay concentrated moments (the formulation of the model "
+                     "takes a moment at a point as it is: the rotation there grows without limit as the mesh is "
+                     "refined); read the rotations away from these grid points, or give the moments at both grid "
+                     "points of each loaded edge of the outline when they stand for a bending moment along it"}));
+            note.severity = base::Severity::Information;
+            sink.report(std::move(note));
+        }
+        if (!edgeForces->momentRows.empty())
+        {
+            for (const auto& [dof, value] : edgeForces->momentLoads)
+                visit(dof, value * term.factor, edgeForces->momentRows.front(), term);
+            base::Diagnostic note = loadProblem(
+                "moments-read-along-edges", cards[edgeForces->momentRows.front()], setId,
+                base::concatenate({"load set ", std::to_string(setId), ": ",
+                                   std::to_string(edgeForces->momentRows.size()),
+                                   " moments at grid points of the outline of the shells are read as moments per "
+                                   "length along ",
+                                   std::to_string(edgeForces->momentEdgeCount),
+                                   " edges (moments at both grid points of an edge are the consistent moments of one "
+                                   "applied along it; the resultant moment is unchanged)"}));
+            note.severity = base::Severity::Information;
+            sink.report(std::move(note));
+        }
         if (edgeForces->rows.empty())
             continue;
         // The loads of the tractions, named by the first row read (its card and its precision stand for them).
@@ -472,6 +515,23 @@ void LoadVectorBuilder::addConcentratedLoads(base::EntityId loadSetId, std::span
     forEachConcentratedValue(loadSetId, sink,
                              [&](base::DofIndex dof, double value, std::int64_t, const input::LoadTerm&)
                              { loadsG[static_cast<std::size_t>(dof)] += value; });
+}
+
+void LoadVectorBuilder::addPointLoads(base::EntityId loadSetId, std::span<double> loadsG) const
+{
+    if (!m_set->index().snapshot().hasTable(input::TableRole::Loads))
+        return;
+    base::DiagnosticSink unreported; // the notes of the loads are those of addLoads
+    forEachConcentratedValue(
+        loadSetId, unreported,
+        [&](base::DofIndex dof, double value, std::int64_t row, const input::LoadTerm& term)
+        {
+            // The loads of the tractions are named by a row that is read along the edges.
+            const std::shared_ptr<const EdgeForces> edgeForces = edgeForcesOf(term.set);
+            if (!std::binary_search(edgeForces->rows.begin(), edgeForces->rows.end(), row) &&
+                !std::binary_search(edgeForces->momentRows.begin(), edgeForces->momentRows.end(), row))
+                loadsG[static_cast<std::size_t>(dof)] += value;
+        });
 }
 
 std::optional<LoadFamily> LoadVectorBuilder::familyOfCard(std::string_view card)
@@ -518,7 +578,11 @@ bool LoadVectorBuilder::readsForcesAlongEdges(base::EntityId loadSetId) const
         return false;
     const std::vector<input::LoadTerm> terms = termsOf(loadSetId);
     return std::any_of(terms.begin(), terms.end(),
-                       [&](const input::LoadTerm& term) { return !edgeForcesOf(term.set)->rows.empty(); });
+                       [&](const input::LoadTerm& term)
+                       {
+                           const std::shared_ptr<const EdgeForces> read = edgeForcesOf(term.set);
+                           return !read->rows.empty() || !read->momentRows.empty();
+                       });
 }
 
 bool LoadVectorBuilder::holdsOwnCards(base::EntityId setId) const

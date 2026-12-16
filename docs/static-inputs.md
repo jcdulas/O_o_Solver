@@ -97,6 +97,28 @@ A `Parameter` that no analysis of this solver reads changes nothing, and the run
 `parameter-not-read`, which names it; a selection of a subcase that the analysis does not read is named the same way by
 `selection-not-read`. Neither stops the run: check that the results do not count on one of them.
 
+## Materials that are no stiffness
+
+An `IsoMat` needs E and G not negative, one of them positive, and a Poisson's ratio above -1; the membrane or the
+bending material of a shell also needs a Young's modulus and a plane-stress matrix that gives no strain a negative
+energy ($|\nu| < 1$ for an `IsoMat`, $\nu_{12}^2 < E_1/E_2$ for an `OrthoMat2D`). Two moduli with a blank Poisson's ratio
+give it as $E/2G - 1$, which may be above 1. The run is refused (`invalid-field`), naming the element, the property
+field and the constants. The coupling material of a `ShellProp` is no stiffness of its own: its sign is free.
+
+## Singular components
+
+With `Parameter;AutoSingularityConstr;Yes` (the default), the components of a grid point whose stiffness is zero, or
+below `Parameter;PivotZeroThreshold` (1.E-8) of the largest of the three translations, or of the three rotations, of
+the grid point, are held at zero. That is harmless while nothing pushes on them. Two warnings tell when it is not:
+
+- `automatic-support-loaded`: such a support takes a force, more than a thousandth of the largest one of the case. The
+  load acts on nothing, or on a component that should have moved: the displacements there are not those of the structure;
+- `weak-translation-held`: a translation is held whose stiffness is small, not zero. The deflection of a bar whose
+  length is L and whose depth is h has $(h/L)^2$ of the stiffness of its extension: from a slenderness of $10^4$ on, the
+  bar does not bend. `Parameter;PivotZeroThreshold;1.E-14` lets it.
+
+A negative stiffness is not a missing one: it is never held, and the factorisation reports it (below).
+
 ## Stiffness pivots
 
 The factorisation of the stiffness tests each pivot, and lists every degree of freedom that fails with its grid or

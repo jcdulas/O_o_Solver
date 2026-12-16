@@ -380,6 +380,8 @@ Resolution<Laminate> resolveLaminate(const ElementBatchView& view, const Laminat
         Resolution<ShellMaterial> material = resolveShellMaterial(view, columns.materials, row, matIds[r], field);
         if (!material)
             return Result::failure(std::move(material.problem));
+        if (std::optional<base::Diagnostic> problem = planeStiffnessProblem(view, row, *material.value, true, field))
+            return Result::failure(std::move(*problem));
         ply.material = *material.value;
         // An AnisoMat2D gives the transverse shear of a ShellProp when it is its shearMatId (its terms G11, G22 then);
         // as a ply it has no transverse shear modulus: AnisotropicPlyShear.

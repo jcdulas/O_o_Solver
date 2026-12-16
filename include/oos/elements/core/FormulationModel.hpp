@@ -19,6 +19,7 @@ namespace oos::elements
 {
 
 class ElementRegistry;
+class ModelBodies;
 class SnapshotIndex;
 struct NodalDisplacements;
 
@@ -39,6 +40,9 @@ struct HeldGridComponent
     // The component is not held by a support: a relation of the model makes it dependent (a rigid element), and the
     // edges read it as they read a held one (assembly::FormulationConstraints).
     bool followsRelation = false;
+    // The loads of the body alone give the reaction of the component (assembly::DeterminateSupports): it holds its
+    // grid point, and the edges and faces do not read it.
+    bool isAtPointOnly = false;
 };
 
 // A support of an entity DOF that the formulation derives from the supports of the grid points (an edge whose two
@@ -230,11 +234,16 @@ public:
         return std::nullopt;
     }
 
-    // A force at a grid point (node table row), in the basic system.
+    // A force at a grid point (node table row), or a moment, in the basic system.
     struct GridForce
     {
         std::int32_t gridRow = 0;
         base::Vec3 force;
+    };
+    enum class GridLoadKind : std::uint8_t
+    {
+        Force,
+        Moment
     };
     // The forces of one load set that the formulation reads along the edges of its shells (section 7): forces at
     // both grid points of an outline edge are the consistent forces of a traction along it, and act as that traction
@@ -245,6 +254,8 @@ public:
     // `isConcentrated[i]` says whether forces[i], not taken, is at a grid point of a shell of the formulation that no
     // line element has: a concentrated force on the continuum of the shell, where the loaded grid point moves more
     // than the section and the more so as the mesh is refined (the caller tells the user).
+    // Moments (`kind`) are read the same way, as a couple per length along the edges: they are the consistent moments
+    // of a bending moment applied along them.
     struct EdgeForceReading
     {
         std::vector<bool> isTaken;
@@ -254,14 +265,37 @@ public:
         std::vector<FormulationRelationTerm> loads;
         std::size_t edgeCount = 0;
     };
-    [[nodiscard]] virtual EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces) const
+    [[nodiscard]] virtual EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces,
+                                                                GridLoadKind kind = GridLoadKind::Force) const
     {
+        static_cast<void>(kind);
         EdgeForceReading reading;
         reading.isTaken.assign(forces.size(), false);
         reading.isConcentrated.assign(forces.size(), false);
         reading.isConcentratedOnSolid.assign(forces.size(), false);
         return reading;
     }
+
+    // A translation held at a grid point whose reaction the loads alone give (HeldGridComponent::isAtPointOnly): its
+    // node table row and its component (1 to 3) in the displacement system of the grid point.
+    struct PointSupport
+    {
+        std::int32_t gridRow = 0;
+        int component = 1;
+    };
+    // The reaction of a support at both ends of an edge of the shells, or at the three grid points of a triangular
+    // face of a solid, acts along the edge or over the face, as the forces of readForcesAlongEdges do (section 5.6):
+    // for each of `supports`, the loads of a unit force along its component spread so, each a value on a DOF (the
+    // grid components in their CD systems, the entity DOFs as they are), with the resultant of the unit force at the
+    // grid point. Empty for a support whose reaction acts at its grid point alone; empty for all by default.
+    [[nodiscard]] virtual std::vector<std::vector<FormulationRelationTerm>> spreadReactions(
+        std::span<const PointSupport> supports) const
+    {
+        return std::vector<std::vector<FormulationRelationTerm>>(supports.size());
+    }
+    // The bodies of the model (ModelBodies), which say which supports are determinate; null when the formulation
+    // reads nothing of it.
+    [[nodiscard]] virtual const ModelBodies* bodies() const { return nullptr; }
 
     // The motion of a point of an element of the formulation as rows on its DOFs (section 5.10): the translations
     // (rows 0 to 2) and the rotations (rows 3 to 5) of the point in the basic system; the grid components in their CD

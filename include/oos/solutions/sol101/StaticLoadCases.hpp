@@ -163,11 +163,17 @@ private:
         base::BudgetedBuffer<base::EntityId> setOfColumn; // load sets as written: their IDs, sorted
     };
 
+    // Fills m_givenLoads, before the families are made.
+    void addGivenLoads(base::MemoryBudget& budget);
     void addFamily(assembly::LoadFamily family, base::MemoryBudget& budget);
     void addFamilyCase(assembly::LoadFamily family, std::size_t c, std::span<double> loadsG,
                        std::span<double> enforcedG, base::MemoryBudget& budget, base::DiagnosticSink& sink) const;
 
     Inputs m_inputs;
+    // The loads of each case that no load card gives, which join its concentrated loads: those the caller adds
+    // (Inputs::appliedLoads) and the reactions of its determinate supports along the edges
+    // (assembly::DeterminateSupports::reactionLoads).
+    std::vector<std::vector<AppliedCaseLoads::Entry>> m_givenLoads;
     std::vector<Vector> m_vectors;                         // bounded by the cases and their loaded DOFs
     std::vector<FamilyRows> m_rows;                        // per family
     std::vector<linalg::DenseMatrix> m_familyCoefficients; // per family

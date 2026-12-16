@@ -1540,8 +1540,8 @@ void UnitSystem::constrainSingularities(const UnitModel& model, base::MemoryBudg
             isEntityPoint(p) || !isChecked(m_firstDof[p]))
             continue;
         const double diagonal = m_stiffness->blockValues(m_pattern->columnBegin(point))[0];
-        if (diagonal <= options.pivotZeroThreshold * largest)
-            ratios[static_cast<std::size_t>(m_firstDof[p])] = largest > 0.0 ? std::max(diagonal / largest, 0.0) : 0.0;
+        if (std::abs(diagonal) <= options.pivotZeroThreshold * largest)
+            ratios[static_cast<std::size_t>(m_firstDof[p])] = largest > 0.0 ? std::abs(diagonal) / largest : 0.0;
     }
 
     std::size_t count = 0;

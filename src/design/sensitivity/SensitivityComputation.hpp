@@ -53,6 +53,7 @@
 #include "oos/reduction/external/ExternalLoadSource.hpp"
 #include "oos/reduction/external/ExternalUnitAssembly.hpp"
 #include "oos/reduction/external/ReplacedElements.hpp"
+#include "oos/solutions/common/ReactionLoads.hpp"
 #include "oos/solutions/sol101/FollowerLoads.hpp"
 #include "oos/solutions/sol101/StaticSolution.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
@@ -176,6 +177,9 @@ struct SubcaseState
     // Forces read as tractions along the edges of the shells of the element formulation: loads that follow the
     // positions of the grid points of these edges (assembly::LoadVectorBuilder::readsForcesAlongEdges).
     bool hasEdgeReadForces = false;
+    // Supports whose reactions act along the edges of the shells, or over the faces of the solids, of the element
+    // formulation (assembly::DeterminateSupports): loads of the subcase that follow its other loads and the positions.
+    bool hasSpreadReactions = false;
     // SPC D or EnforcedMotionConstr not zero, or rigid elements that grow under the temperatures: displacements that
     // no load of the subcase gives. The total displacements hold them: −∂K/∂v·u takes their part.
     bool hasEnforcedDisplacements = false;
@@ -756,6 +760,10 @@ protected:
                 state.hasConcentratedLoads = m_loads->hasFamilyLoads(*subcase.load, assembly::LoadFamily::Concentrated);
                 state.hasEdgeReadForces = m_loads->readsForcesAlongEdges(*subcase.load);
                 readDistributedLoads(state, *subcase.load);
+                state.hasSpreadReactions =
+                    solutions::determinateSupportsOf(m_set, m_dofMap, subcase, m_budget).hasSpreadReactions();
+                // The reactions of a field's loads are made from its applied load parts (addReactionLoadRate).
+                m_keepsLoadParts = m_keepsLoadParts || state.hasSpreadReactions;
             }
             // The constraint set, as StaticSolution groups the subcases (the same MPC set, constrained DOFs,
             // FreeBodySupport).
@@ -1421,6 +1429,10 @@ protected:
                     .assemble(*mass, m_in.pool);
             }
             m_loads->addLoads(*state.subcase.load, mass.get(), loads, m_budget, sink);
+            if (state.hasSpreadReactions)
+                solutions::addReactionLoads(
+                    m_set, m_dofMap, state.subcase, [&]() -> const linalg::SparsePattern& { return system.pattern(); },
+                    m_in.pool, m_budget, loads);
         }
         if (state.temperatures)
             m_loads->addThermalLoads(state.temperatures->temperatures(), loads);
@@ -2751,6 +2763,13 @@ protected:
                         std::fill(inertial.data(), inertial.data() + gSize(), 0.0);
                         m_loads->addFamilyLoads(*m_subcases[s].subcase.load, assembly::LoadFamily::Inertial, &rate,
                                                 inertial.span(), m_budget, ignored);
+                        if (m_subcases[s].hasSpreadReactions)
+                            throw base::OptimisationError(base::concatenate(
+                                {"the sensitivities of an external unit in subcase ",
+                                 std::to_string(m_subcases[s].subcase.label),
+                                 ": its mass changes the reactions of isostatic supports at both ends of an edge, "
+                                 "which this version does not differentiate for a unit; hold the grid points of "
+                                 "that edge by more supports, or support grid points that no edge joins"}));
                         for (std::size_t a = 0; a < n; ++a)
                             load[a] += inertial[static_cast<std::size_t>(placement.zone().contourDofs[a])];
                     }
@@ -3303,6 +3322,13 @@ protected:
             // (a shape also changes the tractions that the forces of the outline of the shells are read as)
             if ((turnsLoads || (isShape && m_subcases[s].hasEdgeReadForces)) && m_subcases[s].hasConcentratedLoads)
                 addLoadDifference(q, s, perturbation.get(), assembly::LoadFamily::Concentrated, *subcase.load, params);
+            if (m_subcases[s].hasSpreadReactions)
+            {
+                if (isShape)
+                    addReactionLoadDifference(q, s, perturbation.get());
+                else
+                    addReactionLoadRate(q, s);
+            }
         }
         // A shape that moves the relations and the excluded DOFs of an element formulation.
         if (isShape)
@@ -4448,6 +4474,45 @@ protected:
             else
                 builder.addFamilyLoads(loadSet, family, nullptr, loads.span(), m_budget, sink);
             sides.push_back(std::move(loads));
+        }
+        base::BudgetedBuffer<double> derivative(m_budget, gSize(), "sensitivity load derivative");
+        perturbation.derivatives(sides[0].span(), sides[1].span(), sides[2].span(), sides[3].span(), derivative.span());
+        m_pseudoLoads->addDenseLoad(field, subcase, derivative.span());
+    }
+
+    // The reactions along the edges of a field that leaves the geometry: they are linear in the loads, so their
+    // derivative is that of the derivative of the loads (the applied parts of the field, all made before this call).
+    void addReactionLoadRate(std::size_t field, std::size_t subcase)
+    {
+        const SparseVector& applied = m_pseudoLoads->appliedLoadPartOf(field, subcase);
+        if (applied.empty())
+            return;
+        base::BudgetedBuffer<double> loads(m_budget, gSize(), "sensitivity loads of the determinate supports");
+        for (const auto& [dof, value] : applied)
+            loads[static_cast<std::size_t>(dof)] += value;
+        std::vector<base::DofIndex> dofs; // bounded by the edges of the determinate supports
+        std::vector<double> values;
+        for (const auto& [dof, value] :
+             solutions::determinateSupportsOf(m_set, m_dofMap, m_subcases[subcase].subcase, m_budget)
+                 .reactionLoads(loads.span(), {}, m_dofMap))
+        {
+            dofs.push_back(dof);
+            values.push_back(value);
+        }
+        m_pseudoLoads->addAppliedLoad(field, subcase, dofs, values);
+    }
+
+    // Those of a shape: the arms of the loads and the edges move too, so the whole reactions are differenced.
+    void addReactionLoadDifference(std::size_t field, std::size_t subcase, const FieldPerturbation& perturbation)
+    {
+        std::vector<base::BudgetedBuffer<double>> sides; // the reaction loads of the four sides
+        for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
+        {
+            const assembly::ElementSet& set = perturbation.set(static_cast<FieldSide>(side));
+            sides.emplace_back(m_budget, gSize(), "sensitivity reaction load difference");
+            solutions::addReactionLoads(
+                set, sideDofMapOf(set, subcase), m_subcases[subcase].subcase, [&]() -> const linalg::SparsePattern&
+                { return systemOf(m_subcases[subcase]).pattern(); }, m_in.pool, m_budget, sides.back().span());
         }
         base::BudgetedBuffer<double> derivative(m_budget, gSize(), "sensitivity load derivative");
         perturbation.derivatives(sides[0].span(), sides[1].span(), sides[2].span(), sides[3].span(), derivative.span());

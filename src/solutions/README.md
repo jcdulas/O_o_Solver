@@ -374,7 +374,9 @@ constraint sets (statics, eigenvalue groups, load groups) build the formulation'
 (`CondensedStatics::formulationConstraintsOf`), the planner numbers the entities of the analysis it plans for
 (`CondensationPlanner` with the analysis kind: the modal layout for modes), and the planner's snapshot index goes to the
 analysis (`StaticOptions`, `ModesOptions`, `BucklingOptions` and `TrimOptions::snapshotIndex`). The SPC sets of every
-solution take the derived supports (`assembly::withFormulationSupports`). The dense blocks of the external units and
+solution take the derived supports (`assembly::withFormulationSupports`). The static load cases add the reactions of the
+determinate supports along the edges to their concentrated loads (`StaticLoadCases::addGivenLoads`; the designs through
+`common/ReactionLoads`), on both paths. The dense blocks of the external units and
 superelements couple their nodes through the relations of their dependent DOFs (`ConstrainedSystem`) and make the
 rotations of the shell grid points they act on observer relations. The residual structure of a superelement run takes
 the rotation of a boundary point that a part's shells determine and none of its elements acts on from the part's

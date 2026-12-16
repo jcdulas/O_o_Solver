@@ -54,6 +54,8 @@ struct ConstrainedSystemOptions
     // The SpcSet of the selection when the caller built it already (the static solution builds those of every
     // subcase to group them): borrowed, it must outlive the system; null: built from the selection's SPC and LOAD.
     const assembly::SpcSet* spc = nullptr;
+    // How an element formulation takes the supports of the set built here (assembly::withFormulationSupports).
+    assembly::SupportReading supportReading = assembly::SupportReading::PointsWhenDeterminate;
     // The r set of FreeBodySupport (FreeBodySupport, FreeBodySupportSet), out of the l set.
     std::vector<base::DofIndex> supportDofs;
     // PARAM InertiaRelief = −2: the supports are chosen among the free DOFs left by the grid point singularity

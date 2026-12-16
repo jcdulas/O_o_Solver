@@ -3,7 +3,10 @@
 #include "oos/base/errors/ContractError.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 
+#include <cmath>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace oos::elements
@@ -43,6 +46,23 @@ std::vector<std::int32_t> gridRowsOf(const ElementBatchView& view, std::int64_t 
     return rows;
 }
 
+// What keeps the constants from being a stiffness (MaterialUse::Stiffness), or nothing.
+std::optional<std::string> stiffnessProblem(const IsotropicMaterial& material, std::int32_t matId)
+{
+    const double young = material.youngModulus;
+    const double shear = material.shearModulus;
+    const double poisson = material.poissonRatio;
+    const bool isPositive = young >= 0.0 && shear >= 0.0 && (young > 0.0 || shear > 0.0);
+    if (isPositive && poisson > -1.0 && std::isfinite(young) && std::isfinite(shear) && std::isfinite(poisson))
+        return std::nullopt;
+    return base::concatenate({"expected the constants of a stiffness on IsoMat ", std::to_string(matId),
+                              " (youngsModulus and shearModulus not negative, one of them at least positive, "
+                              "poissonRatio above -1), found youngsModulus ",
+                              base::formatReal(young), ", shearModulus ", base::formatReal(shear), " and poissonRatio ",
+                              base::formatReal(poisson),
+                              " (a constant left blank is the one the two others give); correct the material"});
+}
+
 } // namespace
 
 IsotropicMaterialColumns::IsotropicMaterialColumns(const ElementBatchView& view)
@@ -60,7 +80,7 @@ IsotropicMaterialColumns::IsotropicMaterialColumns(const ElementBatchView& view)
 
 Resolution<IsotropicMaterial> resolveIsotropicMaterial(const ElementBatchView& view,
                                                        const IsotropicMaterialColumns& columns, std::int64_t row,
-                                                       std::int32_t matId, const char* matIdField)
+                                                       std::int32_t matId, const char* matIdField, MaterialUse use)
 {
     using Result = Resolution<IsotropicMaterial>;
     const std::optional<std::int32_t> materialRow = view.index().findMaterialRow(matId);
@@ -84,8 +104,13 @@ Resolution<IsotropicMaterial> resolveIsotropicMaterial(const ElementBatchView& v
     // A material that depends on the temperature, at that of the element.
     if (const input::MaterialTemperatureField* field = view.snapshot().materialTemperatureField().get())
         field->evaluate(matId, field->temperatureOf(view.elementId(row), gridRowsOf(view, row)), values);
-    return Result::success(
-        {values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8]});
+    const IsotropicMaterial material{values[0], values[1], values[2], values[3], values[4],
+                                     values[5], values[6], values[7], values[8]};
+    if (use == MaterialUse::Stiffness)
+        if (std::optional<std::string> problem = stiffnessProblem(material, matId))
+            return Result::failure(
+                elementProblem(view, row, problem_code::INVALID_FIELD, matIdField, std::move(*problem)));
+    return Result::success(material);
 }
 
 } // namespace oos::elements

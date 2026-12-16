@@ -86,7 +86,12 @@ SingularBlock SingularBlock::analyse(std::span<const double, 9> block, const std
     }
     double largest = 0.0;
     for (std::size_t k = 0; k < freeCount; ++k)
-        largest = std::max(largest, values[k]);
+    {
+        // A stiffness that is not a number is no zero stiffness: it is left to the factorisation, which refuses it.
+        if (!std::isfinite(values[k]))
+            return analysis;
+        largest = std::max(largest, std::abs(values[k]));
+    }
     if (!(largest > 0.0))
     {
         // No stiffness at all in the free components: every one is singular, along its own axis.
@@ -99,11 +104,12 @@ SingularBlock SingularBlock::analyse(std::span<const double, 9> block, const std
     std::size_t singularCount = 0;
     for (std::size_t k = 0; k < freeCount; ++k)
     {
-        const double ratio = values[k] / largest;
+        // A negative stiffness is not a missing one: held at zero it would hide an unstable model.
+        const double ratio = std::abs(values[k]) / largest;
         if (ratio < pivotZeroThreshold)
         {
             singular[singularCount] = k;
-            singularRatio[singularCount] = std::max(ratio, 0.0);
+            singularRatio[singularCount] = ratio;
             ++singularCount;
         }
     }

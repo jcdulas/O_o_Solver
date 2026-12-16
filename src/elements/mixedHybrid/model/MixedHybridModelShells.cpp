@@ -9,6 +9,7 @@
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/core/ElementProblem.hpp"
 #include "oos/elements/core/ElementReferences.hpp"
+#include "oos/elements/core/ModelBodies.hpp"
 #include "oos/elements/mixedHybrid/core/JacobiEigen.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/model/MixedHybridModel.hpp"
@@ -1282,7 +1283,8 @@ void MixedHybridModel::appendPartTerms(std::span<const ShellPartTerm> partTerms,
     }
 }
 
-FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::span<const GridForce> forces) const
+FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::span<const GridForce> forces,
+                                                                          GridLoadKind kind) const
 {
     EdgeForceReading reading;
     reading.isTaken.assign(forces.size(), false);
@@ -1308,7 +1310,8 @@ FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::s
         partForces.push_back({static_cast<std::size_t>(grid), SpaceVector{force[0], force[1], force[2]}});
         places.push_back(i);
     }
-    const ShellEdgeForceReading read = m_shellPart->forcesAlongEdges(partForces);
+    const ShellEdgeForceReading read = m_shellPart->forcesAlongEdges(
+        partForces, kind == GridLoadKind::Moment ? ShellGridLoadKind::Moment : ShellGridLoadKind::Force);
     for (std::size_t i = 0; i < places.size(); ++i)
         reading.isTaken[places[i]] = read.isTaken[i];
     appendPartTerms(read.loads, 1.0, reading.loads);
@@ -1323,6 +1326,38 @@ FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::s
             !read.isTaken[i] && m_shellGrids.count(grid) != 0 && m_lineGrids.count(grid) == 0;
     }
     return reading;
+}
+
+const ModelBodies* MixedHybridModel::bodies() const
+{
+    return &ModelBodies::of(*m_index);
+}
+
+std::vector<std::vector<FormulationRelationTerm>> MixedHybridModel::spreadReactions(
+    std::span<const PointSupport> supports) const
+{
+    std::vector<std::vector<FormulationRelationTerm>> loads(supports.size());
+    // the supports at grid points of the formulation, with their place in `supports`
+    std::vector<ShellPointSupport> partSupports;
+    std::vector<std::size_t> places;
+    for (std::size_t i = 0; i < supports.size(); ++i)
+    {
+        const std::int32_t grid = gridIndexOfRow(supports[i].gridRow);
+        if (grid < 0)
+            continue;
+        const base::Mat3& frame = m_gridFrames[static_cast<std::size_t>(grid)];
+        const auto s = static_cast<std::size_t>(supports[i].component - 1);
+        partSupports.push_back({static_cast<std::size_t>(grid), SpaceVector{frame(0, s), frame(1, s), frame(2, s)}});
+        places.push_back(i);
+    }
+    if (m_shellPart != nullptr && m_shellPart->usable())
+    {
+        const std::vector<std::vector<ShellPartTerm>> spread = m_shellPart->spreadReactions(partSupports);
+        for (std::size_t i = 0; i < places.size(); ++i)
+            appendPartTerms(spread[i], 1.0, loads[places[i]]);
+    }
+    spreadSolidReactions(partSupports, places, loads);
+    return loads;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1658,7 +1693,7 @@ std::map<std::int32_t, MixedHybridModel::BasicSupport> MixedHybridModel::basicSu
     for (const HeldGridComponent& component : held)
     {
         const std::int32_t grid = gridIndexOfRow(component.gridRow);
-        if (grid < 0 || component.component < 1 || component.component > 6)
+        if (grid < 0 || component.component < 1 || component.component > 6 || component.isAtPointOnly)
             continue;
         BasicSupport& cd = cdOfGrid[grid];
         cd.isHeld[static_cast<std::size_t>(component.component - 1)] = true;

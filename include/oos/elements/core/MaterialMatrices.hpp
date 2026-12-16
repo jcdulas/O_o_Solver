@@ -15,6 +15,11 @@ namespace oos::elements
 // Precondition: |ν| < 1 (the input format bounds NU to (−1, 0.5]).
 [[nodiscard]] base::Mat3 planeStressMatrix(double youngModulus, double poissonRatio);
 
+// Whether a constitutive matrix stores no negative energy: ½ εᵀ·M·ε ≥ 0 for every strain. Its principal minors, on
+// the matrix scaled to a unit diagonal, are then all at least zero (Sylvester's criterion for a semi-definite matrix),
+// to a rounding. A zero matrix, or one that stiffens some strains only, stores none.
+[[nodiscard]] bool storesNoNegativeEnergy(const base::Mat3& matrix);
+
 // The rotation of the strains T(φ) from a frame to the frame turned by φ about the normal:
 // T(φ) = [[c², s², cs], [s², c², −cs], [−2cs, 2cs, c² − s²]], c = cos φ, s = sin φ.
 [[nodiscard]] base::Mat3 strainRotation(double angleInRadians);

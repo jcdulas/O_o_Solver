@@ -136,10 +136,9 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
     {
         const base::DofIndex dof = dofMap.scalarDof(static_cast<std::int32_t>(s));
         const double diagonal = blocks.scalarDiagonals[s];
-        if (isFree(dof) && diagonal <= options.pivotZeroThreshold * largestDiagonal)
+        if (isFree(dof) && std::abs(diagonal) <= options.pivotZeroThreshold * largestDiagonal)
         {
-            ratios[static_cast<std::size_t>(dof)] =
-                largestDiagonal > 0.0 ? std::max(diagonal / largestDiagonal, 0.0) : 0.0;
+            ratios[static_cast<std::size_t>(dof)] = largestDiagonal > 0.0 ? std::abs(diagonal) / largestDiagonal : 0.0;
             hasNoStiffness[static_cast<std::size_t>(dof)] = diagonal == 0.0 ? 1 : 0;
         }
     }
@@ -184,7 +183,10 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
     std::sort(m_rows.data(), m_rows.data() + m_rowCount, [](const SingularityRow& a, const SingularityRow& b)
               { return a.pointId != b.pointId ? a.pointId < b.pointId : a.component < b.component; });
     if (options.isAutoSpcOn)
+    {
+        reportWeakTranslations(sink);
         return;
+    }
     // Without AutoSingularityConstr each point is reported: its components without any stiffness, which are held,
     // and its weak ones, which are left and which the factorisation will meet as a mechanism.
     std::size_t first = 0;
@@ -225,6 +227,39 @@ GridPointSingularities::GridPointSingularities(const DofMap& dofMap, const DofSe
                      "point, or set PARAM AutoSingularityConstr YES"}));
         first = end;
     }
+}
+
+void GridPointSingularities::reportWeakTranslations(base::DiagnosticSink& sink) const
+{
+    std::size_t count = 0;
+    const SingularityRow* strongest = nullptr;
+    for (const SingularityRow& row : rows())
+    {
+        if (row.isScalarPoint || row.component > 3 || !(row.stiffnessRatio > ROUNDING_RATIO))
+            continue;
+        ++count;
+        if (strongest == nullptr || row.stiffnessRatio > strongest->stiffnessRatio)
+            strongest = &row;
+    }
+    if (strongest == nullptr)
+        return;
+    base::Diagnostic diagnostic;
+    diagnostic.severity = base::Severity::Warning;
+    diagnostic.code = "weak-translation-held";
+    diagnostic.card = "Node";
+    diagnostic.id = strongest->pointId;
+    diagnostic.field = std::to_string(strongest->component);
+    diagnostic.message = base::concatenate(
+        {"the automatic constraint of singular components (Parameter AutoSingularityConstr) holds at zero ",
+         std::to_string(count),
+         " translations whose stiffness is small against the largest one of their grid point, "
+         "but not zero (the largest ratio: ",
+         formatRatio(strongest->stiffnessRatio), ", component ", std::to_string(strongest->component),
+         " of grid point ", std::to_string(strongest->pointId),
+         ", below PivotZeroThreshold = ", formatRatio(m_options.pivotZeroThreshold),
+         "): the deflection of a very slender bar against its extension is one, and the structure does not bend there. "
+         "Give a smaller Parameter;PivotZeroThreshold if they are to move, or constrain them"});
+    sink.report(std::move(diagnostic));
 }
 
 void GridPointSingularities::writeTable(std::ostream& out) const

@@ -163,8 +163,9 @@ void PartReduction::buildConstraints(base::MemoryBudget& budget, base::Diagnosti
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     // With the element formulation's constraints (its relations eliminated in the part, its excluded DOFs held there:
     // docs/mixed-hybrid-formulation-spec.md section 5.11).
-    const CommonConstraints common = CommonConstraints::of(snapshot, dofMap, m_subcases, budget, sink,
-                                                           m_model->connectivity().usedComponents());
+    const CommonConstraints common =
+        CommonConstraints::of(snapshot, dofMap, m_subcases, budget, sink, m_model->connectivity().usedComponents(),
+                              assembly::SupportReading::AlongEdges);
     m_formulationExcluded = common.formulationExcluded;
     // One reduction serves every subcase of the part: its constraints must not vary between them.
     std::int64_t varying = 0;
@@ -360,7 +361,7 @@ void PartReduction::buildLoads(const Inputs& inputs, base::MemoryBudget& budget,
         // With the supports the element formulation derives on its edges and faces (none for most).
         spcSets.push_back(assembly::withFormulationSupports(
             assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, subcase.spc, subcase.load, budget, sink),
-            dofMap, m_model->formulation(), m_model->layoutKind(), budget, sink));
+            dofMap, m_model->formulation(), m_model->layoutKind(), budget, sink, assembly::SupportReading::AlongEdges));
         needsMass = needsMass || (subcase.load && loadBuilder.needsMass(*subcase.load));
     }
     // The inertial loads are the part's Mgg times an acceleration field (LoadVectorBuilder).

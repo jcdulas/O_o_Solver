@@ -348,7 +348,16 @@ struct ShellSupports
     double largestLayerDepthRatio = 0.0;
 };
 
-// A force at a grid point of the shells (basic components), for the reading of the forces along the outline.
+// What the vectors at the grid points of the outline are: forces, read as a traction along its edges, or moments, read
+// as a couple per length along them.
+enum class ShellGridLoadKind : std::uint8_t
+{
+    Force,
+    Moment
+};
+
+// A force, or a moment, at a grid point of the shells (basic components), for the reading of the loads along the
+// outline.
 struct ShellGridForce
 {
     std::size_t grid = 0;
@@ -364,6 +373,14 @@ struct ShellEdgeForceReading
     std::vector<bool> isTaken;
     std::vector<ShellPartTerm> loads;
     std::size_t edgeCount = 0;
+};
+
+// A translation held at a grid point whose reaction the loads alone give (specification, section 5.6): the grid and the
+// direction held (unit vector, basic).
+struct ShellPointSupport
+{
+    std::size_t grid = 0;
+    SpaceVector direction{};
 };
 
 // A point of a shell where a load per unit area is read: its reference coordinates, its position on the reference
@@ -692,7 +709,19 @@ public:
     //     (x_c − x) × q on a curved edge), so that the resultant force and moment are those of the forces given.
     // A force at a grid point with no loaded neighbour along the outline stays a force at that grid point, as do the
     // forces at the grid points inside the shells.
-    [[nodiscard]] ShellEdgeForceReading forcesAlongEdges(std::span<const ShellGridForce> forces) const;
+    // Moments are read the same way, as a couple per length (its part about the edge on the rotation of the edge, its
+    // part about the conormal on −β · t, its part about the normal on the rotation of the edge line). At a corner
+    // whose two sides continue nothing (the corner of a mesh one element wide), the moment is shared by its parts
+    // about the tangents of the sides: the bending moment of a side turns about that side.
+    [[nodiscard]] ShellEdgeForceReading forcesAlongEdges(std::span<const ShellGridForce> forces,
+                                                         ShellGridLoadKind kind = ShellGridLoadKind::Force) const;
+    // The reactions of supports whose reaction the loads alone give, read as those forces: for each of `supports`, the
+    // loads on the unknowns of the part of a traction linear along the chord of an edge, whose consistent forces are
+    // a unit force along the direction of the support at its grid and none at the other, shared equally by the edges
+    // that the supports read (supportsOf: those of the outline, and the inner ones with a grid inside the shells)
+    // whose other grid holds that direction by some of `supports` too. Empty for a support without such an edge.
+    [[nodiscard]] std::vector<std::vector<ShellPartTerm>> spreadReactions(
+        std::span<const ShellPointSupport> supports) const;
     // The depth across an outline edge, in thicknesses, beyond which the element of the edge does not resolve the
     // edge layer of a soft support (ShellSupports::unresolvedLayerEdges). The layer decays as
     // exp(−√(12 κ) n / t), n the distance from the edge and κ the shear factor (Arnold and Falk, "Edge effects in
@@ -886,6 +915,14 @@ private:
     [[nodiscard]] std::variant<ShellEdgeLoad, std::string> edgeLoadAt(std::size_t edge, std::size_t gridA,
                                                                       std::size_t gridB, const EdgePointLoad& load,
                                                                       bool takesNormalCouple) const;
+    // ∫ N_0², ∫ N_0 N_1 and ∫ N_1² ds along edge `edge`, N_0 = 1 − c and N_1 = c the linear functions of the chord
+    // fraction c from its lower grid: the forces at the two grids of a traction linear along the chord.
+    [[nodiscard]] std::array<double, 3> edgeChordMasses(std::size_t edge) const;
+    // Adds to `loadOf` (by unknown of the part) the loads of a traction along edge `edge`, or of a couple per length,
+    // linear along the chord from `atLower` at its lower grid to `atHigher`. The traction acts at the point of the
+    // chord and is carried rigidly to the point of the edge.
+    void addEdgeTraction(std::size_t edge, const SpaceVector& atLower, const SpaceVector& atHigher,
+                         ShellGridLoadKind kind, std::map<std::size_t, double>& loadOf) const;
     // The interior projection of the reference element of `element` (it depends on its displacement functions alone).
     [[nodiscard]] const InteriorProjection& projectionOf(const ShellElementData& element) const;
     void addProblem(ShellPartProblem::Subject subject, std::size_t index, std::string message,

@@ -4,6 +4,7 @@
 #include "CondensationPlanning.hpp"
 #include "FastenerAuxiliaryPoints.hpp"
 #include "KeptPlanner.hpp"
+#include "ModelNotes.hpp"
 #include "RunMemory.hpp"
 #include "RunSettings.hpp"
 #include "oos/api/Threading.hpp"
@@ -1106,6 +1107,7 @@ AnalysisOutput runAnalysis(const input::ModelSnapshot& model, Analysis analysis,
     output.report.laminateShear = laminateShearOf(snapshot, settings);
     addLaminateShearNote(output.report.laminateShear, output.diagnostics);
     addFormulationNote(snapshot, output.diagnostics);
+    addModelNotes(snapshot, output.diagnostics);
     addStressDiscontinuityNote(output.tables.elementTables, output.diagnostics);
     addMeshErrorNote(output.tables.elementTables, output.diagnostics);
     output.report.seconds = watch.lap();

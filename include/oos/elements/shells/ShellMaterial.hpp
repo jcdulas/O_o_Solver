@@ -21,7 +21,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 
 namespace oos::elements
 {
@@ -82,6 +84,15 @@ struct ShellMaterialColumns
 // positive are problems.
 [[nodiscard]] Resolution<ShellMaterial> resolveShellMaterial(const ElementBatchView& view,
                                                              const ShellMaterialColumns& columns, std::int64_t row,
-                                                             std::int32_t matId, const std::string& matIdField);
+                                                             std::int32_t matId, const std::string& matIdField,
+                                                             MaterialUse use = MaterialUse::Stiffness);
+
+// What keeps a material from being the membrane or the bending stiffness of a shell, or of one of its plies
+// (`isPly`), as a problem on `matIdField`; nothing when it can be: its plane-stress matrix stores a negative energy
+// (an IsoMat of |ν| ≥ 1, as two moduli E > 4 G give it, an OrthoMat2D of ν12² ≥ E1/E2), or an IsoMat has no Young's
+// modulus. A ply may have none (a core that carries the transverse shear alone).
+[[nodiscard]] std::optional<base::Diagnostic> planeStiffnessProblem(const ElementBatchView& view, std::int64_t row,
+                                                                    const ShellMaterial& material, bool isPly,
+                                                                    const std::string& matIdField);
 
 } // namespace oos::elements

@@ -86,7 +86,8 @@ void addNodesOf(const assembly::DofMap& dofMap, base::DofIndex dependent, const 
 
 CommonConstraints CommonConstraints::of(const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap,
                                         std::span<const StaticSubcase> subcases, base::MemoryBudget& budget,
-                                        base::DiagnosticSink& sink, std::span<const std::uint8_t> stiffenedComponents)
+                                        base::DiagnosticSink& sink, std::span<const std::uint8_t> stiffenedComponents,
+                                        assembly::SupportReading reading)
 {
     const elements::FormulationModel* formulation = dofMap.formulation();
     // The formulation's constraints of the subcases of distinct constraint selections (SPC set, load set for the
@@ -142,7 +143,7 @@ CommonConstraints CommonConstraints::of(const input::ModelSnapshot& snapshot, co
     {
         const assembly::SpcSet spc = assembly::withFormulationSupports(
             assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, subcase.spc, subcase.load, budget, sink),
-            dofMap, formulation, dofMap.layoutKind(), budget, derivedSink);
+            dofMap, formulation, dofMap.layoutKind(), budget, derivedSink, reading);
         if (formulation != nullptr)
             addFormulation(&subcase, spc);
         // sb and sg are sorted; a DOF in both (an SPC on a GRID PS component) counts once.
@@ -173,7 +174,7 @@ CommonConstraints CommonConstraints::of(const input::ModelSnapshot& snapshot, co
         // No subcase table: the permanent constraints of the grid points alone.
         const assembly::SpcSet spc = assembly::withFormulationSupports(
             assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, std::nullopt, std::nullopt, budget, sink),
-            dofMap, formulation, dofMap.layoutKind(), budget, derivedSink);
+            dofMap, formulation, dofMap.layoutKind(), budget, derivedSink, reading);
         for (const base::DofIndex dof : spc.sbDofs())
             ++common.constrainedCount[static_cast<std::size_t>(dof)];
         for (const base::DofIndex dof : spc.sgDofs())

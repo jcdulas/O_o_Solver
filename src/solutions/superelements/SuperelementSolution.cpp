@@ -678,6 +678,7 @@ void copyDeterminedModes(const SuperelementOptions& options, const Residual& res
 ConstrainedSystemOptions residualSystemOptions(const Residual& residual)
 {
     ConstrainedSystemOptions options;
+    options.supportReading = assembly::SupportReading::AlongEdges;
     options.heldDofs = residual.heldDofs;
     options.uncheckedDofs = residual.modalDofs;
     options.extraCouplings = linalg::NodeGroupList{residual.groupOffsets, residual.groupNodes};
@@ -721,9 +722,11 @@ std::unique_ptr<ConstrainedSystem> partSystemFor(const PartReduction& part, cons
     // The part's own singularity table and warnings are those of its reduction (its interior): this system only gives
     // the forces, and its sink keeps nothing but the errors.
     base::DiagnosticSink local;
+    ConstrainedSystemOptions systemOptions;
+    systemOptions.supportReading = assembly::SupportReading::AlongEdges;
     auto system = std::make_unique<ConstrainedSystem>(
         part.model(), ConstraintSelection{first.label, first.spc, first.mpc, first.load, first.contact}, budget,
-        options.pool, options.cancellation, local);
+        options.pool, options.cancellation, local, systemOptions);
     for (const base::Diagnostic& diagnostic : local.diagnostics())
         if (diagnostic.severity == base::Severity::Error)
             sink.report(diagnostic);
@@ -749,10 +752,10 @@ void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels
     spcSets.reserve(subcaseCount);
     // With the supports the element formulation derives on its edges and faces (none for most).
     for (const SubcaseOfModel& entry : residual.subcases)
-        spcSets.push_back(
-            assembly::withFormulationSupports(assembly::SpcSet(constraints, snapshot.findLoads(), dofMap,
-                                                               entry.subcase.spc, entry.subcase.load, budget, sink),
-                                              dofMap, model.formulation(), model.layoutKind(), budget, sink));
+        spcSets.push_back(assembly::withFormulationSupports(
+            assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, entry.subcase.spc, entry.subcase.load, budget,
+                             sink),
+            dofMap, model.formulation(), model.layoutKind(), budget, sink, assembly::SupportReading::AlongEdges));
     stopOnErrors(sink, "the constraints of the residual structure");
 
     // The displacements of every subcase on the residual's g set, then each superelement recovered from them.

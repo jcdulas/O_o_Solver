@@ -1265,8 +1265,8 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             m_points[p].label.kind == UnitPointKind::EntityNode || !isFree(m_firstDof[p]))
             continue;
         const double diagonal = raw.blockValues(m_pattern->columnBegin(static_cast<std::int32_t>(p)))[0];
-        if (diagonal <= inputs.singularity.pivotZeroThreshold * largest)
-            ratios[static_cast<std::size_t>(m_firstDof[p])] = largest > 0.0 ? std::max(diagonal / largest, 0.0) : 0.0;
+        if (std::abs(diagonal) <= inputs.singularity.pivotZeroThreshold * largest)
+            ratios[static_cast<std::size_t>(m_firstDof[p])] = largest > 0.0 ? std::abs(diagonal) / largest : 0.0;
     }
     std::size_t count = 0;
     for (std::size_t local = 0; local < dofCount; ++local)

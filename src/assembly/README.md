@@ -73,6 +73,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   (`FormulationModel::supportRows`: a plane of symmetry in any orientation) are rows eliminated with the tied ones.
   `withFormulationSupports` adds the supports of the entity DOFs the formulation derives from an SPC set, each with
   the map that reports its reaction at the grid points. Handed to RigidElimination first.
+- `constraints/DeterminateSupports`: the supports whose reaction the loads of their body alone give, which the
+  formulation leaves at their grid points, and the loads that make these reactions act along the edges
+  (`SpcSet::determinateSupports`; docs/mixed-hybrid-formulation-spec.md section 5.6).
 - `dofs/EntityForceCarry`: the forces on the entity DOFs carried to the grid points of their entities with their
   resultant force and moment (the set of least norm), for the grid point force balance; a derived support takes its
   own map. The six rigid motions on the entity DOFs it reads are formed once for a DOF map and kept with it

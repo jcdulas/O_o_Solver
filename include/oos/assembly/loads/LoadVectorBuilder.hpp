@@ -232,6 +232,10 @@ public:
     // Whether the set has a pressure applied to grid points alone (a PointsPressureLoad on no face of the formulation).
     [[nodiscard]] bool hasGridPressure(base::EntityId loadSetId) const;
 
+    // Adds to `loadsG` the concentrated loads of the set that act at their grid point alone: without those the
+    // formulation reads along the edges of its shells (readsForcesAlongEdges).
+    void addPointLoads(base::EntityId loadSetId, std::span<double> loadsG) const;
+
 private:
     void addConcentratedLoads(base::EntityId loadSetId, std::span<double> loadsG, base::DiagnosticSink& sink) const;
     void addInertialLoads(base::EntityId loadSetId, const linalg::BlockSparseMatrix* mass, std::span<double> loadsG,
@@ -253,6 +257,12 @@ private:
         std::vector<std::int64_t> rows;
         std::vector<std::pair<base::DofIndex, double>> loads;
         std::size_t edgeCount = 0;
+        // The same for the moments (the rows of a moment card have no force, and those of a force card no moment).
+        std::vector<std::int64_t> momentRows;
+        std::vector<std::pair<base::DofIndex, double>> momentLoads;
+        std::size_t momentEdgeCount = 0;
+        std::size_t concentratedMomentCount = 0;
+        std::int64_t firstConcentratedMomentRow = -1;
         std::size_t concentratedCount = 0;
         std::int64_t firstConcentratedRow = -1;
         // The forces at grid points of the solids.

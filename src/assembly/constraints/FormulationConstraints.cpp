@@ -155,7 +155,8 @@ std::vector<elements::HeldGridComponent> heldGridComponentsOf(const SpcSet& spc,
         {
             const DofLabel label = dofMap.labelOf(dof);
             if (label.kind == input::PointKind::Grid)
-                held.push_back({label.row, static_cast<int>(label.component), enforcedValueOf(spc, dof), false});
+                held.push_back({label.row, static_cast<int>(label.component), enforcedValueOf(spc, dof), false,
+                                spc.determinateSupports().contains(dof)});
         }
     };
     add(spc.sgDofs());
@@ -171,12 +172,18 @@ std::vector<elements::HeldGridComponent> heldGridComponentsOf(const SpcSet& spc,
 
 SpcSet withFormulationSupports(const SpcSet& spc, const DofMap& dofMap, const elements::FormulationModel* model,
                                elements::EntityLayout::Kind kind, base::MemoryBudget& budget,
-                               base::DiagnosticSink& sink)
+                               base::DiagnosticSink& sink, SupportReading reading)
 {
     if (model == nullptr)
         return spc;
+    std::vector<elements::HeldGridComponent> held = heldGridComponentsOf(spc, dofMap);
+    DeterminateSupports determinate;
+    if (reading == SupportReading::PointsWhenDeterminate)
+        determinate = DeterminateSupports(held, dofMap, *model);
+    for (elements::HeldGridComponent& component : held)
+        component.isAtPointOnly = determinate.contains(dofMap.gridDof(component.gridRow, component.component));
     std::vector<elements::DerivedSupport> supports;
-    model->deriveSupports(kind, heldGridComponentsOf(spc, dofMap), supports, sink);
+    model->deriveSupports(kind, held, supports, sink);
     std::vector<DerivedSupportDof> derived; // bounded by the entity DOFs of the held edges and faces
     derived.reserve(supports.size());
     // The reactions are carried to the grid points as every force on an entity DOF is.
@@ -195,7 +202,7 @@ SpcSet withFormulationSupports(const SpcSet& spc, const DofMap& dofMap, const el
     derived.erase(std::unique(derived.begin(), derived.end(),
                               [](const DerivedSupportDof& a, const DerivedSupportDof& b) { return a.dof == b.dof; }),
                   derived.end());
-    return spc.withDerivedSupports(std::move(derived), budget);
+    return spc.withDerivedSupports(std::move(derived), std::move(determinate), budget);
 }
 
 void UsedElsewhere::markConcentratedLoads(const input::ModelSnapshot& snapshot, const DofMap& dofMap)
@@ -268,7 +275,7 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
         const DofLabel label = dofMap.labelOf(dof);
         if (label.kind != input::PointKind::Grid)
             continue;
-        m_followed.push_back({label.row, static_cast<int>(label.component), 0.0, true});
+        m_followed.push_back({label.row, static_cast<int>(label.component), 0.0, true, false});
         hasDependentGrids = true;
     }
     std::sort(m_followed.begin(), m_followed.end(), isBefore);
@@ -458,14 +465,19 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
     {
         // An unknown takes a row when nothing else determines it; a row that reaches grid components the model's
         // relations move (a tied rotation, a row of a dependent grid point) also when no relation written so far reads
-        // it: an observer relation reached through those components would close a loop.
+        // it: an observer relation reached through those components would close a loop. A row that names no dependent
+        // DOF reaches no relation, and closes none whatever reads its unknown: on a coarse mesh every unknown around a
+        // held rotation may be read by the observer relations of the grid points beside it (a moment on one of them),
+        // and the support would be lost without this second choice.
         std::vector<std::uint8_t> isFree(static_cast<std::size_t>(dofMap.gSetSize()), 1);
         std::vector<std::uint8_t> isRead(static_cast<std::size_t>(dofMap.gSetSize()), 0);
+        std::vector<std::uint8_t> isDependentHere(static_cast<std::size_t>(dofMap.gSetSize()), 0);
         for (const DerivedSupportDof& derived : spc.derivedSupports())
             isFree[static_cast<std::size_t>(derived.dof)] = 0;
         for (std::size_t i = 0; i < m_relations.rowCount(); ++i)
         {
             isFree[static_cast<std::size_t>(m_relations.dependentDof(i))] = 0;
+            isDependentHere[static_cast<std::size_t>(m_relations.dependentDof(i))] = 1;
             for (const ConstraintTerm& term : m_relations.row(i))
                 isRead[static_cast<std::size_t>(term.dof)] = 1;
         }
@@ -473,19 +485,33 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
         {
             double largest = 0.0;
             double best = 0.0;
+            double bestRead = 0.0;
             base::DofIndex pivot = -1;
+            base::DofIndex pivotRead = -1;
+            bool reachesRelation = false;
             for (const auto& [dof, coefficient] : row.coefficients)
             {
-                if (isGrowthKey(dof) || dofMap.labelOf(dof).kind != input::PointKind::Entity)
+                if (isGrowthKey(dof))
+                    continue;
+                const auto d = static_cast<std::size_t>(dof);
+                reachesRelation = reachesRelation || isDependentHere[d] != 0;
+                if (dofMap.labelOf(dof).kind != input::PointKind::Entity)
                     continue;
                 largest = std::max(largest, std::fabs(coefficient));
-                const bool isEligible = isFree[static_cast<std::size_t>(dof)] != 0 &&
-                                        (!row.chains || isRead[static_cast<std::size_t>(dof)] == 0);
-                if (isEligible && std::fabs(coefficient) > best)
+                if (isFree[d] == 0)
+                    continue;
+                const bool isUnread = !row.chains || isRead[d] == 0;
+                double& found = isUnread ? best : bestRead;
+                if (std::fabs(coefficient) > found)
                 {
-                    best = std::fabs(coefficient);
-                    pivot = dof;
+                    found = std::fabs(coefficient);
+                    (isUnread ? pivot : pivotRead) = dof;
                 }
+            }
+            if ((pivot < 0 || best < PIVOT_RATIO * largest) && !reachesRelation && bestRead > best)
+            {
+                best = bestRead;
+                pivot = pivotRead;
             }
             if (pivot < 0 || best < PIVOT_RATIO * largest)
             {
@@ -501,6 +527,7 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
                 return base::DofIndex{-1};
             }
             isFree[static_cast<std::size_t>(pivot)] = 0;
+            isDependentHere[static_cast<std::size_t>(pivot)] = 1;
             return pivot;
         };
         eliminateRows(rows, m_rowPivots, m_relations, &choosePivot);

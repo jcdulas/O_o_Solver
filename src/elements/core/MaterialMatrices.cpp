@@ -1,5 +1,7 @@
 #include "oos/elements/core/MaterialMatrices.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace oos::elements
@@ -23,6 +25,39 @@ base::Mat3 strainRotation(double angleInRadians)
 base::Mat3 rotateToElementFrame(const base::Mat3& materialMatrix, double angleInRadians)
 {
     return base::congruence(materialMatrix, strainRotation(angleInRadians));
+}
+
+bool storesNoNegativeEnergy(const base::Mat3& matrix)
+{
+    // The minors of the scaled matrix are of order 1: a limit of this size is a rounding of the constants given.
+    constexpr double ROUNDING = 1.0e-9;
+    std::array<double, 3> scale{};
+    double largest = 0.0;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            largest = std::max(largest, std::abs(matrix(i, j)));
+    if (!std::isfinite(largest))
+        return false;
+    if (largest == 0.0)
+        return true;
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        if (matrix(i, i) < -ROUNDING * largest)
+            return false;
+        // A direction without stiffness of its own: scaled by the largest term, its couplings must vanish too.
+        scale[i] = 1.0 / std::sqrt(std::max(matrix(i, i), ROUNDING * largest));
+    }
+    base::Mat3 unit;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            unit(i, j) = 0.5 * (matrix(i, j) + matrix(j, i)) * scale[i] * scale[j];
+    const auto pairMinor = [&](std::size_t i, std::size_t j)
+    { return unit(i, i) * unit(j, j) - unit(i, j) * unit(i, j); };
+    const double determinant = unit(0, 0) * pairMinor(1, 2) -
+                               unit(0, 1) * (unit(0, 1) * unit(2, 2) - unit(1, 2) * unit(0, 2)) +
+                               unit(0, 2) * (unit(0, 1) * unit(1, 2) - unit(1, 1) * unit(0, 2));
+    return pairMinor(0, 1) >= -ROUNDING && pairMinor(0, 2) >= -ROUNDING && pairMinor(1, 2) >= -ROUNDING &&
+           determinant >= -ROUNDING;
 }
 
 Mat6 isotropicSolidMatrix(double youngModulus, double poissonRatio)

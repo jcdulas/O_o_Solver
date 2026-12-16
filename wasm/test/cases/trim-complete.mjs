@@ -1221,3 +1221,12 @@ test("a force vector on the aerodynamic mesh on a point or a component the k set
     assert.throws(() => withRun(plateWing({ trim: ["Camber", SETTING], extra: cards("999;3;1.") }), () => null),
       /DirectMatrixAeroK FCAMB[^\n]*point 999/);
   });
+
+test("a trim tells a load that the automatic constraint of singular components takes", () => {
+  // A rod from the tip, without stiffness across it: a load there is lost, one along it is not.
+  const codesOf = (direction) => withRun(plateWing({ caseLines: ["StaticLoadSelection;9"], extra: ["Node;900;;2.;2.;0.",
+    `Rod2;900;9;${TIP_NODE};900`, "RodProp;9;1;0.01", `PointForceLoad;9;900;;1.;${direction}`] }),
+  (run) => run.diagnostics.map((d) => d.code));
+  assert.ok(codesOf("0.;1.;0.").includes("automatic-support-loaded"));
+  assert.ok(!codesOf("1.;0.;0.").includes("automatic-support-loaded"));
+});

@@ -1767,8 +1767,10 @@ const yardstickRows = [];
 
 // One quantity of the yardstick: the mixed value against the classic one on its finest mesh. It is asserted when the
 // changes between successive classic meshes are all within `settled`. Point supports can give a false plateau on
-// the first two bracket meshes, so its statics use three levels.
-function yardstick(check, model, what, mixed, classic, tolerance = YARDSTICK, settled = 0.02) {
+// the first two bracket meshes, so its statics use three levels. `largest`: the largest of the quantities of its kind,
+// for one that is small beside them (the motion of a grid point beside its own point support, where it has no limit as
+// the mesh is refined): off by less than a hundredth of it is off by nothing the model shows.
+function yardstick(check, model, what, mixed, classic, largest = 0, tolerance = YARDSTICK, settled = 0.02) {
   const [coarse, fine] = classic.slice(-2);
   const ratio = mixed / fine;
   const drift = coarse / fine;
@@ -1779,7 +1781,7 @@ function yardstick(check, model, what, mixed, classic, tolerance = YARDSTICK, se
   if (conclusive)
     check(`5 ${what}: mixed / classic - 1`, Math.abs(ratio - 1), tolerance, `mixed ${mixed}, classic ${fine}`);
   // Nothing may be off by a large factor, where the classic value is settled within 20 % at least.
-  else if (Math.abs(drift - 1) <= 0.2)
+  else if (Math.abs(drift - 1) <= 0.2 && Math.abs(mixed - fine) > 0.01 * largest)
     check(`5 ${what}: within a factor 1.5 of the classic value`, Math.max(ratio, 1 / ratio) <= 1.5 ? 0 : 1, 0,
       `mixed ${mixed}, classic ${coarse} then ${fine}`);
 }
@@ -1797,9 +1799,10 @@ for (const [name, spec] of Object.entries(ASSEMBLIES))
         const named = [...spec.keys, ...spec.rotationKeys];
         const mine = keyMotions(mixed, mixedRun, subcase, named);
         const reference = classic.map((assembly, k) => keyMotions(assembly, classicRuns[k], subcase, named));
+        const largest = Math.max(...spec.keys.map((key) => reference.at(-1)[key].translation));
         for (const key of spec.keys)
           yardstick(check, mixed.name, `displacement of ${key}, subcase ${subcase}`, mine[key].translation,
-            reference.map((level) => level[key].translation));
+            reference.map((level) => level[key].translation), largest);
         for (const key of spec.rotationKeys)
           yardstick(check, mixed.name, `rotation of ${key}, subcase ${subcase}`, mine[key].rotation,
             reference.map((level) => level[key].rotation));

@@ -12,4 +12,7 @@ namespace oos::base
 // string (GCC bug 105329), and it allocates once.
 [[nodiscard]] std::string concatenate(std::initializer_list<std::string_view> pieces);
 
+// A number for a message, to six significant digits ("2e+11", "-1.2", "0.333333").
+[[nodiscard]] std::string formatReal(double value);
+
 } // namespace oos::base

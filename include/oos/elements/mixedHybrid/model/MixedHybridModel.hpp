@@ -246,7 +246,13 @@ public:
                            const SolidSelection& takes, std::vector<GridPointStress>& stresses) const override;
     [[nodiscard]] std::optional<FormulationFace> faceOf(std::span<const std::int32_t> gridRows) const override;
     // The forces at the grid points of the outline of the shells read as tractions (ShellPart::forcesAlongEdges).
-    [[nodiscard]] EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces) const override;
+    [[nodiscard]] EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces,
+                                                        GridLoadKind kind) const override;
+    // The reactions along the edges of the shells (ShellPart::spreadReaction) and over the triangular faces of the
+    // skin of the solids (a linear traction).
+    [[nodiscard]] std::vector<std::vector<FormulationRelationTerm>> spreadReactions(
+        std::span<const PointSupport> supports) const override;
+    [[nodiscard]] const ModelBodies* bodies() const override;
     // The grids of the elements of two rings around the element's grids (describeSurroundings).
     [[nodiscard]] std::vector<std::int32_t> readGridRows(std::string_view card, std::int64_t batchRow) const override;
     // From the name of the entity: the element of an interior or a line end, the elements at its first grid point that
@@ -422,9 +428,14 @@ private:
                        std::vector<std::vector<FormulationRelationTerm>>* rows, base::DiagnosticSink& sink) const;
     void solidSupports(const std::map<std::int32_t, BasicSupport>& basic, std::vector<DerivedSupport>* supports,
                        std::vector<std::vector<FormulationRelationTerm>>* rows, base::DiagnosticSink& sink) const;
+    // spreadReactions on the solids: `supports` at grids of the model, `places` their places in `loads`, which takes
+    // the loads of those that have some (nothing for a support the shells spread already).
+    void spreadSolidReactions(std::span<const ShellPointSupport> supports, std::span<const std::size_t> places,
+                              std::vector<std::vector<FormulationRelationTerm>>& loads) const;
     void solidAffineField(EntityLayout::Kind kind, const base::Mat3& gradient, std::span<double> entityValues) const;
     void addElementProblem(std::string_view card, std::int64_t batchRow, base::Diagnostic problem);
 
+    const SnapshotIndex* m_index = nullptr; // the index the model lives in
     std::size_t m_degree = MIXED_HYBRID_DEFAULT_DEGREE;
     bool m_choosesShellDegrees = false;
     EntityLayout m_staticLayout{EntityLayout::Kind::Static};

@@ -37,6 +37,7 @@
 #include "oos/output/arrays/StiffnessRecovery.hpp"
 #include "oos/output/volume/OutputVolumeEstimate.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
+#include "oos/solutions/common/AutomaticSupports.hpp"
 #include "oos/solutions/common/ConstrainedSystem.hpp"
 #include "oos/solutions/common/FsetSolver.hpp"
 #include "oos/solutions/common/KeptRelief.hpp"
@@ -290,6 +291,22 @@ struct SubcaseTables
     std::optional<output::SubcaseCheck> check;
     std::optional<MonitorPoint3Loads> monitorPoints3; // with MonitorNodeForceSum3
 };
+
+// The largest dimension of the box of the grid points; 0 without one.
+double sizeOf(const input::NodeTable& nodes)
+{
+    const base::FixedListView<double> positions = nodes.positionsInBasic();
+    std::array<double, 3> low{};
+    std::array<double, 3> high{};
+    for (std::int64_t row = 0; row < nodes.rowCount(); ++row)
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            const double x = positions[row][c];
+            low[c] = row == 0 ? x : std::min(low[c], x);
+            high[c] = row == 0 ? x : std::max(high[c], x);
+        }
+    return std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+}
 
 // One case to recover: its g-set vectors (spans into the combined matrices or the SUBCOM sums) and what it reads.
 struct CaseState
@@ -1782,6 +1799,8 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     std::optional<assembly::EntityForceCarry> entityCarry;
     if (dofMap.hasEntities())
         entityCarry.emplace(dofMap);
+    // The forces the automatic constraint of singular degrees of freedom takes, told once for the run.
+    AutomaticSupports automaticSupports(dofMap, sizeOf(snapshot.nodes()));
     // The tables, checks and envelopes of one case.
     // `vectorised`: the case's element tables made with the others of its block (ElementResultBuilder::buildCases),
     // or null for the per-case recovery.
@@ -1909,6 +1928,9 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                     monitor.loadsOf(elementSet, state.elementDisplacementsOrAll(), nodal, temperatureView));
             tables.monitorPoints3 = std::move(loads);
         }
+        if (!state.isCombination && reliefModes[s] == assembly::InertiaReliefMode::None)
+            automaticSupports.observe(subcase.label, state.applied, state.spcForces, state.isConstrained, state.spc,
+                                      supports[s]);
         check.subcase = subcase.label;
         check.appliedLoads = output::LoadResultant::of(dofMap, state.applied, referencePoint);
         check.spcForces = output::LoadResultant::of(dofMap, state.spcForces, referencePoint);
@@ -3377,6 +3399,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         recoverCase(s, state, std::move(check));
     }
     results.timings.recovery += watch.lap();
+    automaticSupports.report(sink);
 
     for (SubcaseTables& tables : tablesOfSubcase)
     {

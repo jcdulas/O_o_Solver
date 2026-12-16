@@ -4,8 +4,9 @@
 
 #include <cmath>
 #include <map>
+#include <optional>
 
-// The forces at the grid points of the outline of the shells read as tractions along its edges
+// The forces and the moments at the grid points of the outline of the shells read as loads along its edges
 // (ShellPart::forcesAlongEdges; docs/mixed-hybrid-formulation-spec.md sections 7 and 12).
 
 namespace oos::elements::mixedHybrid
@@ -107,9 +108,84 @@ std::vector<double> solve(std::span<const TractionEdge> edges, std::span<const d
     return q;
 }
 
+// The sine of the angle between two sides of a corner above which a moment is shared by its parts about them: below,
+// the two parts would be large and opposite.
+constexpr double LEAST_SIDE_SINE = 0.5;
+// Two grids hold one direction within this angle (radians): the tolerance of the coordinates, as for the supports read
+// along the edges (ShellPartSupports.cpp).
+constexpr double SAME_DIRECTION_ANGLE = 1e-4;
+
+// The parts of a moment at a corner of the outline on its two sides (unit tangents a and b): m = α a + β b + γ n with
+// n the normal of the two, the part about a side on that side and the part about the normal on both. Nothing when the
+// sides are close to one line.
+std::optional<std::array<SpaceVector, 2>> partsAboutSides(const SpaceVector& moment, const SpaceVector& a,
+                                                          const SpaceVector& b)
+{
+    const SpaceVector normal = cross3(a, b);
+    const double sine = norm3(normal);
+    if (sine < LEAST_SIDE_SINE)
+        return std::nullopt;
+    const SpaceVector n = scl3(normal, 1.0 / sine);
+    const double alpha = dot3(moment, cross3(b, n)) / sine;
+    const double beta = dot3(moment, cross3(n, a)) / sine;
+    const SpaceVector half = scl3(n, 0.5 * dot3(moment, n));
+    return std::array<SpaceVector, 2>{add3(scl3(a, alpha), half), add3(scl3(b, beta), half)};
+}
+
 } // namespace
 
-ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce> forces) const
+std::array<double, 3> ShellPart::edgeChordMasses(std::size_t edge) const
+{
+    const std::size_t ie = m_topology.edgeElements[edge].front();
+    const ShellElementData el = element(ie);
+    const ShellReferenceElement& re = referenceElement(el);
+    const ShellElementDefinition def = el.definition();
+    const std::size_t kk = localEdgeOf(ie, edge);
+    const SpaceVector& xa = m_input.grids[m_topology.edges[edge].lower].position;
+    const SpaceVector chord = sub3(m_input.grids[m_topology.edges[edge].higher].position, xa);
+    const double chordSquared = dot3(chord, chord);
+    std::array<double, 3> masses{};
+    for (std::size_t gi = 0; gi < re.edgeParameters.size(); ++gi)
+    {
+        const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
+        const auto tv = referenceEdgePointAndDirection(el.cornerCount, kk, re.edgeParameters[gi]).second;
+        const double ds = re.edgeWeights[gi] * norm3(add3(scl3(g.a[0], tv[0]), scl3(g.a[1], tv[1])));
+        const double c = dot3(sub3(g.x, xa), chord) / chordSquared;
+        masses[0] += ds * (1.0 - c) * (1.0 - c);
+        masses[1] += ds * (1.0 - c) * c;
+        masses[2] += ds * c * c;
+    }
+    return masses;
+}
+
+void ShellPart::addEdgeTraction(std::size_t edge, const SpaceVector& atLower, const SpaceVector& atHigher,
+                                ShellGridLoadKind kind, std::map<std::size_t, double>& loadOf) const
+{
+    const std::size_t lower = m_topology.edges[edge].lower;
+    const std::size_t higher = m_topology.edges[edge].higher;
+    const SpaceVector& xa = m_input.grids[lower].position;
+    const SpaceVector chord = sub3(m_input.grids[higher].position, xa);
+    const std::variant<ShellEdgeLoad, std::string> load = edgeLoadAt(
+        edge, lower, higher,
+        [&](double c, const SpaceVector& position)
+        {
+            // the traction at the point of the chord, carried rigidly to the point of the edge
+            const SpaceVector q = add3(scl3(atLower, 1.0 - c), scl3(atHigher, c));
+            if (kind == ShellGridLoadKind::Moment)
+                return std::array<double, 6>{0.0, 0.0, 0.0, q[0], q[1], q[2]};
+            const SpaceVector couple = cross3(sub3(add3(xa, scl3(chord, c)), position), q);
+            return std::array<double, 6>{q[0], q[1], q[2], couple[0], couple[1], couple[2]};
+        },
+        true);
+    const ShellEdgeLoad& local = std::get<ShellEdgeLoad>(load);
+    const std::span<const std::size_t> unknowns = localUnknowns(local.shell);
+    const std::span<const double> signs = localSigns(local.shell);
+    for (std::size_t i = 0; i < local.local.size() && i < unknowns.size(); ++i)
+        if (local.local[i] != 0.0)
+            loadOf[unknowns[i]] += signs[i] * local.local[i];
+}
+
+ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce> forces, ShellGridLoadKind kind) const
 {
     ShellEdgeForceReading out;
     out.isTaken.assign(forces.size(), false);
@@ -140,22 +216,13 @@ ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce
         const ShellReferenceElement& re = referenceElement(el);
         const ShellElementDefinition def = el.definition();
         const std::size_t kk = localEdgeOf(ie, e);
-        const SpaceVector& xa = m_input.grids[ga].position;
-        const SpaceVector chord = sub3(m_input.grids[gb].position, xa);
-        const double chordSquared = dot3(chord, chord);
         TractionEdge read;
         read.edge = e;
         read.grids = {ga, gb};
-        for (std::size_t gi = 0; gi < re.edgeParameters.size(); ++gi)
-        {
-            const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
-            const auto tv = referenceEdgePointAndDirection(el.cornerCount, kk, re.edgeParameters[gi]).second;
-            const double ds = re.edgeWeights[gi] * norm3(add3(scl3(g.a[0], tv[0]), scl3(g.a[1], tv[1])));
-            const double c = dot3(sub3(g.x, xa), chord) / chordSquared;
-            read.mass00 += ds * (1.0 - c) * (1.0 - c);
-            read.mass01 += ds * (1.0 - c) * c;
-            read.mass11 += ds * c * c;
-        }
+        const std::array<double, 3> masses = edgeChordMasses(e);
+        read.mass00 = masses[0];
+        read.mass01 = masses[1];
+        read.mass11 = masses[2];
         // the tangent at each end, along the parameter of the shell, turned away from the grid
         for (std::size_t end = 0; end < 2; ++end)
         {
@@ -237,6 +304,14 @@ ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce
             ++continuedCount;
             left = sub3(left, shares[s]);
         }
+        // The moment of a corner between two corners: by its parts about the two sides.
+        if (kind == ShellGridLoadKind::Moment && continuedCount == 0 && sides.size() == 2)
+            if (const auto parts = partsAboutSides(force, edges[sides[0].first].outward[sides[0].second],
+                                                   edges[sides[1].first].outward[sides[1].second]))
+            {
+                shares = {(*parts)[0], (*parts)[1]};
+                left = SpaceVector{};
+            }
         const bool toAll = continuedCount == 0 || continuedCount == sides.size();
         const double part = 1.0 / static_cast<double>(toAll ? sides.size() : sides.size() - continuedCount);
         for (std::size_t s = 0; s < sides.size(); ++s)
@@ -265,28 +340,85 @@ ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce
     {
         const SpaceVector qa{traction[0][edge.values[0]], traction[1][edge.values[0]], traction[2][edge.values[0]]};
         const SpaceVector qb{traction[0][edge.values[1]], traction[1][edge.values[1]], traction[2][edge.values[1]]};
-        const SpaceVector& xa = m_input.grids[edge.grids[0]].position;
-        const SpaceVector chord = sub3(m_input.grids[edge.grids[1]].position, xa);
-        const std::variant<ShellEdgeLoad, std::string> load = edgeLoadAt(
-            edge.edge, edge.grids[0], edge.grids[1],
-            [&](double c, const SpaceVector& position)
-            {
-                // the traction at the point of the chord, carried rigidly to the point of the edge
-                const SpaceVector q = add3(scl3(qa, 1.0 - c), scl3(qb, c));
-                const SpaceVector couple = cross3(sub3(add3(xa, scl3(chord, c)), position), q);
-                return std::array<double, 6>{q[0], q[1], q[2], couple[0], couple[1], couple[2]};
-            },
-            true);
-        const ShellEdgeLoad& local = std::get<ShellEdgeLoad>(load);
-        const std::span<const std::size_t> unknowns = localUnknowns(local.shell);
-        const std::span<const double> signs = localSigns(local.shell);
-        for (std::size_t i = 0; i < local.local.size() && i < unknowns.size(); ++i)
-            if (local.local[i] != 0.0)
-                loadOf[unknowns[i]] += signs[i] * local.local[i];
+        addEdgeTraction(edge.edge, qa, qb, kind, loadOf);
     }
     out.loads.reserve(loadOf.size());
     for (const auto& [unknown, value] : loadOf)
         out.loads.push_back({unknown, value});
+    return out;
+}
+
+std::vector<std::vector<ShellPartTerm>> ShellPart::spreadReactions(std::span<const ShellPointSupport> supports) const
+{
+    std::vector<std::vector<ShellPartTerm>> out(supports.size());
+    std::map<std::size_t, std::vector<std::size_t>> supportsAt; // grid: its places in `supports`
+    for (std::size_t i = 0; i < supports.size(); ++i)
+        if (supports[i].grid < gridCount())
+            supportsAt[supports[i].grid].push_back(i);
+    if (supportsAt.size() < 2)
+        return out;
+    // the grids of the outline, and the edges whose two grids are supported so
+    std::vector<bool> isOnOutline(gridCount(), false);
+    std::vector<std::size_t> edges;
+    for (std::size_t e = 0; e < m_topology.edges.size(); ++e)
+    {
+        const std::size_t lower = m_topology.edges[e].lower;
+        const std::size_t higher = m_topology.edges[e].higher;
+        if (m_topology.edgeElements[e].size() == 1)
+        {
+            isOnOutline[lower] = true;
+            isOnOutline[higher] = true;
+        }
+        if (supportsAt.contains(lower) && supportsAt.contains(higher))
+            edges.push_back(e);
+    }
+    // the unit direction lies in the span of the directions `places` hold
+    const auto isHeldBy = [&](const SpaceVector& direction, const std::vector<std::size_t>& places)
+    {
+        std::vector<SpaceVector> basis; // orthonormal, at most three
+        SpaceVector rest = direction;
+        for (const std::size_t place : places)
+        {
+            SpaceVector axis = supports[place].direction;
+            for (const SpaceVector& q : basis)
+                axis = sub3(axis, scl3(q, dot3(axis, q)));
+            if (norm3(axis) <= SAME_DIRECTION_ANGLE)
+                continue;
+            basis.push_back(unit3(axis));
+            rest = sub3(rest, scl3(basis.back(), dot3(rest, basis.back())));
+        }
+        return norm3(rest) < SAME_DIRECTION_ANGLE;
+    };
+    std::vector<std::vector<std::size_t>> edgesOf(supports.size());
+    for (const std::size_t e : edges)
+    {
+        const std::size_t lower = m_topology.edges[e].lower;
+        const std::size_t higher = m_topology.edges[e].higher;
+        if (m_topology.edgeElements[e].size() != 1 && isOnOutline[lower] && isOnOutline[higher])
+            continue;
+        for (const auto& [own, other] : {std::pair{lower, higher}, std::pair{higher, lower}})
+            for (const std::size_t place : supportsAt.at(own))
+                if (isHeldBy(supports[place].direction, supportsAt.at(other)))
+                    edgesOf[place].push_back(e);
+    }
+    for (std::size_t i = 0; i < supports.size(); ++i)
+    {
+        std::map<std::size_t, double> loadOf;
+        for (const std::size_t e : edgesOf[i])
+        {
+            // M q = (1, 0) or (0, 1): the unit force at the grid of the support, none at the other
+            const std::array<double, 3> mass = edgeChordMasses(e);
+            const double determinant = mass[0] * mass[2] - mass[1] * mass[1];
+            const double share = 1.0 / (static_cast<double>(edgesOf[i].size()) * determinant);
+            const bool isLower = m_topology.edges[e].lower == supports[i].grid;
+            const SpaceVector near = scl3(supports[i].direction, share * (isLower ? mass[2] : mass[0]));
+            const SpaceVector far = scl3(supports[i].direction, -share * mass[1]);
+            addEdgeTraction(e, isLower ? near : far, isLower ? far : near, ShellGridLoadKind::Force, loadOf);
+        }
+        out[i].reserve(loadOf.size());
+        for (const auto& [unknown, value] : loadOf)
+            out[i].push_back({unknown, value});
+    }
     return out;
 }
 

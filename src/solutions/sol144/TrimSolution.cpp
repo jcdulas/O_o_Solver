@@ -14,6 +14,7 @@
 #include "oos/assembly/constraints/FormulationConstraints.hpp"
 #include "oos/assembly/constraints/RigidGrowth.hpp"
 #include "oos/base/errors/UnsupportedCardError.hpp"
+#include "oos/solutions/common/AutomaticSupports.hpp"
 
 #include <array>
 #include <functional>
@@ -622,6 +623,8 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                             assembly::RigidElimination::Rows::OfCards);
     };
 
+    // The forces the automatic constraint of singular degrees of freedom takes, told once for the run.
+    AutomaticSupports automaticSupports(dofMap, dofMap.extent());
     // The structural results of a trimmed state (the tables its output plan asks for): the displacements, the applied
     // loads (the aerodynamic loads on the structure and the inertial loads, whose resultant is
     // zero in the supported directions), the SPC forces, the MPC forces, the element results, the grid point forces
@@ -649,6 +652,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         base::BudgetedBuffer<double> spcForces(recoveryBudget, gSize, "trimmed SPC forces");
         constraintForcesOf(structure, elementForces.span(), acting, spcForces.span(), mpcForces.span());
         const std::span<const std::uint8_t> isConstrained = structure.isConstrained();
+        automaticSupports.observe(subcase, acting, spcForces.span(), structure.isHeld(), structure.spcSet(), {});
         const bool hasMset = structure.gm().rowCount() > 0;
         // The MonitorNodeForceSum3 sum the rows appliedLoad, singlePointConstrForce and multiPointConstrForce of the
         // grid point forces with the element rows.
@@ -2346,6 +2350,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     {
         results.condensed = condensed->record();
     }
+    automaticSupports.report(sink);
     results.diagnostics = sink.diagnostics();
     if (m_options.keepsLinearisation)
     {

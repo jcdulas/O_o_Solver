@@ -4,9 +4,9 @@
 // along their skin, the affine fields on their unknowns).
 
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/SolverError.hpp"
 #include "oos/base/threading/ParallelFor.hpp"
 #include "oos/base/threading/Stopwatch.hpp"
-#include "oos/base/errors/SolverError.hpp"
 #include "oos/elements/core/ElementBatchView.hpp"
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
@@ -22,13 +22,21 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <string_view>
+#include <variant>
 
 namespace oos::elements::mixedHybrid
 {
 
 namespace
 {
+
+// Two grids hold one direction within this angle (radians): the tolerance of the coordinates, as for the supports read
+// along the edges.
+constexpr double SAME_DIRECTION_ANGLE = 1e-4;
+// A face is flat when nothing takes it off the plane of its grids by more than this share of a side.
+constexpr double FLAT_FACE_RATIO = 1e-10;
 
 // The solid cards of the formulation: their shape in the formulation, their corner and mid-side node counts, and the
 // shape of the card's other families without mid-side nodes (whose section rules apply to every element of the card).
@@ -801,6 +809,88 @@ void MixedHybridModel::solidSupports(const std::map<std::int32_t, BasicSupport>&
          "a cylindrical system on a cylinder): the grid points hold their directions, the edge or the face between "
          "them is free along them; refine the mesh there"});
     sink.report(std::move(diagnostic));
+}
+
+void MixedHybridModel::spreadSolidReactions(std::span<const ShellPointSupport> supports,
+                                            std::span<const std::size_t> places,
+                                            std::vector<std::vector<FormulationRelationTerm>>& loads) const
+{
+    if (m_solidPart == nullptr || supports.size() < 3)
+        return;
+    const auto isHeldAt = [&](std::size_t grid, const SpaceVector& direction)
+    {
+        return std::any_of(
+            supports.begin(), supports.end(), [&](const ShellPointSupport& support)
+            { return support.grid == grid && norm3(cross3(support.direction, direction)) <= SAME_DIRECTION_ANGLE; });
+    };
+    const auto isFlat = [&](const SolidPartFace& face)
+    {
+        double size = 0.0; // of the coefficients that take the face and its edges off the plane of its grids
+        for (const SolidPoint& g : face.geometry)
+            size = std::max(size, norm3(g));
+        for (std::size_t i = 0; i < face.count; ++i)
+        {
+            const std::size_t a = face.grids[i];
+            const std::size_t b = face.grids[(i + 1) % face.count];
+            if (const std::optional<std::size_t> edge = m_solidPart->edgeIndex({std::min(a, b), std::max(a, b)}))
+                for (const SolidPoint& g : m_solidPart->edges()[*edge].geometry)
+                    size = std::max(size, norm3(g));
+        }
+        const std::span<const SolidPoint> x = m_solidPart->gridPositions();
+        return size <= FLAT_FACE_RATIO * norm3(sub3(x[face.grids[1]], x[face.grids[0]]));
+    };
+    for (std::size_t i = 0; i < supports.size(); ++i)
+    {
+        if (!loads[places[i]].empty())
+            continue;
+        std::vector<const SolidPartFace*> faces;
+        for (const SolidPartFace& face : m_solidPart->faces())
+        {
+            const std::span<const std::size_t> grids = face.view();
+            if (face.count == 3 && face.onSkin() && !face.follows &&
+                std::find(grids.begin(), grids.end(), supports[i].grid) != grids.end() &&
+                std::all_of(grids.begin(), grids.end(),
+                            [&](std::size_t grid) { return isHeldAt(grid, supports[i].direction); }) &&
+                isFlat(face))
+                faces.push_back(&face);
+        }
+        for (const SolidPartFace* face : faces)
+        {
+            const std::size_t solid = face->solids.front();
+            const std::optional<std::size_t> localFace = m_solidPart->localFaceOf(solid, face->view());
+            const std::variant<SolidPart::SharedKernel, std::string> kernel =
+                m_solidPart->kernelOf(solid, EntityLayout::Kind::Static, SolidPart::SolidKernelRequest{});
+            if (!localFace || !std::holds_alternative<SolidPart::SharedKernel>(kernel))
+                continue;
+            // The traction (9 λ − 3 (1 − λ)) / A d, λ the area coordinate of the grid of the support: its consistent
+            // forces are the unit force there and none at the two others (∫ λ_i λ_j = A (1 + δ_ij) / 12).
+            const std::span<const SolidPoint> x = m_solidPart->gridPositions();
+            const auto own = static_cast<std::size_t>(
+                std::find(face->grids.begin(), face->grids.begin() + 3, supports[i].grid) - face->grids.begin());
+            const SolidPoint& x0 = x[face->grids[own]];
+            const SolidPoint& x1 = x[face->grids[(own + 1) % 3]];
+            const SolidPoint side = sub3(x[face->grids[(own + 2) % 3]], x1);
+            const SolidPoint normal = cross3(sub3(x1, x0), side);
+            const double twiceArea = norm3(normal);
+            const SolidPoint towards = cross3(normal, side); // in the plane, across the opposite side
+            const double height = dot3(sub3(x0, x1), towards);
+            const double perArea = 2.0 / (twiceArea * static_cast<double>(faces.size()));
+            const Vector load =
+                m_solidPart->faceTractionLoad(*std::get<SolidPart::SharedKernel>(kernel), *localFace,
+                                              [&](const SolidPoint& point)
+                                              {
+                                                  const double lambda = dot3(sub3(point, x1), towards) / height;
+                                                  return scl3(supports[i].direction, perArea * (12.0 * lambda - 3.0));
+                                              });
+            const std::vector<SolidLocalUnknown> unknowns =
+                m_solidPart->localUnknowns(solid, EntityLayout::Kind::Static);
+            std::vector<SolidTerm> terms; // bounded by the unknowns of a solid
+            for (std::size_t u = 0; u < load.size() && u < unknowns.size(); ++u)
+                if (load[u] != 0.0)
+                    terms.push_back({unknowns[u], load[u]});
+            appendSolidTerms(terms, 1.0, loads[places[i]]);
+        }
+    }
 }
 
 std::vector<double> MixedHybridModel::solidNodalChanges(const MixedSolid& solid,

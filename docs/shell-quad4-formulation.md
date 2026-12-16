@@ -53,6 +53,10 @@ Reference direction: the projection of $\mathbf X_2-\mathbf X_1$ on the plane no
 $\mathbf e_z$. The material direction $\mathbf m$ is this direction turned by φ about
 $\mathbf e_z$, or the projection of the given direction on that plane.
 
+The quadrilateral must be convex: the Jacobian of the bilinear map, projected on the plane normal to e_z, is linear
+along each side, and is positive everywhere when it is at the four corners. An element with a re-entrant corner is
+refused, though the four integration points may all see a positive Jacobian.
+
 ## 3. Geometry and kinematics
 
 Natural coordinates $(\xi_i,\eta_i)=(-1,-1),(1,-1),(1,1),(-1,1)$,

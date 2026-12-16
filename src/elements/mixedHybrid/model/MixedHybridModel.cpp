@@ -226,6 +226,7 @@ void MixedHybridModel::readDegree(const SnapshotIndex& index)
 
 MixedHybridModel::MixedHybridModel(const SnapshotIndex& index, const std::set<std::int32_t>* quarticShells,
                                    base::ThreadPool* pool)
+    : m_index(&index)
 {
     readDegree(index);
     readDeclarations(index);

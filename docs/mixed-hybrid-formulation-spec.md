@@ -965,8 +965,8 @@ document 35). For each constraint set the formulation derives supports of entity
   element wide, joins two supported sides, and holding it would hold the shell between them.
 - Solids: an edge of the skin whose two grid points hold a translation direction holds its edge functions along it;
   a face of the skin whose grid points all hold it holds its face functions.
-- Supports at two grid points of one edge hold the edge between them: three supports that would hold a body
-  isostatically at grid points far apart over-constrain it when they sit on the corners of one element.
+- Supports at two grid points of one edge hold the edge between them, but for those whose reaction the loads alone
+  give ("Determinate supports" below), which hold their grid points only.
 - Grid points with line elements hold Λ as stated.
 - An entity DOF that follows another through a tie is held through it, never directly.
 - Enforced values (`EnforcedMotionConstr`) are carried along the edge as by a rod: linear along the chord, cubic
@@ -979,6 +979,34 @@ document 35). For each constraint set the formulation derives supports of entity
   count, the first edge and the largest depth: the edge layer of section 3.6 is not resolved there. The results are
   not changed. Kirchhoff and membrane-only shells have no such layer and are not counted, nor is an edge of a shell
   on solids, which follows their skin.
+
+Determinate supports. A support whose reaction the equilibrium of its body gives from the loads alone (each of the six
+of an isostatic body, or the only one along a direction) states the place of its grid point. Its reaction is zero in
+every self-balanced state: it may not strain the body. Read along the edges, three supports at the corners of one
+element held its sides straight: in constant bending its slopes were 5 % too small along the bending and 22 % too large
+across it. So
+(`assembly::DeterminateSupports`):
+
+- which they are: with R the rows of the held components of the body on its six rigid motions and G = RᵀR, the
+  translation h is determinate when R_h G⁻¹ R_hᵀ = 1 (to 1e-8), that is when its row is independent of the others. Only
+  a body whose six motions are held is looked at, and only a closed one (`elements::ModelBodies`): nothing but supports
+  holds it. A scalar spring to the ground or between two places, an equation of a multipoint constraint, the supports
+  of inertia relief and a trim open it. Fasteners and glued contacts join all the bodies into one;
+- an edge or a face does not read them;
+- in statics their reactions act as the forces at the grid points do (section 7): along an edge whose two grid points
+  have such a support along one direction, as a traction linear along its chord; over a flat triangular face of a solid
+  whose three have one, as a traction linear over it; at the grid point otherwise. They are known before the solution,
+  r_h = −m_hᵀ P with m_h = G⁻¹ R_hᵀ the rigid motion that moves h by 1 and leaves the other supports at rest. Each adds
+  to the loads r_h (T_h − e_h), T_h the loads of the unit force spread (`FormulationModel::spreadReactions`) and e_h
+  the unit force at the grid point: no resultant, so that the reaction reported is the whole one. Without this, an
+  element pulled by one side and held at two corners of the other would take two concentrated forces there, where the
+  two forces on the loaded side are read as a traction. The part of P that acts at h alone (a force at that grid point,
+  not read along an edge) is left out of r_h: it goes to the support directly;
+- in modes, in buckling and in a trim they hold their grid points, or are read along the edges (a trim, and the parts
+  of a superelement run, whose supports are never determinate); the preload of a buckling analysis is a static case.
+
+Four supports along one direction at the corners of one element are redundant: they hold its sides. A plate meant to
+stand on its four corners needs a mesh of two elements a side at least.
 
 Directions. The reference states supports in global axes. Here the held components are in each grid point's CD
 system, and an edge or a face holds the directions its grid points share:
@@ -1041,7 +1069,9 @@ with no edge to read it (the neighbour grid points do not have it), is tied to t
 (the rotation of section 5.4): Σ_s d_s·(W_s·u − θ_s) = 0, W_s the row of the mean rotation and θ_s the grid component
 (held, with its value, or dependent). Each such row is written on one unknown of the shells (the largest coefficient
 among the entity DOFs that nothing else determines and no other relation reads; the rows eliminated one after the
-other), a relation as any other. The directions d:
+other), a relation as any other. On a coarse mesh the observer relations of the grid points beside it (a moment on one
+of them) may read every unknown around a held rotation: the row then takes one of those, which closes no loop as long
+as it names no dependent DOF itself, as the row of a held rotation never does. The directions d:
 
 - a dependent rotation: each of its components (a rigid element joined to the shells at one grid point turns them,
   about their normal too);
@@ -1429,6 +1459,9 @@ computation changing (the default `FieldUse`).
   derivative of mode a at fixed φ_a,n, a cluster's projection along the shape takes D_aᵀ·R_b + D_bᵀ·R_a, R = (K − λ·M)·φ
   in vibration and (K + λ·K_d)·φ in buckling (the force of the relations on the mode); the constraints, Kgg, Mgg or
   K_d of each solve are made once.
+- The reactions of the determinate supports along the edges (section 5.6) follow the loads and the positions: for a
+  field that leaves the geometry they are those of the derivative of the loads, for a shape their differences on the
+  perturbation's sides (`SensitivityComputation::addReactionLoadRate`, `addReactionLoadDifference`).
 - Where a shape bends a straight boundary of the shells, the reading of the surface changes branch
   (`SurfaceReconstruction`'s straight boundary): the matrices of the elements are not smooth there, and a shape
   gradient taken on the flat configuration is about 1e-4 off.
@@ -1593,7 +1626,7 @@ computation changing (the default `FieldUse`).
 | Load | Treatment |
 |---|---|
 | PointForceLoad, PointForceLoad1, PointForceLoad2 | on the grid translations; along the edges of the outline of the shells whose two grid points carry a force, as a traction (below) |
-| PointMomentLoad, PointMomentLoad1, PointMomentLoad2 | on Λ at grid points with lines; on the mean shell corner rotation elsewhere (observer relation, section 5.4); refused at a grid point with solids only (no rotation) |
+| PointMomentLoad, PointMomentLoad1, PointMomentLoad2 | along the edges of the outline of the shells whose two grid points carry a moment, as a couple per length (below); on Λ at grid points with lines; on the mean shell corner rotation elsewhere (observer relation, section 5.4); refused at a grid point with solids only (no rotation) |
 | ShellPressureLoad, FacePressureLoad on shells | pressure facet: along the normal of the element surface, corner values interpolated on the element; with a direction (CID, N1-N3), a traction |
 | FacePressureLoad on solids | pressure facet on the face named by `faceNodes` |
 | PointsPressureLoad | as today (forces at the grid points) when the face is not a face of the formulation; on a shell or solid face of the formulation, through the pressure facet (phase 2 for shells, 5 for solids) |
@@ -1613,7 +1646,7 @@ read along the edges, as the supports are (section 5.6):
 
 - an edge is read when one shell has it and both its grid points carry a force of the set. A force at a grid point
   none of whose edges is read stays a force at the grid point: a force alone on the outline, any force inside the
-  shells. Moments are not read. A force at a mid-side grid point of an 8- or 6-node shell stays a force at that grid
+  shells. A force at a mid-side grid point of an 8- or 6-node shell stays a force at that grid
   point too: of the consistent forces of a traction on such an edge, a sixth at each corner and two thirds at the
   mid-side grid point, only the corner parts are read as a traction (later work, section 14);
 - the traction is linear along the chord of each edge read, q = (1 − c) q_a + c q_b at the chord fraction c, with one
@@ -1639,6 +1672,14 @@ read along the edges, as the supports are (section 5.6):
   edges. The applied load table gives them at the grid points with their resultant (section 10.1): its rows at the
   grid points of an edge read differ from the forces of the cards, with the same sum. An information
   `forces-read-along-edges` gives, for each load set, the count of forces and of edges read;
+- the moments of the load set are read the same way and apart from its forces, as a couple per length linear along the
+  chord of each edge: its part about the edge works on the rotation of the edge, that about the conormal on −β · t,
+  that about the normal on the rotation of the edge line. The consistent moments of a uniform or linear bending moment
+  along an outline are read back exactly; left at the grid points, they are concentrated moments, whose rotation grows
+  as the mesh is refined (the rotation of the loaded side of a plate in constant bending was 65 % too large on 2 × 2
+  elements). At a corner none of whose sides continues a moment (a mesh one element wide), the moment is shared by its
+  parts about the tangents of the two sides, for the bending moment of a side turns about that side. An information
+  `moments-read-along-edges` gives the counts, and `point-moments-on-shells` those of the moments left at grid points;
 - a force that is not read so stays a concentrated force at its grid point. At a grid point of a shell that no line
   element has, an information `point-forces-on-shells` counts these forces for each load set and names the loads that
   spread them (`ShellPressureLoad`, forces at both grid points of an edge): a comparison that loads a surface by
@@ -1812,6 +1853,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | Two shells on the same corner grids are refused | The reading of the surface, the supports along the edges (an external edge has one shell) and the continuity of the shear (the second shell of an edge across from the first) of the reference count one shell per side of an edge. |
 | The static condensation of components takes the formulation (section 5.11) | The reference solves the whole model at once. |
 | Supports are read along the edges inside the shells that have a grid point inside them, as along the external ones (section 5.6) | The reference reads the grid supports along the external edges and states the others on the edges; a model file states supports at grid points only, and a line of supports inside a plate must hold it along the line. |
+| Isostatic supports hold their grid points and not the edges between them; their reactions act along those edges (section 5.6) | The reference states its supports on the edges. At grid points, reading isostatic ones along the edges strained a body that they leave free. |
 | Supports along a direction that is no basic axis, the same at the grid points of an edge or a face, are relations on its functions (section 5.6) | The reference has global axes only; a plane of symmetry in any orientation must hold the edges and faces in it. |
 | The reactions of the held edges and faces, the loads and the forces of the relations on entity DOFs are reported at the grid points with their resultant force and moment (sections 5.6, 10.1) | The reference reports no table at grid points; the map that carries held values along a chord does not balance the moment on a curved edge. |
 | At a grid point of shells whose lines all lie on shell edges, the rotation follows the shells in the directions the lines do not stiffen (section 5.4) | The reference holds those directions at zero (tie 5): a couple or a rigid element at the end of a rod on a shell edge would act on nothing. |

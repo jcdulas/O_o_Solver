@@ -1717,6 +1717,8 @@ public:
             }
         if (!context.temperatures && context.pressures.empty() && context.lineLoads.empty())
             return 0.0;
+        if (state.hasSpreadReactions && !(context.pressures.empty() && context.lineLoads.empty()))
+            return std::nullopt; // the reactions along the edges follow these loads
         if (state.isCombination())
             return std::nullopt; // Combined applied-load curvature needs the weighted loads of its source cases.
         elements::ElementVectorBlock rate;
@@ -2044,6 +2046,8 @@ public:
         if (family.facets().has(elements::Facet::Mass) && useA.changesMass && useB.changesMass &&
             state.hasInertialLoads && state.subcase.load)
         {
+            if (state.hasSpreadReactions)
+                return unavailable(); // the reactions along the edges follow these loads
             const InertialRate& inertial = *m_inertialRates[subcase];
             elements::MassOptions options;
             options.formulation = inertial.options.formulation;

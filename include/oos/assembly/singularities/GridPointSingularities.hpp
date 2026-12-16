@@ -62,8 +62,9 @@ struct SingularityRow
 // For each block, on its free components F (those in neither the m nor the s set: the constrained ones are already
 // held and are not listed):
 // 1. the eigenvalues λ of the |F| × |F| sub-block (Jacobi, SmallSymmetricEigen); λmax the largest;
-// 2. a direction is singular when λ/λmax < PivotZeroThreshold, every direction when λmax ≤ 0 (no stiffness at all;
-//    ratio 0); a scalar point is singular when its diagonal is at most PivotZeroThreshold times the largest diagonal
+// 2. a direction is singular when |λ|/λmax < PivotZeroThreshold (λmax the largest |λ|), every direction when λmax is 0
+//    (no stiffness at all; ratio 0); a negative stiffness is not a missing one and is left to the factorisation, which
+//    reports it; a scalar point is singular when its diagonal is at most PivotZeroThreshold times the largest diagonal
 //    term of the whole matrix (a 1 × 1 block has no ratio of its own);
 // 3. the s singular directions V (|F| × s) are removed by constraining s components C of F, chosen to maximise
 //    |det V_C| (V restricted to the rows C): constraining C leaves the rest of the block nonsingular, and the choice is
@@ -85,6 +86,9 @@ class GridPointSingularities
 public:
     // How close to the component axes a singular direction must be to be "aligned": cos 1°.
     static constexpr double ALIGNMENT_COSINE = 0.9998476951563913;
+    // Above this ratio a component held is weak, not empty: the rounding of a 3 × 3 block assembled in turned frames is
+    // some 1e-15 of its largest stiffness.
+    static constexpr double ROUNDING_RATIO = 1.0e-13;
 
     // Throws std::invalid_argument when the sizes of `blocks` do not match the DOF map.
     GridPointSingularities(const DofMap& dofMap, const DofSets& sets, const NodeDiagonalBlocks& blocks,
@@ -105,6 +109,10 @@ public:
     void writeTable(std::ostream& out) const;
 
 private:
+    // One warning ("weak-translation-held") for the translations that AutoSingularityConstr holds and that have a
+    // stiffness, however small: nothing in a table of displacements tells them from a component without any.
+    void reportWeakTranslations(base::DiagnosticSink& sink) const;
+
     SingularityOptions m_options;
     base::BudgetedBuffer<SingularityRow> m_rows; // sized for every free DOF; the first m_rowCount are used
     std::size_t m_rowCount = 0;

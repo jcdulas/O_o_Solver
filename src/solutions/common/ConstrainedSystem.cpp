@@ -47,7 +47,7 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
     {
         m_ownSpc = std::make_unique<assembly::SpcSet>(assembly::withFormulationSupports(
             assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, selection.spc, selection.load, budget, sink),
-            dofMap, model.formulation(), model.layoutKind(), budget, sink));
+            dofMap, model.formulation(), model.layoutKind(), budget, sink, options.supportReading));
         m_spc = m_ownSpc.get();
     }
     // The glue leaves out the grid points the other constraints hold or make dependent: built after them.

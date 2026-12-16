@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oos/assembly/constraints/DeterminateSupports.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/diagnostics/DiagnosticSink.hpp"
@@ -124,9 +125,14 @@ public:
 
     // This set with the supports the element formulation derives from it: their DOFs join sb, their nonzero values
     // the enforced values (a derived DOF already in sb or sg keeps its own value). `derived` sorted by DOF, each once.
-    [[nodiscard]] SpcSet withDerivedSupports(std::vector<DerivedSupportDof> derived, base::MemoryBudget& budget) const;
+    // `determinate`: the supports of the set that it left at their grid points.
+    [[nodiscard]] SpcSet withDerivedSupports(std::vector<DerivedSupportDof> derived, DeterminateSupports determinate,
+                                             base::MemoryBudget& budget) const;
     // The derived supports (empty without a formulation that derives some).
     [[nodiscard]] std::span<const DerivedSupportDof> derivedSupports() const noexcept;
+    // The supports whose reaction the loads alone give, which the formulation leaves at their grid points (empty
+    // without a formulation that reads supports along edges).
+    [[nodiscard]] const DeterminateSupports& determinateSupports() const noexcept { return m_arrays->determinate; }
     // Adds to the support forces of the grid DOFs those of the derived supports (each carried by its reactionTo terms),
     // then sets the derived DOFs' own to 0: the support force tables name grid points only, and the carrying is exact
     // for rigid motions, so the reported forces balance the loads.
@@ -144,6 +150,7 @@ private:
         base::BudgetedBuffer<base::DofIndex> sg;
         base::BudgetedBuffer<EnforcedDisplacement> enforced;
         std::vector<DerivedSupportDof> derived; // bounded by the entity DOFs of the held edges and faces
+        DeterminateSupports determinate;
     };
     std::shared_ptr<const Arrays> m_arrays;
 };

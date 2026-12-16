@@ -268,6 +268,9 @@ Resolution<ShellSection> resolveShellSection(const ElementBatchView& view, const
             resolveShellMaterial(view, columns.materials, row, membraneMatId, "ShellProp.membraneMatId");
         if (!material)
             return Result::failure(std::move(material.problem));
+        if (std::optional<base::Diagnostic> problem =
+                planeStiffnessProblem(view, row, *material.value, false, "ShellProp.membraneMatId"))
+            return Result::failure(std::move(*problem));
         section.hasMembrane = true;
         section.membraneMatrix = material.value->planeStress;
         section.membraneShearModulus = material.value->inPlaneShearModulus;
@@ -298,6 +301,9 @@ Resolution<ShellSection> resolveShellSection(const ElementBatchView& view, const
             resolveShellMaterial(view, columns.materials, row, bendingMatId, "ShellProp.bendingMatId");
         if (!material)
             return Result::failure(std::move(material.problem));
+        if (std::optional<base::Diagnostic> problem =
+                planeStiffnessProblem(view, row, *material.value, false, "ShellProp.bendingMatId"))
+            return Result::failure(std::move(*problem));
         section.hasBending = true;
         section.bendingMatrix = material.value->planeStress;
         section.bendingExpansion = material.value->expansion;
@@ -327,8 +333,8 @@ Resolution<ShellSection> resolveShellSection(const ElementBatchView& view, const
     }
     if (couplingMatId > 0)
     {
-        Resolution<ShellMaterial> material =
-            resolveShellMaterial(view, columns.materials, row, couplingMatId, "ShellProp.couplingMatId");
+        Resolution<ShellMaterial> material = resolveShellMaterial(view, columns.materials, row, couplingMatId,
+                                                                  "ShellProp.couplingMatId", MaterialUse::Coupling);
         if (!material)
             return Result::failure(std::move(material.problem));
         // The input format gives MID4 in the sign of the plate moments of the result tables, M = −∫σ·z dz (the force

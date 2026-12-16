@@ -788,7 +788,12 @@ private:
             const bool hasTurnedLoads =
                 (turnsLoads || (!m_in.design->shapes.empty() && subcase.hasEdgeReadForces)) &&
                 subcase.hasConcentratedLoads;
-            if (!hasThermal && !subcase.hasDistributedLoads && !subcase.hasInertialLoads && !hasTurnedLoads)
+            // (the reactions along the edges follow these loads and any shape)
+            const bool hasMovedReactions =
+                subcase.hasSpreadReactions &&
+                (!m_in.design->shapes.empty() || subcase.hasDistributedLoads || subcase.hasInertialLoads);
+            if (!hasThermal && !subcase.hasDistributedLoads && !subcase.hasInertialLoads && !hasTurnedLoads &&
+                !hasMovedReactions)
                 continue;
             std::vector<double>& loads = state.loads[s];
             reserveForPoint(state, static_cast<std::uint64_t>(gSize()) * sizeof(double));
@@ -832,6 +837,10 @@ private:
                 builder.addFamilyLoads(*subcase.subcase.load, assembly::LoadFamily::Inertial, &mass, loads, m_budget,
                                        sink);
             }
+            if (hasMovedReactions)
+                solutions::addReactionLoads(
+                    *state.set, pointMap, subcase.subcase, [&]() -> const linalg::SparsePattern&
+                    { return systemOf(subcase).pattern(); }, m_in.pool, m_budget, loads);
         }
         return state;
     }

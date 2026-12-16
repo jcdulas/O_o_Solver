@@ -46,11 +46,24 @@ struct IsotropicMaterialColumns
     explicit IsotropicMaterialColumns(const ElementBatchView& view);
 };
 
-// The IsoMat of ID `matId` for the element of batch row `row`; a missing material or a type other than IsoMat is a
-// problem on the property field `matIdField` ("MID").
+// What the constants of a material stand for. A stiffness must store energy under every strain: E and G positive and
+// ν > −1 (the strain energy of an isotropic solid, ½ K (tr ε)² + G e:e with G = E / 2(1 + ν)); one of E and G may be
+// zero, not both. A coupling between the membrane and the bending of a shell is no stiffness of its own: its sign is
+// free.
+enum class MaterialUse : std::uint8_t
+{
+    Stiffness,
+    Coupling
+};
+
+// The IsoMat of ID `matId` for the element of batch row `row`; a missing material, a type other than IsoMat or
+// constants that `use` does not allow are a problem on the property field `matIdField` ("MID"). A material that stores
+// no energy, or a negative one, would otherwise leave grid points without stiffness, which the automatic constraint of
+// singular degrees of freedom would hold at zero: a result that looks computed.
 [[nodiscard]] Resolution<IsotropicMaterial> resolveIsotropicMaterial(const ElementBatchView& view,
                                                                      const IsotropicMaterialColumns& columns,
                                                                      std::int64_t row, std::int32_t matId,
-                                                                     const char* matIdField);
+                                                                     const char* matIdField,
+                                                                     MaterialUse use = MaterialUse::Stiffness);
 
 } // namespace oos::elements
