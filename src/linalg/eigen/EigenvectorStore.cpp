@@ -37,20 +37,22 @@ void LockedVectors::readPiece(std::size_t first, std::size_t end, double* into) 
         m_store->m_spool->read(slab.pieces[piece], into + slab.firstColumn * rows);
 }
 
-EigenvectorStore::EigenvectorStore(base::MemoryBudget& budget, std::size_t dimension, std::size_t initialCapacity,
+EigenvectorStore::EigenvectorStore(base::MemoryBudget& budget, std::size_t dimension, std::size_t expectedColumns,
                                    std::size_t residentColumns, const ScratchSpool::Options& spool,
                                    std::size_t pieceRows)
     : m_budget(budget),
       m_dimension(dimension),
+      m_expectedColumns(expectedColumns),
       m_residentLimit(residentColumns),
       m_pieceRows(std::max<std::size_t>(pieceRows, 1)),
-      m_vectors(budget, dimension, std::max<std::size_t>(std::min(initialCapacity, residentColumns), 1), STORE_LABEL),
       m_spoolOptions(spool)
 {
 }
 
 LockedVectors EigenvectorStore::locked() const noexcept
 {
+    if (m_residentCount == 0)
+        return {ConstDenseMatrixView{nullptr, m_dimension, 0, std::max<std::size_t>(m_dimension, 1)}, this};
     return {ConstDenseMatrixView{m_vectors.data(), m_dimension, m_residentCount, m_vectors.leadingDimension()}, this};
 }
 
@@ -95,8 +97,10 @@ DenseMatrixView EigenvectorStore::prepareColumns(std::size_t columnCount)
     }
     if (needed > m_vectors.columns())
     {
-        const auto grown =
-            static_cast<std::size_t>(std::ceil(GROWTH_FACTOR * static_cast<double>(m_vectors.columns())));
+        const std::size_t grown =
+            m_vectors.columns() == 0
+                ? m_expectedColumns
+                : static_cast<std::size_t>(std::ceil(GROWTH_FACTOR * static_cast<double>(m_vectors.columns())));
         DenseMatrix larger(m_budget, m_dimension, std::min(std::max(needed, grown), m_residentLimit), STORE_LABEL);
         for (std::size_t j = 0; j < count(); ++j)
             std::copy_n(&m_vectors(0, j), m_dimension, &larger(0, j));

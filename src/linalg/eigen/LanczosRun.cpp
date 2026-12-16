@@ -74,6 +74,13 @@ LanczosWorkspace::LanczosWorkspace(base::MemoryBudget& budget, std::size_t dimen
 {
 }
 
+void LanczosWorkspace::requireRoom(base::MemoryBudget& budget, std::size_t dimension, std::size_t basisColumns,
+                                   std::size_t blockSize)
+{
+    // Reserved and given back: the refusal of a budget that is too small.
+    static_cast<void>(budget.reserve(estimateBytes(dimension, basisColumns, blockSize), "Lanczos: basis"));
+}
+
 std::uint64_t LanczosWorkspace::estimateBytes(std::size_t dimension, std::size_t basisColumns, std::size_t blockSize)
 {
     const auto rows = static_cast<std::uint64_t>(DenseMatrix::alignedLeadingDimension(dimension));
@@ -455,7 +462,8 @@ void LanczosRun::raiseDeflationFloor(std::span<const double> first, std::span<co
         const auto projected = [&](std::size_t row, std::size_t column)
         { return first[row + column * rows] + second[row + column * rows]; };
         for (std::size_t r = 0; r < p; ++r)
-            asymmetry = std::max(asymmetry, std::abs(projected(r, c) - m_projected[r + (p + c) * m_settings.basisColumns]));
+            asymmetry =
+                std::max(asymmetry, std::abs(projected(r, c) - m_projected[r + (p + c) * m_settings.basisColumns]));
         for (std::size_t r = 0; r < c; ++r)
             asymmetry = std::max(asymmetry, std::abs(projected(p + r, c) - projected(p + c, r)));
     }
@@ -475,7 +483,8 @@ void LanczosRun::dropSpuriousPairs(DenseMatrixView vectors, std::vector<double>&
         for (std::size_t j = 0; j < width; ++j)
         {
             // φᵀ·K·φ = 1, so that φᵀ·B·φ = 1/λ for a root.
-            const double quotient = values[first + j] * m_orthogonalizer.dot(&vectors(0, first + j), &image(0, j), m_dimension);
+            const double quotient =
+                values[first + j] * m_orthogonalizer.dot(&vectors(0, first + j), &image(0, j), m_dimension);
             if (!(std::abs(quotient - 1.0) <= SPURIOUS_QUOTIENT_TOLERANCE))
                 continue;
             if (kept != first + j)
@@ -585,6 +594,16 @@ LanczosRunResult LanczosRun::run(double shift, EigenvectorStore& store)
     }
     extractConverged(ritz, shift, store, result);
     return result;
+}
+
+LanczosRunResult runLanczos(ShiftedPencil& pencil, const DenseKernels& kernels, const LanczosRunSettings& settings,
+                            const base::OperationControl& control, double shift, EigenvectorStore& store,
+                            base::MemoryBudget& budget)
+{
+    LanczosWorkspace workspace(budget, static_cast<std::size_t>(pencil.dimension()), settings.basisColumns,
+                               settings.blockSize);
+    LanczosRun run(pencil, kernels, workspace, budget, settings, control);
+    return run.run(shift, store);
 }
 
 } // namespace oos::linalg

@@ -86,9 +86,10 @@ struct FullPathMemory
 // A static solve is the larger of its two phases: its factorisation (the stiffness, the factor and its working
 // storage), or its solve and recovery (the stiffness, the mass, the factor, the vectors and the tables), the working
 // storage of the factorisation being released between them. A buckling analysis is the larger of its static preload
-// (a static solve of its own, its factor in memory whatever the eigenvalue solver) and of its eigenvalue solve, whose
-// parts are summed. A margin
-// of 5 % of the sum is added, the spread of the sums around the smallest budgets measured.
+// (a static solve of its own, its factor in memory whatever the eigenvalue solver) and of its eigenvalue solve. An
+// eigenvalue solve is the larger of its three phases: a factorisation, a Lanczos run on the factor (the working storage
+// of the factorisation released), the recovery of the modes (the factor released). A margin of 5 % of the sum is added,
+// the spread of the sums around the smallest budgets measured.
 //
 // The estimate is the smallest budget the run passes in, not what it uses when it is given more: with memory to
 // spare a run keeps element matrices between its passes and factorises in the parallel order

@@ -92,6 +92,15 @@ struct EigenSolution
     bool isComplete = false;
 };
 
+// What a solve holds beside the pencil: during a factorisation (the eigenvectors the earlier shifts found), and between
+// two factorisations, with the factor (the basis of the run and its blocks, the eigenvectors, and at the end the copy
+// of the result).
+struct LanczosMemory
+{
+    std::uint64_t besideFactorisation = 0;
+    std::uint64_t besideFactor = 0;
+};
+
 // The block shift-invert Lanczos solver of K φ = λ M φ (SOL 103): the eigenpairs of a range or the
 // lowest of a count, none missed (Sturm checks), the rigid-body modes of free structures included (a negative shift).
 //
@@ -102,9 +111,10 @@ struct EigenSolution
 // counts confirm the request (SturmCheck). The method follows Grimes, Lewis & Simon (SIAM J. Matrix Anal. Appl. 15,
 // 1994), with a thick restart in place of their selective orthogonalisation.
 //
-// Memory: the basis and four blocks (LanczosWorkspace) are reserved before the first factorisation, the eigenvectors
-// found as they come, in the budget given; the pencil reserves its factor in its own. A basis that does not fit is
-// refused with MemoryBudgetError before any work.
+// Memory: the basis and four blocks (LanczosWorkspace) are held during each Lanczos run and given back before the next
+// factorisation, whose fronts take their place; the eigenvectors found are stored as they come, in the budget given;
+// the pencil reserves its factor in its own. A basis that does not fit in the budget at the start is refused with
+// MemoryBudgetError before any work.
 //
 // Determinism: the random starts are seeded, every product is a DenseKernels product or a sum by pieces of rows fixed
 // by the dimension and LanczosOptions::innerProductPieceRows, the pencil's factor and solves have the same bits
@@ -146,8 +156,10 @@ public:
     };
     [[nodiscard]] BasisShape shapeFor(std::size_t dimension, const EigenRequest& request) const noexcept;
 
-    // An upper bound of the bytes a solve reserves before its first factorisation (the basis and its blocks) plus the
-    // eigenvectors of `modeCount` modes and the copy of the result; the pencil's factor is not included.
+    // The bytes a solve of `modeCount` modes holds beside the pencil's factor, in its two phases.
+    [[nodiscard]] LanczosMemory estimateMemory(std::size_t dimension, const EigenRequest& request,
+                                               std::size_t modeCount) const noexcept;
+    // The larger of the two phases.
     [[nodiscard]] std::uint64_t estimateMemoryBytes(std::size_t dimension, const EigenRequest& request,
                                                     std::size_t modeCount) const noexcept;
 

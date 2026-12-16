@@ -224,10 +224,11 @@ std::uint64_t outputBytesOf(const input::ModelSnapshot& snapshot, const Analysis
     return volume.totalBytes();
 }
 
-// What the Lanczos solver holds for the eigenvalue subcase that asks the most: its bytes and the modes it counts.
+// What the Lanczos solver holds for the eigenvalue subcase that asks the most, in each phase: its bytes, and the modes
+// it counts.
 struct LanczosNeed
 {
-    std::uint64_t bytes = 0;
+    linalg::LanczosMemory memory;
     std::size_t modeCount = 0;
     bool hasOpenCount = false; // a subcase asks every mode of a range: their count is not known
 };
@@ -243,8 +244,10 @@ LanczosNeed lanczosNeedOf(const input::ModelSnapshot& snapshot, AnalysisKind ana
         const std::size_t modes = std::min(request.modeCount, dimension);
         need.hasOpenCount = need.hasOpenCount || request.modeCount == 0;
         need.modeCount = std::max(need.modeCount, modes);
-        need.bytes = std::max(need.bytes, linalg::BlockLanczos(options).estimateMemoryBytes(
-                                              dimension, request, keepsEigenvectors ? modes : 0));
+        const linalg::LanczosMemory memory =
+            linalg::BlockLanczos(options).estimateMemory(dimension, request, keepsEigenvectors ? modes : 0);
+        need.memory.besideFactorisation = std::max(need.memory.besideFactorisation, memory.besideFactorisation);
+        need.memory.besideFactor = std::max(need.memory.besideFactor, memory.besideFactor);
     };
     const AnalysisKind methodKind = analysis == AnalysisKind::Modes ? AnalysisKind::Modes : AnalysisKind::Buckling;
     for (const StaticSubcase& subcase : subcases)
@@ -262,7 +265,7 @@ LanczosNeed lanczosNeedOf(const input::ModelSnapshot& snapshot, AnalysisKind ana
         take(options, eigenRequestOf(*method, methodKind));
     }
     // No method read (a problem of the model the run reports): the solver's defaults for one mode.
-    if (need.bytes == 0)
+    if (need.memory.besideFactor == 0)
     {
         linalg::EigenRequest request;
         request.modeCount = 1;
@@ -297,13 +300,19 @@ void addModelTerms(Terms& terms, const ModelSizes& sizes, std::uint64_t modelByt
     terms.add("DOF sets, pattern, ordering and work vectors", FIXED_BYTES + sizes.gSetSize * SETUP_BYTES_PER_DOF);
 }
 
-// A factorisation: the factor (its rows alone when its panels go to the scratch disk) and the working storage.
-void addFactorisationTerms(Terms& terms, const ModelSizes& sizes, const reduction::InterfaceEstimate& factor,
-                           bool isIndefinite, bool isFactorOnDisk)
+// The factor (its rows alone when its panels go to the scratch disk).
+void addFactorTerm(Terms& terms, const ModelSizes& sizes, bool isFactorOnDisk)
 {
     const std::uint64_t onDisk = isFactorOnDisk ? sizes.panelBytes : 0;
     terms.add(isFactorOnDisk ? "rows of the factor (its panels are on the scratch disk)" : "factor",
               sizes.keptFactorBytes - onDisk);
+}
+
+// A factorisation: the factor and the working storage.
+void addFactorisationTerms(Terms& terms, const ModelSizes& sizes, const reduction::InterfaceEstimate& factor,
+                           bool isIndefinite, bool isFactorOnDisk)
+{
+    addFactorTerm(terms, sizes, isFactorOnDisk);
     // The update matrices in the order of one thread (Liu's stack: SymbolicFactor::memoryPeakBytes counts the panels,
     // their rows and the peak of the stack).
     const std::uint64_t stackBytes =
@@ -349,9 +358,8 @@ Terms staticTerms(const ModelSizes& sizes, const reduction::InterfaceEstimate& f
     return recovery.total() > factorisation.total() ? recovery : factorisation;
 }
 
-// An eigenvalue solve: the matrices of its pencil, the Lanczos basis with the eigenvectors, the eigenvectors on the
-// g set for the recovery, and its result tables. The shifted matrix is not formed (it goes to the factorisation
-// front by front).
+// The matrices of the pencil of an eigenvalue solve, held from its first factorisation to its recovery. The shifted
+// matrix is not formed (it goes to the factorisation front by front).
 // - Normal modes read K and M in their node blocks (linalg::SparsePencil on blocks): the blocks of both and their
 //   index, the blocks of both the elimination changed (the recovery reads Kgg and Mgg), and for the products of the
 //   mass its diagonal and at most linalg::SparsePencil::COMPACT_MASS_SHARE of a scalar copy (the terms that are not
@@ -362,8 +370,7 @@ Terms staticTerms(const ModelSizes& sizes, const reduction::InterfaceEstimate& f
 //   once it is reduced).
 // - The out-of-core solver assembles none: it reads the elements, and writes its panels through the blocks of its
 //   spool.
-void addEigenTerms(Terms& terms, const ModelSizes& sizes, const FullPathRequest& request, const LanczosNeed& lanczos,
-                   std::uint64_t outputBytes)
+void addPencilTerms(Terms& terms, const ModelSizes& sizes, const FullPathRequest& request)
 {
     const bool isModes = request.analysis == AnalysisKind::Modes;
     if (request.eigenSolver == EigenSolver::OutOfCore)
@@ -387,9 +394,37 @@ void addEigenTerms(Terms& terms, const ModelSizes& sizes, const FullPathRequest&
         terms.add("stiffness and differential stiffness matrices",
                   PENCIL_MATRICES * sizes.blockMatrixBytes + sizes.savedBlockBytes + sizes.blockIndexBytes);
     }
-    terms.add("Lanczos basis and eigenvectors", lanczos.bytes);
-    terms.add("eigenvectors on the g set", sizes.gSetSize * VALUE_BYTES * lanczos.modeCount);
-    terms.add("result tables", outputBytes);
+}
+
+// The phase of an eigenvalue solve that holds the most, with the matrices of its pencil in each:
+// - a factorisation, its working storage, and the eigenvectors the earlier shifts found;
+// - a Lanczos run on the factor: the basis and the eigenvectors (the working storage of the factorisation is released
+//   by then, and the basis before the next factorisation);
+// - the recovery, the factor gone: the eigenvectors, then on the g set, and the result tables.
+Terms eigenTerms(const ModelSizes& sizes, const reduction::InterfaceEstimate& factor, const FullPathRequest& request,
+                 const LanczosNeed& lanczos, std::uint64_t outputBytes)
+{
+    const bool isOutOfCore = request.eigenSolver == EigenSolver::OutOfCore;
+    Terms factorisation;
+    addModelTerms(factorisation, sizes, request.modelBytes);
+    addPencilTerms(factorisation, sizes, request);
+    addFactorisationTerms(factorisation, sizes, factor, true, isOutOfCore);
+    factorisation.add("eigenvectors", lanczos.memory.besideFactorisation);
+
+    Terms run;
+    addModelTerms(run, sizes, request.modelBytes);
+    addPencilTerms(run, sizes, request);
+    addFactorTerm(run, sizes, isOutOfCore);
+    run.add("Lanczos basis and eigenvectors", lanczos.memory.besideFactor);
+
+    Terms recovery;
+    addModelTerms(recovery, sizes, request.modelBytes);
+    addPencilTerms(recovery, sizes, request);
+    recovery.add("eigenvectors", (sizes.equations + sizes.gSetSize) * VALUE_BYTES * lanczos.modeCount);
+    recovery.add("result tables", outputBytes);
+
+    Terms& largest = run.total() > factorisation.total() ? run : factorisation;
+    return recovery.total() > largest.total() ? recovery : largest;
 }
 
 } // namespace
@@ -430,14 +465,12 @@ FullPathMemory estimateFullPathMemory(const input::ModelSnapshot& snapshot, cons
     }
     else
     {
-        addModelTerms(terms, sizes, request.modelBytes);
-        addFactorisationTerms(terms, sizes, factor, true, isOutOfCore);
         // The out-of-core solver keeps in memory as many converged vectors as the rest allows: none counted.
         const LanczosNeed lanczos =
             lanczosNeedOf(snapshot, request.analysis, subcases, sizes.equations, !isOutOfCore);
         outputBytes = outputBytesOf(snapshot, model, request, subcases, std::max<std::size_t>(1, lanczos.modeCount),
                                     false);
-        addEigenTerms(terms, sizes, request, lanczos, outputBytes);
+        terms = eigenTerms(sizes, factor, request, lanczos, outputBytes);
         if (request.analysis != AnalysisKind::Modes)
         {
             // The static preload of a buckling analysis is a static solve of its own, made before the eigenvalues with

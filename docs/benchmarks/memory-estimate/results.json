@@ -1,19 +1,19 @@
 {
  "format_version": 1,
- "date": "2026-12-04T12:23:30+00:00",
+ "date": "2026-12-16T00:51:55+00:00",
  "machine": {
   "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
   "physical_cores": 6,
   "logical_cores": 12,
   "memory_bytes": 34164101120,
-  "os": "Windows-11-10.0.26200-SP0"
+  "os": "Windows-11-10.0.26300-SP0"
  },
  "software": {
-  "oo_solver": "0.4.0",
-  "oo_model": "0.2.4",
+  "oo_solver": "0.7.0",
+  "oo_model": "0.4.0",
   "python": "3.13.3"
  },
- "note": "the sources that follow version 0.4.0 (a development build of the package) for the condensed run of the block of solids, measured on the date below; the other runs were measured on 2026-12-03 with the sources that became version 0.4.0",
+ "note": "the sources that follow version 0.7.0 (a development build of the package) for the normal modes and the buckling of the full path, measured on the date below; the static runs and the condensed runs were measured on 2026-12-03 and 2026-12-04 with the sources that became or followed version 0.4.0",
  "runs": [
   {
    "model": "plate",
@@ -514,7 +514,7 @@
    "solved_dofs": 98688,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 464295036,
+   "estimate_bytes": 389606831,
    "estimate_note": "",
    "terms": [
     {
@@ -523,41 +523,29 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 101054208
+     "bytes": 84474624
     },
     {
      "name": "stiffness and mass matrices",
      "bytes": 60509470
     },
     {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 37744630
-    },
-    {
      "name": "margin of the estimate",
-     "bytes": 22109287
+     "bytes": 18552706
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 16990204
     },
     {
-     "name": "result tables",
-     "bytes": 8819730
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 7987680
-    },
-    {
      "name": "model",
      "bytes": 1966931
     }
    ],
-   "smallest_budget_bytes": 406546579,
-   "peak_budget_bytes": 547768023,
-   "estimate_s": 0.3231604997999966,
-   "run_s": 3.0757397001143545
+   "smallest_budget_bytes": 333744047,
+   "peak_budget_bytes": 459346647,
+   "estimate_s": 0.34505870001157746,
+   "run_s": 3.1037798000033945
   },
   {
    "model": "block",
@@ -574,7 +562,7 @@
    "solved_dofs": 92160,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 1116958233,
+   "estimate_bytes": 992432601,
    "estimate_note": "",
    "terms": [
     {
@@ -590,34 +578,26 @@
      "bytes": 128147120
     },
     {
-     "name": "Lanczos basis and eigenvectors",
-     "bytes": 94682880
-    },
-    {
      "name": "margin of the estimate",
-     "bytes": 53188487
+     "bytes": 47258695
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 31611904
     },
     {
-     "name": "result tables",
-     "bytes": 16417280
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 14868480
+     "name": "eigenvectors",
+     "bytes": 7372800
     },
     {
      "name": "model",
      "bytes": 5947208
     }
    ],
-   "smallest_budget_bytes": 1007892336,
-   "peak_budget_bytes": 1767263277,
-   "estimate_s": 1.0523174998816103,
-   "run_s": 6.57991320011206
+   "smallest_budget_bytes": 921286823,
+   "peak_budget_bytes": 1684638765,
+   "estimate_s": 1.0688127999892458,
+   "run_s": 6.560791799973231
   },
   {
    "model": "plate",
@@ -634,7 +614,7 @@
    "solved_dofs": 400158,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 2028837478,
+   "estimate_bytes": 1726844453,
    "estimate_note": "",
    "terms": [
     {
@@ -643,41 +623,29 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 395290880
+     "bytes": 328064000
     },
     {
      "name": "stiffness and mass matrices",
      "bytes": 245390790
     },
     {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 152633715
-    },
-    {
      "name": "margin of the estimate",
-     "bytes": 96611308
+     "bytes": 82230688
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 68439004
     },
     {
-     "name": "result tables",
-     "bytes": 35552930
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 32198880
-    },
-    {
      "name": "model",
      "bytes": 7955771
     }
    ],
-   "smallest_budget_bytes": 1789566027,
-   "peak_budget_bytes": 2361489191,
-   "estimate_s": 0.48984689987264574,
-   "run_s": 6.786490000085905
+   "smallest_budget_bytes": 1563163030,
+   "peak_budget_bytes": 2000848679,
+   "estimate_s": 0.5376943000010215,
+   "run_s": 7.317078199994285
   },
   {
    "model": "plate",
@@ -694,7 +662,7 @@
    "solved_dofs": 296265,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 1970930986,
+   "estimate_bytes": 1769819403,
    "estimate_note": "",
    "terms": [
     {
@@ -707,37 +675,25 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 293896192
-    },
-    {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 115212375
+     "bytes": 244122496
     },
     {
      "name": "margin of the estimate",
-     "bytes": 93853856
+     "bytes": 84277114
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 52512044
     },
     {
-     "name": "eigenvectors on the g set",
-     "bytes": 24703840
-    },
-    {
      "name": "model",
      "bytes": 10718019
-    },
-    {
-     "name": "result tables",
-     "bytes": 1844930
     }
    ],
-   "smallest_budget_bytes": 1826535884,
-   "peak_budget_bytes": 2248044166,
-   "estimate_s": 0.5978572000749409,
-   "run_s": 6.790552700171247
+   "smallest_budget_bytes": 1642053848,
+   "peak_budget_bytes": 1982857478,
+   "estimate_s": 0.7057475000037812,
+   "run_s": 8.118292900035158
   },
   {
    "model": "plate",
@@ -754,7 +710,7 @@
    "solved_dofs": 98688,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 406295226,
+   "estimate_bytes": 352366806,
    "estimate_note": "",
    "terms": [
     {
@@ -763,41 +719,29 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 71833600
+     "bytes": 60780544
     },
     {
      "name": "stiffness and differential stiffness matrices",
      "bytes": 48736860
     },
     {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 37744630
-    },
-    {
-     "name": "margin of the estimate",
-     "bytes": 19347391
-    },
-    {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 16990204
     },
     {
+     "name": "margin of the estimate",
+     "bytes": 16779371
+    },
+    {
      "name": "model",
      "bytes": 1966931
-    },
-    {
-     "name": "result tables",
-     "bytes": 1763946
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 798768
     }
    ],
-   "smallest_budget_bytes": 376960669,
-   "peak_budget_bytes": 518827590,
-   "estimate_s": 0.5861801998689771,
-   "run_s": 5.5106218999717385
+   "smallest_budget_bytes": 318170568,
+   "peak_budget_bytes": 452509254,
+   "estimate_s": 0.4106145999976434,
+   "run_s": 4.084623800008558
   },
   {
    "model": "cylinder",
@@ -814,16 +758,12 @@
    "solved_dofs": 399912,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 1912416791,
+   "estimate_bytes": 1614437761,
    "estimate_note": "",
    "terms": [
     {
      "name": "factor",
      "bytes": 1028373440
-    },
-    {
-     "name": "Lanczos basis and eigenvectors",
-     "bytes": 276665920
     },
     {
      "name": "fronts and update matrices of the factorisation",
@@ -835,7 +775,7 @@
     },
     {
      "name": "margin of the estimate",
-     "bytes": 91067466
+     "bytes": 76877988
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
@@ -846,18 +786,14 @@
      "bytes": 7953120
     },
     {
-     "name": "result tables",
-     "bytes": 7105392
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 3217536
+     "name": "eigenvectors",
+     "bytes": 3199296
     }
    ],
-   "smallest_budget_bytes": 1751965222,
-   "peak_budget_bytes": 2335953630,
-   "estimate_s": 0.8888858000282198,
-   "run_s": 23.26920560002327
+   "smallest_budget_bytes": 1483509681,
+   "peak_budget_bytes": 2064013470,
+   "estimate_s": 0.6817325000301935,
+   "run_s": 17.95428990002256
   },
   {
    "model": "plate",
@@ -1182,16 +1118,12 @@
    "solved_dofs": 98688,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 194599884,
+   "estimate_bytes": 119911678,
    "estimate_note": "the factor (205 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
    "terms": [
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 93159168
-    },
-    {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 37744630
+     "bytes": 76579584
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
@@ -1203,15 +1135,7 @@
     },
     {
      "name": "margin of the estimate",
-     "bytes": 9266661
-    },
-    {
-     "name": "result tables",
-     "bytes": 8819730
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 7987680
+     "bytes": 5710079
     },
     {
      "name": "model",
@@ -1222,10 +1146,10 @@
      "bytes": 1887664
     }
    ],
-   "smallest_budget_bytes": 119191126,
-   "peak_budget_bytes": 299146359,
-   "estimate_s": 0.32285779993981123,
-   "run_s": 7.498769100056961
+   "smallest_budget_bytes": 103716202,
+   "peak_budget_bytes": 210724983,
+   "estimate_s": 0.3941439000191167,
+   "run_s": 8.586149500042666
   },
   {
    "model": "plate",
@@ -1242,16 +1166,12 @@
    "solved_dofs": 400158,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 763067218,
+   "estimate_bytes": 461074192,
    "estimate_note": "the factor (987 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
    "terms": [
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 363278080
-    },
-    {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 152633715
+     "bytes": 296051200
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
@@ -1263,15 +1183,7 @@
     },
     {
      "name": "margin of the estimate",
-     "bytes": 36336534
-    },
-    {
-     "name": "result tables",
-     "bytes": 35552930
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 32198880
+     "bytes": 21955913
     },
     {
      "name": "model",
@@ -1282,10 +1194,10 @@
      "bytes": 7952048
     }
    ],
-   "smallest_budget_bytes": 483590834,
-   "peak_budget_bytes": 1213718175,
-   "estimate_s": 0.4951732000336051,
-   "run_s": 33.73832120001316
+   "smallest_budget_bytes": 396166664,
+   "peak_budget_bytes": 859480223,
+   "estimate_s": 0.6220302000292577,
+   "run_s": 44.11946799996076
   },
   {
    "model": "block",
@@ -1302,16 +1214,12 @@
    "solved_dofs": 92160,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 362902402,
+   "estimate_bytes": 238376770,
    "estimate_note": "the factor (521 MB for each shift held) is on the scratch disk, and the converged vectors beyond the memory with it",
    "terms": [
     {
      "name": "fronts and update matrices of the factorisation",
      "bytes": 128147120
-    },
-    {
-     "name": "Lanczos basis and eigenvectors",
-     "bytes": 87310080
     },
     {
      "name": "blocks of the scratch spool",
@@ -1323,15 +1231,7 @@
     },
     {
      "name": "margin of the estimate",
-     "bytes": 17281066
-    },
-    {
-     "name": "result tables",
-     "bytes": 16417280
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 14868480
+     "bytes": 11351274
     },
     {
      "name": "model",
@@ -1342,10 +1242,10 @@
      "bytes": 2599008
     }
    ],
-   "smallest_budget_bytes": 229373459,
-   "peak_budget_bytes": 1067629197,
-   "estimate_s": 0.37048610020428896,
-   "run_s": 8.707154999952763
+   "smallest_budget_bytes": 174836230,
+   "peak_budget_bytes": 983693965,
+   "estimate_s": 0.3812076000031084,
+   "run_s": 8.657525099988561
   },
   {
    "model": "plate",
@@ -1374,7 +1274,7 @@
      "bytes": 30195704
     },
     {
-     "name": "stiffness matrices",
+     "name": "stiffness matrix",
      "bytes": 24996156
     },
     {
@@ -1392,8 +1292,8 @@
    ],
    "smallest_budget_bytes": 273686113,
    "peak_budget_bytes": 350318226,
-   "estimate_s": 0.32256859983317554,
-   "run_s": 32.37354559986852
+   "estimate_s": 0.32491460000164807,
+   "run_s": 30.18874459998915
   },
   {
    "model": "starred plate",
@@ -1506,7 +1406,7 @@
    "solved_dofs": 96960,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 458097132,
+   "estimate_bytes": 385702456,
    "estimate_note": "",
    "terms": [
     {
@@ -1515,41 +1415,29 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 99367680
+     "bytes": 83078400
     },
     {
      "name": "stiffness and mass matrices",
      "bytes": 63873598
     },
     {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 35814260
-    },
-    {
      "name": "margin of the estimate",
-     "bytes": 21814149
+     "bytes": 18366783
     },
     {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 17026924
     },
     {
-     "name": "result tables",
-     "bytes": 8838810
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 8004960
-    },
-    {
      "name": "model",
      "bytes": 1976255
     }
    ],
-   "smallest_budget_bytes": 396839964,
-   "peak_budget_bytes": 523665109,
-   "estimate_s": 0.3203757000155747,
-   "run_s": 2.984427300048992
+   "smallest_budget_bytes": 330995976,
+   "peak_budget_bytes": 436778197,
+   "estimate_s": 0.32509179995395243,
+   "run_s": 3.0444689000141807
   },
   {
    "model": "starred plate",
@@ -1566,7 +1454,7 @@
    "solved_dofs": 96960,
    "path": "full",
    "estimated_path": "full",
-   "estimate_bytes": 399245461,
+   "estimate_bytes": 347541321,
    "estimate_note": "",
    "terms": [
     {
@@ -1575,41 +1463,29 @@
     },
     {
      "name": "Lanczos basis and eigenvectors",
-     "bytes": 70658560
+     "bytes": 59799040
     },
     {
      "name": "stiffness and differential stiffness matrices",
      "bytes": 50809020
     },
     {
-     "name": "fronts and update matrices of the factorisation",
-     "bytes": 35814260
-    },
-    {
-     "name": "margin of the estimate",
-     "bytes": 19011688
-    },
-    {
      "name": "DOF sets, pattern, ordering and work vectors",
      "bytes": 17026924
     },
     {
+     "name": "margin of the estimate",
+     "bytes": 16549586
+    },
+    {
      "name": "model",
      "bytes": 1976255
-    },
-    {
-     "name": "result tables",
-     "bytes": 1767762
-    },
-    {
-     "name": "eigenvectors on the g set",
-     "bytes": 800496
     }
    ],
-   "smallest_budget_bytes": 366925556,
-   "peak_budget_bytes": 494383908,
-   "estimate_s": 0.32803019997663796,
-   "run_s": 3.1741736999247223
+   "smallest_budget_bytes": 311860087,
+   "peak_budget_bytes": 429226788,
+   "estimate_s": 0.33125039999140427,
+   "run_s": 3.2305502999806777
   }
  ]
 }

@@ -49,8 +49,8 @@ private:
 // is read back in one record a slab, with the values it was written with.
 //
 // Invariant: columns [0, count()) hold the vectors, the resident ones first; eigenvalue k and residual bound k belong
-// to column k. The resident matrix grows by GROWTH_FACTOR when full (up to residentColumns), the new one reserved in
-// the budget before the copy.
+// to column k. Nothing is held before the first commit, which makes room for the columns expected; the resident matrix
+// then grows by GROWTH_FACTOR when full (up to residentColumns), the new one reserved in the budget before the copy.
 //
 // Thread-safety: as a std::vector; readPiece() is safe concurrently. Ownership: owns its vectors and spool (budgeted);
 // the budget must outlive it.
@@ -59,8 +59,8 @@ class EigenvectorStore
 public:
     static constexpr double GROWTH_FACTOR = 1.5;
 
-    // Throws MemoryBudgetError when the initial capacity does not fit, FileError when the spool cannot be made.
-    EigenvectorStore(base::MemoryBudget& budget, std::size_t dimension, std::size_t initialCapacity,
+    // expectedColumns: the vectors the solve is asked for, 0 when it is not known.
+    EigenvectorStore(base::MemoryBudget& budget, std::size_t dimension, std::size_t expectedColumns,
                      std::size_t residentColumns = std::numeric_limits<std::size_t>::max(),
                      const ScratchSpool::Options& spool = {}, std::size_t pieceRows = 1024);
 
@@ -95,6 +95,7 @@ private:
 
     base::MemoryBudget& m_budget;
     std::size_t m_dimension = 0;
+    std::size_t m_expectedColumns = 0;
     std::size_t m_residentLimit = 0;
     std::size_t m_pieceRows = 1024;
     DenseMatrix m_vectors;

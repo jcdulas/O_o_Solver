@@ -46,8 +46,8 @@ struct LanczosRunResult
     bool isSpaceExhausted = false;
 };
 
-// The working storage of the runs, reserved once per analysis in the budget: the basis (dimension × basisColumns),
-// the next block, the product block and two scratch blocks (dimension × blockSize each).
+// The working storage of a run, reserved in the budget for the run only (runLanczos): the basis (dimension ×
+// basisColumns), the next block, the product block and two scratch blocks (dimension × blockSize each).
 struct LanczosWorkspace
 {
     LanczosWorkspace(base::MemoryBudget& budget, std::size_t dimension, std::size_t basisColumns,
@@ -59,6 +59,9 @@ struct LanczosWorkspace
     DenseMatrix massScratch;
     DenseMatrix massOfNext;
 
+    // Throws MemoryBudgetError when a workspace of these sizes does not fit in the budget now; holds nothing.
+    static void requireRoom(base::MemoryBudget& budget, std::size_t dimension, std::size_t basisColumns,
+                            std::size_t blockSize);
     // The bytes reserved for these sizes.
     [[nodiscard]] static std::uint64_t estimateBytes(std::size_t dimension, std::size_t basisColumns,
                                                      std::size_t blockSize);
@@ -186,5 +189,11 @@ private:
     std::size_t m_basisInUse = 0;      // the basis columns a replacement column is orthogonalised against
     std::size_t m_nextColumnCount = 0; // the non-empty columns of the next block
 };
+
+// One run at `shift`, whose factor the pencil holds, with its workspace: reserved here and given back on return, so
+// that the next factorisation has its memory. The converged pairs go to `store`. Throws as LanczosRun::run.
+[[nodiscard]] LanczosRunResult runLanczos(ShiftedPencil& pencil, const DenseKernels& kernels,
+                                          const LanczosRunSettings& settings, const base::OperationControl& control,
+                                          double shift, EigenvectorStore& store, base::MemoryBudget& budget);
 
 } // namespace oos::linalg

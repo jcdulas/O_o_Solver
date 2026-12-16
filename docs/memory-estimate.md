@@ -94,7 +94,8 @@ which a run on several threads falls back to when the memory is short.
   blocks); for buckling the blocks of the differential stiffness, which the products of the solve read as they read
   those of the stiffness. No scalar copy of a whole matrix is made, and no shifted matrix is formed;
 - the factor, counted exactly by the symbolic analysis, and the fronts and update matrices of the factorisation;
-- the basis of the Lanczos solver and the eigenvectors, for normal modes and buckling;
+- the basis of the Lanczos solver and the eigenvectors, for normal modes and buckling. The basis is held during a
+  Lanczos run only, and the fronts of a factorisation during the factorisation only: the estimate takes the larger;
 - the vectors of the load cases and the result tables;
 - what the setup builds, a measured share per degree of freedom, and a margin of 5 % of the sum.
 
@@ -134,8 +135,8 @@ The [memory estimate benchmark](benchmarks/memory-estimate/README.md) compares e
 memory the same run was measured to pass in, found by bisection within 2 %
 ([results](benchmarks/memory-estimate/results.md)). On the full path, over 20 runs (linear statics, normal modes and
 buckling; shells in both formulations, solids, and a plate with rigid elements, whose degrees of freedom depend on
-others; 6 500 to a million degrees of freedom; one and six threads), the estimate is 1.05 to 1.15 times the smallest
-budget: never below it, and at most 15 % above.
+others; 6 500 to a million degrees of freedom; one and six threads), the estimate is 1.05 to 1.17 times the smallest
+budget: never below it, and at most 17 % above.
 
 | Model | Analysis | Threads | DOF | Estimate (MB) | Smallest budget measured (MB) | Estimate / budget |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -149,19 +150,19 @@ budget: never below it, and at most 15 % above.
 | Square plate, ShellQuad4 | statics | 6 | 1,003,686 | 3,684 | 3,497 | 1.05 |
 | Block, SolidHexa | statics | 6 | 639,360 | 4,208 | 3,915 | 1.07 |
 | Square plate, ShellQuad4, mixed hybrid formulation | statics | 1 | 308,798 | 1,220 | 1,127 | 1.08 |
-| Square plate, ShellQuad4 | modes | 1 | 99,846 | 464 | 407 | 1.14 |
-| Block, SolidHexa | modes | 1 | 185,856 | 1,117 | 1,008 | 1.11 |
-| Square plate, ShellQuad4 | modes | 6 | 402,486 | 2,029 | 1,790 | 1.13 |
-| Square plate, ShellQuad4, mixed hybrid formulation | modes | 6 | 308,798 | 1,971 | 1,827 | 1.08 |
-| Square plate, ShellQuad4 | buckling | 1 | 99,846 | 406 | 377 | 1.08 |
-| Cylinder, ShellQuad4 | buckling | 6 | 402,192 | 1,912 | 1,752 | 1.09 |
+| Square plate, ShellQuad4 | modes | 1 | 99,846 | 390 | 334 | 1.17 |
+| Block, SolidHexa | modes | 1 | 185,856 | 992 | 921 | 1.08 |
+| Square plate, ShellQuad4 | modes | 6 | 402,486 | 1,727 | 1,563 | 1.10 |
+| Square plate, ShellQuad4, mixed hybrid formulation | modes | 6 | 308,798 | 1,770 | 1,642 | 1.08 |
+| Square plate, ShellQuad4 | buckling | 1 | 99,846 | 352 | 318 | 1.11 |
+| Cylinder, ShellQuad4 | buckling | 6 | 402,192 | 1,614 | 1,484 | 1.09 |
 | Square plate with rigid elements, ShellQuad4 | statics | 1 | 100,062 | 290 | 272 | 1.07 |
 | Square plate with rigid elements, ShellQuad4 | statics | 6 | 403,350 | 1,347 | 1,285 | 1.05 |
-| Square plate with rigid elements, ShellQuad4 | modes | 1 | 100,062 | 458 | 397 | 1.15 |
-| Square plate with rigid elements, ShellQuad4 | buckling | 1 | 100,062 | 399 | 367 | 1.09 |
+| Square plate with rigid elements, ShellQuad4 | modes | 1 | 100,062 | 386 | 331 | 1.17 |
+| Square plate with rigid elements, ShellQuad4 | buckling | 1 | 100,062 | 348 | 312 | 1.11 |
 
 With the factor of the Lanczos solver in scratch files (`"out_of_core"`), the estimate is looser, and still above:
-1.1 to 1.6 times the smallest budget on four runs, the vectors that solver holds in memory being counted at their
+1.1 to 1.4 times the smallest budget on four runs, the vectors that solver holds in memory being counted at their
 most.
 
 On the condensed path of statics the smallest budget measured is the estimate itself, within the 2 % of the search,

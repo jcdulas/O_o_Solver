@@ -138,11 +138,9 @@ EigenSolution BlockLanczos::solveBuckling(ShiftedPencil& pencil, const EigenRequ
 
     const BasisShape shape = shapeFor(dimension, request);
     solution.blockSize = shape.blockSize;
-    std::optional<LanczosWorkspace> workspace;
-    workspace.emplace(budget, dimension, shape.basisColumns, shape.blockSize);
-    EigenvectorStore store(budget, dimension,
-                           (request.modeCount > 0 ? std::min(request.modeCount, dimension) : 0) + shape.basisColumns,
-                           m_options.residentLockedColumns, m_options.lockedSpool, m_options.innerProductPieceRows);
+    LanczosWorkspace::requireRoom(budget, dimension, shape.basisColumns, shape.blockSize);
+    EigenvectorStore store(budget, dimension, std::min(request.modeCount, dimension), m_options.residentLockedColumns,
+                           m_options.lockedSpool, m_options.innerProductPieceRows);
 
     // A Sturm point at λ = shift (on the side of its sign; at 0 on the sides that start there), moved away from 0
     // when the factor is singular.
@@ -307,8 +305,7 @@ EigenSolution BlockLanczos::solveBuckling(ShiftedPencil& pencil, const EigenRequ
             settings.maximumRestarts = m_options.maximumRestarts;
             settings.seed = m_options.seed + SEED_STEP * (runCount + 1);
             settings.innerProductPieceRows = m_options.innerProductPieceRows;
-            LanczosRun run(pencil, kernels, *workspace, budget, settings, control);
-            const LanczosRunResult result = run.run(current, store);
+            const LanczosRunResult result = runLanczos(pencil, kernels, settings, control, current, store, budget);
             ++runCount;
             for (auto record = solution.shifts.rbegin(); record != solution.shifts.rend(); ++record)
             {
@@ -352,8 +349,7 @@ EigenSolution BlockLanczos::solveBuckling(ShiftedPencil& pencil, const EigenRequ
     }
 
     // The result: the roots of the range, by increasing magnitude (the positive first on a tie), the modeCount
-    // smallest when a count is set. The workspace is given back first.
-    workspace.reset();
+    // smallest when a count is set.
     const std::vector<double>& values = store.eigenvalues();
     std::vector<std::size_t> order;
     for (std::size_t k = 0; k < values.size(); ++k)

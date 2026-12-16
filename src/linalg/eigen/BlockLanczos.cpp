@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
-#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -69,6 +68,13 @@ BlockLanczos::BasisShape BlockLanczos::shapeFor(std::size_t dimension, const Eig
 std::uint64_t BlockLanczos::estimateMemoryBytes(std::size_t dimension, const EigenRequest& request,
                                                 std::size_t modeCount) const noexcept
 {
+    const LanczosMemory memory = estimateMemory(dimension, request, modeCount);
+    return std::max(memory.besideFactorisation, memory.besideFactor);
+}
+
+LanczosMemory BlockLanczos::estimateMemory(std::size_t dimension, const EigenRequest& request,
+                                           std::size_t modeCount) const noexcept
+{
     const BasisShape shape = shapeFor(dimension, request);
     const auto rows = static_cast<std::uint64_t>(DenseMatrix::alignedLeadingDimension(dimension));
     // The basis and its blocks, the eigenvector matrix of the projected problem (SmallEigenSolver, at most
@@ -79,9 +85,14 @@ std::uint64_t BlockLanczos::estimateMemoryBytes(std::size_t dimension, const Eig
     const std::uint64_t workspace = LanczosWorkspace::estimateBytes(dimension, shape.basisColumns, shape.blockSize) +
                                     projected +
                                     MassOrthogonalizer::estimateBytes(dimension, m_options.innerProductPieceRows);
-    const std::uint64_t store = rows * (modeCount + shape.basisColumns) * sizeof(double);
+    // A run converges the modes it is asked for and the neighbours its blocks bring with them: at most the half of the
+    // basis a restart keeps.
+    const std::uint64_t store = rows * (modeCount + shape.basisColumns / 2) * sizeof(double);
     const std::uint64_t result = rows * modeCount * sizeof(double);
-    return store + std::max(workspace, result);
+    LanczosMemory memory;
+    memory.besideFactorisation = rows * modeCount * sizeof(double);
+    memory.besideFactor = store + std::max(workspace, result);
+    return memory;
 }
 
 EigenSolution BlockLanczos::solve(ShiftedPencil& pencil, const EigenRequest& request, const DenseKernels& kernels,
@@ -100,11 +111,9 @@ EigenSolution BlockLanczos::solve(ShiftedPencil& pencil, const EigenRequest& req
     }
     const BasisShape shape = shapeFor(dimension, request);
     solution.blockSize = shape.blockSize;
-    std::optional<LanczosWorkspace> workspace;
-    workspace.emplace(budget, dimension, shape.basisColumns, shape.blockSize);
-    EigenvectorStore store(budget, dimension,
-                           (request.modeCount > 0 ? std::min(request.modeCount, dimension) : 0) + shape.basisColumns,
-                           m_options.residentLockedColumns, m_options.lockedSpool, m_options.innerProductPieceRows);
+    LanczosWorkspace::requireRoom(budget, dimension, shape.basisColumns, shape.blockSize);
+    EigenvectorStore store(budget, dimension, std::min(request.modeCount, dimension), m_options.residentLockedColumns,
+                           m_options.lockedSpool, m_options.innerProductPieceRows);
 
     SturmCheck sturm;
     // A Sturm point at `shift`, moved off an eigenvalue (upward or downward) when the factor is singular.
@@ -185,8 +194,7 @@ EigenSolution BlockLanczos::solve(ShiftedPencil& pencil, const EigenRequest& req
         settings.maximumRestarts = m_options.maximumRestarts;
         settings.seed = m_options.seed + SEED_STEP * (runIndex + 1);
         settings.innerProductPieceRows = m_options.innerProductPieceRows;
-        LanczosRun run(pencil, kernels, *workspace, budget, settings, control);
-        const LanczosRunResult result = run.run(current, store);
+        const LanczosRunResult result = runLanczos(pencil, kernels, settings, control, current, store, budget);
         for (auto record = solution.shifts.rbegin(); record != solution.shifts.rend(); ++record)
         {
             if (record->shift == current)
@@ -222,8 +230,7 @@ EigenSolution BlockLanczos::solve(ShiftedPencil& pencil, const EigenRequest& req
         isComplete = strategy.isComplete(verification);
     }
 
-    // The result, in increasing order (ties by the order found): the workspace is given back first.
-    workspace.reset();
+    // The result, in increasing order (ties by the order found).
     const std::vector<double>& values = store.eigenvalues();
     std::vector<std::size_t> order(values.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
