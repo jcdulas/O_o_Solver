@@ -98,7 +98,7 @@ refused with an error that gives the column.
 
 - `DesignVariables` (DesignVar: XINIT, XLB, XUB, DELXV; DesignDiscreteValues refused, naming it), `DesignLinks` (DesignVarLink: the split into
   independent variables, the columns of x, and dependent ones, `DDVID = C0 + CMULT·Σ Ci·IDVi`), `DesignRelations`
-  (DesignPropRelation1/2, DesignMatRelation1/2, DesignElemRelation1/2 and the relations given by the caller's functions: field values and their exact
+  (DesignPropRelationLinear/2, DesignMatRelationLinear/2, DesignElemRelationLinear/2 and the relations given by the caller's functions: field values and their exact
   derivatives with respect to x through the chain rule), `DesignModel` (the three, the DesignEquation programs and the DesignConstants
   constants, checked at construction; `checkDesignModel` lists every problem as a diagnostic).
 - `DesignTables`: the design tables of O_o_Model read into `DesignModelParts`.
@@ -140,11 +140,11 @@ The design tables of O_o_Model, with the columns marked "proposed", which O_o_So
 `designLinksTable`, one row per (DesignVarLink, independent variable): `dependentVariable` int32 · `constant` float64 ·
 `multiplier` float64 · `independentVariable` int32 · `coefficient` float64.
 
-`designRelationsTable`, one row per (relation, design variable or argument): `relationCard` text (DesignPropRelation1 ...
-DesignElemRelation2) · `relationId` int32 · `targetType` text (`property`, `material`, `element`) · `targetCard` text ·
+`designRelationsTable`, one row per (relation, design variable or argument): `relationCard` text (DesignPropRelationLinear ...
+DesignElemRelationEquation) · `relationId` int32 · `targetType` text (`property`, `material`, `element`) · `targetCard` text ·
 `targetId` int32 · `field` text (the column of the data contract that holds the field) · `designVariable` int32 (null
 for a DesignConstants argument) · `coefficient` float64 (DVxREL1) · `constant` float64 (C0) · `equationId` int32 (DVxREL2) ·
-proposed, optional: `fieldItem` int32 (the item of a fixed-list column such as BushProp `k`, null for a scalar),
+proposed, optional: `fieldItem` int32 (the item of a fixed-list column such as BushingProp `k`, null for a scalar),
 `argumentIndex` int32 (the position of the argument in the DesignEquation header), `constantLabel` utf8 (the DesignConstants label of
 a constant argument), `fieldMin`, `fieldMax` float64 (PMIN, PMAX).
 
@@ -173,13 +173,13 @@ below build on it.
 
 ## `responses/` and `constraints/` — the responses, constraints and objective
 
-- `ResponseDefinitions` (DesignResp1 types, DesignResp2/DesignResp3 and the caller's equation responses, their arguments),
+- `ResponseDefinitions` (DesignRespStructural types, DesignRespCombined/DesignRespUserRoutine and the caller's equation responses, their arguments),
   `ResponseTables` (the contract tables read into `ResponseParts`), `ElementCatalog` (elements by ID and by property),
   `ResultLookup` (the result tables of an analysis indexed), `stress_strain_force/ItemCodes` (item codes → table
   columns), `weight_volume/MassProperties` (rigid-body mass and volumes element by element), `composite/StrengthRatio`
-  (CSTRAT), `DesignResp1Response` (one DesignResp1 resolved and evaluated), `equation/EquationResponse` (DesignResp2 through DesignEquation
-  or through a built-in function, DesignResp3 and the caller's callables), `equation/AggregateFunction` (the built-in
-  functions of DesignResp2.function, their derivatives, and the callable that gives them to an equation response),
+  (CSTRAT), `DesignRespStructuralResponse` (one DesignRespStructural resolved and evaluated), `equation/EquationResponse` (DesignRespCombined through DesignEquation
+  or through a built-in function, DesignRespUserRoutine and the caller's callables), `equation/AggregateFunction` (the built-in
+  functions of DesignRespCombined.function, their derivatives, and the callable that gives them to an equation response),
   `BatchCallable` (the batch convention of every callable: `EQUATION_BATCH_ITEMS`,
   `BatchCaller`), `DesignResponses` (the set, in dependency order; the outputs the analysis must give).
 - `ConstraintDefinitions`, `ConstraintTables`, `DesignConstraints` (DesignConstr, DesignConstrUnion, DESSUB, DESGLB, DESOBJ, DesignConstrScreen
@@ -200,20 +200,20 @@ below build on it.
   section. O_o_Model gives those selections as subcase 0 (the one row of `designSubcasesTable`, and the subcase a
   constraint of `designConstraintsTable` is restricted to): `ConstraintTables` reads that 0 as subcase 1, and a
   DESOBJ given there may then select a response of a subcase, read in subcase 1.
-- A DesignResp1 argument of a DesignResp2 gives one argument per item, in its item order (a DesignResp1 that identifies several
+- A DesignRespStructural argument of a DesignRespCombined gives one argument per item, in its item order (a DesignRespStructural that identifies several
   responses contributes them all); the arguments fill the DesignEquation header in the order of the card (DesignVar, DesignConstants,
-  DesignResp1, DNODE, DVxRELi, DesignResp2). A deck DesignResp3 callable gets one keyword per argument kind (`desvar`, `dtable`,
-  `designResp1`, `dnode`, `dvprel1` ... `dresp2`), each `(n, c)` or `(n,)` for one value, one item per subcase.
+  DesignRespStructural, DNODE, DVxRELi, DesignRespCombined). A deck DesignRespUserRoutine callable gets one keyword per argument kind (`desvar`, `dtable`,
+  `designRespStructural`, `dnode`, `dvprel1` ... `dresp2`), each `(n, c)` or `(n,)` for one value, one item per subcase.
 - WEIGHT is an entry of the rigid-body mass matrix MO about Parameter WeightReferenceNode (the origin otherwise), in the units of the
   deck (before the WeightToMass scaling), without the NonStructMass cards (as the analysis); VOLUME is the mass of the elements with
   every density 1 and every NonStructMass 0, the concentrated masses left out; FRMASS is the mass of the selected elements over
   their mass at the initial design (the topometry definition of the format, applied to sizing).
 - The items the format lists as "von Mises or maximum shear" give the von Mises value the result tables hold; the
   maximum shear form (STRESS(MAXS)) is not offered.
-- A property target of a DesignResp1 that no element references is a problem (`MISSING_RESPONSE_TARGET`), not a
+- A property target of a DesignRespStructural that no element references is a problem (`MISSING_RESPONSE_TARGET`), not a
   response without items; FRMASS with property targets takes the elements of (PTYPE, PID), not of every property of
   that ID; the lamina (ATTB) of a ply response is an integer of at least 1.
-- A DesignResp2 with a `function` in the place of its DesignEquation (`EquationForm::Function`) is a built-in
+- A DesignRespCombined with a `function` in the place of its DesignEquation (`EquationForm::Function`) is a built-in
   function of every argument value of the item, any number of them (the variadic functions of a DesignEquation stop
   at 96): Sum, Average, SumOfSquares, RootSumSquare, Maximum and Minimum of the format, and two envelope functions
   for the constraints of an optimisation, an extension of O_o_Solver: KreisselmeierSteinhauser (Kreisselmeier and
@@ -260,13 +260,13 @@ direct stresses and that of the interlaminar shear; the strain energy, its perce
 ### The response and constraint tables (as O_o_Solver reads them)
 
 `designResponsesTable` (with the proposed columns): `id` int32 · `label` text · `responseType` text (RTYPE, or
-the card name of a DesignResp2/DesignResp3) · `propertyType` text (PTYPE) · `region` int32 · `attributeA` int32 (ATTA) ·
+the card name of a DesignRespCombined/DesignRespUserRoutine) · `propertyType` text (PTYPE) · `region` int32 · `attributeA` int32 (ATTA) ·
 `attributeB` float64 (ATTB) · `targets` list<int32> (ATTi; empty for blank or ALL) · `isObjective` bool ·
-`objectiveSense` text · proposed: `responseCard` text · `equationId` int32 · `function` text (DesignResp2 FUNC:
-a built-in function, `equation/AggregateFunction`) · `group` text, `userType` text (DesignResp3) · `method` text ·
-`constant1` float64 · `constant2` float64 (DesignResp2 METHOD, C1 and C2, read with a function; null: its default).
+`objectiveSense` text · proposed: `responseCard` text · `equationId` int32 · `function` text (DesignRespCombined FUNC:
+a built-in function, `equation/AggregateFunction`) · `group` text, `userType` text (DesignRespUserRoutine) · `method` text ·
+`constant1` float64 · `constant2` float64 (DesignRespCombined METHOD, C1 and C2, read with a function; null: its default).
 
-`designResponseArgumentsTable` (proposed): `responseId` int32 · `kind` text (DesignVar ... DesignResp2) · `position` int32
+`designResponseArgumentsTable` (proposed): `responseId` int32 · `kind` text (DesignVar ... DesignRespCombined) · `position` int32
 · `id` int32 · `component` int32 (DNODE) · `label` utf8 (DesignConstants).
 
 `designConstraintsTable` (with the proposed columns): `constraintSet` int32 · `responseId` int32 · `lower`
@@ -300,7 +300,7 @@ normalised constraints and the objective, by `StaticSensitivity`:
    reference (`GradientOptions::elementDerivatives = Differences`). ESE item 3 is 100·E/T, T the total energy. WEIGHT,
    VOLUME, FRMASS: `MassProperties` on the perturbed snapshots restricted to the elements the field reaches (linear in
    the fields: exact); the masses of those elements alone are computed (`rigidBodyMassOf`, `volumeOf`: the terms of
-   the filtered sum, the same bits). Equations (DesignResp2, DesignResp3, the caller's): `EquationResponse::evaluateWithPartials`
+   the filtered sum, the same bits). Equations (DesignRespCombined, DesignRespUserRoutine, the caller's): `EquationResponse::evaluateWithPartials`
    gives ∂h/∂ of every argument (DesignEquation forward mode; the callable's gradient, required); `ChainedAdjoint::chain`
    forms c_e = Σ ∂h/∂r_k·c_k and the explicit part, level by level, each in one sorted pass over the entries of the
    arguments (`sumScaledSparse`, `sumScaledRows`: the bits of the arguments added one after the other, without
@@ -365,7 +365,7 @@ The inner loop of a SOL 200 design cycle, every piece public so that an external
 
 1. **Screening** (`RetainedResponses`, `ConstraintScreening`, `ExplicitConstraintGroup`, `ScreeningReport`): every
    constraint value of an evaluation is renormalised with the GSCAL of the DesignOptimParams, given its DesignConstrScreen type (the RTYPE,
-   EQUA for a DesignResp2, DesignResp3) and region (the REGION of its response; without one, the response for a grid response or
+   EQUA for a DesignRespCombined, DesignRespUserRoutine) and region (the REGION of its response; without one, the response for a grid response or
    an equation, the property of the item's element for an element response; none for WEIGHT, VOLUME, FRMASS: NSTR not
    used), then retained when above TRS and among the NSTR largest of its region and subcase (defaults TRS = −0.5,
    NSTR = 20; RTYPE = ALL overrides). The explicit group (by DesignConstr set, response, REGION, element or grid) is kept
@@ -549,7 +549,7 @@ system.
   points, BeamDistributedLoad, ShellPressureLoad, FacePressureLoad) and the inertial loads (GravityLoad, AccelFieldLoad, RotationalForceLoad: the mass and the positions) of every
   subcase that has some differenced on the whole load vector, and the explicit parts of the element items, the SinglePointConstr
   forces and the mass items (WEIGHT about the reference point of each side: a moved WeightReferenceNode moves the moments of every
-  element). A DesignResp2/DesignResp3 DNODE argument moves with the shapes (`EquationResponse::coordinateShapes`, an
+  element). A DesignRespCombined/DesignRespUserRoutine DNODE argument moves with the shapes (`EquationResponse::coordinateShapes`, an
   `ArgumentSource::Kind::Coordinate`): its explicit part ∂h/∂c·Σ T·ds/dx.
 - **`problem/ShapeDistortion`** — the mesh distortion checks: the element checks of the families (re-entrant or
   collapsed shells, a Jacobian of changing sign, coincident end points, an orientation vector along the axis, a warp
@@ -558,7 +558,7 @@ system.
   analysis (SolverError: status "failed" in a loop) and adds the warnings to its results; `distortions(point)`.
 
 Writing a design back into the model moves the Node cards and makes x the XINIT of the shaped variables. A moved grid
-point that defines a RectFrame1/C/S or the direction of a PointForceLoad1/2 or PointMomentLoad1/2, which O_o_Model resolves at read time,
+point that defines a RectFrameByNodes/C/S or the direction of a PointForceLoadAlongLine/2 or PointMomentLoadAlongLine/2, which O_o_Model resolves at read time,
 is handled by `model/DerivedGeometry` (below).
 
 ### Decisions
@@ -598,7 +598,7 @@ What an optimiser or a partner solver uses besides the gradients. None changes t
   shells around it, t̄ their mean thickness: volume over area), per grid point |θ|; a warning above
   `LINEARITY_DEFLECTION_RATIO` (0.336) or `LINEARITY_ROTATION` (0.150 rad). `DesignProblem::linearityReport`; the
   caller chooses whether a point beyond the limits only warns (the default), gets the status "nonlinear", or is not
-  checked. The same quantities are the DesignResp1 kinds `DEFLTHK` and `ROTATION` (`ResponseType::DeflectionToThickness`,
+  checked. The same quantities are the DesignRespStructural kinds `DEFLTHK` and `ROTATION` (`ResponseType::DeflectionToThickness`,
   `Rotation`) with their gradients (`SensitivityComputation::linearisePoint`: the weights of |n·u| over t̄, and the
   explicit part of t̄ through the element volumes).
 - **`SelfAdjointResponses`** — `COMPLIANCE` (c = Pᵀu = 2·the external work of the equilibrium checks) and `MEANDISP`
@@ -672,8 +672,8 @@ What an analytical sizing tool optimises with: the section and cut loads of `out
 `DesignProblem`, with their whole gradients.
 
 - **`ResponseType::SectionLoad`, `CutLoad`** (`SECTLOAD`, `CUTLOAD`): extension types (refused in a deck, as the aids'
-  kinds); `DesignResp1Definition::sections` and `cuts` hold the definitions, `componentName` selects one component.
-  `DesignResp1Response` checks them at the declaration as the analysis checks them (`output::SectionLoads`, `CutLoads` on
+  kinds); `DesignRespStructuralDefinition::sections` and `cuts` hold the definitions, `componentName` selects one component.
+  `DesignRespStructuralResponse` checks them at the declaration as the analysis checks them (`output::SectionLoads`, `CutLoads` on
   the snapshot: an unknown element, mixed families, a zero total weight ... are design problems, OptimisationError at
   once); its items are one per section (cut) and component, entity the section ID, component its number from 1.
 - **Values**: `DesignResponses::sectionLoadRequest` gives the analysis of a design point the definitions of every
@@ -691,12 +691,12 @@ What an analytical sizing tool optimises with: the section and cut loads of `out
   factor by a batch callable, each section's components an argument (n, c)) takes the chained adjoint: one solve per
   equation item (tests: 2 reserve factors, 2 solves, against 16 for the argument-first order on the 16 section loads
   they read).
-- **As deck cards**: a section load can be written as one DesignResp2 per section and component, a DesignEquation of the constant
+- **As deck cards**: a section load can be written as one DesignRespCombined per section and component, a DesignEquation of the constant
   coefficients of `SectionLoads::memberCoefficients` (weights, reduction, rotation at the model's geometry) over
-  DesignResp1 PointForceLoad items (one per force column and item code, the section's elements as ATTi, the item code found by
+  DesignRespStructural PointForceLoad items (one per force column and item code, the section's elements as ATTi, the item code found by
   `locateItem`): read back, the deck gives the same values and gradients. An objective on a section load of several
   items, an equation over one, a problem with shape variables (the coefficients move with the shape) and every cut
-  load (no DesignResp1 type reads grid point forces) cannot be written so.
+  load (no DesignRespStructural type reads grid point forces) cannot be written so.
 - **Refused by the aids**: the sensitivity map (its explicit part per element is not formed) and the second
   derivatives (no role for the kind); the fast reanalysis evaluates no section loads (the response then says so).
 
@@ -706,12 +706,12 @@ Plugins coupled by data through the zones of the model: the contour data of `out
 `ZoneRun`) as responses and as the arguments of external responses.
 
 - **`ResponseType::ContourDisplacement`, `ContourForce`** (`CONTDISP`, `CONTFORC`): extension types (refused in a deck);
-  `DesignResp1Definition::zones` names the zones, `ResponseParts::zones` holds their definitions and `zoneSubcases` the
+  `DesignRespStructuralDefinition::zones` names the zones, `ResponseParts::zones` holds their definitions and `zoneSubcases` the
   constraints of the subcases that decided their contours. Items per zone, subcase and contour DOF: entity the zone ID,
   component the component (1-6, in the zone's system), layer the grid point. `DesignResponses::zoneRequest` gives the
   analysis the zones, `DesignProblem::evaluateStatics` adds them to `StaticOptions::zones`, the items read
   `StaticResults::zones` (`ResponseContext::zones`).
-- **`ExternalResponseDefinition`, `ExternalResponse`**: the third response kind beside DesignResp1 and equations. Its
+- **`ExternalResponseDefinition`, `ExternalResponse`**: the third response kind beside DesignRespStructural and equations. Its
   labels are zones, its arguments contour displacements, contour forces, zone loads or design variables (one per
   label: `variableByLabel`); `isLinear` (on the load basis), `hasPost`, `hasSelection` (which requires the declared
   number of outputs of every zone: a zone whose selection keeps no case is not called), the coupling (`Callback`, or
@@ -792,7 +792,7 @@ Plugins coupled by data through the zones of the model: the contour data of `out
 
 A local model gives its stiffness back to the global model, in two forms.
 
-- **Multi-field relations**: one relation of form "supplied" per field (DesignPropRelation1, DesignMatRelation1 or DesignElemRelation1 by the target's
+- **Multi-field relations**: one relation of form "supplied" per field (DesignPropRelationLinear, DesignMatRelationLinear or DesignElemRelationLinear by the target's
   kind), all given by one callable of the caller, called once per design point for every relation that shares it,
   `values` (n, k) → (n, fields) and (n, fields, k); each field's value and derivatives reach the core as any relation
   given by a function (`SuppliedField`). The core is unchanged: a field is a field. No deck card holds such a
@@ -893,7 +893,7 @@ condensed path (the same rules as for the statics).
   subcases are static subcases of the sensitivities), then the modes (`ModesSolution`). On the condensed path both take
   the point's plan (Craig-Bampton), the driven units recovered (`recoversDrivenUnits`), and for a load factor
   response every condensed unit recovered too (its derivative reads the shape and the preload on every element).
-- **`responses/`** — the DesignResp1 EIGN (λ of a normal mode), FreqList (√λ/2π, the CYCLES column) and LAMA (the load factor):
+- **`responses/`** — the DesignRespStructural EIGN (λ of a normal mode), FreqList (√λ/2π, the CYCLES column) and LAMA (the load factor):
   `ATTA` the mode number (1 or more), `ATTB` blank, 1 or 2 (the approximation), `PTYPE` blank (or STRUC for EIGN and
   FreqList), no targets. One item per subcase of their analysis, `(subcase, ATTA, 0, mode taken)`; each response is
   evaluated only in the subcases of its analysis (`DesignResponses::isEvaluatedIn`, `SubcaseAnalysis`): a static
@@ -973,7 +973,7 @@ column from bounded differences of complete analyses. Sizing columns still use t
 ### Decisions
 
 - **A DesignConstr without bounds takes the defaults of the format** (LALLOW −1e20, UALLOW 1e20).
-- **A modal field selects its vibration mode explicitly** (`DesignResp1Definition::mode`, or a non-composite field
+- **A modal field selects its vibration mode explicitly** (`DesignRespStructuralDefinition::mode`, or a non-composite field
   card's ATTB). `ModalItems` supplies complete field gradient rows from bordered adjoints on the original pencil;
   response equations and products read those rows. Mass, Maximum and Point normalisations are differentiated.
   Individual modal fields and Hessians at repeated roots, and tied Maximum field normalisation, are refused because
@@ -1007,7 +1007,7 @@ the stability derivatives differentiated through the trim system.
   form, the unrestrained one on the free factor (D − AEQR·q·E_R) with the relief R·y = y − M·D_r·m_rr⁻¹·D_rᵀ·y, its
   inertia given to the structure as support accelerations (the condensed path forms it from the units' inertial
   patterns).
-- **`responses/`** — the DesignResp1 AeroTrim (`ATTA` the AeroRigidTrimVariable, AeroControlSurface or
+- **`responses/`** — the DesignRespStructural AeroTrim (`ATTA` the AeroRigidTrimVariable, AeroControlSurface or
   AeroController ID of a trim variable, no `ATTB`, no targets: its value, in radians for an angle) and STABDER (`ATTA`
   the variable, `ATTB` 0 unrestrained or 1 restrained, one target
   `ATT1` the component 1 to 6, CX ... CMZ of the elastic coefficients); `PTYPE` blank. One item per SAERO subcase,
@@ -1091,8 +1091,8 @@ DesignNodeMove (shape: node positions along basis vectors), DesignBoundaryShape 
 - **`model/DerivedGeometry`** — the directions and frames O_o_Model computes from positions when it reads the model,
   derived again at every design point from the moved positions (G1 to G4 of loadsTable, G1 to G3 of coordsTable)
   and written into the overlay by `FieldTargets::overlayOf`, so that the analysis, the perturbations of the
-  sensitivities and the distortion checks all read them: PointForceLoad1, PointMomentLoad1 (G1 → G2), PointForceLoad2, PointMomentLoad2
-  ((G2 − G1) × (G4 − G3)), RectFrame1, CylindricalFrame1, SphericalFrame1 (origin G1, z along G1 → G2, G3 in the x-z plane), the systems
+  sensitivities and the distortion checks all read them: PointForceLoadAlongLine, PointMomentLoadAlongLine (G1 → G2), PointForceLoadNormal, PointMomentLoadNormal
+  ((G2 − G1) × (G4 − G3)), RectFrameByNodes, CylindricalFrameByNodes, SphericalFrameByNodes (origin G1, z along G1 → G2, G3 in the x-z plane), the systems
   defined in a moved one (carried rigidly: their definition points are in RID), and the vectors given in a moved
   rectangular system (PointForceLoad, PointMomentLoad, GravityLoad of loadsTable; the direction of a GravityLoad, AccelFieldLoad, AccelNodeLoad, RotationalForceLoad of
   inertialLoadsTable). Each is checked at the base positions against O_o_Model's value (`DERIVED_CHECK_TOLERANCE`).
@@ -1108,7 +1108,7 @@ The caller may also give a DesignBoundaryShape-like vector of an auxiliary model
 a design into the model moves the grid points of the DesignBoundaryShape and DesignShapeBasis vectors and writes x as their XINIT.
 
 The references of the tests: the analytic deflection of an auxiliary cantilever as the basis vector, the columns of a
-previous analysis as a DesignShapeBasis vector, the gradients with a turned PointForceLoad1, a moved RectFrame1 (two Bushing, a PointForceLoad, a PointMassInertia
+previous analysis as a DesignShapeBasis vector, the gradients with a turned PointForceLoadAlongLine, a moved RectFrameByNodes (two Bushing, a PointForceLoad, a PointMassInertia
 offset and a GravityLoad in it) against central differences of the analysis, the overlay of a design point equal to the
 model O_o_Model reads after the design is written into it (to 1e-9), the two-bar truss of least weight with a DesignBoundaryShape
 and with a DesignShapeBasis vector at its known optimum h = b, a SOL 200 deck with its auxiliary model; the derived directions,

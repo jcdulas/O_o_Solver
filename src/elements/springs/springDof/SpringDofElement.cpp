@@ -1,9 +1,9 @@
-#include "oos/elements/springs/springDofProperty/SpringDofPropertyElement.hpp"
+#include "oos/elements/springs/springDof/SpringDofElement.hpp"
 
 namespace oos::elements
 {
 
-SpringDofPropertyElement::Columns::Columns(const ElementBatchView& view)
+SpringDofElement::Columns::Columns(const ElementBatchView& view)
     : g1(view.columns().values<std::int32_t>("node1")),
       c1(view.columns().values<std::int32_t>("components1")),
       g2(view.columns().values<std::int32_t>("node2")),
@@ -12,8 +12,8 @@ SpringDofPropertyElement::Columns::Columns(const ElementBatchView& view)
 {
 }
 
-Resolution<SpringDofPropertyElement::Spring> SpringDofPropertyElement::resolve(const ElementBatchView& view, const Columns& columns,
-                                                                   std::int64_t row)
+Resolution<SpringDofElement::Spring> SpringDofElement::resolve(const ElementBatchView& view, const Columns& columns,
+                                                               std::int64_t row)
 {
     const auto i = static_cast<std::size_t>(row);
     Resolution<ScalarConnection> connection =
@@ -29,7 +29,7 @@ Resolution<SpringDofPropertyElement::Spring> SpringDofPropertyElement::resolve(c
                                         springProp.values<double>("stressCoefficient")[p]});
 }
 
-void SpringDofPropertyElement::check(const ElementBatchView& view, base::DiagnosticSink& sink) const
+void SpringDofElement::check(const ElementBatchView& view, base::DiagnosticSink& sink) const
 {
     const Columns columns(view);
     checkEveryRow(view, sink, [&](std::int64_t row) { return resolve(view, columns, row); });

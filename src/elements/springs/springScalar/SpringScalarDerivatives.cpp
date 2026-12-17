@@ -1,12 +1,12 @@
-#include "oos/elements/springs/springScalarProperty/SpringScalarPropertyElement.hpp"
 #include "oos/elements/springs/SpringFieldDerivatives.hpp"
+#include "oos/elements/springs/springScalar/SpringScalarElement.hpp"
 
 namespace oos::elements
 {
 
-// The Derivatives facet of SpringScalarProperty: the semi-analytic derivatives difference the facets on the
+// The Derivatives facet of SpringScalar: the semi-analytic derivatives difference the facets on the
 // overlaid snapshots (design/sensitivity/ElementDerivatives); this says what each designed field can change.
-FieldUse SpringScalarPropertyElement::designFieldUse(const DesignedField& field) const
+FieldUse SpringScalarElement::designFieldUse(const DesignedField& field) const
 {
     // SpringProp: K is the spring rate (the stiffness and the spring force), S the stress coefficient (the recovery
     // only), GE a damping (no static effect).
@@ -14,8 +14,8 @@ FieldUse SpringScalarPropertyElement::designFieldUse(const DesignedField& field)
         {"SpringProp", "stressCoefficient", FieldUse::recoveryOnly()}});
 }
 
-bool SpringScalarPropertyElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementMatrixBlock& block) const
+bool SpringScalarElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
+                                                   const DesignedField& field, ElementMatrixBlock& block) const
 {
     const SpringField kind = springFieldOf(field, "SpringProp", true);
     if (kind != SpringField::Stiffness)
@@ -24,9 +24,9 @@ bool SpringScalarPropertyElement::stiffnessFieldDerivative(const ElementBatchVie
     return appendSpringStiffnessRate(row, resolve(view, columns, row).required().connection, kind, block);
 }
 
-bool SpringScalarPropertyElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        const NodalDisplacements& displacements, ElementResultBlock& rates) const
+bool SpringScalarElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                             ElementOutput output, const NodalDisplacements& displacements,
+                                             ElementResultBlock& rates) const
 {
     requireOutput(output);
     const SpringField kind = springFieldOf(field, "SpringProp", true);
@@ -38,16 +38,16 @@ bool SpringScalarPropertyElement::recoveryFieldRates(const ElementBatchView& vie
         spring.stiffness, spring.stressCoefficient, rates);
 }
 
-bool SpringScalarPropertyElement::stiffnessFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
-        const DesignedField& field, ElementMatrixBlock& /*block*/) const
+bool SpringScalarElement::stiffnessFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
+                                                         const DesignedField& field,
+                                                         ElementMatrixBlock& /*block*/) const
 {
     // K = k s s^T is linear in the spring rate.
     return springFieldOf(field, "SpringProp", true) == SpringField::Stiffness;
 }
 
-bool SpringScalarPropertyElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        RecoverySlopes& rates) const
+bool SpringScalarElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                             ElementOutput output, RecoverySlopes& rates) const
 {
     requireOutput(output);
     const SpringField kind = springFieldOf(field, "SpringProp", true);
@@ -59,10 +59,10 @@ bool SpringScalarPropertyElement::recoverySlopeRates(const ElementBatchView& vie
         spring.stressCoefficient, rates);
 }
 
-bool SpringScalarPropertyElement::recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        const NodalDisplacements& /*displacements*/,
-        ElementResultBlock& rates) const
+bool SpringScalarElement::recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row,
+                                                   const DesignedField& field, ElementOutput output,
+                                                   const NodalDisplacements& /*displacements*/,
+                                                   ElementResultBlock& rates) const
 {
     requireOutput(output);
     // At fixed displacement, force is linear in k and stress is linear in each of k and S.
@@ -70,10 +70,10 @@ bool SpringScalarPropertyElement::recoveryFieldSecondRates(const ElementBatchVie
         output, rates);
 }
 
-bool SpringScalarPropertyElement::recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
-                                              const DesignedField& first, const DesignedField& second,
-                                              ElementOutput output, const NodalDisplacements& displacements,
-                                              ElementResultBlock& rates) const
+bool SpringScalarElement::recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
+                                                  const DesignedField& first, const DesignedField& second,
+                                                  ElementOutput output, const NodalDisplacements& displacements,
+                                                  ElementResultBlock& rates) const
 {
     requireOutput(output);
     const Columns columns(view);

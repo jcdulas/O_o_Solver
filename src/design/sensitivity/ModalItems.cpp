@@ -51,7 +51,8 @@ elements::NodalDisplacements ModalItems::nodal(std::span<const double> vector) c
                                                 static_cast<std::size_t>(dofMap.scalarCount()), &dofMap.entities());
 }
 
-void ModalItems::add(const ItemKey& key, const DesignResp1Response& response, const ResponseItem& label, double value)
+void ModalItems::add(const ItemKey& key, const DesignRespStructuralResponse& response, const ResponseItem& label,
+                     double value)
 {
     if (label.mode < 1)
         throw base::OptimisationError("modal field response has no selected vibration mode");

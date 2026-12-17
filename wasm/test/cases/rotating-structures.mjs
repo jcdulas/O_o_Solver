@@ -80,7 +80,7 @@ function bladeDeck(kind, speed, { count, bulk, frame = "" }) {
   else if (kind === "Beam2") records.push(`BeamProp;1;1;${side ** 2}.;${inertia};${inertia};;${inertia}`);
   else if (kind === "ShellQuad4") records.push(`ShellProp;1;1;${side}.;1;;1`);
   else records.push("SolidProp;1;1");
-  if (frame) records.push("RectFrame2;7;;0.;0.;0.;0.48;0.6;0.64;1.;0.;0.");
+  if (frame) records.push("RectFrameByPoints;7;;0.;0.;0.;0.48;0.6;0.64;1.;0.;0.");
   for (let i = 0; i <= count; ++i) {
     corners.forEach(([y, z], k) =>
       records.push(`Node;${node(i, k)};;${real((length * i) / count)};${real(y)};${real(z)};${i > 0 ? frame : ""}`));

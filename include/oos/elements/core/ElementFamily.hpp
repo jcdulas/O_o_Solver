@@ -81,8 +81,8 @@ enum class MassFormulation : std::uint8_t
 struct MassOptions
 {
     MassFormulation formulation = MassFormulation::Lumped;
-    // The non-structural mass that NonStructMass, NonStructMass1, NonStructMassLumped, NonStructMassLumped1 cards add
-    // to each element (nonStructMassTable of O_o_Model, distributed to the elements by the assembler), indexed by
+    // The non-structural mass that NonStructMass, NonStructMassList, NonStructMassLumped, NonStructMassLumpedList cards
+    // add to each element (nonStructMassTable of O_o_Model, distributed to the elements by the assembler), indexed by
     // batch row: per unit length for a line element. Empty when none; the NSM field of the element's own property is
     // read by the element and is not included here.
     std::span<const double> addedNonStructuralMass;

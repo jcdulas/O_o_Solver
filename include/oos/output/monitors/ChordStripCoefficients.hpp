@@ -21,7 +21,7 @@ struct ChordCoefficientsDefinition
     std::string name;
     std::string label;
     double momentChordFraction = DEFAULT_MOMENT_CHORD_FRACTION; // MREF: where along the chord the moment is taken
-    std::vector<std::int32_t> boxIds;                           // every box of its AeroLiftingPanel1 panels
+    std::vector<std::int32_t> boxIds;                           // every box of its AeroLiftingPanel panels
 };
 
 // One chordwise strip: boxes one behind the other, each one's leading edge the trailing edge of the one before (the

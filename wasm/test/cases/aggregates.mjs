@@ -1,4 +1,4 @@
-// The built-in functions of an equation response (DesignResp2.function): envelope functions that turn the many
+// The built-in functions of an equation response (DesignRespCombined.function): envelope functions that turn the many
 // items of a response into one constraint, with the gradient of one adjoint solve.
 //
 // Four independent rods of length L, each clamped at one end and pulled at the other: u_i = P_i L / (E A_i). The
@@ -23,9 +23,9 @@ function rodsModel() {
       `SinglePointConstrList;1;123456;${fixed}`, `SinglePointConstrList;1;23456;${free}`,
       `PointForceLoad;2;${free};;${LOADS[rod - 1]}.;1.;0.;0.`,
       `DesignVar;${rod};A${rod};${AREAS[rod - 1]};0.5;5.`,
-      `DesignPropRelation1;${rod};RodProp;${rod};area;;;;${rod};1.`);
+      `DesignPropRelationLinear;${rod};RodProp;${rod};area;;;;${rod};1.`);
   }
-  lines.push(`DesignVar;9;E;${MODULUS}.;500.;2000.`, "DesignMatRelation1;9;IsoMat;1;youngsModulus;;;;9;1.", "");
+  lines.push(`DesignVar;9;E;${MODULUS}.;500.;2000.`, "DesignMatRelationLinear;9;IsoMat;1;youngsModulus;;;;9;1.", "");
   return lines.join("\n");
 }
 
@@ -37,7 +37,7 @@ const TIP_RATES = TIPS.map((tip, i) =>
 
 // One response of four items: the axial displacement of the four free ends.
 const TIP_RESPONSE = { id: 10, label: "tips", type: "Displacement", attributeA: 1, targets: [2, 4, 6, 8] };
-const TIP_ARGUMENT = [{ kind: "DesignResp1", id: 10 }];
+const TIP_ARGUMENT = [{ kind: "DesignRespStructural", id: 10 }];
 
 function near(actual, expected, relative = 1e-9) {
   assert.ok(Math.abs(actual - expected) <= relative * Math.max(Math.abs(expected), 1e-12),
@@ -157,7 +157,7 @@ test("an aggregate is a constraint and an argument of another equation", () => {
   const bound = 0.03;
   withProblem([
     { id: 20, function: "KreisselmeierSteinhauser", parameter: RHO, scale: SCALE, arguments: TIP_ARGUMENT },
-    { id: 21, function: "Sum", arguments: [{ kind: "DesignResp2", id: 20 }, { kind: "DesignVar", id: 9 }] },
+    { id: 21, function: "Sum", arguments: [{ kind: "DesignRespCombined", id: 20 }, { kind: "DesignVar", id: 9 }] },
   ], (point) => {
     const reference = ks(TIPS, RHO, SCALE);
     // One normalised constraint for the four tips: g = (KS - bound) / bound.
@@ -221,7 +221,7 @@ test("the scale of a KreisselmeierSteinhauser response measures stresses in thei
   const stresses = LOADS.map((load, i) => load / AREAS[i]);
   const response = { id: 11, type: "Stress", propertyType: "Elements", attributeA: 2, targets: [1, 2, 3, 4] };
   withProblem([{ id: 20, function: "KreisselmeierSteinhauser", parameter: 8, scale: allowable,
-    arguments: [{ kind: "DesignResp1", id: 11 }] }], (point) => {
+    arguments: [{ kind: "DesignRespStructural", id: 11 }] }], (point) => {
     const reference = ks(stresses, 8, allowable);
     near(valueOf(point, 20), reference.value);
     // d(sigma_i)/dA_i = -sigma_i / A_i, nothing with the modulus.
@@ -241,19 +241,19 @@ test("a function by label gives one aggregate for each entity of its arguments",
   // The same four tips read twice: by label, each grid point has its own aggregate of its two items.
   const again = { ...TIP_RESPONSE, id: 12 };
   withProblem([{ id: 20, function: "KreisselmeierSteinhauser", parameter: RHO, scale: SCALE, byLabel: true,
-    arguments: [{ kind: "DesignResp1", id: 10, name: "first" }, { kind: "DesignResp1", id: 12, name: "second" }] }],
+    arguments: [{ kind: "DesignRespStructural", id: 10, name: "first" }, { kind: "DesignRespStructural", id: 12, name: "second" }] }],
   (point) => {
     const values = Array.from(point.values().responses.find(r => r.id === 20).values);
     vectorNear(values, TIPS.map(tip => tip + SCALE * Math.log(2) / RHO));
   }, { responses: [TIP_RESPONSE, again] });
 });
 
-test("a DesignResp2 card of a deck names the function, its side, its parameter and its scale", () => {
-  const cards = ["DesignResp1;10;TIPS;Displacement;;;1;;2;4;6;8",
-    `DesignResp2;20;KSMAX;;KreisselmeierSteinhauser;;;${RHO}.;${SCALE};;DesignResp1;1;10`,
-    `DesignResp2;21;KSMIN;;KreisselmeierSteinhauser;;Minimum;${RHO}.;${SCALE};;DesignResp1;1;10`,
-    "DesignResp2;22;NORM;;PNorm;;;;;;DesignResp1;1;10",
-    "DesignResp2;23;TOTAL;;Sum;;;;;;DesignResp1;1;10", ""].join("\n");
+test("a DesignRespCombined card of a deck names the function, its side, its parameter and its scale", () => {
+  const cards = ["DesignRespStructural;10;TIPS;Displacement;;;1;;2;4;6;8",
+    `DesignRespCombined;20;KSMAX;;KreisselmeierSteinhauser;;;${RHO}.;${SCALE};;DesignRespStructural;1;10`,
+    `DesignRespCombined;21;KSMIN;;KreisselmeierSteinhauser;;Minimum;${RHO}.;${SCALE};;DesignRespStructural;1;10`,
+    "DesignRespCombined;22;NORM;;PNorm;;;;;;DesignRespStructural;1;10",
+    "DesignRespCombined;23;TOTAL;;Sum;;;;;;DesignRespStructural;1;10", ""].join("\n");
   oor.writeFile("/work/aggregate-cards.oos", rodsModel() + cards);
   const deck = oor.readModel("/work/aggregate-cards.oos", { strict: true });
   let problem = null;
@@ -297,7 +297,7 @@ function strutProblem(lateral) {
     responses: [1, 2].map(mode => ({ id: 9 + mode, type: "BucklingFactor", attributeA: mode, subcases: [2] })),
     equationResponses: [{ id: 20, function: "KreisselmeierSteinhauser", method: "Minimum", parameter: STRUT_RHO,
       scale: STRUT_SCALE, subcases: [2],
-      arguments: [{ kind: "DesignResp1", id: 10 }, { kind: "DesignResp1", id: 11 }] }],
+      arguments: [{ kind: "DesignRespStructural", id: 10 }, { kind: "DesignRespStructural", id: 11 }] }],
     constraints: [{ responseId: 20, lower: 1 }],
   }, { analyses: { buckling: [2] } });
   return { problem, dispose() { problem.delete(); model.delete(); deck.delete(); } };

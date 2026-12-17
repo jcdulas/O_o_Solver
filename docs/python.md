@@ -6,7 +6,7 @@ the native CPU kernel selection and takes its model from the separately installa
 
 ## Analyses
 
-Run `python -m pip install oo-solver==0.9.1` to get the Solver and its `oo-model` dependency. For a development build from adjacent checkouts, run `python -m pip install ../O_o_Model .` from the Solver directory.
+Run `python -m pip install oo-solver==0.10.0` to get the Solver and its `oo-model` dependency. For a development build from adjacent checkouts, run `python -m pip install ../O_o_Model .` from the Solver directory.
 Extract `frequency-8.oos` from the [benchmark inputs](https://github.com/jcdulas/O_o_Solver/raw/refs/heads/main/docs/benchmarks/structural-comparison-inputs.zip). All three examples give about **28.7583 Hz** for the first bending mode.
 Initialize `reader = await loadOoModel()` and `solver = await loadOosSolver()` with the module imports in [Getting started](getting-started.md).
 This benchmark uses the optional OOS adapter. For C++, add [O_o_OOS](https://github.com/jcdulas/O_o_OOS) to the application build after finding `oo-solver`, and include `<oor/formats/oos.hpp>`, `<oos/api/ModelFromDeck.hpp>` and `<oos/api/Analyses.hpp>`. In Node.js, copy the downloaded input into the model module with `reader.writeFile("/work/frequency-8.oos", await readFile("frequency-8.oos"))` after importing `readFile` from `node:fs/promises`. The [in-memory example](getting-started.md#run-linear-statics) supplies the deck entirely through API calls.
@@ -175,8 +175,8 @@ with a cache the others are condensed at the first design point only.
 ```javascript
 deck.addCards([
   { type: "DesignVar", fields: [1, "AREA", 2, 0.5, 5] },
-  { type: "DesignPropRelation1", fields: [1, "RodProp", 1, "area", null, null, null, 1, 1] },
-  { type: "DesignResp1", fields: [10, "TIP", "Displacement", null, null, 1, null, 2] },
+  { type: "DesignPropRelationLinear", fields: [1, "RodProp", 1, "area", null, null, null, 1, 1] },
+  { type: "DesignRespStructural", fields: [10, "TIP", "Displacement", null, null, 1, null, 2] },
 ]);
 const problem = solver.optimizationFromReader(api, deck);
 const point = problem.evaluate(problem.metadata().initialValues);
@@ -197,8 +197,8 @@ try {
 from oo_solver import optimization_from_reader
 
 deck.add_card("DesignVar", [1, "AREA", 2., 0.5, 5.])
-deck.add_card("DesignPropRelation1", [1, "RodProp", 1, "area", None, None, None, 1, 1.])
-deck.add_card("DesignResp1", [10, "TIP", "Displacement", None, None, 1, None, 2])
+deck.add_card("DesignPropRelationLinear", [1, "RodProp", 1, "area", None, None, None, 1, 1.])
+deck.add_card("DesignRespStructural", [10, "TIP", "Displacement", None, None, 1, None, 2])
 problem = optimization_from_reader(deck, analysis="statics")
 x = problem.initial_values
 point = problem.evaluate(x)
@@ -216,9 +216,9 @@ print(tip[0], jacobian[0, 0])
 const auto text = [](std::string s) { return Field{Field::Kind::Text, 0, 0., s}; };
 const oor::api::CardInput design[] = {
     {"DesignVar", {integer(1), text("AREA"), real(2), real(.5), real(5)}},
-    {"DesignPropRelation1", {integer(1), text("RodProp"), integer(1), text("area"),
+    {"DesignPropRelationLinear", {integer(1), text("RodProp"), integer(1), text("area"),
                              {}, {}, {}, integer(1), real(1)}},
-    {"DesignResp1", {integer(10), text("TIP"), text("Displacement"), {}, {}, integer(1), {}, integer(2)}}
+    {"DesignRespStructural", {integer(10), text("TIP"), text("Displacement"), {}, {}, integer(1), {}, integer(2)}}
 };
 oor::api::insertCards(*deck, design);
 const auto problem = oos::api::prepareOptimization(deck);

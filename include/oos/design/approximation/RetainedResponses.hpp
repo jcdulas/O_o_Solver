@@ -18,12 +18,12 @@ namespace oos::design
 // retained by screening (DesignConstrScreen of the problem's constraints, ConstraintScreening), counted in items.
 //
 // Each constraint value of the evaluation is renormalised with the GSCAL of the problem (ConstraintNormalisation),
-// given its DesignConstrScreen type (the DesignResp1 RTYPE, EQUA for a DesignResp2, DesignResp3) and its region (the
-// REGION of its response; without one, the response for a grid response or an equation, the property of the item's
-// element for an element response; none for WEIGHT, VOLUME and FRMASS), then screened. The items of the retained
-// constraints, and the objective's item, are the retained items: gradientOptions() asks the sensitivities for them only
-// (item masks), so that MethodChoice counts and the solves cover the retained items only (an equation item still has
-// its arguments linearised).
+// given its DesignConstrScreen type (the DesignRespStructural RTYPE, EQUA for a DesignRespCombined,
+// DesignRespUserRoutine) and its region (the REGION of its response; without one, the response for a grid response or
+// an equation, the property of the item's element for an element response; none for WEIGHT, VOLUME and FRMASS), then
+// screened. The items of the retained constraints, and the objective's item, are the retained items: gradientOptions()
+// asks the sensitivities for them only (item masks), so that MethodChoice counts and the solves cover the retained
+// items only (an equation item still has its arguments linearised).
 //
 // Thread-safety: immutable once built. Ownership: owns its results; keeps no reference to the problem.
 class RetainedResponses

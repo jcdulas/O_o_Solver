@@ -248,7 +248,7 @@ test("modal field rejects tied Maximum normalisation on a simple root", () => {
 });
 
 test("modal field mode selection persists in model response cards", () => {
-  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nSpringDofInline;1;1000.;1;1;2;1\nMassDofInline;2;2.;2;1;0;0\nLanczosEigenMethod;3;;;1\nDesignResp1;10;PHI;Displacement;;;1;1;2\n`;
+  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nSpringDofInline;1;1000.;1;1;2;1\nMassDofInline;2;2.;2;1;0;0\nLanczosEigenMethod;3;;;1\nDesignRespStructural;10;PHI;Displacement;;;1;1;2\n`;
   const built = fixture(text, {
     variables: [{ id: 1, initialValue: 1000, lower: 500, upper: 1500 }],
     relations: [{ id: 1, targetKind: "element", targetCard: "SpringDofInline", targetId: 1,
@@ -336,7 +336,7 @@ for (const extracted of [1, 2]) test(`analytic modal Hessian coupled roots extra
 });
 
 test("analytic modal Hessian includes rigid mass offset curvature in rotated frames", () => {
-  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nRectFrame2;5;;0.;0.;0.;0.;0.;1.;0.;1.;0.\nRectFrame2;6;;0.;0.;0.;1.;0.;0.;0.;1.;0.\nNode;1;;1.;2.;3.\nNode;2;;1.;2.;3.;6\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointMassInertia;2;2;5;2.\nLanczosEigenMethod;3;;;2\n`;
+  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nRectFrameByPoints;5;;0.;0.;0.;0.;0.;1.;0.;1.;0.\nRectFrameByPoints;6;;0.;0.;0.;1.;0.;0.;0.;1.;0.\nNode;1;;1.;2.;3.\nNode;2;;1.;2.;3.;6\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushingProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointMassInertia;2;2;5;2.\nLanczosEigenMethod;3;;;2\n`;
   const x = [2, 0.2, -0.3, 0.4];
   const modelText = text.replace("PointMassInertia;2;2;5;2.",
     "PointMassInertia;2;2;5;2.;;;;1.;0.07;1.4;-0.03;0.05;1.8");

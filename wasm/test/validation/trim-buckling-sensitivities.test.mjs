@@ -46,8 +46,8 @@ test("Trim box, hinge, buckling factor and mode gradients follow the re-equilibr
 
 test("Dynamic pressure differentiates the trim balance, dimensional loads and buckling preload", () => {
   const source = readFileSync(new URL("../fixtures/trim-preloaded-wing.oos", import.meta.url), "utf8") +
-    "DesignVar;2;Q;10.;5.;15.\nDesignElemRelation1;2;AeroTrim;5;dynamicPressure;;;;2;1.\n" +
-    "DesignResp1;8;CZ;StabilityDerivative;;;70;1;3\n";
+    "DesignVar;2;Q;10.;5.;15.\nDesignElemRelationLinear;2;AeroTrim;5;dynamicPressure;;;;2;1.\n" +
+    "DesignRespStructural;8;CZ;StabilityDerivative;;;70;1;3\n";
   oor.writeFile("/work/trim-q.oos", source);
   const deck = oor.readModel("/work/trim-q.oos", { strict: true });
   try {
@@ -81,9 +81,9 @@ test("Dynamic pressure drives free trim acceleration and unrestrained stability 
       wingDeck.addCard({ type: "AeroRigidTrimVariable", fields: [71 + i, label] });
     text = wingDeck.toModelText().replace(/SinglePointConstrList;[^\n]+/g, "") + "\nFreeBodySupport;1;123;2;23;4;3\n";
   } finally { wingDeck.delete(); }
-  text += "DesignVar;1;Q;10.;5.;15.\nDesignElemRelation1;1;AeroTrim;5;dynamicPressure;;;;1;1.\n" +
-    "DesignResp1;1;AZ;TrimVariable;;;73\nDesignResp1;2;CZ;StabilityDerivative;;;70;0;3\n" +
-    "DesignResp1;3;P;AeroPressure;;;101\n";
+  text += "DesignVar;1;Q;10.;5.;15.\nDesignElemRelationLinear;1;AeroTrim;5;dynamicPressure;;;;1;1.\n" +
+    "DesignRespStructural;1;AZ;TrimVariable;;;73\nDesignRespStructural;2;CZ;StabilityDerivative;;;70;0;3\n" +
+    "DesignRespStructural;3;P;AeroPressure;;;101\n";
   compareScalarDesign(text, { aeroelastic: [1] }, 10, 0.001);
 });
 
@@ -93,8 +93,8 @@ test("A mode component differentiates the static preload and stiffness of a step
   try {
     text = original.toModelText().replace("Bar2;2;1;", "Bar2;2;2;") +
       "\nBarProp;2;2;0.12;0.015;0.03;0.012\nIsoMat;2;1200.;;0.3;1.\n" +
-      "DesignVar;1;E;1200.;600.;1800.\nDesignMatRelation1;1;IsoMat;2;youngsModulus;;;;1;1.\n" +
-      "DesignResp1;1;PHI;Displacement;Buckling;;2;1;2\n";
+      "DesignVar;1;E;1200.;600.;1800.\nDesignMatRelationLinear;1;IsoMat;2;youngsModulus;;;;1;1.\n" +
+      "DesignRespStructural;1;PHI;Displacement;Buckling;;2;1;2\n";
   } finally { original.delete(); }
   compareScalarDesign(text, { buckling: [2] }, 1200, 0.05);
 });

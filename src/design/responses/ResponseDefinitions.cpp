@@ -10,9 +10,9 @@ namespace oos::design
 namespace
 {
 
-// The name of each type, as the responseKind of a DesignResp1 gives it; the extension types of the optimisation aids
-// and of the sizing tools get names of O_o_Solver's own, which the screening (DesignConstrScreen types) and the
-// messages use.
+// The name of each type, as the responseKind of a DesignRespStructural gives it; the extension types of the
+// optimisation aids and of the sizing tools get names of O_o_Solver's own, which the screening (DesignConstrScreen
+// types) and the messages use.
 constexpr std::array<std::pair<std::string_view, ResponseType>, 33> RESPONSE_TYPES{{
     {"Weight", ResponseType::Weight},
     {"Volume", ResponseType::Volume},
@@ -49,20 +49,20 @@ constexpr std::array<std::pair<std::string_view, ResponseType>, 33> RESPONSE_TYP
     {"Divergence", ResponseType::Divergence},
 }};
 
-// The argument kinds of DesignResp2 and DesignResp3 (the card types of their arguments), in the order the entries
-// list them.
+// The argument kinds of DesignRespCombined and DesignRespUserRoutine (the card types of their arguments), in the order
+// the entries list them.
 constexpr std::array<std::pair<std::string_view, ArgumentKind>, 11> ARGUMENT_KINDS{{
     {"DesignVar", ArgumentKind::DesignVariable},
     {"DesignConstants", ArgumentKind::TableConstant},
-    {"DesignResp1", ArgumentKind::DesignResp1},
+    {"DesignRespStructural", ArgumentKind::DesignRespStructural},
     {"DesignNodes", ArgumentKind::Node},
-    {"DesignPropRelation1", ArgumentKind::DesignPropRelation1},
-    {"DesignElemRelation1", ArgumentKind::DesignElemRelation1},
-    {"DesignMatRelation1", ArgumentKind::DesignMatRelation1},
-    {"DesignPropRelation2", ArgumentKind::DesignPropRelation2},
-    {"DesignElemRelation2", ArgumentKind::DesignElemRelation2},
-    {"DesignMatRelation2", ArgumentKind::DesignMatRelation2},
-    {"DesignResp2", ArgumentKind::DesignResp2},
+    {"DesignPropRelationLinear", ArgumentKind::DesignPropRelationLinear},
+    {"DesignElemRelationLinear", ArgumentKind::DesignElemRelationLinear},
+    {"DesignMatRelationLinear", ArgumentKind::DesignMatRelationLinear},
+    {"DesignPropRelationEquation", ArgumentKind::DesignPropRelationEquation},
+    {"DesignElemRelationEquation", ArgumentKind::DesignElemRelationEquation},
+    {"DesignMatRelationEquation", ArgumentKind::DesignMatRelationEquation},
+    {"DesignRespCombined", ArgumentKind::DesignRespCombined},
 }};
 
 } // namespace

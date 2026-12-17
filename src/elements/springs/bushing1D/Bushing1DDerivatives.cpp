@@ -19,7 +19,7 @@ enum class BushField
 
 BushField fieldOf(const DesignedField& field)
 {
-    if (field.card != "BushProp1D" || field.item != -1)
+    if (field.card != "Bushing1DProp" || field.item != -1)
         return BushField::Other;
     if (field.column == "stiffness")
         return BushField::Stiffness;
@@ -53,13 +53,13 @@ std::array<double, 7> recoveryFactors(const Bushing1DElement::Bush& bush, BushFi
 // The closed-form rates below avoid perturbing the property to compute those changes.
 FieldUse Bushing1DElement::designFieldUse(const DesignedField& field) const
 {
-    // BushProp1D: K is the axial stiffness (the stiffness and the force), C a damping (no static effect), M the
+    // Bushing1DProp: K is the axial stiffness (the stiffness and the force), C a damping (no static effect), M the
     // mass, SA and SE the stress and strain recovery coefficients (the recovery only).
-    return findFieldUse(field, {{"BushProp1D", "stiffness", FieldUse::stiffnessAndRecovery()},
-                                {"BushProp1D", "damping", FieldUse::none()},
-                                {"BushProp1D", "mass", FieldUse::massOnly()},
-                                {"BushProp1D", "stressFactor", FieldUse::recoveryOnly()},
-                                {"BushProp1D", "strainFactor", FieldUse::recoveryOnly()}});
+    return findFieldUse(field, {{"Bushing1DProp", "stiffness", FieldUse::stiffnessAndRecovery()},
+                                {"Bushing1DProp", "damping", FieldUse::none()},
+                                {"Bushing1DProp", "mass", FieldUse::massOnly()},
+                                {"Bushing1DProp", "stressFactor", FieldUse::recoveryOnly()},
+                                {"Bushing1DProp", "strainFactor", FieldUse::recoveryOnly()}});
 }
 
 bool Bushing1DElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,

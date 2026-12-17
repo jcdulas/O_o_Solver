@@ -750,7 +750,7 @@ for (const { name, options } of FORMULATIONS)
     // The system 31: origin, a point on its z-axis (basic Y), a point in its x-z plane (basic Z): x = Z, y = X, z = Y.
     const sameAxes = locatedJoint((deck, ...rest) => {
       write(deck, ...rest);
-      deck.add("RectFrame2", 31, "", q(0), q(0), q(0), q(0), q(1), q(0), q(0), q(0), q(1));
+      deck.add("RectFrameByPoints", 31, "", q(0), q(0), q(0), q(0), q(1), q(0), q(0), q(0), q(1));
     }, [31, 1, ...RIVET.kt.map(q), ...RIVET.kr.map(q)]);
     const same = jointResults(sameAxes, options);
     m.small("MCID 31 of the default axes: the motion of the upper plate", worstDifference(reference.motion,
@@ -773,7 +773,7 @@ for (const { name, options } of FORMULATIONS)
 const REFUSED = [
   { name: "MCID 0 with MFLAG 0 (a relative fastener system)", property: [0, 0, ...RIVET.kt.map(q),
     ...RIVET.kr.map(q)], code: "unsupported-field", says: /relative fastener system is not supported/ },
-  { name: "a cylindrical MCID", frame: ["CylindricalFrame2", 32, "", q(0), q(0), q(0), q(0), q(0), q(1), q(1), q(0),
+  { name: "a cylindrical MCID", frame: ["CylindricalFrameByPoints", 32, "", q(0), q(0), q(0), q(0), q(0), q(1), q(1), q(0),
     q(0)], property: [32, 1, ...RIVET.kt.map(q), ...RIVET.kr.map(q)], code: "unsupported-field",
     says: /expected a rectangular coordinate system/ },
   { name: "an MCID the model does not define", property: [99, 1, ...RIVET.kt.map(q), ...RIVET.kr.map(q)],
@@ -1969,7 +1969,7 @@ function equivalentBushing(sheets) {
   deck.node(9003, pointB);
   // The frame 0: the basic system. The spring is at the middle of the two grid points (the default).
   deck.add("Bushing", 5001, 7, 9002, 9003, "", "", "", "", 0);
-  deck.add("BushProp", 7, "Stiffness", q(springs.across), q(springs.across), q(springs.along), q(springs.bend),
+  deck.add("BushingProp", 7, "Stiffness", q(springs.across), q(springs.across), q(springs.along), q(springs.bend),
     q(springs.bend), q(springs.twist));
   const size = WELD.side / 3;
   const half = 0.5 * FOOTPRINT_SIDE_PER_DIAMETER * WELD.diameter;
@@ -2247,7 +2247,7 @@ function boltedFlange(joint, stiffness) {
     if (joint === "bushings") deck.add("Bushing", 5001 + i, 7, below, above, "", "", "", "", 0);
     else deck.add("Fastener", 5001 + i, 7, "Property", 1, 2, "", "", "", q(length * i / nx), q(width / 2), q(gap / 2));
   }
-  if (joint === "bushings") deck.add("BushProp", 7, "Stiffness", ...springs);
+  if (joint === "bushings") deck.add("BushingProp", 7, "Stiffness", ...springs);
   else deck.add("FastenerProp", 7, q(0.004), 0, 1, ...springs);
   deck.hold(123456, skin.nodes.filter((id) => {
     const [x, y] = deck.positions.get(id);

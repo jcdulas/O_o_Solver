@@ -319,8 +319,8 @@ double ElementItemFunction::itemValue(const elements::ElementBatchView& view, co
         *form = formOf(block, index, column);
     if (!item.location.isStrengthRatio)
         return value;
-    // CSTRAT (DesignResp1Response): the strength ratio of the failure index column, from the ply stresses and the
-    // allowables of the laminate of the element's property.
+    // CSTRAT (DesignRespStructuralResponse): the strength ratio of the failure index column, from the ply stresses and
+    // the allowables of the laminate of the element's property.
     if (item.location.column == BOND_FAILURE_INDEX_COLUMN)
         return StrengthRatio::ofBond(value);
     ElementItemSpec stressItem = item;

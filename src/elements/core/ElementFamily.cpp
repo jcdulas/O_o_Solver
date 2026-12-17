@@ -109,13 +109,27 @@ namespace
 {
 
 // The element types without thermal expansion in a linear analysis: scalar springs and bushes (their properties
-// SpringProp, BushProp, BushProp1D, GapProp have no expansion coefficient), fasteners (FastenerProp, WeldProp: springs
-// between pierced elements), masses (no stiffness), and the shear panel (ShearPanel4: a pure shear state, which a
-// temperature change does not strain; a design choice of this project).
-constexpr std::array<std::string_view, 18> THERMALLY_INERT_CARDS{
-    "SpringDofProperty", "SpringDofInline",  "SpringScalarProperty", "SpringScalarInline",    "Bushing",    "Bushing1D",
-    "Gap2",     "Fastener", "Weld",    "PointMassMatrix",     "PointMassInertia",  "MassDofProperty",
-    "MassDofInline",   "MassScalarProperty",    "MassScalarInline",   "ShearPanel4", "DamperDofProperty", "DamperDofInline"};
+// SpringProp, BushingProp, Bushing1DProp, GapProp have no expansion coefficient), fasteners (FastenerProp, WeldProp:
+// springs between pierced elements), masses (no stiffness), and the shear panel (ShearPanel4: a pure shear state, which
+// a temperature change does not strain; a design choice of this project).
+constexpr std::array<std::string_view, 18> THERMALLY_INERT_CARDS{"SpringDof",
+                                                                 "SpringDofInline",
+                                                                 "SpringScalar",
+                                                                 "SpringScalarInline",
+                                                                 "Bushing",
+                                                                 "Bushing1D",
+                                                                 "Gap2",
+                                                                 "Fastener",
+                                                                 "Weld",
+                                                                 "PointMassMatrix",
+                                                                 "PointMassInertia",
+                                                                 "MassDof",
+                                                                 "MassDofInline",
+                                                                 "MassScalar",
+                                                                 "MassScalarInline",
+                                                                 "ShearPanel4",
+                                                                 "DamperDof",
+                                                                 "DamperDofInline"};
 
 } // namespace
 
@@ -157,9 +171,9 @@ namespace
 // of this project): the differential stiffness is formed for the structural elements whose internal forces turn with
 // the structure — rods, bars, beams, shells, solids; the scalar springs act along fixed DOFs, and the bushes, gaps and
 // fasteners are local springs whose force is not rotated in SOL 105.
-constexpr std::array<std::string_view, 9> DIFFERENTIALLY_INERT_CARDS{"SpringDofProperty", "SpringDofInline",  "SpringScalarProperty",
-                                                                     "SpringScalarInline", "Bushing",     "Bushing1D",
-                                                                     "Gap2",     "Fastener", "Weld"};
+constexpr std::array<std::string_view, 9> DIFFERENTIALLY_INERT_CARDS{
+    "SpringDof", "SpringDofInline", "SpringScalar", "SpringScalarInline", "Bushing", "Bushing1D",
+    "Gap2",      "Fastener",        "Weld"};
 
 } // namespace
 

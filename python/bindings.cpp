@@ -544,9 +544,9 @@ py::dict results(api::AnalysisOutput&& run)
             py::dict variables;
             for (const auto& v : s.variables)
                 variables[py::str(v.label)] = v.value;
-            // The monitor points by name: the loads of a MonitorIntegratedLoad1 (and of the points the trim adds) per
+            // The monitor points by name: the loads of a MonitorIntegratedLoad (and of the points the trim adds) per
             // contribution (rigid air, elastic restrained, inertial, rigid applied, restrained applied), the
-            // resultant of a MonitorNodeForceSum3, the displacement of a MonitorDisplacement (six values each, along
+            // resultant of a MonitorNodeForceSum, the displacement of a MonitorDisplacement (six values each, along
             // and about the axes of CD; with the same five contributions where the analysis gives them, None
             // otherwise), the Cn and Cm of each strip of a MonitorChordNormalCoeffs.
             py::list monitorLoads;

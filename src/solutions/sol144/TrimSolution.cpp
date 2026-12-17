@@ -173,7 +173,7 @@ DivergenceSubcaseResult divergenceOf(const aero::DivergenceCase& divergence,
             throw base::SolverError(base::concatenate(
                 {where, ": the aerodynamic influence matrix is singular at box row ",
                  std::to_string(factor.singularColumn()),
-                 ": two boxes are at the same place or a box has no area; check the AeroLiftingPanel1 panels for "
+                 ": two boxes are at the same place or a box has no area; check the AeroLiftingPanel panels for "
                  "overlaps"}));
         aero::DivergenceRoots roots =
             aero::DivergenceSystem::solve(factor, slopes, divergence.rootCount, divergence.extractedCount, budget);
@@ -270,10 +270,10 @@ std::unique_ptr<AeroSide> aeroSideOf(aero::FlowRegime regime, std::optional<doub
     {
         const std::vector<aero::WeightTerm> bodyTerms =
             bodyForceTerms(boxes, {reference.symmetryXz, reference.symmetryXy}, mach, budget);
-        side->weightingName = terms.empty() ? std::string("the slender bodies of the model (AeroBody2)")
+        side->weightingName = terms.empty() ? std::string("the slender bodies of the model (AeroBody)")
                                             : base::concatenate({side->weightingName,
                                                                  " on the slender bodies of the "
-                                                                 "model (AeroBody2)"});
+                                                                 "model (AeroBody)"});
         terms = terms.empty() ? bodyTerms : aero::weightedMap(terms, bodyTerms);
     }
     side->weighting = std::make_unique<const aero::ForceWeighting>(boxes, std::move(terms));
@@ -465,9 +465,9 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         sink.report(subcaseProblem(
             subcases.empty() ? 1 : subcases.front().label, base::Severity::Warning, "body-interference-not-computed",
             base::concatenate(
-                {"the effect of the lifting surfaces on the slender bodies (AeroBody2) ", left,
-                 " is not computed: it needs interference elements (AeroBody2.interferenceElemCount) and their "
-                 "angles (AeroBodyProp2.angleListId1); these bodies carry their own forces and act on the lifting "
+                {"the effect of the lifting surfaces on the slender bodies (AeroBody) ", left,
+                 " is not computed: it needs interference elements (AeroBody.interferenceElemCount) and their "
+                 "angles (AeroBodyProp.angleListId1); these bodies carry their own forces and act on the lifting "
                  "surfaces, but the lift a wing carries over to them is missing"})));
     for (std::size_t j = 0; j < anySide.boxes->size(); ++j)
         results.boxIds.push_back((*anySide.boxes)[j].id);
@@ -483,7 +483,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
     results.basicToReference = reference.referenceFrame.axes.transposed();
     results.referenceOffset = -1.0 * (results.basicToReference * reference.referenceFrame.origin);
 
-    // The monitor points: the caller's MonitorIntegratedLoad1, then its own: the whole vehicle about the RCSID origin
+    // The monitor points: the caller's MonitorIntegratedLoad, then its own: the whole vehicle about the RCSID origin
     // in its axes (structural: every grid point; aerodynamic: every box), and the hinge moment of each component of
     // each AeroControlSurface about the origin of its system, the moment about its y axis: of its boxes, and of the
     // structural grid points of its AeroControlSurfaceNodes list, which carry its inertia.
@@ -515,7 +515,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             sink.report(subcaseProblem(
                 subcases.empty() ? 1 : subcases.front().label, base::Severity::Warning, "monitor-unresolved",
                 base::concatenate({"an AeroControlSurfaceNodes of the control surface ", surface.label,
-                                   " names an IdListSet1 that the model does not have; the inertia of the grid points "
+                                   " names an IdList that the model does not have; the inertia of the grid points "
                                    "of its lists that exist is in the hinge moment, that of the missing list is not: "
                                    "correct the card"})));
         // Per component, both named after the surface: the point of its boxes, and the point of the grid points of
@@ -588,7 +588,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                    "monitor point, points on a line, boxes that only plunge); they are NaN: add "
                                    "points or components to the sample (INDDOF), or leave them out of AXES"})));
     }
-    // The MonitorNodeForceSum3: the grid point forces of their elements and the loads TemperatureLoadFlag keeps at
+    // The MonitorNodeForceSum: the grid point forces of their elements and the loads TemperatureLoadFlag keeps at
     // their grid points, in the trimmed state (output::MonitorPoint3).
     results.monitorPoints3 = m_options.monitorPoints3;
     std::vector<output::MonitorPoint3> monitors3; // bounded by the monitor points
@@ -654,7 +654,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
         const std::span<const std::uint8_t> isConstrained = structure.isConstrained();
         automaticSupports.observe(subcase, acting, spcForces.span(), structure.isHeld(), structure.spcSet(), {});
         const bool hasMset = structure.gm().rowCount() > 0;
-        // The MonitorNodeForceSum3 sum the rows appliedLoad, singlePointConstrForce and multiPointConstrForce of the
+        // The MonitorNodeForceSum sum the rows appliedLoad, singlePointConstrForce and multiPointConstrForce of the
         // grid point forces with the element rows.
         const output::MonitorNodalLoads nodal{
             applied, spcForces.span(), hasMset ? std::span<const double>(mpcForces.span()) : std::span<const double>()};
@@ -703,7 +703,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                       : stiffnessRecovery.gridPointForces(subcase, nodal, request, recoveryBudget, cancellation));
         }
     };
-    // The loads of each MonitorNodeForceSum3 under one part of the trimmed loads alone: the loads P (g set; empty:
+    // The loads of each MonitorNodeForceSum under one part of the trimmed loads alone: the loads P (g set; empty:
     // none) and the support accelerations a (r; empty: none) on the structure held at its supports,
     // u = K_ll⁻¹·(P − M·D_r·a), the loads acting at the grid points P − M·D_r·a and the constraint forces of u. The
     // full path only: the condensed one solves loads at its interface points, not those inside its units.
@@ -794,7 +794,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
 
     // The condensed path: the units of the plan condensed once for every constraint set, with
     // their six inertial patterns when a set has supports (the inertial loads of the trim are rigid-body accelerations,
-    // CondensedStructure), the units whose outputs are asked for and those of the elements of a MonitorNodeForceSum3
+    // CondensedStructure), the units whose outputs are asked for and those of the elements of a MonitorNodeForceSum
     // recovered.
     kept->plan = m_options.condensation;
     std::unique_ptr<assembly::LoadVectorBuilder>& loadBuilder = kept->loadBuilder;
@@ -2114,12 +2114,12 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                                               ? point.displacementsOf(motion)
                                                               : point.displacementsOf(result.displacements.span()));
             }
-            // The contributions of the MonitorNodeForceSum3 on the full path (freeBodyLoadsOf).
+            // The contributions of the MonitorNodeForceSum on the full path (freeBodyLoadsOf).
             const bool givesFreeBodies = !monitors3.empty() && !condensed;
             if (!monitors3.empty() && condensed)
                 sink.report(subcaseProblem(
                     subcases[s].label, base::Severity::Information, "trim-free-body-contributions",
-                    "the loads of the MonitorNodeForceSum3 are given in the trimmed state only, not per contribution "
+                    "the loads of the MonitorNodeForceSum are given in the trimmed state only, not per contribution "
                     "(rigid air, elastic restrained, inertial, applied): the condensed path does not solve the loads "
                     "inside its units apart"));
             if (!monitors.empty() || givesFreeBodies)
@@ -2244,7 +2244,7 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
                                           : structuralLoadsOf(appliedForces);
                 for (std::size_t dof = 0; dof < rigidApplied.size(); ++dof)
                     restrainedApplied[dof] += rigidApplied[dof];
-                // Each MonitorNodeForceSum3 under each part of the trimmed loads alone, by superposition: the rigid
+                // Each MonitorNodeForceSum under each part of the trimmed loads alone, by superposition: the rigid
                 // air, the elastic restrained air, the inertia (the mass times the acceleration, as a load: the
                 // response to the support accelerations −ü_r), the applied loads; the restrained applied is what
                 // the trimmed state has beyond the elastic air and the inertial loads (it holds the restrained

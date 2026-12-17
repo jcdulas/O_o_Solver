@@ -132,8 +132,8 @@ constexpr std::array<ItemColumn, 16> SHEAR_PANEL_FORCE_ITEMS{{{2, "force41"},
                                                               {16, "kickForce4"},
                                                               {17, "shear41"}}};
 
-// SpringDofProperty to SpringScalarInline (the last has no strain: it has no stress coefficient) and Bushing (the
-// stresses and strains share their column names).
+// SpringDof, SpringDofInline, SpringScalar, SpringScalarInline (the last has no strain: it has no stress coefficient)
+// and Bushing (the stresses and strains share their column names).
 constexpr std::array<ItemColumn, 1> SPRING_STRESS_ITEMS{{{2, "springStress"}}};
 constexpr std::array<ItemColumn, 1> SPRING_STRAIN_ITEMS{{{2, "springStrain"}}};
 constexpr std::array<ItemColumn, 1> SPRING_FORCE_ITEMS{{{2, "springForce"}}};
@@ -213,8 +213,7 @@ Family familyOf(std::string_view card)
         return Family::ShellCornerFormat;
     if (card == "ShearPanel4")
         return Family::ShearPanel4;
-    if (card == "SpringDofProperty" || card == "SpringDofInline" || card == "SpringScalarProperty" ||
-        card == "SpringScalarInline")
+    if (card == "SpringDof" || card == "SpringDofInline" || card == "SpringScalar" || card == "SpringScalarInline")
         return Family::Spring;
     if (card == "Bushing")
         return Family::Bushing;
@@ -450,7 +449,7 @@ std::variant<ItemLocation, std::string> locateItem(ResponseType type, std::strin
         break;
     }
     return base::concatenate({"expected an element whose ", responseTypeName(type),
-                              " items O_o_Solver maps (rods, Bar2, Beam2, shells, ShearPanel4, SpringDofProperty to "
+                              " items O_o_Solver maps (rods, Bar2, Beam2, shells, ShearPanel4, SpringDof to "
                               "SpringScalarInline, Bushing, Bushing1D, Fastener and Gap2), found a ",
                               card, "; constrain a supported element, or its results through an equation response"});
 }

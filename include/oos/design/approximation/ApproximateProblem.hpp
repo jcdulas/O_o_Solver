@@ -55,8 +55,8 @@ struct ApproximationProperty
     bool isLinear = true;
 };
 
-// How an eigenvalue response is approximated (the ATTB field of DesignResp1): by the Rayleigh quotient of its strain
-// and kinetic energies (EIGN, FREQ: ATTB blank, the default form), or by a kind of its own (ATTB 1 direct, 2
+// How an eigenvalue response is approximated (the ATTB field of DesignRespStructural): by the Rayleigh quotient of its
+// strain and kinetic energies (EIGN, FREQ: ATTB blank, the default form), or by a kind of its own (ATTB 1 direct, 2
 // inverse under APRCOD = 1). The Rayleigh quotient approximation (Canfield, AIAA J. 28(6), 1990):
 //     λ̃(x) = (λ0 + ∇U·(x − x0)) / (1 + ∇T·(x − x0)),
 // U = φᵀ·K·φ and T = φᵀ·M·φ linearised at fixed φ (M-normalised: T0 = 1), exact at x0 with dλ/dx = ∇U − λ0·∇T; a FREQ

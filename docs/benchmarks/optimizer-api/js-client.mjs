@@ -18,7 +18,7 @@ for (const file of process.argv.slice(2).filter(arg => arg !== "--vjp")) {
   if (measureVjp) {
     // Load all nodal displacements, then request only the derivative of volume.
     const nodes = cards.filter(row => row[0] === "Node").map(row => row[1]);
-    deck.addCard({type: "DesignResp1", fields: [12, "ALLUX", "Displacement", null, null, 1, null, ...nodes]});
+    deck.addCard({type: "DesignRespStructural", fields: [12, "ALLUX", "Displacement", null, null, 1, null, ...nodes]});
     deck.applyDefaults();
     const problem = solver.optimizationFromReader(oor, deck);
     const point = problem.evaluate();

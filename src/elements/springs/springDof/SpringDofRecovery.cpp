@@ -1,22 +1,22 @@
 #include "oos/elements/core/LinearRowRecovery.hpp"
 #include "oos/elements/springs/SpringFieldDerivatives.hpp"
-#include "oos/elements/springs/springDofProperty/SpringDofPropertyElement.hpp"
+#include "oos/elements/springs/springDof/SpringDofElement.hpp"
 
 #include <array>
 
 namespace oos::elements
 {
 
-// Output columns of the O_o_Model data contract (forces.springDofProperty: spring_force; stress.springDofProperty:
+// Output columns of the O_o_Model data contract (forces.springDof: spring_force; stress.springDof:
 // spring_stress).
-std::vector<std::string> SpringDofPropertyElement::outputColumns(ElementOutput output) const
+std::vector<std::string> SpringDofElement::outputColumns(ElementOutput output) const
 {
     return springOutputColumns(output);
 }
 
-// SpringDofProperty, SpringProp: force f = K (u1 − u2), stress S · f, strain S · (u1 − u2).
-void SpringDofPropertyElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
-                                       const NodalDisplacements& displacements, ElementResultBlock& block) const
+// SpringDof, SpringProp: force f = K (u1 − u2), stress S · f, strain S · (u1 − u2).
+void SpringDofElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
+                               const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
     requireOutput(output);
     block.reset(outputColumns(output));
@@ -31,13 +31,13 @@ void SpringDofPropertyElement::recover(const ElementBatchView& view, ElementRang
     }
 }
 
-std::vector<ColumnForm> SpringDofPropertyElement::outputColumnForms(ElementOutput output) const
+std::vector<ColumnForm> SpringDofElement::outputColumnForms(ElementOutput output) const
 {
     return linearColumnForms(outputColumns(output).size());
 }
 
-bool SpringDofPropertyElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
-                                              RecoverySlopes& slopes) const
+bool SpringDofElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
+                                      RecoverySlopes& slopes) const
 {
     const std::array<RecoveryOutput, 1> outputs{RecoveryOutput::of(output)};
     return recoverySlopesOfOutputs(view, row, outputs, std::span<RecoverySlopes>(&slopes, 1));
@@ -45,9 +45,9 @@ bool SpringDofPropertyElement::recoverySlopes(const ElementBatchView& view, std:
 
 // The spring resolved once for every output: f = K·Σ_d s_d·u_d, the stress S·f and the strain S·Σ_d s_d·u_d, their
 // slopes K·s_d, S·K·s_d and S·s_d.
-bool SpringDofPropertyElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
-                                                       std::span<const RecoveryOutput> outputs,
-                                                       std::span<RecoverySlopes> slopes) const
+bool SpringDofElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
+                                               std::span<const RecoveryOutput> outputs,
+                                               std::span<RecoverySlopes> slopes) const
 {
     for (const RecoveryOutput& output : outputs)
         if (!output.isLayer)
@@ -68,14 +68,14 @@ bool SpringDofPropertyElement::recoverySlopesOfOutputs(const ElementBatchView& v
         });
 }
 
-std::size_t SpringDofPropertyElement::vectorisedRecoveryMinCases(ElementOutput output) const
+std::size_t SpringDofElement::vectorisedRecoveryMinCases(ElementOutput output) const
 {
     return outputColumns(output).empty() ? 0 : SPRING_VECTORISED_RECOVERY_MIN_CASES;
 }
 
 // Every column Linear: nothing to complete.
-void SpringDofPropertyElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
-                                                     std::span<ElementResultBlock> /*blocks*/) const
+void SpringDofElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
+                                             std::span<ElementResultBlock> /*blocks*/) const
 {
     requireOutput(output);
 }

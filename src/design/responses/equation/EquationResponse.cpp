@@ -21,12 +21,12 @@ namespace
 {
 
 constexpr std::size_t NO_INDEX = std::numeric_limits<std::size_t>::max();
-// DesignResp2: the component Cm of a DNODE is 1 to 3 (a coordinate of the grid point).
+// DesignRespCombined: the component Cm of a DNODE is 1 to 3 (a coordinate of the grid point).
 constexpr std::int32_t LAST_COORDINATE = 3;
 
 bool isResponse(ArgumentKind kind)
 {
-    return kind == ArgumentKind::DesignResp1 || kind == ArgumentKind::DesignResp2;
+    return kind == ArgumentKind::DesignRespStructural || kind == ArgumentKind::DesignRespCombined;
 }
 
 std::string lowerCase(std::string_view text)
@@ -160,10 +160,10 @@ EquationResponse::EquationResponse(EquationResponseDefinition definition, const 
             if (found == grids.end() || argument.component < 1 || argument.component > LAST_COORDINATE)
             {
                 report(design_code::MISSING_RESPONSE_TARGET, field,
-                       base::concatenate({"expected a grid point of the model and a coordinate 1 to 3 (DesignResp2 "
-                                          "DNODE), found grid point ",
-                                          std::to_string(argument.id), " component ",
-                                          std::to_string(argument.component)}));
+                       base::concatenate(
+                           {"expected a grid point of the model and a coordinate 1 to 3 (DesignRespCombined "
+                            "DNODE), found grid point ",
+                            std::to_string(argument.id), " component ", std::to_string(argument.component)}));
                 break;
             }
             const auto row = static_cast<std::int64_t>(found - grids.begin());
@@ -177,8 +177,8 @@ EquationResponse::EquationResponse(EquationResponseDefinition definition, const 
                         m_coordinateShapes.back().emplace_back(b, move.move[component]);
             break;
         }
-        case ArgumentKind::DesignResp1:
-        case ArgumentKind::DesignResp2:
+        case ArgumentKind::DesignRespStructural:
+        case ArgumentKind::DesignRespCombined:
             break; // resolved by DesignResponses, which knows every response
         default:
         {
@@ -299,7 +299,7 @@ EquationResponse::Gathered EquationResponse::gatherBySubcase(std::span<const std
         gathered.labels.emplace_back(subcase, 0);
     const std::size_t items = subcases.size();
     // The arguments, as batch arguments: one per argument (an Expression, a named argument of the caller) or one per
-    // kind (a deck DesignResp3), each holding `items` rows.
+    // kind (a deck DesignRespUserRoutine), each holding `items` rows.
     const bool byKind = m_definition.form == EquationForm::Callable &&
                         std::any_of(m_definition.arguments.begin(), m_definition.arguments.end(),
                                     [](const ResponseArgument& argument) { return argument.name.empty(); });
@@ -438,10 +438,11 @@ BatchResult EquationResponse::compute(const Gathered& gathered, const CallableRe
     {
         BatchCallable* callable = callableIn(callables);
         if (callable == nullptr)
-            throw base::OptimisationError(base::concatenate(
-                {name(), ": expected the callable '", m_definition.callable,
-                 "' to be registered, found none; register it (register_dresp3 for a deck DesignResp3, function= for a "
-                 "caller's equation)"}));
+            throw base::OptimisationError(
+                base::concatenate({name(), ": expected the callable '", m_definition.callable,
+                                   "' to be registered, found none; register it (register_dresp3 for a deck "
+                                   "DesignRespUserRoutine, function= for a "
+                                   "caller's equation)"}));
         if (withPartials && !callable->hasGradient())
             throw base::OptimisationError(base::concatenate(
                 {name(), ": its gradients need the partial derivatives of the callable '", m_definition.callable,
@@ -459,7 +460,7 @@ BatchResult EquationResponse::compute(const Gathered& gathered, const CallableRe
             base::concatenate({name(), ": expected ", std::to_string(m_evaluator->freeArguments().size()),
                                " argument values for the header of DesignEquation ",
                                std::to_string(m_definition.equationId), ", found ", std::to_string(width),
-                               " (a DesignResp1 argument gives one value per item); match the "
+                               " (a DesignRespStructural argument gives one value per item); match the "
                                "arguments to the equation"}));
     std::vector<double> points(items * width);
     for (std::size_t i = 0; i < items; ++i)

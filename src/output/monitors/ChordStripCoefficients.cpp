@@ -44,7 +44,7 @@ ChordStripCoefficients::ChordStripCoefficients(const ChordCoefficientsDefinition
         if (!found)
             throw base::SolverError(base::concatenate(
                 {"MonitorChordNormalCoeffs ", definition.name, ": its panels have the box ", std::to_string(id),
-                 ", which no AeroLiftingPanel1 of the model has; correct the panel IDs of the card"}));
+                 ", which no AeroLiftingPanel of the model has; correct the panel IDs of the card"}));
         if (*found < boxes.liftingCount())
             positions.push_back(*found);
     }

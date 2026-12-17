@@ -139,13 +139,13 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
             builder.addMethodTable(name, "id", card(name));
     // the material cards the elements read field by field, and the temperature-dependent materials with their tables
     for (const char* name : {"IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature",
-                             "TableMaterial1", "TableMaterial2", "TableMaterial3", "TableMaterial4"})
+                             "TableMaterial", "TableMaterialShifted", "TableMaterialScaled", "TableMaterialPolynomial"})
         if (has(name))
             builder.addMaterialCardTable(name, card(name));
     for (const std::string name :
-         {"PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad", "PointMomentLoad1",
-          "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad", "ShellPressureLoad",
-          "FacePressureLoad", "AxisymTractionLoad", "LoadCombination"})
+         {"PointForceLoad", "PointForceLoadAlongLine", "PointForceLoadNormal", "PointMomentLoad",
+          "PointMomentLoadAlongLine", "PointMomentLoadNormal", "ScalarPointLoad", "PointsPressureLoad",
+          "BeamDistributedLoad", "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad", "LoadCombination"})
     {
         if (!has(name.c_str()))
             continue;
@@ -169,7 +169,7 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
     query("loadCombinationsTable", R"({"columns":["load","scale","loadSet","factor","combinedFactor"]})");
     query("sectionsTable", R"({"types":["BarShapeProp","BeamShapeProp"]})");
     query("dofSetsTable", R"({"cards":["FreeBodySupport","FreeBodySupportSet"]})");
-    if (has("ContactTable") || has("ContactTable1") || has("ContactPair") || has("ContactSet") ||
+    if (has("ContactTable") || has("ContactPairList") || has("ContactPair") || has("ContactSet") ||
         has("ContactSetUnion") || has("ContactSlideline"))
     {
         query("contactNodePairs", R"({"rule":"components"})");
@@ -186,22 +186,22 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
         query("spiders");
         query("connectionSharing");
     }
-    if (has("AeroLiftingPanel1") || has("AeroBody2") || has("AeroMachBoxPanel3") || has("AeroStripPanel4") ||
-        has("AeroPistonPanel5"))
+    if (has("AeroLiftingPanel") || has("AeroBody") || has("AeroMachBoxPanel") || has("AeroStripPanel") ||
+        has("AeroPistonPanel"))
     {
         for (const char* name : {"aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
                                  "aeroTrimCasesTable", "splinesTable", "splineNodes"})
             query(name);
         for (const char* name :
-             {"AeroBeamSpline2",    "AeroBeamSpline5",     "AeroBoxList",        "AeroRigidTrimVariable",
-              "AeroController",     "AeroTrimLink",        "AeroDivergence",     "AeroControlSchedule",
-              "AeroFactorList",     "AeroDownwash",        "AeroPressureVector", "AeroForceVector",
-              "AeroControlVector",  "AeroSplineEquation3", "AeroRigidSpline",    "AeroSurfaceSpline1",
-              "AeroSurfaceSpline4", "AeroBodyProp2",       "TableDynamic1",      "ComplexEigenMethod"})
+             {"AeroBeamSpline",           "AeroBeamSplineBoxList", "AeroBoxList",        "AeroRigidTrimVariable",
+              "AeroController",           "AeroTrimLink",          "AeroDivergence",     "AeroControlSchedule",
+              "AeroFactorList",           "AeroDownwash",          "AeroPressureVector", "AeroForceVector",
+              "AeroControlVector",        "AeroSplineEquation",    "AeroRigidSpline",    "AeroSurfaceSpline",
+              "AeroSurfaceSplineBoxList", "AeroBodyProp",          "TableDynamic",       "ComplexEigenMethod"})
             if (has(name))
                 builder.addAeroCardTable(name, ModelInput::aeroCardIdColumn(name), card(name));
         // The monitor points the model declares, with what each one sums or follows resolved.
-        if (has("MonitorIntegratedLoad1") || has("MonitorNodeForceSum3") || has("MonitorDisplacement") ||
+        if (has("MonitorIntegratedLoad") || has("MonitorNodeForceSum") || has("MonitorDisplacement") ||
             has("MonitorChordNormalCoeffs"))
             query("aeroMonitorPointsTable");
         // The direct matrix input of a trim: the matrices, then their terms.

@@ -35,9 +35,9 @@ function deckOf(caseLines, bulk) {
 // The aerodynamic model of both wings: one panel of the planform, 4 boxes along the span and 4 along the chord, the
 // angle of attack as its trim variable (fixed: the structure is held by its constraints).
 function aerodynamics(splineNodes, dynamicPressure, mach = MACH) {
-  return [`AeroStaticParams;;;${CHORD}.;${SPAN}.;${AREA}.`, "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;4;4;;;1;0.;0.;0.;${CHORD}.;0.;${SPAN}.;0.;${CHORD}.`,
-    `IdListSet1;50;${splineNodes.join(";")}`, "AeroSurfaceSpline1;60;100;100;115;50",
+  return [`AeroStaticParams;;;${CHORD}.;${SPAN}.;${AREA}.`, "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;4;4;;;1;0.;0.;0.;${CHORD}.;0.;${SPAN}.;0.;${CHORD}.`,
+    `IdList;50;${splineNodes.join(";")}`, "AeroSurfaceSpline;60;100;100;115;50",
     "AeroRigidTrimVariable;70;AngleOfAttack", `AeroTrim;5;${mach};${dynamicPressure};AngleOfAttack;0.05`];
 }
 

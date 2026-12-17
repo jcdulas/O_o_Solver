@@ -97,8 +97,8 @@ function rodPairDeck() {
     `RodProp;2;1;${real(PAIR.area)}`, `IsoMat;1;${real(PAIR.young)};;0.3;${real(PAIR.density)}`,
     "SinglePointConstrList;1;123456;1;3", "SinglePointConstrList;1;3456;2", "LanczosEigenMethod;3;;;2",
     `DesignVar;1;AREA1;${real(PAIR.area)};1.;4.`, `DesignVar;2;AREA2;${real(PAIR.area)};1.;4.`,
-    `DesignVar;3;MODULUS;${real(PAIR.young)};500.;2000.`, "DesignPropRelation1;1;RodProp;1;area;;;;1;1.",
-    "DesignPropRelation1;2;RodProp;2;area;;;;2;1.", "DesignMatRelation1;3;IsoMat;1;youngsModulus;;;;3;1."]);
+    `DesignVar;3;MODULUS;${real(PAIR.young)};500.;2000.`, "DesignPropRelationLinear;1;RodProp;1;area;;;;1;1.",
+    "DesignPropRelationLinear;2;RodProp;2;area;;;;2;1.", "DesignMatRelationLinear;3;IsoMat;1;youngsModulus;;;;3;1."]);
 }
 
 // Responses 31 and 32: the first and the second root; 41 and 42: their frequencies.
@@ -249,8 +249,8 @@ function laminateRecords(parameters) {
     `Node;6;;${real(length)};${real(width)};0.`, "ShellQuad4;1;1;1;2;5;4", "ShellQuad4;2;1;2;3;6;5",
     `CompProp;1;;;;;;;;${plies}`, LAMINA, "SinglePointConstrList;1;123456;1;4", "LanczosEigenMethod;3;;;1",
     `DesignVar;1;OUTER;${real(ply)};2.;8.`, `DesignVar;2;INNER;${real(ply)};2.;8.`,
-    "DesignPropRelation1;1;CompProp;1;plyThickness(1);;;;1;1.", "DesignPropRelation1;2;CompProp;1;plyThickness(4);;;;1;1.",
-    "DesignPropRelation1;3;CompProp;1;plyThickness(2);;;;2;1.", "DesignPropRelation1;4;CompProp;1;plyThickness(3);;;;2;1."];
+    "DesignPropRelationLinear;1;CompProp;1;plyThickness(1);;;;1;1.", "DesignPropRelationLinear;2;CompProp;1;plyThickness(4);;;;1;1.",
+    "DesignPropRelationLinear;3;CompProp;1;plyThickness(2);;;;2;1.", "DesignPropRelationLinear;4;CompProp;1;plyThickness(3);;;;2;1."];
 }
 
 // The counters of the gradients at x: how many element derivatives were closed forms, how many were differenced.

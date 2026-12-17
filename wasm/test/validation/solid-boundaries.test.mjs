@@ -144,7 +144,7 @@ function bearing(card, { cylindrical = false } = {}) {
   const legs = tube.at((x) => Math.abs(Math.hypot(x[0], x[1]) - 10) < 1e-6 && x[2] < 20.1);
   const reference = tube.points.length + 1, count = tube.elements.length;
   const records = recordsOf(tube).map((r) => (cylindrical && r.startsWith("Node;") ? `${r};7` : r));
-  return { tube, reference, records: [...records, "CylindricalFrame2;7;;0.;0.;0.;0.;0.;1.;1.;0.;0.",
+  return { tube, reference, records: [...records, "CylindricalFrameByPoints;7;;0.;0.;0.;0.;0.;1.;1.;0.;0.",
     "Parameter;ShellNormalAngle;46.", `Node;${reference};;0.;0.;-5.`,
     `RigidInterpolation;${count + 1};${reference};123456;1;1.;123;${legs.length};${legs.join(";")}`,
     `SinglePointConstrList;1;123;${tube.at((x) => Math.abs(x[2] - 40) < 1e-9).join(";")}`,
@@ -230,7 +230,7 @@ test("the shape gradient of a moving RigidInterpolation on solids of MixedHybrid
     `RigidInterpolation;90;${reference};123456;1;1.;123;${grids.length};${grids.join(";")}`,
     `SinglePointConstrList;1;123;${mesh.at((x) => x[0] === 0).join(";")}`,
     `PointForceLoad;2;${reference};;1000.;0.3;1.;0.5`, "DesignVar;1;MOVE;0.;-0.1;0.1", move,
-    `DesignResp1;10;TIP;Displacement;;;2;;${reference}`];
+    `DesignRespStructural;10;TIP;Displacement;;;2;;${reference}`];
   for (const move of [`DesignNodeMove;1;${reference};0;1.;0.;1.;0.`, `DesignNodeMove;1;${corner};0;1.;0.;1.;0.`])
     withDeck(101, LOADED, records(move), (deck) => {
       const problem = solver.optimizationFromReader(oor, deck, {});

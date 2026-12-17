@@ -172,18 +172,35 @@ Deck pivotedWingDeck()
         corner(3, WING_CHORD, WING_SPAN),
         corner(4, 0, WING_SPAN),
         corner(10, WING_PIVOT, 0.5 * WING_SPAN),
-        {"RigidBodyStar", {integer(90), integer(10), integer(123456), integer(1), integer(2), integer(3), integer(4)},
-         {}, {}},
+        {"RigidBodyStar",
+         {integer(90), integer(10), integer(123456), integer(1), integer(2), integer(3), integer(4)},
+         {},
+         {}},
         {"SinglePointConstrList", {integer(1), integer(12346), integer(10)}, {}, {}},
         {"SpringDofInline", {integer(20), real(WING_SPRING), integer(10), integer(5)}, {}, {}},
         {"AeroStaticParams", {{}, {}, real(WING_CHORD), real(WING_SPAN), real(WING_CHORD * WING_SPAN)}, {}, {}},
-        {"AeroLiftingPanelProp1", {integer(10)}, {}, {}},
-        {"AeroLiftingPanel1",
-         {integer(100), integer(10), {}, integer(4), integer(4), {}, {}, integer(1), real(0), real(0), real(0),
-          real(WING_CHORD), real(0), real(WING_SPAN), real(0), real(WING_CHORD)},
-         {}, {}},
-        {"IdListSet1", {integer(50), integer(1), integer(2), integer(3), integer(4)}, {}, {}},
-        {"AeroSurfaceSpline1", {integer(60), integer(100), integer(100), integer(115), integer(50)}, {}, {}},
+        {"AeroLiftingPanelProp", {integer(10)}, {}, {}},
+        {"AeroLiftingPanel",
+         {integer(100),
+          integer(10),
+          {},
+          integer(4),
+          integer(4),
+          {},
+          {},
+          integer(1),
+          real(0),
+          real(0),
+          real(0),
+          real(WING_CHORD),
+          real(0),
+          real(WING_SPAN),
+          real(0),
+          real(WING_CHORD)},
+         {},
+         {}},
+        {"IdList", {integer(50), integer(1), integer(2), integer(3), integer(4)}, {}, {}},
+        {"AeroSurfaceSpline", {integer(60), integer(100), integer(100), integer(115), integer(50)}, {}, {}},
         {"AeroRigidTrimVariable", {integer(70), text("AngleOfAttack")}, {}, {}},
         {"AeroTrim", {integer(5), real(WING_TRIM_MACH), real(100), text("AngleOfAttack"), real(0.05)}, {}, {}},
         {"AeroDivergence", {integer(7), integer(2), real(0), real(WING_TRIM_MACH), real(0.6)}, {}, {}}};
@@ -208,11 +225,11 @@ Cards rodCards()
 Cards rodDesignCards()
 {
     return {{"DesignVar", {integer(1), text("AREA"), real(2), real(0.5), real(5)}, {}, {}},
-            {"DesignPropRelation1",
+            {"DesignPropRelationLinear",
              {integer(1), text("RodProp"), integer(1), text("area"), {}, {}, {}, integer(1), real(1)},
              {},
              {}},
-            {"DesignResp1",
+            {"DesignRespStructural",
              {integer(ROD_RESPONSE), text("TIP"), text("Displacement"), {}, {}, integer(1), {}, integer(ROD_FREE_NODE)},
              {},
              {}}};
@@ -222,27 +239,29 @@ Cards rodDesignCards()
 // the first mode as the response.
 Cards twoRodsCards()
 {
-    return {
-        {"Node", {integer(1), {}, real(0), real(0), real(0)}, {}, {}},
-        {"Node", {integer(2), {}, real(3), real(0), real(0)}, {}, {}},
-        {"Node", {integer(3), {}, real(0), real(1), real(0)}, {}, {}},
-        {"Node", {integer(4), {}, real(3), real(1), real(0)}, {}, {}},
-        {"Rod2", {integer(1), integer(1), integer(1), integer(2)}, {}, {}},
-        {"Rod2", {integer(2), integer(2), integer(3), integer(4)}, {}, {}},
-        {"RodProp", {integer(1), integer(1), real(2)}, {}, {}},
-        {"RodProp", {integer(2), integer(1), real(4)}, {}, {}},
-        {"IsoMat", {integer(1), real(1000), {}, real(0.3), real(0)}, {}, {}},
-        {"PointMassInertia", {integer(11), integer(2), {}, real(1)}, {}, {}},
-        {"PointMassInertia", {integer(12), integer(4), {}, real(1)}, {}, {}},
-        {"SinglePointConstrList", {integer(1), integer(123456), integer(1), integer(3)}, {}, {}},
-        {"SinglePointConstrList", {integer(1), integer(23456), integer(2), integer(4)}, {}, {}},
-        {"LanczosEigenMethod", {integer(10), {}, {}, integer(2)}, {}, {}},
-        {"DesignVar", {integer(1), text("AREA"), real(2), real(0.5), real(10)}, {}, {}},
-        {"DesignPropRelation1",
-         {integer(1), text("RodProp"), integer(1), text("area"), {}, {}, {}, integer(1), real(1)},
-         {},
-         {}},
-        {"DesignResp1", {integer(FIRST_MODE_RESPONSE), text("L1"), text("Eigenvalue"), {}, {}, integer(1)}, {}, {}}};
+    return {{"Node", {integer(1), {}, real(0), real(0), real(0)}, {}, {}},
+            {"Node", {integer(2), {}, real(3), real(0), real(0)}, {}, {}},
+            {"Node", {integer(3), {}, real(0), real(1), real(0)}, {}, {}},
+            {"Node", {integer(4), {}, real(3), real(1), real(0)}, {}, {}},
+            {"Rod2", {integer(1), integer(1), integer(1), integer(2)}, {}, {}},
+            {"Rod2", {integer(2), integer(2), integer(3), integer(4)}, {}, {}},
+            {"RodProp", {integer(1), integer(1), real(2)}, {}, {}},
+            {"RodProp", {integer(2), integer(1), real(4)}, {}, {}},
+            {"IsoMat", {integer(1), real(1000), {}, real(0.3), real(0)}, {}, {}},
+            {"PointMassInertia", {integer(11), integer(2), {}, real(1)}, {}, {}},
+            {"PointMassInertia", {integer(12), integer(4), {}, real(1)}, {}, {}},
+            {"SinglePointConstrList", {integer(1), integer(123456), integer(1), integer(3)}, {}, {}},
+            {"SinglePointConstrList", {integer(1), integer(23456), integer(2), integer(4)}, {}, {}},
+            {"LanczosEigenMethod", {integer(10), {}, {}, integer(2)}, {}, {}},
+            {"DesignVar", {integer(1), text("AREA"), real(2), real(0.5), real(10)}, {}, {}},
+            {"DesignPropRelationLinear",
+             {integer(1), text("RodProp"), integer(1), text("area"), {}, {}, {}, integer(1), real(1)},
+             {},
+             {}},
+            {"DesignRespStructural",
+             {integer(FIRST_MODE_RESPONSE), text("L1"), text("Eigenvalue"), {}, {}, integer(1)},
+             {},
+             {}}};
 }
 
 // A deck of normal modes with one subcase: the constraints of set 1, the eigenvalue method 10.
@@ -422,10 +441,23 @@ Cards joinedPlatesCards()
 Cards joinedPlatesDesignCards()
 {
     return {card("DesignVar", {integer(1), text("THICK"), real(0.1), real(0.02), real(1)}),
-            card("DesignPropRelation1", {integer(1), text("ShellProp"), integer(DESIGNED_PLATE), text("thickness"),
-                                         {}, {}, {}, integer(1), real(1)}),
-            card("DesignResp1", {integer(DEFLECTION_RESPONSE), text("TIP"), text("Displacement"), {}, {}, integer(3),
-                                 {}, integer(plateNode(PLATE_COUNT - 1, PLATE_CELLS, 0))})};
+            card("DesignPropRelationLinear", {integer(1),
+                                              text("ShellProp"),
+                                              integer(DESIGNED_PLATE),
+                                              text("thickness"),
+                                              {},
+                                              {},
+                                              {},
+                                              integer(1),
+                                              real(1)}),
+            card("DesignRespStructural", {integer(DEFLECTION_RESPONSE),
+                                          text("TIP"),
+                                          text("Displacement"),
+                                          {},
+                                          {},
+                                          integer(3),
+                                          {},
+                                          integer(plateNode(PLATE_COUNT - 1, PLATE_CELLS, 0))})};
 }
 
 // The patch z = h sin(x) sin(y) over a quarter period each way, clamped on its outline under a pressure, with the
@@ -971,7 +1003,7 @@ CHECK_CASE("bridge: prepareOptimization gives the tip displacement of the rod an
               });
 }
 
-CHECK_CASE("bridge: a DesignResp2 card with a function gives an aggregate of its responses and its derivative")
+CHECK_CASE("bridge: a DesignRespCombined card with a function gives an aggregate of its responses and its derivative")
 {
     reporting(runner,
               [&]
@@ -979,12 +1011,27 @@ CHECK_CASE("bridge: a DesignResp2 card with a function gives an aggregate of its
                   Cards cards = rodCards();
                   const Cards design = rodDesignCards();
                   cards.insert(cards.end(), design.begin(), design.end());
-                  cards.push_back(card("DesignResp1", {integer(ROD_SECOND_RESPONSE), text("TIP2"), text("Displacement"),
-                                                       {}, {}, integer(1), {}, integer(ROD_FREE_NODE)}));
-                  cards.push_back(card("DesignResp2",
-                                       {integer(ROD_AGGREGATE), text("KSTIP"), {}, text("KreisselmeierSteinhauser"), {},
-                                        {}, real(AGGREGATE_PARAMETER), real(AGGREGATE_SCALE), {}, text("DesignResp1"),
-                                        integer(2), integer(ROD_RESPONSE), integer(ROD_SECOND_RESPONSE)}));
+                  cards.push_back(card("DesignRespStructural", {integer(ROD_SECOND_RESPONSE),
+                                                                text("TIP2"),
+                                                                text("Displacement"),
+                                                                {},
+                                                                {},
+                                                                integer(1),
+                                                                {},
+                                                                integer(ROD_FREE_NODE)}));
+                  cards.push_back(card("DesignRespCombined", {integer(ROD_AGGREGATE),
+                                                              text("KSTIP"),
+                                                              {},
+                                                              text("KreisselmeierSteinhauser"),
+                                                              {},
+                                                              {},
+                                                              real(AGGREGATE_PARAMETER),
+                                                              real(AGGREGATE_SCALE),
+                                                              {},
+                                                              text("DesignRespStructural"),
+                                                              integer(2),
+                                                              integer(ROD_RESPONSE),
+                                                              integer(ROD_SECOND_RESPONSE)}));
                   const auto problem = oos::api::prepareOptimization(staticsDeck(cards));
                   const auto point = problem->evaluate(problem->problem().initialValues());
                   oos::design::GradientOptions wanted;

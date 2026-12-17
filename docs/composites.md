@@ -334,12 +334,12 @@ the bond index above ply 1 and the strength ratio of ply 2.
 ```text
 # One variable: the thickness of the two outer 0-degree plies (plies 1 and 4 of the card).
 DesignVar;1;OUTERPLY;0.25;0.1;0.5
-DesignPropRelation1;1;CompProp;1;plyThickness(1);;;;1;1.
-DesignPropRelation1;2;CompProp;1;plyThickness(4);;;;1;1.
+DesignPropRelationLinear;1;CompProp;1;plyThickness(1);;;;1;1.
+DesignPropRelationLinear;2;CompProp;1;plyThickness(4);;;;1;1.
 # Item 5 of ply 2: its failure index; item 7 of ply 1: the bond index above it; item 5 of a strength ratio.
-DesignResp1;20;PLYFI;CompositeFailure;CompProp;;5;2;1
-DesignResp1;21;BONDFI;CompositeFailure;Elements;;7;1;1
-DesignResp1;22;PLYSR;CompositeStrengthRatio;CompProp;;5;2;1
+DesignRespStructural;20;PLYFI;CompositeFailure;CompProp;;5;2;1
+DesignRespStructural;21;BONDFI;CompositeFailure;Elements;;7;1;1
+DesignRespStructural;22;PLYSR;CompositeStrengthRatio;CompProp;;5;2;1
 ```
 
 | Response | Value | Derivative |

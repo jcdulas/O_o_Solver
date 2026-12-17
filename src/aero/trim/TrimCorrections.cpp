@@ -32,11 +32,11 @@ constexpr std::string_view DIRECT_MATRIX_CARD = "DirectMatrix";
 constexpr std::string_view DIRECT_MATRIX_AERO_J_CARD = "DirectMatrixAeroJ";
 constexpr std::string_view DIRECT_MATRIX_AERO_J_INTERFERENCE_CARD = "DirectMatrixAeroJInterference";
 constexpr std::string_view DIRECT_MATRIX_AERO_K_CARD = "DirectMatrixAeroK";
-// On a DirectMatrixAeroJ, an AeroLiftingPanel1 box is a point of the js set with the component 3 (its normal motion),
+// On a DirectMatrixAeroJ, an AeroLiftingPanel box is a point of the js set with the component 3 (its normal motion),
 // as is a slender element of a body that moves along z; one that moves along y has the component 2.
 constexpr std::int32_t BOX_COMPONENT = 3;
 constexpr std::int32_t SIDE_BOX_COMPONENT = 2;
-// The k set of an AeroLiftingPanel1 box: its normal force and its pitching moment (T3 and R5 of the box's aerodynamic
+// The k set of an AeroLiftingPanel box: its normal force and its pitching moment (T3 and R5 of the box's aerodynamic
 // grid point).
 constexpr std::size_t K_SET_ROWS_PER_BOX = 2;
 // The weight of an identity AeroWeightingMatrix: 1 exactly (the deck gives 1.0; any other value is a weighting).
@@ -95,14 +95,14 @@ void checkVector(const MatrixShape& matrix)
     if (matrix.card == DIRECT_MATRIX_AERO_J_INTERFERENCE_CARD)
         throw base::UnsupportedCardError(base::concatenate(
             {labelOf(matrix),
-             ": the direct matrix input of the interference elements of aerodynamic bodies (AeroBody2) by their IDs "
+             ": the direct matrix input of the interference elements of aerodynamic bodies (AeroBody) by their IDs "
              "is not supported by this version; give the matrix as a DirectMatrix of the j set (the boxes, the "
              "slender elements, then the interference elements, in their order) or a DirectMatrixAeroJ of the "
              "boxes and slender elements"}));
     if (matrix.card != DIRECT_MATRIX_CARD && matrix.card != DIRECT_MATRIX_AERO_J_CARD)
         throw base::UnsupportedCardError(base::concatenate(
             {labelOf(matrix),
-             ": expected a DirectMatrix of the j set or a DirectMatrixAeroJ of the AeroLiftingPanel1 boxes for ",
+             ": expected a DirectMatrix of the j set or a DirectMatrixAeroJ of the AeroLiftingPanel boxes for ",
              matrix.role, ", found a ", matrix.card, "; give it as a DirectMatrix or a DirectMatrixAeroJ"}));
     if (matrix.isComplex)
         throw base::SolverError(
@@ -126,7 +126,7 @@ std::size_t jsSetPlaceOf(const MatrixShape& matrix, const AeroBoxes& boxes, std:
     if (places.empty() || boxes.isInterferenceDof(places.front()))
         throw base::SolverError(base::concatenate(
             {labelOf(matrix), ": a term on the point ", std::to_string(id),
-             ", which is no AeroLiftingPanel1 box nor slender element of an AeroBody2 of the model; give the terms on "
+             ", which is no AeroLiftingPanel box nor slender element of an AeroBody of the model; give the terms on "
              "the IDs of the boxes and of the slender elements (an interference element by a DirectMatrix of the j "
              "set)"}));
     for (const std::size_t place : places)
@@ -150,8 +150,8 @@ void readVector(const MatrixShape& matrix, const base::ContractReader* terms, co
     if (matrix.card == DIRECT_MATRIX_CARD && matrix.rowCount != static_cast<std::int64_t>(boxes.size()))
         throw base::SolverError(base::concatenate(
             {labelOf(matrix), ": expected one row per box of the j set (", std::to_string(boxes.size()),
-             ": the AeroLiftingPanel1 boxes in the order of the panels and their boxes, then the slender and the "
-             "interference elements of the AeroBody2 bodies), found ",
+             ": the AeroLiftingPanel boxes in the order of the panels and their boxes, then the slender and the "
+             "interference elements of the AeroBody bodies), found ",
              std::to_string(matrix.rowCount), " rows; give a row for every box, or a DirectMatrixAeroJ by box ID"}));
     if (found.rows.empty())
         return;
@@ -187,7 +187,7 @@ std::size_t kSetPlaceOf(const MatrixShape& matrix, const AeroBoxes& boxes, std::
     if (places.empty() || boxes.isInterferenceDof(places.front()))
         throw base::SolverError(base::concatenate(
             {labelOf(matrix), ": a term on the point ", std::to_string(id),
-             ", which is no AeroLiftingPanel1 box nor slender element of an AeroBody2 of the model (an interference "
+             ", which is no AeroLiftingPanel box nor slender element of an AeroBody of the model (an interference "
              "element carries no load); give the terms on the IDs of the boxes and of the slender elements"}));
     const bool isAlongY = component == SIDE_FORCE_COMPONENT || component == SIDE_MOMENT_COMPONENT;
     const bool isMoment = component == MOMENT_COMPONENT || component == SIDE_MOMENT_COMPONENT;
@@ -415,7 +415,7 @@ void TrimCorrections::scaleOnBodies(const AeroBoxes& boxes, std::span<double> pr
         if (boxes.isInterferenceDof(j))
             throw base::SolverError(base::concatenate(
                 {source, ": a pressure coefficient is given on the interference element ", std::to_string(boxes[j].id),
-                 " of an AeroBody2, which carries no load (its doublets carry the effect of the lifting surfaces on "
+                 " of an AeroBody, which carries no load (its doublets carry the effect of the lifting surfaces on "
                  "the body); give it on the slender elements of the body"}));
         pressures[j] *= boxes.projectedAreaOf(j);
     }
@@ -460,7 +460,7 @@ TrimCorrections::TrimCorrections(const input::ModelSnapshot& snapshot, const Aer
                 {labelOf(matrix),
                  ": AeroPressureMatrix as a DirectMatrixAeroK of the k set is not read by this version (the pressure "
                  "correction acts on the j set of the boxes); give AeroPressureMatrix as a DirectMatrix of the j "
-                 "set or a DirectMatrixAeroJ of the AeroLiftingPanel1 boxes"}));
+                 "set or a DirectMatrixAeroJ of the AeroLiftingPanel boxes"}));
         if (matrix.role.empty())
             continue; // a matrix of another name: no solution of O_o_Solver reads it
         if (terms == nullptr)

@@ -113,8 +113,8 @@ SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::arr
         throw base::SolverError(
             base::concatenate({"a surface spline needs at least three structural points not on a line, found ",
                                std::to_string(n), n < POLYNOMIAL_TERMS ? "" : " on a line",
-                               "; add points off the line to its AeroSurfaceSpline1.nodeSetId, or use a beam "
-                               "spline (AeroBeamSpline2, AeroBeamSpline5)"}));
+                               "; add points off the line to its AeroSurfaceSpline.nodeSetId, or use a beam "
+                               "spline (AeroBeamSpline, AeroBeamSplineBoxList)"}));
     // [0 Rᵀ; R K + DZ I] [a; P] = [0; u], R the rows (1, x_j, y_j).
     const std::size_t order = n + POLYNOMIAL_TERMS;
     linalg::DenseMatrix system(budget, order, order, "surface spline system");
@@ -138,7 +138,7 @@ SurfaceSpline::Interpolation SurfaceSpline::interpolate(std::span<const std::arr
     if (factor.isSingular())
         throw base::SolverError(
             "the structural points of a surface spline are repeated (two at the same place): its "
-            "system is singular; remove the repeated points from its AeroSurfaceSpline1.nodeSetId");
+            "system is singular; remove the repeated points from its AeroSurfaceSpline.nodeSetId");
     // The coefficients for a unit displacement of each point: the columns of the inverse on [0; I].
     linalg::DenseMatrix coefficients(budget, order, n, "surface spline coefficients");
     for (std::size_t i = 0; i < n; ++i)

@@ -35,14 +35,14 @@ std::complex<double> fromAxisOf(base::Vec3 end, const AeroBox& box, const AeroBo
     const std::complex<double> fromAxis{end.y() - body.nose.y(), end.z() - body.nose.z()};
     if (EllipseImage::levelOf(halfWidth, halfHeight, fromAxis) < 1.0 - BodyInterference::ON_TUBE_RATIO)
         throw base::SolverError(base::concatenate(
-            {"AeroBody2 ", std::to_string(body.id), ": the box ", std::to_string(box.id),
+            {"AeroBody ", std::to_string(body.id), ": the box ", std::to_string(box.id),
              " of its interference group has an end of its quarter-chord line inside the interference tube of the "
              "body, at ",
              std::to_string(fromAxis.real()), " along y and ", std::to_string(fromAxis.imag()),
              " along z from its axis for a tube of half-width ", std::to_string(halfWidth), " and half-height ",
              std::to_string(halfHeight),
              " (the image of a vortex inside the tube would be outside it); start the lifting surface on the tube, "
-             "or bring the tube (AeroBodyProp2.width or its list of half-widths) down to it"}));
+             "or bring the tube (AeroBodyProp.width or its list of half-widths) down to it"}));
     return fromAxis;
 }
 
@@ -148,10 +148,10 @@ std::vector<TubePoint> BodyInterference::tubePointsOf(const AeroBody& body, cons
     }
     if (seen < SMALLEST_SEEN_SHARE * PI)
         throw base::SolverError(base::concatenate(
-            {"AeroBody2 ", std::to_string(body.id), ": the angles of its interference element ",
+            {"AeroBody ", std::to_string(body.id), ": the angles of its interference element ",
              std::to_string(dof.element + 1), " do not see the flow along ", dof.isAlongY ? "y" : "z",
              " (they are all on the ", dof.isAlongY ? "z" : "y",
-             " axis); give angles around the tube in the AeroFactorList of AeroBodyProp2.angleListId1 or "
+             " axis); give angles around the tube in the AeroFactorList of AeroBodyProp.angleListId1 or "
              "angleListId2"}));
     // A uniform crossflow ε gives v_n·(ds/dθ) = ε·a·sin θ along z, ε·b·cos θ along y.
     const double across = dof.isAlongY ? halfHeight : halfWidth;

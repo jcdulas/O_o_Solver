@@ -21,7 +21,8 @@ namespace oos::design
 // The tolerance of the check of each derived quantity against O_o_Model's value at the base positions: O_o_Model
 // evaluates the same formula of the format in double precision when it reads the model, so the two agree to a few units
 // of round-off (1e-15 relative); 1e-9 leaves room for another order of the operations and refuses any other rule (a
-// PointForceLoad2 whose G3 and G4 O_o_Model completes, a frame resolved otherwise), whose derivation would be wrong.
+// PointForceLoadNormal whose G3 and G4 O_o_Model completes, a frame resolved otherwise), whose derivation would be
+// wrong.
 inline constexpr double DERIVED_CHECK_TOLERANCE = 1.0e-9;
 
 // The directions and frames that O_o_Model computes from grid point positions when it reads the model, computed again
@@ -31,12 +32,13 @@ inline constexpr double DERIVED_CHECK_TOLERANCE = 1.0e-9;
 // analysis, the perturbations of the sensitivities and the distortion checks of the point all read it.
 //
 // What is derived again (each checked against O_o_Model's value at the base positions, DERIVED_CHECK_TOLERANCE):
-// - PointForceLoad1 and PointMomentLoad1 (the direction from G1 to G2): v = m·(G2 − G1)/|G2 − G1|;
-// - PointForceLoad2 and PointMomentLoad2 (the cross product of the vectors from G1 to G2 and from G3 to G4): v =
-// m·n/|n|,
+// - PointForceLoadAlongLine and PointMomentLoadAlongLine (the direction from G1 to G2): v = m·(G2 − G1)/|G2 − G1|;
+// - PointForceLoadNormal and PointMomentLoadNormal (the cross product of the vectors from G1 to G2 and from G3 to G4):
+// v = m·n/|n|,
 //   n = (G2 − G1) × (G4 − G3);
 //   m being the signed magnitude of the row (MAG times the LOAD factors), m = v₀·d₀ at the base positions;
-// - RectFrame1, CylindricalFrame1, SphericalFrame1 (A = G1 the origin, B = G2 on the z axis, C = G3 in the x-z plane):
+// - RectFrameByNodes, CylindricalFrameByNodes, SphericalFrameByNodes (A = G1 the origin, B = G2 on the z axis, C = G3
+// in the x-z plane):
 //   k = (B − A)/|B − A|, j = k × (C − A)/|k × (C − A)|, i = j × k;
 // - the systems defined in a moved system (a CORD2x whose RID is moved, at any depth): their definition points are
 //   written in RID, so they move rigidly with it: with A the matrix of the axes (columns i, j, k in the basic system),
@@ -89,8 +91,8 @@ public:
 
     enum class LoadForm : std::uint8_t
     {
-        TwoPoints,  // PointForceLoad1, PointMomentLoad1
-        FourPoints, // PointForceLoad2, PointMomentLoad2
+        TwoPoints,  // PointForceLoadAlongLine, PointMomentLoadAlongLine
+        FourPoints, // PointForceLoadNormal, PointMomentLoadNormal
         InFrame     // a vector given in a moved rectangular system
     };
 
@@ -121,8 +123,9 @@ public:
     [[nodiscard]] bool isEmpty() const noexcept { return m_frames.empty() && m_loads.empty(); }
     // The CIDs of the systems shape basis `basis` moves, increasing.
     [[nodiscard]] std::vector<std::int32_t> systemsMovedBy(std::size_t basis) const;
-    // Whether a basis changes a concentrated load (loadsTable: PointForceLoad1, PointForceLoad2, PointMomentLoad1,
-    // PointMomentLoad2, a FORCE or MOMENT with CID), whose load vectors the sensitivities must then difference.
+    // Whether a basis changes a concentrated load (loadsTable: PointForceLoadAlongLine, PointForceLoadNormal,
+    // PointMomentLoadAlongLine, PointMomentLoadNormal, a FORCE or MOMENT with CID), whose load vectors the
+    // sensitivities must then difference.
     [[nodiscard]] bool changesConcentratedLoads(std::size_t basis) const;
     // Whether a basis changes something every unit reads: a system (any element may name it) or an inertial load.
     [[nodiscard]] bool changesEveryUnit(std::size_t basis) const;

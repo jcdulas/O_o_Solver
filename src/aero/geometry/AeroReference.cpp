@@ -95,7 +95,7 @@ AeroReference AeroReference::read(const input::ModelSnapshot& snapshot)
                  "AeroStaticParams.referenceFrameId, found a cylindrical or spherical one "
                  "(AeroStaticParams.aeroFrameId ",
                  std::to_string(reference.aeroFrameId), ", AeroStaticParams.referenceFrameId ",
-                 std::to_string(reference.rigidBodyFrameId), "); use a RectFrame2"}));
+                 std::to_string(reference.rigidBodyFrameId), "); use a RectFrameByPoints"}));
     return reference;
 }
 

@@ -157,7 +157,7 @@ Model exports the effective selection in the `nonStructMass` column of `subcases
 inherited and each subcase can override them. An unselected set contributes nothing. `NonStructMassUnion`
 members are expanded by Model; their contributions are added once by the solver.
 
-The full static path includes selected `NonStructMass` and `NonStructMass1` values
+The full static path includes selected `NonStructMass` and `NonStructMassList` values
 in the mass matrix used by gravity, acceleration, rotational loads and inertia relief. The values add to the
 non-structural mass stored in element properties. `Parameter;WeightToMass` scales the assembled element mass.
 Line elements take a mass per length; shell and shear-panel elements take a mass per area. Subcases selecting
@@ -171,7 +171,7 @@ loads of the static preload, whose subcase selects it, and so in the load factor
 Unknown selected sets, missing targets, invalid values and incompatible target dimensions stop the run before
 solving. A card reaches the elements whose property card is the one it names: `NonStructMass;20;ShellProp;1;2.` does
 not reach the elements of `RodProp;1`, and is refused as a missing target (`nsm-unknown-target`) when no element has
-a `ShellProp;1`. Lumped set cards (`NonStructMassLumped`, `NonStructMassLumped1`) are still refused when selected:
+a `ShellProp;1`. Lumped set cards (`NonStructMassLumped`, `NonStructMassLumpedList`) are still refused when selected:
 their distribution is not implemented. A selected set is refused, naming the subcase, where its mass would be left
 out: on the condensed path of every analysis, in a static aeroelastic analysis (SOL 144), in an analysis with
 superelements, and in the buckling analysis of a design problem, whose derivatives do not form the mass of the set.

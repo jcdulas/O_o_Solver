@@ -113,15 +113,16 @@ std::vector<DesignRelation> readRelations(const ContractReader& table)
     {
         const auto r = static_cast<std::size_t>(row);
         const std::string card = cards[row];
-        const bool isLinear =
-            card == "DesignPropRelation1" || card == "DesignMatRelation1" || card == "DesignElemRelation1";
-        const bool isEquation =
-            card == "DesignPropRelation2" || card == "DesignMatRelation2" || card == "DesignElemRelation2";
+        const bool isLinear = card == "DesignPropRelationLinear" || card == "DesignMatRelationLinear" ||
+                              card == "DesignElemRelationLinear";
+        const bool isEquation = card == "DesignPropRelationEquation" || card == "DesignMatRelationEquation" ||
+                                card == "DesignElemRelationEquation";
         if (!isLinear && !isEquation)
             refuse(table, row,
-                   "expected a relationCard DesignPropRelation1, DesignPropRelation2, DesignMatRelation1, "
-                   "DesignMatRelation2, "
-                   "DesignElemRelation1 or DesignElemRelation2, "
+                   "expected a relationCard DesignPropRelationLinear, DesignPropRelationEquation, "
+                   "DesignMatRelationLinear, "
+                   "DesignMatRelationEquation, "
+                   "DesignElemRelationLinear or DesignElemRelationEquation, "
                    "found '" +
                        card + "'");
         const auto [found, isNew] = relationOf.emplace(std::make_pair(card, ids[r]), relations.size());

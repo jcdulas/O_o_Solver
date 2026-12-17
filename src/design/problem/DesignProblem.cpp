@@ -238,8 +238,9 @@ StaticDesignEvaluation DesignProblem::evaluateStatics(std::span<const double> x,
 
 bool DesignProblem::hasBucklingResponses() const
 {
-    return std::any_of(m_responses.parts().designResp1.begin(), m_responses.parts().designResp1.end(),
-                       [](const DesignResp1Definition& definition) {
+    return std::any_of(m_responses.parts().designRespStructural.begin(), m_responses.parts().designRespStructural.end(),
+                       [](const DesignRespStructuralDefinition& definition)
+                       {
                            return definition.type == ResponseType::BucklingFactor ||
                                   definition.type == ResponseType::BucklingDisplacement;
                        });
@@ -382,10 +383,11 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
                 if (unit.decision == reduction::UnitDecision::Condensed)
                     bucklingOptions.alsoRecoveredUnits.push_back(unit.unitId);
         }
-        for (const auto& definition : m_responses.parts().designResp1)
+        for (const auto& definition : m_responses.parts().designRespStructural)
             if (definition.type == ResponseType::BucklingDisplacement)
             {
-                m_responses.findDesignResp1(definition.id)->addRequiredOutputs(bucklingOptions.requiredOutputs);
+                m_responses.findDesignRespStructural(definition.id)
+                    ->addRequiredOutputs(bucklingOptions.requiredOutputs);
                 bucklingOptions.condensation.reset();
             }
         bucklingOptions.preloadOptions = statics.options;
@@ -429,10 +431,10 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
                     modesOptions.givenPreloads.emplace(subcase, kept.values.span());
         }
         condensedOptions(modesOptions);
-        for (const auto& definition : m_responses.parts().designResp1)
+        for (const auto& definition : m_responses.parts().designRespStructural)
             if (definition.mode && definition.type != ResponseType::BucklingDisplacement)
             {
-                m_responses.findDesignResp1(definition.id)->addRequiredOutputs(modesOptions.requiredOutputs);
+                m_responses.findDesignRespStructural(definition.id)->addRequiredOutputs(modesOptions.requiredOutputs);
                 // The bordered modal derivative uses the original pencil, including every interior DOF.
                 modesOptions.condensation.reset();
             }
@@ -598,7 +600,7 @@ void DesignProblem::trackModes(const StaticDesignEvaluation& analysis, const Res
                 return &request;
         return nullptr;
     };
-    for (const DesignResp1Definition& definition : m_responses.parts().designResp1)
+    for (const DesignRespStructuralDefinition& definition : m_responses.parts().designRespStructural)
     {
         if (!isEigenType(definition.type) && !definition.mode)
             continue;
@@ -645,7 +647,7 @@ void DesignProblem::trackModes(const StaticDesignEvaluation& analysis, const Res
                     base::Diagnostic warning;
                     warning.severity = base::Severity::Warning;
                     warning.code = "mode-tracking-uncertain";
-                    warning.card = "DesignResp1";
+                    warning.card = "DesignRespStructural";
                     warning.id = definition.id;
                     warning.field = "attributeA";
                     warning.message = base::concatenate(
@@ -704,9 +706,10 @@ DesignEvaluation DesignProblem::evaluateResponses(StaticDesignEvaluation analysi
             analysis.snapshot->hasTable(input::TableRole::Params) ? &analysis.snapshot->params() : nullptr;
         context.massFormulation = assembly::MassAssemblyOptions::fromParams(params, std::nullopt, ignored).formulation;
         // FRMASS: the snapshot at the initial design (a second overlay; built only when a response needs it).
-        const bool needsInitial = std::any_of(
-            m_responses.parts().designResp1.begin(), m_responses.parts().designResp1.end(),
-            [](const DesignResp1Definition& definition) { return definition.type == ResponseType::FractionalMass; });
+        const bool needsInitial = std::any_of(m_responses.parts().designRespStructural.begin(),
+                                              m_responses.parts().designRespStructural.end(),
+                                              [](const DesignRespStructuralDefinition& definition)
+                                              { return definition.type == ResponseType::FractionalMass; });
         std::shared_ptr<const input::ModelSnapshot> initial;
         if (needsInitial)
         {

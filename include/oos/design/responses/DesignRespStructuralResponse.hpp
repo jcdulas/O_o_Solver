@@ -20,10 +20,10 @@
 namespace oos::design
 {
 
-// One DesignResp1 resolved against a snapshot: its targets found, its item codes located in the
+// One DesignRespStructural resolved against a snapshot: its targets found, its item codes located in the
 // result tables, its subcase rules known; evaluate() reads its items for a subcase.
 //
-// Rules by type (the rules of the DesignResp1 entry):
+// Rules by type (the rules of the DesignRespStructural entry):
 // - WEIGHT: MO(ATTA, ATTB) of the grid point weight generator about PARAM WeightReferenceNode (the origin when it is
 //   not a grid point), ATTA and ATTB from 1 to 6, default 3; ATTi blank, ALL or 0 (the residual: O_o_Solver has no
 //   superelements yet). One global item.
@@ -39,8 +39,8 @@ namespace oos::design
 //   CompPropGlobal elements, attributeB the ply (default 1; several with the caller's plies= selector); one item per
 //   element and ply.
 // A positive integer attributeB on a displacement, stress, strain or force response selects a vibration mode. Caller
-// declarations can use DesignResp1Definition::mode directly, including for CompositeStress and CompositeStrain while
-// keeping attributeB as their ply selector.
+// declarations can use DesignRespStructuralDefinition::mode directly, including for CompositeStress and CompositeStrain
+// while keeping attributeB as their ply selector.
 //
 // The kinds of the optimisation aids (no ATTA, PTYPE nor ATTB):
 // - COMPLIANCE, MEANDISP: no ATTi; one item per subcase (SelfAdjointResponses: twice the external work of the
@@ -51,15 +51,16 @@ namespace oos::design
 // - ROTATION: ATTi the grid points (blank: every grid point), one item per grid point: |θ| in radians.
 //
 // The kinds of the sizing tools (no ATTA, PTYPE, ATTB nor ATTi):
-// - SECTLOAD: its sections (DesignResp1Definition::sections, checked against the model as the analysis checks them:
+// - SECTLOAD: its sections (DesignRespStructuralDefinition::sections, checked against the model as the analysis checks
+// them:
 //   output/sections/SectionLoads), one item per section and component of its family (componentName: that component
 //   only), entity the section ID, component its number from 1 (sectionComponents). The analysis computes them on the
 //   load basis (DesignResponses::sectionLoadRequest), the items read them (ResponseContext::sectionLoads).
 // - CUTLOAD: its cuts (output/sections/CutLoads), one item per cut and component (fx ... mz), entity the cut ID.
 //
 // The kinds of the external local models (no ATTA, PTYPE, ATTB nor ATTi):
-// - CONTDISP, CONTFORC: its zones (DesignResp1Definition::zones, ResponseParts::zones), per zone, subcase and contour
-// DOF one
+// - CONTDISP, CONTFORC: its zones (DesignRespStructuralDefinition::zones, ResponseParts::zones), per zone, subcase and
+// contour DOF one
 //   item (componentName: the DOFs of that component of the zone's system), entity the zone ID, component the component
 //   (1 to 6) in the zone's system, layer the grid point: the contour displacements and forces the analysis computes on
 //   its load basis (DesignResponses::zoneRequest), read from ResponseContext::zones.
@@ -74,16 +75,16 @@ namespace oos::design
 // A mode number beyond the roots the analysis found is an OptimisationError naming the method to widen.
 //
 // Thread-safety: immutable once built; evaluate() uses the context of one thread. Ownership: owns its resolution.
-class DesignResp1Response
+class DesignRespStructuralResponse
 {
 public:
     // Resolves `definition` against the snapshot of the catalog; the problems (an unknown grid point, element or
     // property, an item code the element does not have, a field that the type does not take) are appended to
-    // `problems` as diagnostics of card DesignResp1 with its ID and the field.
-    DesignResp1Response(DesignResp1Definition definition, const input::ModelSnapshot& snapshot,
-                        const ElementCatalog& catalog, std::vector<base::Diagnostic>& problems);
+    // `problems` as diagnostics of card DesignRespStructural with its ID and the field.
+    DesignRespStructuralResponse(DesignRespStructuralDefinition definition, const input::ModelSnapshot& snapshot,
+                                 const ElementCatalog& catalog, std::vector<base::Diagnostic>& problems);
 
-    [[nodiscard]] const DesignResp1Definition& definition() const noexcept { return m_definition; }
+    [[nodiscard]] const DesignRespStructuralDefinition& definition() const noexcept { return m_definition; }
     [[nodiscard]] bool isGlobal() const noexcept { return isGlobalType(m_definition.type); }
 
     // Adds the outputs its items read to `outputs` (StaticOptions::requiredOutputs): the grid points or elements of
@@ -91,7 +92,7 @@ public:
     void addRequiredOutputs(std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT>& outputs) const;
 
     // The items of subcase `subcase` (0 for a global response), appended to `values`. Throws OptimisationError when
-    // a result it needs is missing (the message names the DesignResp1, the item and the table).
+    // a result it needs is missing (the message names the DesignRespStructural, the item and the table).
     void evaluate(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const;
 
     // One element of an element response with its result table and the locations of its items.
@@ -156,7 +157,7 @@ private:
                                      std::int32_t lamina, std::int32_t subcase, ResponseContext& context,
                                      std::int32_t mode = 0) const;
 
-    DesignResp1Definition m_definition;
+    DesignRespStructuralDefinition m_definition;
     std::vector<std::int32_t> m_components;                         // DISP, SPCFORCE: the digits of ATTA
     std::vector<std::int32_t> m_grids;                              // DISP, SPCFORCE, DEFLTHK, ROTATION
     std::vector<ElementTarget> m_elements;                          // element responses

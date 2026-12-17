@@ -1,6 +1,6 @@
 # Axisymmetric elements — formulation
 
-This document states the axisymmetric solids of revolution under loads symmetric about their axis, `AxisymTria6`
+This document states the axisymmetric solids of revolution under loads symmetric about their axis, `AxisymTria6InlineMat`
 (three or six grids, its material on the card), `AxisymQuad4` and `AxisymQuad8` (a SolidProp), their kernel
 (`elements/planes/AxisymKernel`) and their family (`elements/planes/AxisymElement`). They share the shapes and rules of
 the [plane elements](plane-elements.md) (`elements/planes/PlaneShapes`) and are the textbook isoparametric
@@ -10,7 +10,7 @@ axisymmetric solids of the open literature listed in section 6.
 
 - The grids of an element lie in the X-Z plane of the basic system (Z the axis of revolution) or in its X-Y plane (Y
   the axis), at a radius $r = X \ge 0$; the axial coordinate $z$ is Z or Y. A grid at a negative radius is refused.
-- `AxisymTria6`: corners G1, G3, G5, the grids at the middle of the sides G2, G4, G6, all of them or none (the
+- `AxisymTria6InlineMat`: corners G1, G3, G5, the grids at the middle of the sides G2, G4, G6, all of them or none (the
   three-node triangle). `AxisymQuad4`, `AxisymQuad8`: the corners first, then the grids at the middle of the sides.
 - The element stiffens the radial and the axial translations; the others are held by the automatic constraint of
   singular degrees of freedom or by the constraints of the model. A grid on the axis is free radially unless the

@@ -47,7 +47,7 @@ std::optional<std::map<std::size_t, CaseWeights>> trimWeights(
             throw std::invalid_argument("trim Hessian weights refer to an unknown response item");
         if (weight == 0.0)
             return true;
-        const auto* definition = problem.responses().findDesignResp1(id);
+        const auto* definition = problem.responses().findDesignRespStructural(id);
         if (!definition || definition->definition().mode)
             return false;
         const auto& label = response->items[item];

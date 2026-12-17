@@ -18,7 +18,7 @@
 namespace oos::output
 {
 
-// A MonitorNodeForceSum3 as the caller gives it: O_o_Model gives the card's fields as columns, and the caller expands
+// A MonitorNodeForceSum as the caller gives it: O_o_Model gives the card's fields as columns, and the caller expands
 // GRIDSET and ELEMSET (SET1 lists) to their IDs.
 struct MonitorPoint3Definition
 {
@@ -27,7 +27,7 @@ struct MonitorPoint3Definition
     std::int32_t axes = 123456;           // AXES: the components (1 to 6) the point reports
     std::vector<std::int32_t> grids;      // GRIDSET
     std::vector<std::int32_t> elements;   // ELEMSET; empty when blank (no element contributes)
-    std::int32_t gridSetId = 0;           // the IdListSet1 of GRIDSET (0: a table that does not give it)
+    std::int32_t gridSetId = 0;           // the IdList of GRIDSET (0: a table that does not give it)
     std::int32_t elementSetId = 0;        // that of ELEMSET (0: blank, or not given)
     std::int32_t positionFrameId = 0;     // CID, the system of the point
     base::Vec3 pointInPositionFrame;      // X, Y, Z
@@ -35,7 +35,7 @@ struct MonitorPoint3Definition
     std::string excluded;                 // TemperatureLoadFlag: the letters S, M, A, L, P, D (upper case)
 };
 
-// The g-set loads at the grid points that a MonitorNodeForceSum3 adds unless TemperatureLoadFlag excludes them: the
+// The g-set loads at the grid points that a MonitorNodeForceSum adds unless TemperatureLoadFlag excludes them: the
 // rows appliedLoad, singlePointConstrForce and multiPointConstrForce of the grid point forces (StiffnessRecovery), each
 // in the displacement systems of the grid points. An empty span is a contribution the analysis does not have.
 struct MonitorNodalLoads
@@ -45,7 +45,7 @@ struct MonitorNodalLoads
     std::span<const double> mpc;
 };
 
-// The integrated loads of a MonitorNodeForceSum3 (an integrated loads monitor point): at the grid points of GRIDSET,
+// The integrated loads of a MonitorNodeForceSum (an integrated loads monitor point): at the grid points of GRIDSET,
 // the grid point forces of the elements of ELEMSET (output::CutLoads: q_e,g = −(K_e·u_e)|g) and the loads
 // TemperatureLoadFlag does not exclude (S the singlePointConstrForce rows, M the multiPointConstrForce rows, A, L or P
 // the appliedLoad rows; D the other kinds, which the linear solutions do not have), summed about the point (X, Y, Z in
@@ -61,7 +61,7 @@ class MonitorPoint3
 {
 public:
     // The monitor point of `definition` on the element set and the DOF map of the analysis. Throws SolverError naming
-    // the MonitorNodeForceSum3 for a grid point or an element the model does not have, an empty GRIDSET, a CID or CD
+    // the MonitorNodeForceSum for a grid point or an element the model does not have, an empty GRIDSET, a CID or CD
     // the snapshot does not have or that is not rectangular.
     MonitorPoint3(MonitorPoint3Definition definition, const input::ModelSnapshot& snapshot,
                   const assembly::ElementSet& set, const assembly::DofMap& dofMap);

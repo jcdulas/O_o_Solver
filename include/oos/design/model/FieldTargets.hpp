@@ -101,11 +101,11 @@ struct ShapeTarget
 // refused. Rigid element equations read the overlaid positions. The sensitivity assembly checks whether the
 // relative grid motion is supported for the requested response.
 //
-// The directions of PointForceLoad1, PointForceLoad2, PointMomentLoad1, PointMomentLoad2 and the frames of RectFrame1,
-// CylindricalFrame1, SphericalFrame1 whose grid points move (and what is given in those frames) are derived again at
-// each design point (DerivedGeometry, with its refusals) and overlaid with the positions; a basis that moves a system
-// changes every unit (any element may read it), one that turns a concentrated load also changes the unit of the load's
-// grid point.
+// The directions of PointForceLoadAlongLine, PointForceLoadNormal, PointMomentLoadAlongLine, PointMomentLoadNormal and
+// the frames of RectFrameByNodes, CylindricalFrameByNodes, SphericalFrameByNodes whose grid points move (and what is
+// given in those frames) are derived again at each design point (DerivedGeometry, with its refusals) and overlaid with
+// the positions; a basis that moves a system changes every unit (any element may read it), one that turns a
+// concentrated load also changes the unit of the load's grid point.
 //
 // Thread-safety: immutable once built. Ownership: owns its data (the base positions of the moved grid points, bounded
 // by the designed grid points); keeps no reference to the snapshot.

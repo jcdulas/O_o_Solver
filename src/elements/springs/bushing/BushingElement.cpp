@@ -36,16 +36,16 @@ BushingElement::Columns::Columns(const ElementBatchView& view)
       s(view.columns().values<double>("offsetFraction")),
       offsetFrameId(view.columns().values<std::int32_t>("offsetFrameId")),
       si(view.columns().fixedLists<double>("offset", base::NullPolicy::Allow)),
-      properties(view, "BushProp")
+      properties(view, "BushingProp")
 {
     if (properties.table == nullptr)
         return;
-    const base::ContractReader& bushProp = properties.table->reader();
-    k = bushProp.fixedLists<double>("stiffness");
-    rcv = bushProp.fixedLists<double>("recovery");
-    mass = bushProp.values<double>("mass");
-    if (bushProp.hasColumn("thermal"))
-        thermal = bushProp.fixedLists<double>("thermal");
+    const base::ContractReader& bushingProp = properties.table->reader();
+    k = bushingProp.fixedLists<double>("stiffness");
+    rcv = bushingProp.fixedLists<double>("recovery");
+    mass = bushingProp.values<double>("mass");
+    if (bushingProp.hasColumn("thermal"))
+        thermal = bushingProp.fixedLists<double>("thermal");
 }
 
 Resolution<BushingElement::Bush> BushingElement::resolve(const ElementBatchView& view, const Columns& columns,
@@ -76,22 +76,22 @@ Resolution<BushingElement::Bush> BushingElement::resolve(const ElementBatchView&
     for (std::size_t c = 0; c < 4; ++c)
         bush.recovery[c] = coefficients[c];
     bush.mass = columns.mass[static_cast<std::size_t>(property.value->row)];
-    // BushProp "T" line: ALPHA (the thermal expansion) and COINL (the length of a Bushing whose grid points coincide)
-    // are not implemented; TREF alone has no effect.
+    // BushingProp "T" line: ALPHA (the thermal expansion) and COINL (the length of a Bushing whose grid points
+    // coincide) are not implemented; TREF alone has no effect.
     if (columns.thermal.size() > 0)
     {
         const std::span<const double> thermal = columns.thermal[property.value->row];
         if (thermal[0] != 0.0 || thermal[2] != 0.0)
             return Result::failure(elementProblem(
                 view, row, problem_code::UNSUPPORTED_FIELD, "propId",
-                base::concatenate(
-                    {"BushProp ", std::to_string(columns.properties.propIds[r]),
-                     ": expected the T line blank (BushProp.alphaCoefficient and "
-                     "BushProp.coincidentLength "
-                     "0), found BushProp.alphaCoefficient ",
-                     std::to_string(thermal[0]), " and BushProp.coincidentLength ", std::to_string(thermal[2]),
-                     "; the thermal expansion and the coincidence length of a Bushing are not supported: "
-                     "leave them blank"})));
+                base::concatenate({"BushingProp ", std::to_string(columns.properties.propIds[r]),
+                                   ": expected the T line blank (BushingProp.alphaCoefficient and "
+                                   "BushingProp.coincidentLength "
+                                   "0), found BushingProp.alphaCoefficient ",
+                                   std::to_string(thermal[0]), " and BushingProp.coincidentLength ",
+                                   std::to_string(thermal[2]),
+                                   "; the thermal expansion and the coincidence length of a Bushing are not supported: "
+                                   "leave them blank"})));
     }
 
     const base::Vec3 positionA = view.positionInBasic(bush.rowA);

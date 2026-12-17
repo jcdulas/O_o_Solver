@@ -21,12 +21,12 @@ namespace oos::solutions
 // damping and its three stress limits), a material table of the temperature. The value of a constant at the
 // temperature T, with Z the constant of the IsoMat and x = T:
 //
-//   TableMaterial1  y(x): the table gives the constant itself, interpolated linearly between its points (on the
+//   TableMaterial  y(x): the table gives the constant itself, interpolated linearly between its points (on the
 //                   logarithm of x, or of y, for an axis the table says is logarithmic) and extrapolated linearly from
 //                   its two first or two last points
-//   TableMaterial2  Z · y(x − X1), X1 the shift of the table
-//   TableMaterial3  Z · y((x − X1) / X2), X2 its scale
-//   TableMaterial4  Z · Σ Ai · ((x − X1) / X2)^i, x held within [X3, X4]
+//   TableMaterialShifted  Z · y(x − X1), X1 the shift of the table
+//   TableMaterialScaled  Z · y((x − X1) / X2), X2 its scale
+//   TableMaterialPolynomial  Z · Σ Ai · ((x − X1) / X2)^i, x held within [X3, X4]
 //
 // A constant the IsoMat derives from two others (a modulus or the ratio its card leaves blank: E = 2 G (1 + ν),
 // G = E / (2 (1 + ν)), ν = E / (2 G) − 1) is derived again from their values at T.
@@ -43,8 +43,8 @@ namespace oos::solutions
 // one gives it an input::MaterialTemperatureField, which the elements read.
 
 inline constexpr std::string_view MATERIAL_TEMPERATURE_CARD = "IsoMatTemperature";
-inline constexpr std::array<std::string_view, 4> MATERIAL_TABLE_CARDS = {"TableMaterial1", "TableMaterial2",
-                                                                         "TableMaterial3", "TableMaterial4"};
+inline constexpr std::array<std::string_view, 4> MATERIAL_TABLE_CARDS = {
+    "TableMaterial", "TableMaterialShifted", "TableMaterialScaled", "TableMaterialPolynomial"};
 
 // The temperature an element has of its own (elements::ElementTemperature): its mean, and the gradient through the
 // thickness of a shell or the change along a line element.

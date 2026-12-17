@@ -232,7 +232,7 @@ struct SpcItem
 struct MassItem
 {
     ItemKey key;
-    const DesignResp1Response* response = nullptr;
+    const DesignRespStructuralResponse* response = nullptr;
     double currentMass = 0.0; // FRMASS: the mass of the selection at the design point
 };
 
@@ -497,7 +497,7 @@ protected:
         selectResponses();
         initialiseItems();
         prepareSubcases();
-        lineariseDesignResp1();
+        lineariseDesignRespStructural();
         lineariseExternals();
         const auto itemsStarted = std::chrono::steady_clock::now();
         lineariseElementJobs();
@@ -612,7 +612,7 @@ protected:
             if (m_needed.count(values[p].id) == 0)
                 continue;
             // The self-adjoint responses read the load derivatives apart (PseudoLoads::loadPartOf).
-            if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
+            if (const DesignRespStructuralResponse* response = m_in.responses->findDesignRespStructural(values[p].id);
                 response != nullptr && isSelfAdjointType(response->definition().type))
                 m_keepsLoadParts = true;
             // An external response that reads the loads of a zone: its explicit part needs ∂P/∂v.
@@ -628,7 +628,8 @@ protected:
                     item.subcase = 0; // the modal adjoint supplies the complete explicit row
                 // A divergence pressure reads no state of its subcase: the trim's linearisation gives its complete
                 // explicit row (TrimItems), in a subcase with a divergence analysis alone too.
-                if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
+                if (const DesignRespStructuralResponse* response =
+                        m_in.responses->findDesignRespStructural(values[p].id);
                     response != nullptr && response->definition().type == ResponseType::Divergence)
                     item.subcase = 0;
                 // An item that failed or was not evaluated has no gradient.
@@ -636,7 +637,8 @@ protected:
                 // An eigenvalue item reads the displacements of its preload subcase (EigenItems: the weights of
                 // K_d(u)). An equation item takes the subcase its arguments read once its weights are chained
                 // (labelEquationItem).
-                if (const DesignResp1Response* response = m_in.responses->findDesignResp1(values[p].id);
+                if (const DesignRespStructuralResponse* response =
+                        m_in.responses->findDesignRespStructural(values[p].id);
                     m_eigen && response != nullptr)
                     readPreloadsOf(response->definition().type, values[p].items[i], item);
                 // The explicit parts start empty (sparse rows: an absent column is 0).
@@ -1500,7 +1502,7 @@ protected:
         return std::nullopt;
     }
 
-    void lineariseDesignResp1()
+    void lineariseDesignRespStructural()
     {
         std::map<std::tuple<std::size_t, std::int64_t, std::size_t>, std::size_t> jobOf;
         std::vector<std::vector<ElementItemSpec>> specs;
@@ -1509,7 +1511,7 @@ protected:
             const ResponseValues& values = valuesAt(p);
             if (m_linearised.items[p].empty())
                 continue;
-            const DesignResp1Response* response = m_in.responses->findDesignResp1(values.id);
+            const DesignRespStructuralResponse* response = m_in.responses->findDesignRespStructural(values.id);
             if (response == nullptr)
                 continue;
             const ResponseType type = response->definition().type;
@@ -1600,9 +1602,9 @@ protected:
                 default:
                 {
                     const auto& targets = response->elementTargets();
-                    const auto target =
-                        std::find_if(targets.begin(), targets.end(), [&](const DesignResp1Response::ElementTarget& t)
-                                     { return t.elementId == label.entity; });
+                    const auto target = std::find_if(targets.begin(), targets.end(),
+                                                     [&](const DesignRespStructuralResponse::ElementTarget& t)
+                                                     { return t.elementId == label.entity; });
                     if (target == targets.end())
                         break;
                     const auto location =
@@ -1789,9 +1791,9 @@ protected:
     }
 
     // The sections or cuts of a response on the element set of the design point, made at the first item.
-    [[nodiscard]] SectionRows& sectionRowsOf(const DesignResp1Response& response)
+    [[nodiscard]] SectionRows& sectionRowsOf(const DesignRespStructuralResponse& response)
     {
-        const DesignResp1Definition& definition = response.definition();
+        const DesignRespStructuralDefinition& definition = response.definition();
         auto [found, isNew] = m_sectionRows.try_emplace(definition.id);
         SectionRows& rows = found->second;
         if (!isNew)
@@ -1838,7 +1840,7 @@ protected:
 
     // A section or cut load item (output/sections): its weights the displacement row of its component (the loads are
     // affine in u: the row is ∂r/∂u exactly), its value checked against the analysis'.
-    void lineariseSection(const ItemKey& key, const ResponseItem& label, const DesignResp1Response& response)
+    void lineariseSection(const ItemKey& key, const ResponseItem& label, const DesignRespStructuralResponse& response)
     {
         SectionRows& rows = sectionRowsOf(response);
         const auto found = rows.indexOf.find(label.entity);
@@ -3306,8 +3308,9 @@ protected:
         }
         if (m_trim)
             m_trim->finishQuantity(q, m_linearised);
-        // A shape that turns a concentrated load (a PointForceLoad1 or PointForceLoad2 whose grid points it moves, a
-        // FORCE in a system it moves: DerivedGeometry) changes the concentrated loads of the subcases that have some.
+        // A shape that turns a concentrated load (a PointForceLoadAlongLine or PointForceLoadNormal whose grid points
+        // it moves, a FORCE in a system it moves: DerivedGeometry) changes the concentrated loads of the subcases that
+        // have some.
         const std::size_t fieldCount = m_in.design->fields.size();
         const bool turnsLoads = isShape && m_in.targets->derived().changesConcentratedLoads(q - fieldCount);
         for (std::size_t s = 0; s < m_subcases.size(); ++s)
@@ -4208,14 +4211,14 @@ protected:
         affected.reserve(affectedSet.size());
         for (const ElementRef& element : affectedSet)
             affected.push_back({element.batch, element.row});
-        const base::Vec3 reference = DesignResp1Response::weightReference(*m_in.overlaid);
+        const base::Vec3 reference = DesignRespStructuralResponse::weightReference(*m_in.overlaid);
         std::array<base::Vec3, FIELD_SIDE_COUNT> references{reference, reference, reference, reference};
         bool movesReference = false;
         if (isShape)
             for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
             {
-                references[side] =
-                    DesignResp1Response::weightReference(*perturbation.get().snapshot(static_cast<FieldSide>(side)));
+                references[side] = DesignRespStructuralResponse::weightReference(
+                    *perturbation.get().snapshot(static_cast<FieldSide>(side)));
                 movesReference = movesReference || !(references[side] == reference);
             }
         const bool solidMaterial = designed && (designed->card == "IsoMat" || designed->card == "AnisoMat3D") &&

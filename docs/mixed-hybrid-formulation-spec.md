@@ -1649,8 +1649,8 @@ computation changing (the default `FieldUse`).
 
 | Load | Treatment |
 |---|---|
-| PointForceLoad, PointForceLoad1, PointForceLoad2 | on the grid translations; along the edges of the outline of the shells whose two grid points carry a force, then over the faces of the solids whose corners all carry one, as a traction (below) |
-| PointMomentLoad, PointMomentLoad1, PointMomentLoad2 | along the edges of the outline of the shells whose two grid points carry a moment, as a couple per length (below); on Λ at grid points with lines; on the mean shell corner rotation elsewhere (observer relation, section 5.4); refused at a grid point with solids only (no rotation) |
+| PointForceLoad, PointForceLoadAlongLine, PointForceLoadNormal | on the grid translations; along the edges of the outline of the shells whose two grid points carry a force, then over the faces of the solids whose corners all carry one, as a traction (below) |
+| PointMomentLoad, PointMomentLoadAlongLine, PointMomentLoadNormal | along the edges of the outline of the shells whose two grid points carry a moment, as a couple per length (below); on Λ at grid points with lines; on the mean shell corner rotation elsewhere (observer relation, section 5.4); refused at a grid point with solids only (no rotation) |
 | ShellPressureLoad, FacePressureLoad on shells | pressure facet: along the normal of the element surface, corner values interpolated on the element; with a direction (CID, N1-N3), a traction |
 | FacePressureLoad on solids | pressure facet on the face named by `faceNodes` |
 | PointsPressureLoad | as today (forces at the grid points) when the face is not a face of the formulation; on a shell or solid face of the formulation, through the pressure facet (phase 2 for shells, 5 for solids) |

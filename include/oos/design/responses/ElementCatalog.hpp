@@ -27,9 +27,9 @@ struct ElementEntry
     std::string propertyCard;
 };
 
-// The elements of a snapshot by ID, and the elements of the properties a DesignResp1 names (DesignResp1: ownerKind =
-// "Elements", the ATTi are elements; PTYPE a property card, the ATTi are property IDs of that card, since property IDs
-// are unique within a property card only).
+// The elements of a snapshot by ID, and the elements of the properties a DesignRespStructural names
+// (DesignRespStructural: ownerKind = "Elements", the ATTi are elements; PTYPE a property card, the ATTi are property
+// IDs of that card, since property IDs are unique within a property card only).
 //
 // The property card of an element is the propType O_o_Model gives with propIdRow; without it, the property table of
 // the snapshot that holds the PID among those the element's card can take (its ElementFamily::propertyCards()).

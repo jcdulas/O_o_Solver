@@ -19,17 +19,17 @@ namespace
 // The columns that name the grid points of the cards without a "nodes" column.
 constexpr std::array<std::string_view, 6> POINT_COLUMNS{"nodeA", "nodeB", "node1", "node2", "node", "spotNode"};
 // The cards that join scalar points only.
-constexpr std::array<std::string_view, 4> SCALAR_POINT_CARDS{"SpringScalarProperty", "SpringScalarInline",
-                                                             "DamperScalarProperty", "DamperScalarInline"};
+constexpr std::array<std::string_view, 4> SCALAR_POINT_CARDS{"SpringScalar", "SpringScalarInline", "DamperScalar",
+                                                             "DamperScalarInline"};
 // The cards without stiffness: they join nothing.
-constexpr std::array<std::string_view, 6> MASS_CARDS{"PointMassMatrix", "PointMassInertia",   "MassDofProperty",
-                                                     "MassDofInline",   "MassScalarProperty", "MassScalarInline"};
+constexpr std::array<std::string_view, 6> MASS_CARDS{"PointMassMatrix", "PointMassInertia", "MassDof",
+                                                     "MassDofInline",   "MassScalar",       "MassScalarInline"};
 // The cards of the rigid elements begin so: rigidElementsTable gives their grid points.
 constexpr std::string_view RIGID_CARD_PREFIX = "Rigid";
 // The cards whose ties depend on where they pierce the shells.
 constexpr std::array<std::string_view, 2> PIERCING_CARDS{"Fastener", "Weld"};
 // The scalar springs between components of grid points, with their component columns.
-constexpr std::array<std::string_view, 2> COMPONENT_SPRING_CARDS{"SpringDofProperty", "SpringDofInline"};
+constexpr std::array<std::string_view, 2> COMPONENT_SPRING_CARDS{"SpringDof", "SpringDofInline"};
 // The springs with a place of their own, rigid motions included, but grounded when their second end is blank.
 constexpr std::array<std::string_view, 2> BUSH_CARDS{"Bushing", "Bushing1D"};
 // Two coordinates are the same within this share of their size (written with the same digits).

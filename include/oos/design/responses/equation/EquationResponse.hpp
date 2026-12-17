@@ -21,8 +21,8 @@
 namespace oos::design
 {
 
-// The callables an evaluation may call, by name: "GROUP/TYPE" for a DesignResp3, the registered name of a caller's
-// declaration. Borrowed; called on the calling thread.
+// The callables an evaluation may call, by name: "GROUP/TYPE" for a DesignRespUserRoutine, the registered name of a
+// caller's declaration. Borrowed; called on the calling thread.
 using CallableRegistry = std::map<std::string, BatchCallable*>;
 
 // The values of the responses evaluated so far, by response ID.
@@ -58,18 +58,19 @@ struct EquationPartials
     std::vector<std::vector<std::pair<ArgumentSource, double>>> items;
 };
 
-// One equation response (DesignResp2, DesignResp3, or a caller's add_equation_response) resolved against the design
-// model and the snapshot.
+// One equation response (DesignRespCombined, DesignRespUserRoutine, or a caller's add_equation_response) resolved
+// against the design model and the snapshot.
 //
 // By the card rules (byLabel false), the response has, in each subcase it is evaluated in (or once, subcase 0, when it
 // is global), the values of its equation at the point made of its arguments in their order (the arguments fill the
 // variables of the equation's header x1, x2, x3... in that order): a DesignVar its value, a DesignConstants its
-// constant, a DesignResp1 or a DesignResp2 every item of that response in the subcase (the items of a global response
-// when it is global), a DNODE the basic coordinate, a DVxRELi the value of the designed field. A DesignResp1 of several
-// items gives one argument per item, in its item order (it contributes them all; src/design/README.md). An Expression
-// response checks that the arguments fill the header of its DesignEquation; a Callable response gives its callable one
-// argument per argument kind of a deck DesignResp3 ("desvar", "dtable", "designResp1", "dnode", "dvprel1" ... "dresp2",
-// each (n, c) with c the values of that kind) or one per named argument of a caller's declaration.
+// constant, a DesignRespStructural or a DesignRespCombined every item of that response in the subcase (the items of a
+// global response when it is global), a DNODE the basic coordinate, a DVxRELi the value of the designed field. A
+// DesignRespStructural of several items gives one argument per item, in its item order (it contributes them all;
+// src/design/README.md). An Expression response checks that the arguments fill the header of its DesignEquation; a
+// Callable response gives its callable one argument per argument kind of a deck DesignRespUserRoutine ("desvar",
+// "dtable", "designRespStructural", "dnode", "dvprel1" ... "dresp2", each (n, c) with c the values of that kind) or one
+// per named argument of a caller's declaration.
 //
 // By label (add_equation_response(by="label")), the response has one item per label (an entity and a subcase) of its
 // first response argument; every response argument gives, for each label, its items of that label as the components
@@ -96,7 +97,7 @@ public:
     // Whether its second derivatives are available (secondOrderTerms): a built-in function, or a callable of
     // `callables` with hessian_vector=.
     [[nodiscard]] bool hasSecondOrder(const CallableRegistry& callables) const;
-    // The IDs of the responses it reads (DesignResp1 and DesignResp2 arguments), in argument order.
+    // The IDs of the responses it reads (DesignRespStructural and DesignRespCombined arguments), in argument order.
     [[nodiscard]] std::vector<std::int32_t> responseArguments() const;
 
     // The values in `subcases` (card rules: {0} for a global response) or for the labels of its arguments (by label).

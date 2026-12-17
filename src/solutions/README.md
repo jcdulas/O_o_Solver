@@ -44,7 +44,7 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   unsupported card stops the run before any computation (`UnsupportedCardError`); the problems found by the element
   check, the constraint and load builders stop it with every diagnostic listed (`SolverError`).
 - `common/MaterialTemperatures`: the temperature-dependent isotropic materials (IsoMatTemperature and its tables
-  TableMaterial1 to 4), evaluated at the temperature of the materials of the subcases (TEMPERATURE(MATERIAL), else
+  TableMaterial to 4), evaluated at the temperature of the materials of the subcases (TEMPERATURE(MATERIAL), else
   TEMPERATURE(LOAD) in linear statics), before any analysis of `api::runAnalysis`. One temperature for the model is laid
   over the materials of the snapshot (`input::ColumnOverlay`); several give the snapshot an
   `input::MaterialTemperatureField`, through which `elements::resolveIsotropicMaterial` reads the constants of each

@@ -3,20 +3,20 @@ import { test } from "../helpers/register.mjs";
 import { solver } from "../helpers/runtime.mjs";
 import { product, label, withModel, displacement, near, assertFinite, lineModel, real } from "../helpers/static-models.mjs";
 
-export const CONNECTION_ELEMENTS = ["SpringDofProperty", "SpringDofInline", "SpringScalarProperty", "SpringScalarInline",
+export const CONNECTION_ELEMENTS = ["SpringDof", "SpringDofInline", "SpringScalar", "SpringScalarInline",
   "Bushing", "Bushing1D", "Gap2", "Weld", "Fastener"];
-export const MASS_ELEMENTS = ["PointMassMatrix", "PointMassInertia", "MassDofProperty", "MassDofInline",
-  "MassScalarProperty", "MassScalarInline"];
+export const MASS_ELEMENTS = ["PointMassMatrix", "PointMassInertia", "MassDof", "MassDofInline",
+  "MassScalar", "MassScalarInline"];
 
 function connectionModel(element, sign) {
   const scalar = element.includes("Scalar");
   const records = {
-    SpringDofProperty: ["SpringDofProperty;1;1;1;1;2;1", "SpringProp;1;1000."],
+    SpringDof: ["SpringDof;1;1;1;1;2;1", "SpringProp;1;1000."],
     SpringDofInline: ["SpringDofInline;1;1000.;1;1;2;1"],
-    SpringScalarProperty: ["SpringScalarProperty;1;1;101;0", "SpringProp;1;1000."],
+    SpringScalar: ["SpringScalar;1;1;101;0", "SpringProp;1;1000."],
     SpringScalarInline: ["SpringScalarInline;1;1000.;101;0"],
-    Bushing: ["Bushing;1;1;1;2;;;;;0", "BushProp;1;Stiffness;1000.;1000.;1000.;1000.;1000.;1000."],
-    Bushing1D: ["Bushing1D;1;1;1;2;0", "BushProp1D;1;1000."],
+    Bushing: ["Bushing;1;1;1;2;;;;;0", "BushingProp;1;Stiffness;1000.;1000.;1000.;1000.;1000.;1000."],
+    Bushing1D: ["Bushing1D;1;1;1;2;0", "Bushing1DProp;1;1000."],
     Gap2: ["Gap2;1;1;1;2;;0.;1.;0.", "GapProp;1;0.;0.;1000.;1000."],
     Weld: ["Weld;1;1;;AlignedNodes;1;2", "WeldProp;1;1;2.", "IsoMat;1;1000.;;0.3;1."],
   };
@@ -299,10 +299,10 @@ function pulledConnectors() {
   return ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
     "StaticLoadSelection;2", "DisplacementOutput;All", "StressOutput;All", "StrainOutput;All", "ElemForceOutput;All",
     "[model]",
-    ...pair(1, ["SpringDofProperty;11;1;1;1;2;1", "SpringProp;1;1000.;;0.5"]),
+    ...pair(1, ["SpringDof;11;1;1;1;2;1", "SpringProp;1;1000.;;0.5"]),
     ...pair(3, ["SpringDofInline;12;2000.;3;1;4;1;;0.25"]),
-    "ScalarPoint;101", "ScalarPointLoad;2;101;10.", "SpringScalarProperty;13;2;101;0", "SpringProp;2;500.;;2.",
-    ...pair(5, ["Bushing1D;14;4;5;6;0", "BushProp1D;4;1000."]),
+    "ScalarPoint;101", "ScalarPointLoad;2;101;10.", "SpringScalar;13;2;101;0", "SpringProp;2;500.;;2.",
+    ...pair(5, ["Bushing1D;14;4;5;6;0", "Bushing1DProp;4;1000."]),
     ...pair(7, ["Weld;15;5;;AlignedNodes;7;8", "WeldProp;5;1;2.", "IsoMat;1;1000.;;0.3;1."]), ""].join("\n");
 }
 // The row of the element type in the table `kind` of the run, as an object of its columns.
@@ -316,8 +316,8 @@ test("a spring with a stress coefficient has a strain, the coefficient times its
   withModel(pulledConnectors(), (model) => {
     const run = solver.run(model, "statics");
     assertFinite(run);
-    for (const [elementType, stiffness, coefficient] of [["SpringDofProperty", 1000, 0.5],
-      ["SpringDofInline", 2000, 0.25], ["SpringScalarProperty", 500, 2]]) {
+    for (const [elementType, stiffness, coefficient] of [["SpringDof", 1000, 0.5],
+      ["SpringDofInline", 2000, 0.25], ["SpringScalar", 500, 2]]) {
       const stress = connectorRow(run, elementType, "stress").springStress;
       const strain = connectorRow(run, elementType, "strain").springStrain;
       const force = connectorRow(run, elementType, "forces").springForce;
@@ -375,8 +375,8 @@ for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [
     const { element, mass, weight } = values;
     const scalar = element.includes("Scalar");
     if (scalar) {
-      const records = element === "MassScalarProperty"
-        ? [`MassScalarProperty;2;1;101;0`, `MassProp;1;${real(mass)}`]
+      const records = element === "MassScalar"
+        ? [`MassScalar;2;1;101;0`, `MassProp;1;${real(mass)}`]
         : [`MassScalarInline;2;${real(mass)};101;0`];
       withModel(["[case]", "SubcaseStart;1", "StaticLoadSelection;2", "EigenMethodSelection;3",
         "DisplacementOutput;All", "[model]", "ScalarPoint;101", "SpringScalarInline;1;1000.;101;0",
@@ -390,7 +390,7 @@ for (const values of product({ element: MASS_ELEMENTS, mass: [0.5, 3], weight: [
       const records = {
         PointMassMatrix: [`PointMassMatrix;2;2;;${real(mass)}`],
         PointMassInertia: [`PointMassInertia;2;2;;${real(mass)}`],
-        MassDofProperty: ["MassDofProperty;2;2;2;1;0;0", `MassProp;2;${real(mass)}`],
+        MassDof: ["MassDof;2;2;2;1;0;0", `MassProp;2;${real(mass)}`],
         MassDofInline: [`MassDofInline;2;${real(mass)};2;1;0;0`],
       };
       const built = lineModel({ load: "gravity", weight });

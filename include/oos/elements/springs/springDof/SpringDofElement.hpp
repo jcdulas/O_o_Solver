@@ -1,12 +1,12 @@
 #pragma once
 
-// SpringDofProperty — scalar spring with its stiffness on a SpringProp (SpringDofProperty, SpringProp):
+// SpringDof — scalar spring with its stiffness on a SpringProp (SpringDof, SpringProp):
 //
-//   | SpringDofProperty | EID | PID | G1 | C1 | G2 | C2 |
+//   | SpringDof | EID | PID | G1 | C1 | G2 | C2 |
 //   | SpringProp  | PID | K   | GE | S  |
 //
-// Formulation: as SpringDofInline (springs/springDofInline), K, GE and S taken from the SpringProp. Element force f = K (u1 −
-// u2), element stress S · f.
+// Formulation: as SpringDofInline (springs/springDofInline), K, GE and S taken from the SpringProp. Element force f = K
+// (u1 − u2), element stress S · f.
 //
 // Facets: stiffness, recovery (forces, stresses). No mass. GE plays no part in SOL 101, 103, 105. Differential
 // stiffness and loads are zero. The derivatives of K and S are closed form.
@@ -25,11 +25,11 @@
 namespace oos::elements
 {
 
-// The element family of SpringDofProperty. Thread-safety: immutable; facets may run concurrently on distinct ranges.
-class SpringDofPropertyElement final : public ElementFamily
+// The element family of SpringDof. Thread-safety: immutable; facets may run concurrently on distinct ranges.
+class SpringDofElement final : public ElementFamily
 {
 public:
-    [[nodiscard]] std::string_view card() const noexcept override { return "SpringDofProperty"; }
+    [[nodiscard]] std::string_view card() const noexcept override { return "SpringDof"; }
     [[nodiscard]] FacetSet facets() const noexcept override
     {
         return {Facet::Stiffness, Facet::Recovery, Facet::Derivatives};

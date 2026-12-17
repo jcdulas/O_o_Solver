@@ -82,7 +82,7 @@ struct FieldUseRule
 //   every other field all but the pressure and line loads; families override this when their equivalent loads read a
 //   material;
 // - NSM of any property the mass only (a non-structural mass per unit length or area);
-// - GE of any property or element (SpringProp, BushProp, SpringDofInline, SpringScalarInline) nothing.
+// - GE of any property or element (SpringProp, BushingProp, SpringDofInline, SpringScalarInline) nothing.
 [[nodiscard]] FieldUse commonFieldUse(const DesignedField& field) noexcept;
 
 } // namespace oos::elements

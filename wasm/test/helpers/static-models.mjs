@@ -38,8 +38,8 @@ export function massSet(kind, targetType, value, target = 1) {
   if (kind === "none") return { control: [], bulk: [], added: 0 };
   const bulk = kind === "union"
     ? [`NonStructMass;21;${targetType};${target};${real(value / 2)}`,
-       `NonStructMass1;22;${targetType};${real(value / 2)};${target}`, "NonStructMassUnion;20;21;22"]
-    : kind === "list" ? [`NonStructMass1;20;${targetType};${real(value)};${target}`]
+       `NonStructMassList;22;${targetType};${real(value / 2)};${target}`, "NonStructMassUnion;20;21;22"]
+    : kind === "list" ? [`NonStructMassList;20;${targetType};${real(value)};${target}`]
     : [`NonStructMass;20;${targetType};${target};${real(value)}`];
   return { control: kind === "unselected" ? [] : ["NonStructMassSelection;20"], bulk,
     added: kind === "unselected" ? 0 : value };
@@ -80,7 +80,7 @@ export function lineModel({ element = "Rod2", load = "force", nsm = "none", coup
   if (load === "force" || load === "force1") {
     selection.push("StaticLoadSelection;2");
     bulk.push(load === "force" ? `PointForceLoad;2;2;;${real(sign * 10)};1.;0.;0.`
-      : `PointForceLoad1;2;2;${real(sign * 10)};1;2`);
+      : `PointForceLoadAlongLine;2;2;${real(sign * 10)};1;2`);
     expected = sign * 10 * length / (modulus * area);
   } else if (load === "gravity" || load === "acceleration") {
     selection.push("StaticLoadSelection;2");

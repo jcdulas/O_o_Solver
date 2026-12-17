@@ -18,7 +18,7 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
 {
     std::vector<base::Diagnostic> problems;
     const ElementCatalog catalog(snapshot);
-    for (DesignResp1Definition& definition : m_parts.designResp1)
+    for (DesignRespStructuralDefinition& definition : m_parts.designRespStructural)
     {
         // In model cards, ATTB of a non-composite field selects its vibration mode. Caller declarations can use
         // mode directly, leaving ATTB available for its existing meanings on the other response types.
@@ -44,13 +44,14 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
         }
         if (definition.type == ResponseType::BucklingDisplacement && !definition.mode)
             definition.mode = 1;
-        if (!m_kinds.emplace(definition.id, std::make_pair(Kind::DesignResp1, m_designResp1.size())).second)
-            problems.push_back(
-                designProblem(design_code::INVALID_RESPONSE, "DesignResp1", definition.id, "id",
-                              base::concatenate({"expected unique response IDs across DesignResp1, DesignResp2 "
-                                                 "and DesignResp3, found ",
-                                                 std::to_string(definition.id), " twice"})));
-        m_designResp1.emplace_back(definition, snapshot, catalog, problems);
+        if (!m_kinds.emplace(definition.id, std::make_pair(Kind::DesignRespStructural, m_designRespStructural.size()))
+                 .second)
+            problems.push_back(designProblem(
+                design_code::INVALID_RESPONSE, "DesignRespStructural", definition.id, "id",
+                base::concatenate({"expected unique response IDs across DesignRespStructural, DesignRespCombined "
+                                   "and DesignRespUserRoutine, found ",
+                                   std::to_string(definition.id), " twice"})));
+        m_designRespStructural.emplace_back(definition, snapshot, catalog, problems);
         m_isGlobal[definition.id] = isGlobalType(definition.type);
         const SubcaseAnalysis analysis = definition.mode && definition.type != ResponseType::BucklingDisplacement
                                              ? SubcaseAnalysis::Modes
@@ -91,11 +92,12 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
         m_analyses[definition.id] = analysisBit(SubcaseAnalysis::Statics);
         externalIds.insert(definition.id);
     }
-    for (const DesignResp1Definition& definition : m_parts.designResp1)
+    for (const DesignRespStructuralDefinition& definition : m_parts.designRespStructural)
         for (const std::int32_t zone : definition.zones)
             if (std::none_of(m_parts.zones.begin(), m_parts.zones.end(),
                              [&](const output::ZoneDefinition& z) { return z.id == zone; }))
-                problems.push_back(designProblem(design_code::INVALID_RESPONSE, "DesignResp1", definition.id, "zone",
+                problems.push_back(designProblem(design_code::INVALID_RESPONSE, "DesignRespStructural", definition.id,
+                                                 "zone",
                                                  base::concatenate({"names zone ", std::to_string(zone),
                                                                     ", which the problem does not have; declare it "
                                                                     "with add_zone"})));
@@ -105,24 +107,25 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
     {
         const EquationResponseDefinition& definition = m_parts.equations[e];
         if (m_kinds.count(definition.id) != 0 || !equationOf.emplace(definition.id, e).second)
-            problems.push_back(
-                designProblem(design_code::INVALID_RESPONSE, definition.card, definition.id, "id",
-                              base::concatenate({"expected unique response IDs across DesignResp1, DesignResp2 "
-                                                 "and DesignResp3, found ",
-                                                 std::to_string(definition.id), " twice"})));
+            problems.push_back(designProblem(
+                design_code::INVALID_RESPONSE, definition.card, definition.id, "id",
+                base::concatenate({"expected unique response IDs across DesignRespStructural, DesignRespCombined "
+                                   "and DesignRespUserRoutine, found ",
+                                   std::to_string(definition.id), " twice"})));
     }
     for (const EquationResponseDefinition& definition : m_parts.equations)
         for (const ResponseArgument& argument : definition.arguments)
         {
-            const bool isDesignResp1 = argument.kind == ArgumentKind::DesignResp1;
-            const bool isDesignResp2 = argument.kind == ArgumentKind::DesignResp2;
-            if ((isDesignResp1 && m_kinds.count(argument.id) == 0) ||
-                (isDesignResp2 && equationOf.count(argument.id) == 0 && externalIds.count(argument.id) == 0))
-                problems.push_back(
-                    designProblem(design_code::MISSING_REFERENCE, definition.card, definition.id,
-                                  isDesignResp1 ? "DesignResp1" : "DesignResp2",
-                                  base::concatenate({"expected a ", isDesignResp1 ? "DesignResp1" : "DesignResp2",
-                                                     " of ID ", std::to_string(argument.id), ", found none"})));
+            const bool isDesignRespStructural = argument.kind == ArgumentKind::DesignRespStructural;
+            const bool isDesignRespCombined = argument.kind == ArgumentKind::DesignRespCombined;
+            if ((isDesignRespStructural && m_kinds.count(argument.id) == 0) ||
+                (isDesignRespCombined && equationOf.count(argument.id) == 0 && externalIds.count(argument.id) == 0))
+                problems.push_back(designProblem(
+                    design_code::MISSING_REFERENCE, definition.card, definition.id,
+                    isDesignRespStructural ? "DesignRespStructural" : "DesignRespCombined",
+                    base::concatenate({"expected a ",
+                                       isDesignRespStructural ? "DesignRespStructural" : "DesignRespCombined",
+                                       " of ID ", std::to_string(argument.id), ", found none"})));
         }
     std::vector<std::uint8_t> state(m_parts.equations.size(), 0); // 0 unvisited, 1 visiting, 2 done
     std::vector<std::size_t> order;
@@ -134,14 +137,14 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
         if (state[e] == 1)
         {
             problems.push_back(designProblem(design_code::INVALID_RESPONSE, definition.card, definition.id,
-                                             "DesignResp2",
+                                             "DesignRespCombined",
                                              "expected equation responses that do not read themselves, "
                                              "found a cycle through this one"));
             return;
         }
         state[e] = 1;
         for (const ResponseArgument& argument : definition.arguments)
-            if (argument.kind == ArgumentKind::DesignResp2)
+            if (argument.kind == ArgumentKind::DesignRespCombined)
                 if (const auto found = equationOf.find(argument.id); found != equationOf.end())
                     self(self, found->second);
         state[e] = 2;
@@ -162,7 +165,8 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
         // subcase, a stress in a STATICS one; one of each is evaluated nowhere).
         std::uint8_t analyses = EVERY_ANALYSIS;
         for (const ResponseArgument& argument : definition.arguments)
-            if (argument.kind == ArgumentKind::DesignResp1 || argument.kind == ArgumentKind::DesignResp2)
+            if (argument.kind == ArgumentKind::DesignRespStructural ||
+                argument.kind == ArgumentKind::DesignRespCombined)
             {
                 isGlobal = isGlobal && m_isGlobal[argument.id];
                 analyses = static_cast<std::uint8_t>(analyses & m_analyses[argument.id]);
@@ -182,7 +186,7 @@ DesignResponses::DesignResponses(ResponseParts parts, const DesignModel& model, 
 std::vector<std::int32_t> DesignResponses::ids() const
 {
     std::vector<std::int32_t> ids;
-    for (const DesignResp1Definition& definition : m_parts.designResp1)
+    for (const DesignRespStructuralDefinition& definition : m_parts.designRespStructural)
         ids.push_back(definition.id);
     for (const EquationResponseDefinition& definition : m_parts.equations)
         ids.push_back(definition.id);
@@ -210,8 +214,8 @@ std::string DesignResponses::label(std::int32_t id) const
         return "";
     switch (found->second.first)
     {
-    case Kind::DesignResp1:
-        return m_designResp1[found->second.second].definition().label;
+    case Kind::DesignRespStructural:
+        return m_designRespStructural[found->second.second].definition().label;
     case Kind::Equation:
         return m_equations[found->second.second].definition().label;
     case Kind::External:
@@ -227,8 +231,8 @@ std::vector<std::int32_t> DesignResponses::declaredSubcases(std::int32_t id) con
         return {};
     switch (found->second.first)
     {
-    case Kind::DesignResp1:
-        return m_designResp1[found->second.second].definition().subcases;
+    case Kind::DesignRespStructural:
+        return m_designRespStructural[found->second.second].definition().subcases;
     case Kind::Equation:
         return m_equations[found->second.second].definition().subcases;
     case Kind::External:
@@ -242,21 +246,23 @@ std::string DesignResponses::screeningType(std::int32_t id) const
     const auto found = m_kinds.find(id);
     if (found == m_kinds.end())
         return "";
-    if (found->second.first == Kind::DesignResp1)
-        return std::string(responseTypeName(m_designResp1[found->second.second].definition().type));
-    // An external response screens as a DesignResp3 (the nearest entry of the input format: a user-function response).
+    if (found->second.first == Kind::DesignRespStructural)
+        return std::string(responseTypeName(m_designRespStructural[found->second.second].definition().type));
+    // An external response screens as a DesignRespUserRoutine (the nearest entry of the input format: a user-function
+    // response).
     if (found->second.first == Kind::External)
-        return "DesignResp3";
+        return "DesignRespUserRoutine";
     // The screening type of an equation response is the keyword of its card.
-    return m_equations[found->second.second].definition().card == "DesignResp3" ? "DesignResp3" : "DesignResp2";
+    return m_equations[found->second.second].definition().card == "DesignRespUserRoutine" ? "DesignRespUserRoutine"
+                                                                                          : "DesignRespCombined";
 }
 
-const DesignResp1Response* DesignResponses::findDesignResp1(std::int32_t id) const
+const DesignRespStructuralResponse* DesignResponses::findDesignRespStructural(std::int32_t id) const
 {
     const auto found = m_kinds.find(id);
-    if (found == m_kinds.end() || found->second.first != Kind::DesignResp1)
+    if (found == m_kinds.end() || found->second.first != Kind::DesignRespStructural)
         return nullptr;
-    return &m_designResp1[found->second.second];
+    return &m_designRespStructural[found->second.second];
 }
 
 const EquationResponse* DesignResponses::findEquation(std::int32_t id) const
@@ -278,7 +284,7 @@ const ExternalResponse* DesignResponses::findExternal(std::int32_t id) const
 std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT> DesignResponses::requiredOutputs() const
 {
     std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT> outputs{};
-    for (const DesignResp1Response& response : m_designResp1)
+    for (const DesignRespStructuralResponse& response : m_designRespStructural)
         response.addRequiredOutputs(outputs);
     return outputs;
 }
@@ -286,9 +292,9 @@ std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT> DesignResponses
 output::SectionLoadRequest DesignResponses::sectionLoadRequest() const
 {
     output::SectionLoadRequest request;
-    for (const DesignResp1Response& response : m_designResp1)
+    for (const DesignRespStructuralResponse& response : m_designRespStructural)
     {
-        const DesignResp1Definition& definition = response.definition();
+        const DesignRespStructuralDefinition& definition = response.definition();
         for (output::SectionDefinition section : definition.sections)
         {
             section.group = definition.id;
@@ -309,7 +315,7 @@ output::ZoneRequest DesignResponses::zoneRequest() const
     std::set<std::int32_t> used;
     bool needsValues = false;
     bool needsBasis = false;
-    for (const DesignResp1Response& response : m_designResp1)
+    for (const DesignRespStructuralResponse& response : m_designRespStructural)
         for (const std::int32_t zone : response.definition().zones)
         {
             used.insert(zone);
@@ -370,7 +376,7 @@ std::vector<ResponseValues> DesignResponses::evaluate(const ResponseSubcases& su
 {
     std::map<std::int32_t, ResponseValues> computed;
     KnownResponses known;
-    for (const DesignResp1Response& response : m_designResp1)
+    for (const DesignRespStructuralResponse& response : m_designRespStructural)
     {
         const std::int32_t id = response.definition().id;
         const auto found = subcases.find(id);

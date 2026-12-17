@@ -560,12 +560,13 @@ private:
         };
         if (item.isEquation)
             refuse(
-                "an equation response (DesignResp2, DesignResp3): its second derivatives are not formed in this "
+                "an equation response (DesignRespCombined, DesignRespUserRoutine): its second derivatives are not "
+                "formed in this "
                 "version");
         // A field of a vibration mode (its mode selector set) is linearised by the modal items of the gradients: it
         // has no role here, and a displacement of a mode would be taken as a static displacement without a subcase
         // nor an adjoint vector, its Hessian all zeros.
-        const DesignResp1Response* response = m_in.responses->findDesignResp1(values.id);
+        const DesignRespStructuralResponse* response = m_in.responses->findDesignRespStructural(values.id);
         if (response != nullptr && response->definition().mode)
             refuse(
                 "a field of a vibration mode (its mode selector is set): the second derivatives of mode-selected "
@@ -980,7 +981,7 @@ private:
         if (type == ResponseType::Weight)
         {
             const auto [row, column] = item.response->weightEntry();
-            return MassProperties::rigidBodyMass(snapshot, DesignResp1Response::weightReference(snapshot),
+            return MassProperties::rigidBodyMass(snapshot, DesignRespStructuralResponse::weightReference(snapshot),
                                                  m_in.massFormulation, {}, m_budget)(
                 static_cast<std::size_t>(row - 1), static_cast<std::size_t>(column - 1));
         }

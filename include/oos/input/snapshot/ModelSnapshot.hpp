@@ -220,11 +220,11 @@ public:
     // LoadCombination...: the card tables of O_o_Model with their field formats, keyed by "setId"; the
     // LoadCombination table with its "termLoad" column too).
     [[nodiscard]] const std::vector<CardTable>& loadCardTables() const noexcept { return m_loadCardTables; }
-    // The card tables of the aeroelastic model (AeroBeamSpline2, AeroBeamSpline5, AeroBoxList,
+    // The card tables of the aeroelastic model (AeroBeamSpline, AeroBeamSplineBoxList, AeroBoxList,
     // AeroRigidTrimVariable ...).
     [[nodiscard]] const std::vector<CardTable>& aeroCardTables() const noexcept { return m_aeroCardTables; }
-    // One table per aeroelastic card type the aero module reads field by field (AeroBeamSpline2, AeroBeamSpline5 and
-    // AeroBoxList keyed by "id": the card tables of O_o_Model).
+    // One table per aeroelastic card type the aero module reads field by field (AeroBeamSpline, AeroBeamSplineBoxList
+    // and AeroBoxList keyed by "id": the card tables of O_o_Model).
     [[nodiscard]] const CardTable* findAeroCardTable(std::string_view card) const noexcept;
 
     // Whether the snapshot holds the table of a role.

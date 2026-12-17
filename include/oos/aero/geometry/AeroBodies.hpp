@@ -12,12 +12,12 @@
 namespace oos::aero
 {
 
-// A slender body of the aerodynamic model (AeroBody2 with its AeroBodyProp2): an axis along the flow from its nose,
+// A slender body of the aerodynamic model (AeroBody with its AeroBodyProp): an axis along the flow from its nose,
 // cut into slender elements, with the half-width of its section at each cut. The section is an ellipse of half-width
 // a and half-height AR·a. The body moves along z, along y, or both (the orientation of its property).
 struct AeroBody
 {
-    std::int32_t id = 0;      // the AeroBody2, and the ID of its first slender element (they follow from it)
+    std::int32_t id = 0;      // the AeroBody, and the ID of its first slender element (they follow from it)
     std::int32_t groupId = 0; // its interference group
     bool movesAlongZ = true;
     bool movesAlongY = false;
@@ -71,15 +71,15 @@ struct SlenderDof
     bool isAlongY = false;
 };
 
-// The slender bodies of a model, from O_o_Model's aeroPanelsTable (the AeroBody2 rows: nose, length, divisions) and
-// the card tables of AeroBodyProp2 (orientation, width, aspect ratio, the lists of half-widths and of angles) and
+// The slender bodies of a model, from O_o_Model's aeroPanelsTable (the AeroBody rows: nose, length, divisions) and
+// the card tables of AeroBodyProp (orientation, width, aspect ratio, the lists of half-widths and of angles) and
 // AeroFactorList. The elements are equal divisions of the length, or those of a list of fractions of it; the
 // half-widths are the width of the property, or a list with one value at each end of the elements. The interference
 // tube is cut the same way by its own count or list; its half-width is the width of the property, or the mean of the
 // two values of a list at the ends of each element; the angles of an element are those of the list (degrees) whose
 // range of elements, counted from 1, holds it.
 //
-// Thread-safety: immutable. Ownership: owns its bodies (bounded by the AeroBody2 cards).
+// Thread-safety: immutable. Ownership: owns its bodies (bounded by the AeroBody cards).
 class AeroBodies
 {
 public:

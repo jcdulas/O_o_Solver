@@ -29,8 +29,8 @@ enum class ApproximationKind : std::uint8_t
 // Whether the mixed method approximates a response of this DesignConstrScreen type in the reciprocal variables: the
 // grid and element responses (DISP, SPCFORCE, STRESS, STRAIN, FORCE, ESE and the composite ones), whose dependence on
 // sizing variables is close to 1/x (exact for a statically determinate structure: a stress is a force over an area);
-// WEIGHT, VOLUME and FRMASS are linear in the properties and stay direct, as the equations (EQUA, DesignResp3), whose
-// form the approximation cannot know.
+// WEIGHT, VOLUME and FRMASS are linear in the properties and stay direct, as the equations (EQUA,
+// DesignRespUserRoutine), whose form the approximation cannot know.
 [[nodiscard]] bool isReciprocalType(std::string_view responseType) noexcept;
 
 // The first-order expansion of a function f at x0 in the intermediate variables of an ApproximationKind (Vanderplaats,

@@ -19,9 +19,9 @@ namespace oos::assembly
 // snapshot with every density 1 and every non-structural mass 0 (unitDensitySnapshot), so length × area for the rods,
 // bars and beams, area × thickness for the shells (∫t dA with corner thicknesses, area × Σ t_k for a laminate), the
 // volume for the solids. The element strain energy density is the strain energy divided by this volume (the ESE
-// output, and the item 4 of a DesignResp1 ESE). Only the structural elements have one, those whose family has both a
-// stiffness and a mass: not the concentrated masses (PointMassMatrix, PointMassInertia, CMASSi) nor the springs, bushes
-// and dampers; but a Bushing1D, whose stress coefficient gives it an area (Bushing1DElement::computeVolumes).
+// output, and the item 4 of a DesignRespStructural ESE). Only the structural elements have one, those whose family has
+// both a stiffness and a mass: not the concentrated masses (PointMassMatrix, PointMassInertia, CMASSi) nor the springs,
+// bushes and dampers; but a Bushing1D, whose stress coefficient gives it an area (Bushing1DElement::computeVolumes).
 //
 // An element family that computes the volumes of its elements from its geometry gives them itself
 // (ElementFamily::computeVolumes) and the mass is not read for its batches: the elements of the mixed hybrid

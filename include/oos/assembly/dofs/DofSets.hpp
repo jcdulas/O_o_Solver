@@ -66,7 +66,7 @@ struct DofSetInputs
     std::span<const base::DofIndex> m;  // RigidElimination::mDofs()
     std::span<const base::DofIndex> sb; // SpcSet::sbDofs()
     std::span<const base::DofIndex> sg; // SpcSet::sgDofs()
-    std::span<const base::DofIndex> o;  // OmittedDofSet, OmittedDofSet1 (refused: no o-set reduction before step 5)
+    std::span<const base::DofIndex> o;  // OmittedDofSet, OmittedDofSetList (refused: no o-set reduction before step 5)
     std::span<const base::DofIndex> r;  // FreeBodySupport, FreeBodySupportSet
     std::span<const base::DofIndex> x;  // the element formulation's excluded DOFs (FormulationRelations)
 };

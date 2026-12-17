@@ -30,7 +30,7 @@ namespace oos::aero
 // - Each is a single vector that applies to every subcase: one column, whatever the Mach number.
 // - A DirectMatrix is in the j set: its row i (from 1) is the box at position i of AeroBoxes (the order of the j set),
 //   its row count the number of boxes. A DirectMatrixAeroJ is in the js set: each term's row is a box ID with the
-//   component 3 (an AeroLiftingPanel1 box, or a slender element of a body that moves along z), or 2 (a slender
+//   component 3 (an AeroLiftingPanel box, or a slender element of a body that moves along z), or 2 (a slender
 //   element that moves along y).
 // - AeroWeightingMatrix (or AeroWeightingFactor, its other name) is the weighting W_kk of the theoretical forces in the
 //   k set, two rows a box: the force of the box, then its moment (aero::ForceWeighting). The k set is that of the

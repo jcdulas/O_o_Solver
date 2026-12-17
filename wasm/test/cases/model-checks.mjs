@@ -162,7 +162,7 @@ test("coincident shells add up in ClassicFormulation, which says so", () => {
 // A square of one ShellQuad4, or of two ShellTria3, whose grid points move in axes turned by `turn` degrees about z.
 function isostatic(supports, loads, { turn = 0, triangles = false, extra = [] } = {}) {
   const c = Math.cos((turn * Math.PI) / 180), s = Math.sin((turn * Math.PI) / 180);
-  return deck([`RectFrame2;7;;0.;0.;0.;0.;0.;1.;${real(c)};${real(s)};0.`,
+  return deck([`RectFrameByPoints;7;;0.;0.;0.;0.;0.;1.;${real(c)};${real(s)};0.`,
     ...SQUARE.map((x, i) => `Node;${i + 1};;${x.map(real).join(";")};${turn ? 7 : ""}`),
     ...(triangles ? ["ShellTria3;1;1;1;2;3", "ShellTria3;2;1;1;3;4"] : ["ShellQuad4;1;1;1;2;3;4"]),
     "ShellProp;1;1;0.1;1;;1", `${isoMat()};7800.`,
@@ -283,7 +283,7 @@ test("a self-balanced pressure on one solid takes nothing of its isostatic suppo
 test("the gradients of one element on isostatic supports follow the reactions along its edges", () => {
   // Variables: the thickness (it moves the weight), then a corner moved in the plane (it moves the arms and the edges).
   const text = isostatic(ROOT, [force(3, 1, [0.4, 0.3, 1]), force(2, 1, [1, 0, 0]), "GravityLoad;2;;1.E-5;0.;1.;-1."], {
-    extra: ["DesignVar;1;T;0.1;0.05;0.2", "DesignVar;2;X;0.;-0.3;0.3", "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.",
+    extra: ["DesignVar;1;T;0.1;0.05;0.2", "DesignVar;2;X;0.;-0.3;0.3", "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.",
       "DesignNodeMove;2;4;0;1.;0.3;1.;0."] });
   oor.writeFile("/work/isostatic-design.oos", text);
   const read = oor.readModel("/work/isostatic-design.oos", { strict: true });

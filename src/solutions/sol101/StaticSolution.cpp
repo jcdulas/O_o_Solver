@@ -289,7 +289,7 @@ struct SubcaseTables
     std::vector<output::ElementResultTable> element; // bounded by the element types × kinds
     std::vector<output::GridPointForceTable> gridPointForces;
     std::optional<output::SubcaseCheck> check;
-    std::optional<MonitorPoint3Loads> monitorPoints3; // with MonitorNodeForceSum3
+    std::optional<MonitorPoint3Loads> monitorPoints3; // with MonitorNodeForceSum
 };
 
 // The largest dimension of the box of the grid points; 0 without one.
@@ -1101,7 +1101,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         (!m_options.sectionLoads.isEmpty() || !m_options.zones.isEmpty() || !m_options.envelopes.empty() ||
          !m_options.monitorPoints3.empty() || !m_options.externalUnits.empty() || isStagedRun))
         throw std::invalid_argument(
-            "StaticSolution: the load basis is kept without sections, zones, envelopes, MonitorNodeForceSum3, external "
+            "StaticSolution: the load basis is kept without sections, zones, envelopes, MonitorNodeForceSum, external "
             "units or a "
             "staged run; ask for those in another run (a bug of the caller that gave them: report it)");
     // The loads the caller adds to one case (StaticOptions::appliedLoads) enter the load basis of the full path alone:
@@ -1140,8 +1140,8 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     std::unique_ptr<output::SectionLoadRun> sectionRun;
     // The contour data of the zones of the options (output/sections/ZoneRun), made with the element set.
     std::unique_ptr<output::ZoneRun> zoneRun;
-    // The MonitorNodeForceSum3 of the options, made with the element set.
-    std::vector<output::MonitorPoint3> monitors3; // bounded by the MonitorNodeForceSum3 of the model
+    // The MonitorNodeForceSum of the options, made with the element set.
+    std::vector<output::MonitorPoint3> monitors3; // bounded by the MonitorNodeForceSum of the model
     std::uint64_t resultTableBytes = 0;           // the result tables held in memory (the condensed path's memory plan)
     // The external units (ExternalUnitPath), made with the element set before the connectivity pass.
     std::unique_ptr<ExternalUnitPath> externalPath;
@@ -1278,7 +1278,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
                                                         subcases.size(), budget, sink);
             stopOnErrors(sink, "the zones of local models");
         }
-        // The MonitorNodeForceSum3: their sets checked with the model before any factorisation (SolverError naming the
+        // The MonitorNodeForceSum: their sets checked with the model before any factorisation (SolverError naming the
         // point).
         for (const output::MonitorPoint3Definition& definition : m_options.monitorPoints3)
             monitors3.emplace_back(definition, snapshot, elementSet, dofMap);
@@ -1648,7 +1648,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             for (const output::EnclosedElement& enclosed : zone.enclosed)
                 condensedInputs.elementsToRecover.push_back(enclosed.elementId);
         }
-        // And the units of the elements of a MonitorNodeForceSum3: their grid point forces need their displacements.
+        // And the units of the elements of a MonitorNodeForceSum: their grid point forces need their displacements.
         for (const output::MonitorPoint3Definition& definition : m_options.monitorPoints3)
             condensedInputs.elementsToRecover.insert(condensedInputs.elementsToRecover.end(),
                                                      definition.elements.begin(), definition.elements.end());
@@ -1917,7 +1917,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         }
         if (!monitors3.empty())
         {
-            // The MonitorNodeForceSum3 of the case (output::MonitorPoint3): the element rows of its ELEMSET with the
+            // The MonitorNodeForceSum of the case (output::MonitorPoint3): the element rows of its ELEMSET with the
             // thermal part of its load, and the rows appliedLoad, singlePointConstrForce and multiPointConstrForce that
             // TemperatureLoadFlag keeps at its GRIDSET.
             const output::MonitorNodalLoads nodal{state.applied, state.spcForces, state.mpcForces};
@@ -1996,7 +1996,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
     // in every batch): the units recovered in sequence, and every output of the cases taken either by the envelopes
     // from the units' rows (the displacements and the element tables, then never kept per case) or whole from the
     // cases' vectors, which hold every unit's (the applied loads, the SPC forces, the checks); so no MPC force, grid
-    // point force, strain energy, MonitorNodeForceSum3, section, zone, SUBCOM term, kept displacements, thermal or line
+    // point force, strain energy, MonitorNodeForceSum, section, zone, SUBCOM term, kept displacements, thermal or line
     // load, external unit, cases with other plans, tables recovered case by case on request, nor what the units keep
     // per case beyond a quarter of the memory left (with an element formulation, the interior values the cases read
     // at the interface's grid points: CondensedStatics::unitByUnitBytes). When it holds, the envelopes' rows are

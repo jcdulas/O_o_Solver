@@ -24,8 +24,8 @@ function panel(card) {
   for (let j = 0; j <= ny; j++) lines.push(`SinglePointConstrList;1;123456;${node(0, j)}`);
   const tip = node(nx, ny / 2);
   lines.push("ShellProp;1;1;0.025;1;;1", "IsoMat;1;7.e10;;0.3;2700.", `PointForceLoad;2;${tip};;100.;0.;0.;1.`,
-    "DesignVar;1;T;0.025;0.01;0.04", "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.",
-    `DesignResp1;10;TIP;Displacement;;;3;;${tip}`);
+    "DesignVar;1;T;0.025;0.01;0.04", "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.",
+    `DesignRespStructural;10;TIP;Displacement;;;3;;${tip}`);
   return { text: lines.join("\n") + "\n", elements };
 }
 

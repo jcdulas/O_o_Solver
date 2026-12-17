@@ -25,7 +25,7 @@ std::vector<std::string> BushingElement::outputColumns(ElementOutput output) con
 }
 
 // Bushing: e = H·u the element displacements (Δu, Δθ) at the spring point and f = diag(K1..K6)·e the spring forces
-// and moments, in the element system; BushProp RCV: stresses SA·f (1-3), ST·f (4-6), strains EA·e (1-3), ET·e (4-6).
+// and moments, in the element system; BushingProp RCV: stresses SA·f (1-3), ST·f (4-6), strains EA·e (1-3), ET·e (4-6).
 void BushingElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                               const NodalDisplacements& displacements, ElementResultBlock& block) const
 {

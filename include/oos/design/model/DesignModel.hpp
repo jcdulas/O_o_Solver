@@ -38,11 +38,12 @@ struct DesignValues
 };
 
 // A design model: the design variables (DesignVar), the links (DesignVarLink), the relations to the property,
-// material and element fields (DesignPropRelation1/2, DesignMatRelation1/2, DesignElemRelation1/2), the DesignEquation
-// equations and DesignConstants constants they use, and the shape variables (DesignNodeMove: ShapeRelations). It maps a
-// vector x of the independent variables to the value of every designed field and every shape value with their exact
-// derivatives with respect to x (chain rule through the links and the equations). It knows nothing of the snapshot:
-// FieldTargets binds its fields and its moved grid points to the snapshot's columns, DesignPoint applies them.
+// material and element fields (DesignPropRelationLinear/2, DesignMatRelationLinear/2, DesignElemRelationLinear/2), the
+// DesignEquation equations and DesignConstants constants they use, and the shape variables (DesignNodeMove:
+// ShapeRelations). It maps a vector x of the independent variables to the value of every designed field and every shape
+// value with their exact derivatives with respect to x (chain rule through the links and the equations). It knows
+// nothing of the snapshot: FieldTargets binds its fields and its moved grid points to the snapshot's columns,
+// DesignPoint applies them.
 //
 // Invariant: checked at construction; every reference resolves, so evaluate() needs no check.
 //

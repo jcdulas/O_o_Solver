@@ -22,8 +22,9 @@ namespace
 {
 
 // The concentrated load cards of loadsTable: each acts on the components of one grid point.
-constexpr std::array<std::string_view, 6> CONCENTRATED_LOAD_CARDS{
-    "PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad", "PointMomentLoad1", "PointMomentLoad2"};
+constexpr std::array<std::string_view, 6> CONCENTRATED_LOAD_CARDS{"PointForceLoad",           "PointForceLoadAlongLine",
+                                                                  "PointForceLoadNormal",     "PointMomentLoad",
+                                                                  "PointMomentLoadAlongLine", "PointMomentLoadNormal"};
 
 // The enforced value of a held DOF (0 when it has none).
 double enforcedValueOf(const SpcSet& spc, base::DofIndex dof)

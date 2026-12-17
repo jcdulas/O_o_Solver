@@ -58,11 +58,13 @@ enum class TableRole
     Spiders,
     ConnectionSharing,  // connectionSharing: per grid point, the connections that touch it (contract 34)
     AeroReference,      // aeroReferenceTable: AERO and AeroStaticParams
-    AeroPanels,         // aeroPanelsTable: the AeroLiftingPanel1 to AeroPistonPanel5 panels
+    AeroPanels, // aeroPanelsTable: the AeroLiftingPanel, AeroBody, AeroMachBoxPanel, AeroStripPanel, AeroPistonPanel
+                // panels
     AeroBoxes,          // aeroBoxesTable: the boxes of the doublet-lattice panels, in the basic system
     ControlSurfaces,    // controlSurfacesTable: the AeroControlSurface cards with their boxes
     TrimCases,          // aeroTrimCasesTable: the TRIM cards, one row per trim variable
-    Splines,            // splinesTable: the AeroSurfaceSpline1 to AeroFiniteBeamSpline7 cards
+    Splines,            // splinesTable: the AeroSurfaceSpline, AeroBeamSpline, their BoxList forms, AeroSplineEquation,
+                        // AeroFiniteSurfaceSpline, AeroFiniteBeamSpline cards
     SplineNodes,        // splineNodes: the structural points of each spline
     DirectMatrixShapes, // directMatrixShapes: directMatricesTable(detail="matrices"), a row a matrix (contract 57)
     DirectMatrices,     // directMatricesTable(full=True): the terms of DownwashMatrix, AeroPressureMatrix,

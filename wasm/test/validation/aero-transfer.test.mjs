@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { oor, solver, test } from "./support.mjs";
 
 const wing = readFileSync(new URL("../fixtures/trim-rbe3-wing.oos", import.meta.url), "utf8");
-const surface = "AeroSurfaceSpline1;60;100;100;103;50";
-const beam = "AeroBeamSpline2;60;100;100;103;50;0.01;1.2;0;0.01;0.02;Both";
+const surface = "AeroSurfaceSpline;60;100;100;103;50";
+const beam = "AeroBeamSpline;60;100;100;103;50;0.01;1.2;0;0.01;0.02;Both";
 
 // Prepare once and drop both source handles before the first transfer.
 function prepare(text, options = {}) {
@@ -50,7 +50,7 @@ for (const [kind, card] of [["surface", surface], ["beam", beam]]) {
 }
 
 test("shared attachment loads accumulate and directional spline usage is preserved", () => {
-  const a = "AeroSurfaceSpline1;60;100;100;101;50", b = "AeroSurfaceSpline1;61;100;102;103;50";
+  const a = "AeroSurfaceSpline;60;100;100;101;50", b = "AeroSurfaceSpline;61;100;102;103;50";
   const reference = prepare(wing);
   const split = prepare(wing.replace(surface, a + "\n" + b));
   const oneWay = prepare(wing.replace(surface, a + ";;;Force\n" + b + ";;;Displacement"));
@@ -134,7 +134,7 @@ test("coupled SOL 101, 103 and 105 agree with an independent structural deck", (
 test("rotating the displacement frame of a dependent attachment preserves the physical response", () => {
   const original = prepare(wing);
   const rotated = prepare(wing.replace("Node;6;;0.18;1.75;0.", "Node;6;;0.18;1.75;0.;11")
-    + "\nRectFrame2;11;;0.;0.;0.;1.;0.;0.;0.;1.;0.\n");
+    + "\nRectFrameByPoints;11;;0.;0.;0.;1.;0.;0.;0.;1.;0.\n");
   const f = [0.5, 1.2, -0.8, 2.1], a = original.solveStatic(1, f), b = rotated.solveStatic(1, f);
   try {
     const ma = a.boxMotions[0], mb = b.boxMotions[0];

@@ -173,15 +173,15 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
             builder.card("properties", card, deck.card_table(card))
     for group, cards in (
         # The temperature-dependent materials with their tables, which the analyses evaluate.
-        ("materials", ("IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial1",
-                       "TableMaterial2", "TableMaterial3", "TableMaterial4")),
+        ("materials", ("IsoMat", "OrthoMat2D", "AnisoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial",
+                       "TableMaterialShifted", "TableMaterialScaled", "TableMaterialPolynomial")),
         ("methods", ("LanczosEigenMethod", "RealEigenMethod", "BucklingEigenMethod")),
     ):
         for card in cards:
             if counts.get(card):
                 builder.card(group, card, deck.card_table(card))
-    for card in ("PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad", "PointMomentLoad1",
-                 "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
+    for card in ("PointForceLoad", "PointForceLoadAlongLine", "PointForceLoadNormal", "PointMomentLoad", "PointMomentLoadAlongLine",
+                 "PointMomentLoadNormal", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
                  "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad",
                  "LoadCombination"):
         if counts.get(card):
@@ -202,24 +202,24 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
                   columns=["load", "scale", "loadSet", "factor", "combinedFactor"]))
     builder.table("sectionsTable", deck.query("sectionsTable", types=["BarShapeProp", "BeamShapeProp"]))
     builder.table("dofSetsTable", deck.query("dofSetsTable", cards=["FreeBodySupport", "FreeBodySupportSet"]))
-    if any(counts.get(c) for c in ("ContactTable", "ContactTable1", "ContactPair", "ContactSet",
+    if any(counts.get(c) for c in ("ContactTable", "ContactPairList", "ContactPair", "ContactSet",
                                    "ContactSetUnion", "ContactSlideline")):
         builder.table("contactNodePairs", deck.query("contactNodePairs", rule="components"))
         builder.table("contactPairsTable", deck.query("contactPairsTable", rule="components"))
         builder.table("contactTablesTable", deck.query("contactTablesTable"))
-    if any(counts.get(c) for c in ("AeroLiftingPanel1", "AeroBody2", "AeroMachBoxPanel3", "AeroStripPanel4", "AeroPistonPanel5")):
+    if any(counts.get(c) for c in ("AeroLiftingPanel", "AeroBody", "AeroMachBoxPanel", "AeroStripPanel", "AeroPistonPanel")):
         for name in ("aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
                      "aeroTrimCasesTable", "splinesTable", "splineNodes"):
             builder.table(name, deck.query(name))
-        for card in ("AeroBeamSpline2", "AeroBeamSpline5", "AeroBoxList", "AeroRigidTrimVariable", "AeroController",
+        for card in ("AeroBeamSpline", "AeroBeamSplineBoxList", "AeroBoxList", "AeroRigidTrimVariable", "AeroController",
                      "AeroTrimLink", "AeroDivergence", "AeroControlSchedule", "AeroFactorList", "AeroDownwash",
-                     "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation3",
-                     "AeroRigidSpline", "AeroSurfaceSpline1", "AeroSurfaceSpline4", "AeroBodyProp2",
-                     "TableDynamic1", "ComplexEigenMethod"):
+                     "AeroPressureVector", "AeroForceVector", "AeroControlVector", "AeroSplineEquation",
+                     "AeroRigidSpline", "AeroSurfaceSpline", "AeroSurfaceSplineBoxList", "AeroBodyProp",
+                     "TableDynamic", "ComplexEigenMethod"):
             if counts.get(card):
                 builder.card("aero", card, deck.card_table(card))
         # The monitor points the model declares, with what each one sums or follows resolved.
-        if any(counts.get(c) for c in ("MonitorIntegratedLoad1", "MonitorNodeForceSum3", "MonitorDisplacement",
+        if any(counts.get(c) for c in ("MonitorIntegratedLoad", "MonitorNodeForceSum", "MonitorDisplacement",
                                        "MonitorChordNormalCoeffs")):
             builder.table("aeroMonitorPointsTable", deck.query("aeroMonitorPointsTable"))
         # The direct matrix input of a trim: the matrices, then their terms.

@@ -1,7 +1,7 @@
 # `output/sections` — section loads, cut loads and zones of local models
 
 The internal loads that analytical sizing tools read: the loads of sections (weighted combinations of element forces)
-and of cuts (integrated grid point forces, the quantity of MonitorNodeForceSum3), computed on the load basis of a static analysis and
+and of cuts (integrated grid point forces, the quantity of MonitorNodeForceSum), computed on the load basis of a static analysis and
 combined for every load case. Both are linear in the displacements, so each is a set of sparse rows applied to the
 basis vectors once, then combined per load case.
 
@@ -20,7 +20,7 @@ basis vectors once, then combined per load case.
   sensitivities then use finite differences).
 - `CutLoads`: the cuts resolved (unknown grid point or element, empty sets, CP/CD missing or not rectangular); the
   six loads −Σ a_g·(K_e·u_e − f_e,T)|g along CD about the point; `displacementRows` from the element stiffness
-  matrices. The class comment says how the MonitorNodeForceSum3 of a deck calls it.
+  matrices. The class comment says how the MonitorNodeForceSum of a deck calls it.
 - `SparseRows`: the compressed rows and their product with the k displacement vectors of a basis (rows shared by
   blocks between the threads, each value one sum in a fixed order).
 - `SectionLoadAccumulator`, `SectionLoadTable`, `SectionLoadBatch`: the values batch by batch of load cases, the

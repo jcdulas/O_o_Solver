@@ -133,9 +133,9 @@ function designedPlate(formulation, { moved = 3 } = {}) {
     "RodProp;2;1;0.5", "SinglePointConstrList;1;123456;1;4;9;10", "DefaultTemperatureLoad;3;120.",
     "PointForceLoad;4;8;;5.;0.;1.;0.3", `Parameter;ElementFormulation;${formulation}`,
     "Parameter;GeometryDeclarations;Given", "DesignVar;1;T;2.;0.5;5.", "DesignVar;2;X;0.;-2.;2.", "DesignVar;3;A;0.5;0.1;2.",
-    "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.", "DesignPropRelation1;2;RodProp;2;area;;;;3;1.",
-    `DesignNodeMove;2;${moved};0;1.;1.;0.5;0.`, "DesignResp1;10;BAR;Displacement;;;3;;8",
-    "DesignResp1;11;PLATE;Displacement;;;1;;5", "DesignResp1;12;EDGE;Displacement;;;3;;3", ""].join("\n");
+    "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.", "DesignPropRelationLinear;2;RodProp;2;area;;;;3;1.",
+    `DesignNodeMove;2;${moved};0;1.;1.;0.5;0.`, "DesignRespStructural;10;BAR;Displacement;;;3;;8",
+    "DesignRespStructural;11;PLATE;Displacement;;;1;;5", "DesignRespStructural;12;EDGE;Displacement;;;3;;3", ""].join("\n");
 }
 function withDesign(text, parts, action) {
   oor.writeFile("/work/rigid-expansion.oos", text);

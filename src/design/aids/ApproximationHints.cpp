@@ -268,8 +268,8 @@ ApproximationHintsResult ApproximationHints::compute(const DesignProblem& proble
                 power = -roundedPower(variable.stiffnessExponent);
             else if (isMassType(hint.type) && std::abs(variable.massExponent) >= NO_EXPONENT)
                 power = roundedPower(variable.massExponent);
-            else if (!isMassType(hint.type) && hint.type != "DesignResp2" && hint.type != "DesignResp3" &&
-                     std::abs(variable.stiffnessExponent) >= NO_EXPONENT)
+            else if (!isMassType(hint.type) && hint.type != "DesignRespCombined" &&
+                     hint.type != "DesignRespUserRoutine" && std::abs(variable.stiffnessExponent) >= NO_EXPONENT)
                 power = -1;
             if (power == 0)
                 power = 1;

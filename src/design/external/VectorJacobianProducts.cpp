@@ -1146,12 +1146,13 @@ public:
         {
             if (covered.count(key) != 0)
                 continue;
-            const DesignResp1Response* response = m_in.responses->findDesignResp1(valuesAt(key.response).id);
+            const DesignRespStructuralResponse* response =
+                m_in.responses->findDesignRespStructural(valuesAt(key.response).id);
             if (response == nullptr || response->definition().type != ResponseType::Displacement)
             {
                 result.reason =
                     base::concatenate({"response ", std::to_string(valuesAt(key.response).id), " (",
-                                       response == nullptr ? std::string("not a DesignResp1")
+                                       response == nullptr ? std::string("not a DesignRespStructural")
                                                            : std::string(responseTypeName(response->definition().type)),
                                        ") has no closed second derivatives in this version"});
                 return result;
@@ -2104,7 +2105,7 @@ public:
             weighted.insert(id);
         for (const std::int32_t id : weighted)
         {
-            const DesignResp1Response* response = m_in.responses->findDesignResp1(id);
+            const DesignRespStructuralResponse* response = m_in.responses->findDesignRespStructural(id);
             if (response == nullptr)
                 refuse(base::concatenate({"response ", std::to_string(id),
                                           " is an external response (or an equation that reads one), whose second "

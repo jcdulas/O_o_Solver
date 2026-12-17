@@ -1034,7 +1034,7 @@ test("Lamé: a sector of a thick cylinder of SolidHexa in a cylindrical displace
   const angle = Math.PI / 6;
   const mesh = ringMesh({ a, b, h, n: [2, 2, 1], quadratic: true, angle });
   const records = [...mesh.records().map((record) => (record.startsWith("Node;") ? `${record};1` : record)),
-    "CylindricalFrame2;1;;0.;0.;0.;0.;0.;1.;1.;0.;0.", ...isotropic(TUBE)];
+    "CylindricalFrameByPoints;1;;0.;0.;0.;0.;0.;1.;1.;0.;0.", ...isotropic(TUBE)];
   const azimuth = (x, y) => Math.atan2(y, x);
   for (const id of mesh.where((x, y) => near(azimuth(x, y), 0) || near(azimuth(x, y), angle)))
     records.push(`SinglePointConstr;1;${id};2;0.`);
@@ -1329,7 +1329,7 @@ test("loads: supports in a rectangular displacement system turned with a block o
     surfaces.filter((surface) => surface(...local.get(p)) && surface(...local.get(q))).length >= 2);
   const records = [
     ...mesh.records({ sharpEdges }).map((record) => (record.startsWith("Node;") ? `${record};1` : record)),
-    `RectFrame2;1;;0.;0.;0.;0.;0.;1.;${real(c)};${real(s)};0.`, ...isotropic(STEEL)];
+    `RectFrameByPoints;1;;0.;0.;0.;0.;0.;1.;${real(c)};${real(s)};0.`, ...isotropic(STEEL)];
   for (const id of onLocal((x) => near(x, 0))) records.push(`SinglePointConstr;1;${id};1;0.`);
   for (const id of onLocal((x) => near(x, BLOCK.a)))
     records.push(`SinglePointConstr;1;${id};1;${real(strain * BLOCK.a)}`);
@@ -1419,7 +1419,7 @@ for (const turned of [false, true])
         ...tractionRecords(2, skinFaces(mesh), GENERAL_STRESS)];
       if (turned)
         // The frame: its origin, a point on its z axis, a point on its x axis.
-        records.push("SolidProp;1;1;5", `RectFrame2;5;;0.;0.;0.;${axes[2].map(real).join(";")};` +
+        records.push("SolidProp;1;1;5", `RectFrameByPoints;5;;0.;0.;0.;${axes[2].map(real).join(";")};` +
           `${axes[0].map(real).join(";")}`);
       else records.push("SolidProp;1;1");
       const run = runMixed(mesh, staticCase([2]), records);

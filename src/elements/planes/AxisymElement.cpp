@@ -22,8 +22,9 @@ std::string text(double value)
     return std::to_string(value);
 }
 
-// The grid points of an AxisymTria6, its corners G1, G3, G5 first then G2, G4, G6 (the order of the shape); its three
-// corners alone when none of G2, G4, G6 is given (a blank grid point is 0, or the list holds the corners only).
+// The grid points of an AxisymTria6InlineMat, its corners G1, G3, G5 first then G2, G4, G6 (the order of the shape);
+// its three corners alone when none of G2, G4, G6 is given (a blank grid point is 0, or the list holds the corners
+// only).
 Resolution<PlaneGridPoints> axisymTriangleGridPoints(const ElementBatchView& view,
                                                      const ShellConnectivity& connectivity, std::int64_t row)
 {

@@ -100,7 +100,7 @@ for (const values of product({ element: PLANE_ELEMENTS, sign: [-1, 1], modulus: 
 
 // The order applies to the triangle, which has its mid-side nodes or not; the quadrilaterals take one.
 for (const values of [...product({ element: AXISYM_ELEMENTS, order: ["linear", "quadratic"], sign: [-1, 1],
-  modulus: [500, 2000], coupled: [0, 1] })].filter(v => v.element === "AxisymTria6" || v.order === "linear"))
+  modulus: [500, 2000], coupled: [0, 1] })].filter(v => v.element === "AxisymTria6InlineMat" || v.order === "linear"))
   test(`axisymmetric patch ${label(values)}`, () => {
     const built = axisymModel(values);
     withModel(built.text, model => {

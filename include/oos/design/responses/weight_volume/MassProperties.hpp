@@ -39,7 +39,7 @@ using CardFilter = std::function<bool(std::string_view card)>;
 //
 // volume: Σ of the element volumes, the translational mass of the elements with every density 1 and every
 // non-structural mass 0 (an overlay of the snapshot's "rho" and "nsm" columns), without the concentrated masses
-// (PointMassMatrix, PointMassInertia, MassDofProperty-4: they have a mass and no volume).
+// (PointMassMatrix, PointMassInertia, MassDof-4: they have a mass and no volume).
 //
 // Determinism: the sums run batch by batch and element by element in the snapshot order, on one thread.
 // Thread-safety: stateless functions. Ownership: none kept.

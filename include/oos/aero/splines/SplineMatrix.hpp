@@ -36,12 +36,12 @@ struct BoxMotion
 
 // The interpolation between the structure and the boxes of a static aeroelastic model: the splines of the model
 // (splinesTable, splineNodes, and the card tables of the splines and of the AeroBoxList), the matrix GKA.
-// AeroSurfaceSpline1 and AeroSurfaceSpline4 work in the plane of their panel: the infinite plate spline (method
+// AeroSurfaceSpline and AeroSurfaceSplineBoxList work in the plane of their panel: the infinite plate spline (method
 // InfinitePlateSpline or ThinPlateSpline: SurfaceSpline), the finite plate spline (FiniteSurfaceSpline:
-// FinitePlateSpline) and, for an AeroSurfaceSpline4, the radial interpolation (RigidSurfaceSpline, with its Wendland
-// function: SurfaceSpline). AeroBeamSpline2 and AeroBeamSpline5 (BeamSpline) work along the y axis of their CID
-// projected in that plane. Each spline moves its boxes (usage Displacement or Both) from the translation normal to
-// the plane (and, for a beam, the rotations about the in-plane axes) of its structural points, and gives the
+// FinitePlateSpline) and, for an AeroSurfaceSplineBoxList, the radial interpolation (RigidSurfaceSpline, with its
+// Wendland function: SurfaceSpline). AeroBeamSpline and AeroBeamSplineBoxList (BeamSpline) work along the y axis of
+// their CID projected in that plane. Each spline moves its boxes (usage Displacement or Both) from the translation
+// normal to the plane (and, for a beam, the rotations about the in-plane axes) of its structural points, and gives the
 // aerodynamic loads of its boxes (usage Force or Both) to them by the transpose: a force F along the normal of a box
 // at its force point is the load (F, F (x_f − x_c)) on its plunge and slope at its center, so that the virtual work of
 // the box loads equals that of the structural loads. As the splines reproduce the rigid motions exactly, the
@@ -51,12 +51,12 @@ struct BoxMotion
 // them runs along the body, whatever the system of its card, and a body that moves along z and y takes two splines
 // from one card, one for each direction.
 //
-// Two cards write their structural degrees of freedom themselves. An AeroSplineEquation3 gives one component of one
+// Two cards write their structural degrees of freedom themselves. An AeroSplineEquation gives one component of one
 // box, its plunge (component 3) or its rotation about its span (component 5, minus the slope), as a combination of
 // components of grid points in their displacement systems; a box may have one equation for each. An AeroRigidSpline
 // moves its boxes as the rigid body that six components of grid points hold.
 //
-// Refused (UnsupportedCardError): AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7, AeroUserSpline. A box moved by two
+// Refused (UnsupportedCardError): AeroFiniteSurfaceSpline, AeroFiniteBeamSpline, AeroUserSpline. A box moved by two
 // splines, or loaded by two, is a SolverError (a box is splined once), as is a beam spline whose CID is a cylindrical
 // or spherical system (its axis is the y axis of a rectangular one).
 //

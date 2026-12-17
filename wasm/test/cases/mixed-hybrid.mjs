@@ -1259,10 +1259,10 @@ function trimWing(n) {
     { type: "ShellProp", fields: [1, 1, 0.1, 1, null, 1] },
     { type: "IsoMat", fields: [1, 1e6, null, 0.3, 1] },
     { type: "AeroStaticParams", fields: [0, 0, 1, 2, 2] },
-    { type: "AeroLiftingPanelProp1", fields: [10] },
-    { type: "AeroLiftingPanel1", fields: [100, 10, 0, 2, 2, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 1] },
-    { type: "IdListSet1", fields: [50, ...ids] },
-    { type: "AeroSurfaceSpline1", fields: [60, 100, 100, 103, 50] },
+    { type: "AeroLiftingPanelProp", fields: [10] },
+    { type: "AeroLiftingPanel", fields: [100, 10, 0, 2, 2, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 1] },
+    { type: "IdList", fields: [50, ...ids] },
+    { type: "AeroSurfaceSpline", fields: [60, 100, 100, 103, 50] },
     { type: "AeroRigidTrimVariable", fields: [70, "AngleOfAttack"] },
     { type: "AeroTrim", fields: [5, 0.1, 10, "AngleOfAttack", 0.05] });
   deck.addCards(cards);
@@ -1747,7 +1747,7 @@ function designStrip({ n = 2, solution = 101, load = "1.;0.;0.;1.", shape = fals
     ...extra);
   if (shape) records.push("DesignVar;3;MOVE;0.;-0.1;0.1", "DesignNodeMove;3;5;0;1.;0.;0.;1.",
     "DesignNodeMove;3;6;0;1.;0.;0.;1.");
-  else records.push("DesignVar;1;THICK;0.1;0.05;0.2", "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.");
+  else records.push("DesignVar;1;THICK;0.1;0.05;0.2", "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.");
   const cases = solution === 101 ? ["SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2"]
     : solution === 105 ? ["SubcaseStart;1", "SinglePointConstrSelection;1", "StaticLoadSelection;2", "SubcaseStart;2",
       "SinglePointConstrSelection;1", "EigenMethodSelection;3", "StaticSubcaseSelection;1"]
@@ -1826,7 +1826,7 @@ test("the inertia gradient of the buckling factor of a Bar2 column in MixedHybri
   // The lines have no product of K_d along a shape: the derivative through the preload forms K_d of each of their
   // DOFs, which are few.
   const text = column({ count: 2, solution: 105 }) + `DesignVar;1;INERTIA;${real(BEAM.i1)};0.5e-6;2.e-6\n` +
-    "DesignPropRelation1;1;BarProp;1;bendingInertia1;;;;1;1.\n";
+    "DesignPropRelationLinear;1;BarProp;1;bendingInertia1;;;;1;1.\n";
   oor.writeFile("/work/mixed-design.oos", text);
   const deck = oor.readModel("/work/mixed-design.oos", { strict: true });
   try {
@@ -2360,7 +2360,7 @@ test("the grid point forces of MixedHybridFormulation count the relations of the
 // along no basic axis.
 const TURN = Math.PI / 6;
 const turned = (x, y) => [x * Math.cos(TURN) - y * Math.sin(TURN), x * Math.sin(TURN) + y * Math.cos(TURN)];
-const TURNED_FRAME = `RectFrame2;5;;0.;0.;0.;0.;0.;1.;${real(Math.cos(TURN))};${real(Math.sin(TURN))};0.`;
+const TURNED_FRAME = `RectFrameByPoints;5;;0.;0.;0.;0.;0.;1.;${real(Math.cos(TURN))};${real(Math.sin(TURN))};0.`;
 
 test("the supports of shells of MixedHybridFormulation in a displacement system turned from the basic one hold the edges", () => {
   // A stretch along the first side: component 1 held on the side s = 0 and enforced on the side s = 1. The edges

@@ -1585,8 +1585,8 @@ function orthotropicPlate({ n = 4, shape = "ShellQuad4", direction, distortion =
   const model = [...grid.lines, `ShellProp;1;1;${real(LAMINATE_PLATE.thickness)};1`,
     `OrthoMat2D;1;${real(PLY.e1)};${real(PLY.e2)};${real(PLY.nu12)};${real(PLY.g12)}`,
     // Frame 5: X along the basic Y; frame 6: X at 30 degrees from the basic X (origin, a point of Z, a point of XZ).
-    "RectFrame2;5;0;0.;0.;0.;0.;0.;1.;0.;1.;0.",
-    `RectFrame2;6;0;0.;0.;0.;0.;0.;1.;${real(Math.cos(30 * RADIANS))};${real(Math.sin(30 * RADIANS))};0.`];
+    "RectFrameByPoints;5;0;0.;0.;0.;0.;0.;1.;0.;1.;0.",
+    `RectFrameByPoints;6;0;0.;0.;0.;0.;0.;1.;${real(Math.cos(30 * RADIANS))};${real(Math.sin(30 * RADIANS))};0.`];
   for (const p of boundaryOf(grid)) {
     const [alongY, alongX] = [p.a === 0 || p.a === 1, p.b === 0 || p.b === 1];
     model.push(...hold(`123${alongY ? "4" : ""}${alongX ? "5" : ""}`, [p.id]));
@@ -1684,7 +1684,7 @@ test("orthotropic layer at 30 degrees by THETA and by MCID: uniform strain and u
       fields: () => direction });
     const model = [...grid.lines, `ShellProp;1;1;${real(thickness)};1`,
       `OrthoMat2D;1;${real(PLY.e1)};${real(PLY.e2)};${real(PLY.nu12)};${real(PLY.g12)}`,
-      `RectFrame2;6;0;0.;0.;0.;0.;0.;1.;${real(Math.cos(30 * RADIANS))};${real(Math.sin(30 * RADIANS))};0.`];
+      `RectFrameByPoints;6;0;0.;0.;0.;0.;0.;1.;${real(Math.cos(30 * RADIANS))};${real(Math.sin(30 * RADIANS))};0.`];
     for (const { id, p } of boundaryOf(grid)) {
       const u = field(p);
       model.push(enforce(id, 1, u[0]), enforce(id, 2, u[1]), enforce(id, 3, u[2]),

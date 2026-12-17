@@ -71,11 +71,11 @@ public:
     [[nodiscard]] std::span<const double> displacementsOf(std::int32_t subcase) const;
     [[nodiscard]] std::vector<std::int32_t> subcases() const;
 
-    // Registers a TRIM or STABDER item (`label` as DesignResp1Response gives it: the subcase, the variable's ID, the
-    // component, the restraint flag), a load of the trim, or a divergence pressure (the subcase, the root, the place
-    // of the Mach number on the card): its vectors are solved here (TrimLinearisation::divergenceDirections), and its
-    // derivative is the element sums scale·vᵀ·∂K_e·u, no solve per quantity. Throws OptimisationError for a variable
-    // the trim does not have, a root the analysis did not find or one without a derivative of its own.
+    // Registers a TRIM or STABDER item (`label` as DesignRespStructuralResponse gives it: the subcase, the variable's
+    // ID, the component, the restraint flag), a load of the trim, or a divergence pressure (the subcase, the root, the
+    // place of the Mach number on the card): its vectors are solved here (TrimLinearisation::divergenceDirections), and
+    // its derivative is the element sums scale·vᵀ·∂K_e·u, no solve per quantity. Throws OptimisationError for a
+    // variable the trim does not have, a root the analysis did not find or one without a derivative of its own.
     void add(const ItemKey& key, ResponseType type, const ResponseItem& label);
     // Registers a static item of a SAERO subcase whose displacement weights the static linearisation gave.
     void addStaticItem(const ItemKey& key, std::int32_t subcase);

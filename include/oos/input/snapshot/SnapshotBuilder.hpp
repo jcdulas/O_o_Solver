@@ -89,8 +89,8 @@ public:
     // A load card table with the field formats of its cards (PointForceLoad, ShellPressureLoad, LoadCombination...: the
     // card table of O_o_Model), keyed by "setId".
     void addLoadCardTable(std::string card, base::ImportedTable table);
-    // An aeroelastic card table read field by field (AeroBeamSpline2, AeroBeamSpline5 and AeroBoxList keyed by "id":
-    // the card table of O_o_Model).
+    // An aeroelastic card table read field by field (AeroBeamSpline, AeroBeamSplineBoxList and AeroBoxList keyed by
+    // "id": the card table of O_o_Model).
     void addAeroCardTable(std::string card, std::string idColumn, base::ImportedTable table);
 
     // Checks every table against its contract and builds the snapshot; the builder is left empty. Throws

@@ -1,12 +1,12 @@
 #pragma once
 
-// Bushing — generalised spring and damper (Bushing, BushProp):
+// Bushing — generalised spring and damper (Bushing, BushingProp):
 //
 //   | Bushing | EID | PID  | GA | GB | GO/X1 | X2 | X3 | CID |
 //   |       | S   | OCID | S1 | S2 | S3    |    |    |     |
-//   | BushProp | PID | "K"  | K1 | K2 | K3    | K4 | K5 | K6  |
+//   | BushingProp | PID | "K"  | K1 | K2 | K3    | K4 | K5 | K6  |
 //
-// Formulation (Bushing, BushProp): six uncoupled springs K1-K6 on the
+// Formulation (Bushing, BushingProp): six uncoupled springs K1-K6 on the
 // relative motion of GB and GA, in the element system, acting at the spring point p:
 //
 //   Δu = (u_B + θ_B × (p − x_B)) − (u_A + θ_A × (p − x_A)),   Δθ = θ_B − θ_A,
@@ -24,17 +24,18 @@
 // Spring point: OCID −1 (blank) puts it on the line GA-GB at p = x_A + S·(x_B − x_A) (S default 0.5; x_A itself when
 // GB is blank); OCID ≥ 0 puts it at (S1, S2, S3) in the system OCID.
 //
-// Facets: stiffness; mass (BushProp M, lumped on the translations: M/2 at GA and at GB, all of M at GA when GB is blank
-// — the input format gives M as the mass of the element without the split, which is assumed here as for Bushing1D; not
-// validated); recovery: forces fx, fy, fz, mx, my, mz in the element system (f above), stresses and strains by the
-// recovery coefficients of BushProp RCV (BushProp: SA, ST the stress coefficients of the translational and rotational
-// components, EA, ET the strain coefficients; stress_i = SA·f_i for i = 1-3, ST·m_i for 4-6; strain_i = EA·Δu_i,
-// ET·Δθ_i, the element displacements; their default 1.0 is given by O_o_Model). B and GE (damping) play no part in
-// SOL 101, 103, 105. Stiffness, mass and recovery have exact field derivatives in K1-K6, M and RCV.
+// Facets: stiffness; mass (BushingProp M, lumped on the translations: M/2 at GA and at GB, all of M at GA when GB is
+// blank — the input format gives M as the mass of the element without the split, which is assumed here as for
+// Bushing1D; not validated); recovery: forces fx, fy, fz, mx, my, mz in the element system (f above), stresses and
+// strains by the recovery coefficients of BushingProp RCV (BushingProp: SA, ST the stress coefficients of the
+// translational and rotational components, EA, ET the strain coefficients; stress_i = SA·f_i for i = 1-3, ST·m_i for
+// 4-6; strain_i = EA·Δu_i, ET·Δθ_i, the element displacements; their default 1.0 is given by O_o_Model). B and GE
+// (damping) play no part in SOL 101, 103, 105. Stiffness, mass and recovery have exact field derivatives in K1-K6, M
+// and RCV.
 //
 // Not supported: a cylindrical or spherical CID or OCID (the element axes are then those of the curvilinear system
 // at GA, which this element does not compute); CID blank with neither GO nor X1-X3 — refused by check(). Problems
-// reported by check(): an unknown grid point, a PID that is not a BushProp, an unknown CID or OCID, an orientation
+// reported by check(): an unknown grid point, a PID that is not a BushingProp, an unknown CID or OCID, an orientation
 // vector parallel to GA-GB, CID missing where the input format requires it.
 
 #include "oos/base/math/MatN.hpp"
@@ -90,7 +91,7 @@ public:
     bool recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                                   ElementOutput output, const NodalDisplacements& displacements,
                                   ElementResultBlock& rates) const override;
-    [[nodiscard]] std::vector<std::string> propertyCards() const override { return {"BushProp"}; }
+    [[nodiscard]] std::vector<std::string> propertyCards() const override { return {"BushingProp"}; }
 
     void check(const ElementBatchView& view, base::DiagnosticSink& sink) const override;
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
@@ -119,8 +120,8 @@ public:
         bool isGrounded = false;
         base::MatN<6, 12> relativeMotion; // H; columns 6-11 are zero when grounded
         std::array<double, 6> stiffness{};
-        double mass = 0.0;                // BushProp M
-        std::array<double, 4> recovery{}; // BushProp RCV: SA, ST, EA, ET
+        double mass = 0.0;                // BushingProp M
+        std::array<double, 4> recovery{}; // BushingProp RCV: SA, ST, EA, ET
     };
 
 private:
@@ -136,11 +137,11 @@ private:
         std::span<const std::int32_t> offsetFrameId;
         base::FixedListView<double> si;
         PropertyRows properties;
-        base::FixedListView<double> k;   // BushProp K1-K6 (empty without a BushProp table)
-        base::FixedListView<double> rcv; // BushProp SA, ST, EA, ET
-        std::span<const double> mass;    // BushProp M
+        base::FixedListView<double> k;   // BushingProp K1-K6 (empty without a BushingProp table)
+        base::FixedListView<double> rcv; // BushingProp SA, ST, EA, ET
+        std::span<const double> mass;    // BushingProp M
         base::FixedListView<double>
-            thermal; // BushProp "T": ALPHA, TREF, COINL (empty when the table has no such column)
+            thermal; // BushingProp "T": ALPHA, TREF, COINL (empty when the table has no such column)
 
         explicit Columns(const ElementBatchView& view);
     };

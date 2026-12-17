@@ -23,8 +23,9 @@ namespace oos::assembly
 namespace
 {
 
-constexpr std::array<std::string_view, 6> NODAL_CARDS{"PointForceLoad",  "PointForceLoad1",  "PointForceLoad2",
-                                                      "PointMomentLoad", "PointMomentLoad1", "PointMomentLoad2"};
+constexpr std::array<std::string_view, 6> NODAL_CARDS{"PointForceLoad",           "PointForceLoadAlongLine",
+                                                      "PointForceLoadNormal",     "PointMomentLoad",
+                                                      "PointMomentLoadAlongLine", "PointMomentLoadNormal"};
 // The pressures of loadsTable are applied from pressureTable, which gives them per element with all corners
 // (ShellPressureLoad, FacePressureLoad), or per face of grid points (PointsPressureLoad: elementId null, face_nodes
 // G1-G3 or G1-G4).
@@ -388,10 +389,11 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
                     "load-unsupported", card, setId,
                     base::concatenate(
                         {"the load card ", card, " of load set ", std::to_string(setId),
-                         " is not supported by this version of O_o_Solver (PointForceLoad, PointForceLoad1, "
-                         "PointForceLoad2, "
+                         " is not supported by this version of O_o_Solver (PointForceLoad, PointForceLoadAlongLine, "
+                         "PointForceLoadNormal, "
                          "PointMomentLoad, "
-                         "PointMomentLoad1, PointMomentLoad2, ScalarPointLoad, GravityLoad, AccelFieldLoad, "
+                         "PointMomentLoadAlongLine, PointMomentLoadNormal, ScalarPointLoad, GravityLoad, "
+                         "AccelFieldLoad, "
                          "AccelNodeLoad, RotationalForceLoad, BeamDistributedLoad, ShellPressureLoad, FacePressureLoad "
                          "are); remove it"})));
                 continue;

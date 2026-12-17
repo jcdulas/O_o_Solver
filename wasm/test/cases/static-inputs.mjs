@@ -50,17 +50,17 @@ test("support includes source material and solution cards omitted from analysis 
 });
 
 // The tables of one variable, one of each form the model file has.
-const TABLES = `TableDynamic1;10;;;0.;0.;1.;100.;EndTable
-TableDynamic2;11;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
-TableDynamic3;12;84.6;25.;1.5;1.5;2.5;3.8;EndTable
-TableDynamic4;13;0.;1.;0.;100.;1.73;-0.0418;EndTable
-TableMaterial1;20;;;0.;0.;1.;2.;EndTable
-TableMaterial2;21;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
-TableMaterial3;22;84.6;25.;1.5;1.5;2.5;3.8;EndTable
-TableMaterial4;23;0.;1.;0.;100.;1.73;-0.0418;EndTable
+const TABLES = `TableDynamic;10;;;0.;0.;1.;100.;EndTable
+TableDynamicShifted;11;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
+TableDynamicScaled;12;84.6;25.;1.5;1.5;2.5;3.8;EndTable
+TableDynamicPolynomial;13;0.;1.;0.;100.;1.73;-0.0418;EndTable
+TableMaterial;20;;;0.;0.;1.;2.;EndTable
+TableMaterialShifted;21;-7.5;1.5;-3.5;3.;-3.1;3.;EndTable
+TableMaterialScaled;22;84.6;25.;1.5;1.5;2.5;3.8;EndTable
+TableMaterialPolynomial;23;0.;1.;0.;100.;1.73;-0.0418;EndTable
 `;
-const TABLE_CARDS = ["TableDynamic1", "TableDynamic2", "TableDynamic3", "TableDynamic4", "TableMaterial1",
-  "TableMaterial2", "TableMaterial3", "TableMaterial4"];
+const TABLE_CARDS = ["TableDynamic", "TableDynamicShifted", "TableDynamicScaled", "TableDynamicPolynomial", "TableMaterial",
+  "TableMaterialShifted", "TableMaterialScaled", "TableMaterialPolynomial"];
 
 test("a table of one variable that no card of the analysis names is ignored with a warning", () => {
   const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
@@ -96,10 +96,10 @@ test("a Young's modulus given by a table of the temperature is taken at the temp
   const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
   // E itself (from 1000 at 0 to 500 at 100), then a factor of the 1000 of the card in the three other forms: 0.9 at 50
   const forms = [
-    ["TableMaterial1;41;;;0.;1000.;100.;500.;EndTable", 750],
-    ["TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable", 900],
-    ["TableMaterial3;41;0.;100.;0.;1.;1.;0.8;EndTable", 900],
-    ["TableMaterial4;41;0.;100.;0.;100.;1.;-0.2;EndTable", 900],
+    ["TableMaterial;41;;;0.;1000.;100.;500.;EndTable", 750],
+    ["TableMaterialShifted;41;0.;0.;1.;100.;0.8;EndTable", 900],
+    ["TableMaterialScaled;41;0.;100.;0.;1.;1.;0.8;EndTable", 900],
+    ["TableMaterialPolynomial;41;0.;100.;0.;100.;1.;-0.2;EndTable", 900],
   ];
   for (const [table, modulus] of forms)
     near(tipWith(CASE + MATERIAL_AT_30, BULK + AT_FIFTY + "IsoMatTemperature;1;41\n" + table + "\n"),
@@ -109,15 +109,15 @@ test("a Young's modulus given by a table of the temperature is taken at the temp
     "\n"), plain * 1000 / 250);
   // on logarithmic axes, the logarithms interpolated: 100 at 10 between 1000 at 1 and 10 at 100
   near(tipWith(CASE + MATERIAL_AT_30, BULK + "DefaultTemperatureLoad;30;10.\nIsoMatTemperature;1;41\n" +
-    "TableMaterial1;41;Logarithmic;Logarithmic;1.;1000.;100.;10.;EndTable\n"), plain * 1000 / 100);
-  // TableMaterial4 holds the temperature within its limits [0, 100]: at 150, the value at 100
+    "TableMaterial;41;Logarithmic;Logarithmic;1.;1000.;100.;10.;EndTable\n"), plain * 1000 / 100);
+  // TableMaterialPolynomial holds the temperature within its limits [0, 100]: at 150, the value at 100
   near(tipWith(CASE + MATERIAL_AT_30, BULK + "DefaultTemperatureLoad;30;150.\nIsoMatTemperature;1;41\n" + forms[3][0] +
     "\n"), plain * 1000 / 800);
 });
 
 test("a static subcase takes the temperature of its thermal load for its materials when it selects none for them", () => {
   const plain = withModel(CASE, BULK, model => tip(solver.run(model, "statics")));
-  const bulk = BULK + AT_FIFTY + "IsoMatTemperature;1;41\nTableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n";
+  const bulk = BULK + AT_FIFTY + "IsoMatTemperature;1;41\nTableMaterialShifted;41;0.;0.;1.;100.;0.8;EndTable\n";
   near(tipWith(CASE + "TemperatureSelection;30;TemperatureLoadPart\n", bulk), plain / 0.9);
   // with no temperature at all, the constants of the card, and a note that says so
   withModel(CASE, bulk, model => {
@@ -146,12 +146,12 @@ PointMomentLoad;2;2;;1.;1.;0.;0.
   const plain = rotation(CASE, twisted);
   near(plain, 3 / (1000 / 2.6));
   near(rotation(CASE + MATERIAL_AT_30, twisted + AT_FIFTY + "IsoMatTemperature;1;41\n" +
-    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n"), plain / 0.9);
+    "TableMaterialShifted;41;0.;0.;1.;100.;0.8;EndTable\n"), plain / 0.9);
 });
 
 test("materials at two temperature sets, or at a set that leaves a grid point out, are refused before the run", () => {
   const bulk = BULK + AT_FIFTY + "DefaultTemperatureLoad;31;60.\nIsoMatTemperature;1;41\n" +
-    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n";
+    "TableMaterialShifted;41;0.;0.;1.;100.;0.8;EndTable\n";
   // set 30 above the subcases, which subcase 1 inherits and subcase 2 replaces by set 31
   const twoSubcases = MATERIAL_AT_30 + CASE +
     "SubcaseStart;2\nSinglePointConstrSelection;1\nStaticLoadSelection;2\nTemperatureSelection;31;MaterialTemperature\n";
@@ -162,14 +162,14 @@ test("materials at two temperature sets, or at a set that leaves a grid point ou
     assert.throws(() => solver.run(model, "statics"), /one set for the whole run/);
   });
   withModel(CASE + MATERIAL_AT_30, BULK + "NodeTemperatureLoad;30;2;80.\nIsoMatTemperature;1;41\n" +
-    "TableMaterial2;41;0.;0.;1.;100.;0.8;EndTable\n", model => {
+    "TableMaterialShifted;41;0.;0.;1.;100.;0.8;EndTable\n", model => {
     const report = model.checkSupport("statics");
     assert.ok(report.refusals.some(d => d.code === "material-temperature" && /no temperature to grid point 1/.test(d.message)),
       JSON.stringify(report.refusals));
   });
   // a table of thermal strains (a negative ID for the expansion coefficient) is refused, named
   withModel(CASE + MATERIAL_AT_30, BULK + AT_FIFTY + "IsoMatTemperature;1;;;;;-42\n" +
-    "TableMaterial1;-42;;;20.;1.E-5;100.;2.E-5;EndTable\n", model => {
+    "TableMaterial;-42;;;20.;1.E-5;100.;2.E-5;EndTable\n", model => {
     const report = model.checkSupport("statics");
     assert.ok(report.refusals.some(d => d.code === "material-temperature" && d.field === "thermalExpansionTableId"),
       JSON.stringify(report.refusals));
@@ -186,7 +186,7 @@ for (const formulation of ["ClassicFormulation", "MixedHybridFormulation"])
       const corners = { ShellQuad4: [[0, 0], [1, 0]], SolidHexa: [[0, 0], [1, 0], [1, 1], [0, 1]] }[element] ?? [[0, 0]];
       const n = corners.length, node = (i, k) => 1 + i * n + k;
       const lines = [`IsoMat;1;${E0}.;;0.`, "IsoMatTemperature;1;41",
-        `TableMaterial1;41;;;0.;${E0}.;1000.;${E0 * (1 - 1000 * slope)}.;EndTable`];
+        `TableMaterial;41;;;0.;${E0}.;1000.;${E0 * (1 - 1000 * slope)}.;EndTable`];
       lines.push({ Rod2: `RodProp;1;1;${width * width}.`, Bar2: `BarProp;1;1;${width * width}.;833.;833.;1666.`,
         ShellQuad4: `ShellProp;1;1;${width}.;1;;1`, SolidHexa: "SolidProp;1;1" }[element]);
       for (let i = 0; i <= count; ++i)
@@ -322,7 +322,7 @@ SubcaseStart;3
 });
 
 test("mass unions and element-target lists add their contributions once", () => {
-  const bulk = BULK + "NonStructMass;20;RodProp;1;2.\nNonStructMass1;21;Element;1.;1\n" +
+  const bulk = BULK + "NonStructMass;20;RodProp;1;2.\nNonStructMassList;21;Element;1.;1\n" +
     "NonStructMassUnion;30;20;21\n";
   withModel(CASE + "NonStructMassSelection;30\n", bulk, model => near(tip(solver.run(model, "statics")), 0.1125));
 });

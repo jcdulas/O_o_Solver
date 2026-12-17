@@ -194,8 +194,8 @@ for (const card of SHELLS)
       const isLinear = !/[86]$/.test(card);
       const { records, ids } = cylinder(card, { radius: RADIUS, offset: OFFSET, normals: false, extra: [
         definition(value), METHOD, "DesignVar;1;T;1.;0.5;2.", "DesignVar;2;X;0.;-5.;5.",
-        "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.", ...(isLinear ? ["DesignVar;3;D;-2.;-5.;5.",
-          ...[1, 4].map((element, k) => `DesignElemRelation1;${k + 2};${card};${element};offset;;;;3;1.`)] : [])] });
+        "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.", ...(isLinear ? ["DesignVar;3;D;-2.;-5.;5.",
+          ...[1, 4].map((element, k) => `DesignElemRelationLinear;${k + 2};${card};${element};offset;;;;3;1.`)] : [])] });
       const [inside, loaded] = [ids.get("2,2"), ids.get(isLinear ? "1,3" : "2,4")];
       records.push(`DesignNodeMove;2;${inside};0;1.;1.;0.5;0.`, `PointForceLoad;2;${loaded};;10.;1.;0.3;0.2`,
         `GravityLoad;2;;1.e6;0.;1.;0.`);

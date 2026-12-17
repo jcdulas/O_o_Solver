@@ -113,18 +113,18 @@ export function planeModel({ element, sign, modulus, coupled }) {
 // functions of the side times r over 1 <= r <= 2, by Simpson's rule, exact for these cubic integrands: 2/3 and 5/6 at
 // r = 1 and 2 on a side of two grid points, 1/6, 1 and 1/3 at r = 1, 1.5 and 2 on a side of three. At nu = 0 the exact
 // solution is u_z = sigma*z/E, u_r = 0.
-export const AXISYM_ELEMENTS = ["AxisymTria6", "AxisymQuad4", "AxisymQuad8"];
+export const AXISYM_ELEMENTS = ["AxisymTria6InlineMat", "AxisymQuad4", "AxisymQuad8"];
 
 export function axisymModel({ element, order, sign, modulus, coupled }) {
-  const quadratic = element === "AxisymQuad8" || (element === "AxisymTria6" && order === "quadratic");
+  const quadratic = element === "AxisymQuad8" || (element === "AxisymTria6InlineMat" && order === "quadratic");
   // corners 1-4, then the middle of the sides 1-2, 2-3, 3-4, 4-1, then the middle of the diagonal 1-3
   const points = [[1, 0], [2, 0], [2, 1], [1, 1], [1.5, 0], [2, 0.5], [1.5, 1], [1, 0.5], [1.5, 0.5]];
-  const used = element === "AxisymQuad4" || (element === "AxisymTria6" && !quadratic) ? 4 : (element === "AxisymQuad8" ? 8 : 9);
+  const used = element === "AxisymQuad4" || (element === "AxisymTria6InlineMat" && !quadratic) ? 4 : (element === "AxisymQuad8" ? 8 : 9);
   const bulk = points.slice(0, used).map(([r, z], i) => `Node;${i + 1};;${real(r)};0.;${real(z)}`);
-  if (element === "AxisymTria6") {
+  if (element === "AxisymTria6InlineMat") {
     // corners G1, G3, G5, the middle of the sides G2, G4, G6 (blank: a triangle of corners only)
     const m = quadratic ? [5, 6, 9, 9, 7, 8] : ["", "", "", "", "", ""];
-    bulk.push(`AxisymTria6;1;1;1;${m[0]};2;${m[1]};3;${m[2]}`, `AxisymTria6;2;1;1;${m[3]};3;${m[4]};4;${m[5]}`);
+    bulk.push(`AxisymTria6InlineMat;1;1;1;${m[0]};2;${m[1]};3;${m[2]}`, `AxisymTria6InlineMat;2;1;1;${m[3]};3;${m[4]};4;${m[5]}`);
   } else {
     bulk.push(`${element};1;1;${points.slice(0, used).map((_, i) => i + 1).join(";")}`, "SolidProp;1;1");
   }

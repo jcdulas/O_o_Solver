@@ -102,7 +102,7 @@ design::DesignProblem makeProblem(std::shared_ptr<const input::ModelSnapshot> sn
     design::ResponseParts responses;
     if (const auto* responseTable = table(tables, "designResponsesTable"))
         responses = design::readResponseTables(*responseTable, table(tables, "designResponseArgumentsTable"));
-    append(responses.designResp1, input.responses.designResp1);
+    append(responses.designRespStructural, input.responses.designRespStructural);
     append(responses.equations, input.responses.equations);
     append(responses.externals, input.responses.externals);
     append(responses.zones, input.responses.zones);
@@ -180,7 +180,7 @@ bool needsFullShapeColumns(const design::DesignEvaluation& evaluation, const Opt
         {
             if (coordinateResponse && response.id != *coordinateResponse)
                 continue;
-            const auto* r = owner.problem().responses().findDesignResp1(response.id);
+            const auto* r = owner.problem().responses().findDesignRespStructural(response.id);
             if (!r || !(design::isTrimLoadType(r->definition().type) ||
                         r->definition().type == design::ResponseType::TrimVariable ||
                         r->definition().type == design::ResponseType::BucklingFactor))
@@ -363,7 +363,7 @@ NodalCoordinateGradient OptimizationEvaluation::nodalCoordinateGradient(std::int
 {
     const auto& problem = m_owner->problem();
     const auto& snapshot = m_evaluation.analysis.snapshot;
-    const auto* primary = problem.responses().findDesignResp1(responseId);
+    const auto* primary = problem.responses().findDesignRespStructural(responseId);
     const auto row = std::find_if(m_evaluation.responses.begin(), m_evaluation.responses.end(),
                                   [&](const auto& r) { return r.id == responseId; });
     if (!primary || row == m_evaluation.responses.end() || item >= row->itemCount() || !row->isOk(item))
@@ -407,7 +407,7 @@ NodalCoordinateGradient OptimizationEvaluation::nodalCoordinateGradient(std::int
     const design::DesignProblem coordinateBasis(snapshot, input.model);
     if (needsFullShapeColumns(m_evaluation, *m_owner, responseId, &coordinateBasis))
     {
-        input.responses.designResp1.push_back(std::move(definition));
+        input.responses.designRespStructural.push_back(std::move(definition));
         auto probeSettings = settings;
         // OptimizationProblem imports the deck links on construction. Preserve the caller's additional links.
         const auto imported = aero::trimLinks(*snapshot).size();

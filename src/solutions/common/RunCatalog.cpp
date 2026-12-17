@@ -29,25 +29,51 @@ namespace
 // parameters of result files that other programs read), restricted to the cards the snapshot can hold, and the
 // eigenvalue methods; sorted for the binary search.
 //
-// The tables of one variable (TableDynamic1 to 5, TableMaterial1 to 4) are definitions: they act through the cards
+// The tables of one variable (TableDynamic to 5, TableMaterial to 4) are definitions: they act through the cards
 // that name them, the dynamic loads, the frequency-dependent properties and the temperature-dependent materials,
 // which a linear analysis ignores or refuses card by card. The fields of the cards it reads that may name one are read
 // or refused where they are read (the position limits of a control surface, aero::TrimVariables; the bounds of a
 // DesignConstr, a DesignConstants constant).
-constexpr std::array<std::string_view, 34> IGNORED_CARDS{
-    "AeroLabelList",        "BucklingEigenMethod", "BushPropFreq",   "ComplexEigenMethod", "ComplexEigenPoles",
-    "DamperDofInline",      "DamperDofProperty",   "DamperProp",     "DamperPropFreq",     "DamperScalarInline",
-    "DamperScalarProperty", "HeatAnisoMat",        "HeatCapacity2",  "HeatCapacityProp5",  "HeatIsoMat",
-    "LanczosEigenMethod",   "PlotLine2",           "PlotQuad4",      "PlotTria3",          "RealEigenMethod",
-    "ResultFileParams",     "SpringPropFreq",      "TableDynamic1",  "TableDynamic2",      "TableDynamic3",
-    "TableDynamic4",        "TableDynamic5",       "TableMaterial1", "TableMaterial2",     "TableMaterial3",
-    "TableMaterial4",       "TableModalDamping1",  "ViscousDamper2", "ViscousDamperProp"};
+constexpr std::array<std::string_view, 34> IGNORED_CARDS{"AeroLabelList",
+                                                         "BucklingEigenMethod",
+                                                         "BushingPropFreq",
+                                                         "ComplexEigenMethod",
+                                                         "ComplexEigenPoles",
+                                                         "DamperDof",
+                                                         "DamperDofInline",
+                                                         "DamperProp",
+                                                         "DamperPropFreq",
+                                                         "DamperScalar",
+                                                         "DamperScalarInline",
+                                                         "HeatAnisoMat",
+                                                         "HeatCapacity2",
+                                                         "HeatCapacityProp",
+                                                         "HeatIsoMat",
+                                                         "LanczosEigenMethod",
+                                                         "PlotLine2",
+                                                         "PlotQuad4",
+                                                         "PlotTria3",
+                                                         "RealEigenMethod",
+                                                         "ResultFileParams",
+                                                         "SpringPropFreq",
+                                                         "TableDynamic",
+                                                         "TableDynamicPolynomial",
+                                                         "TableDynamicScaled",
+                                                         "TableDynamicShifted",
+                                                         "TableDynamicTwoVariables",
+                                                         "TableMaterial",
+                                                         "TableMaterialPolynomial",
+                                                         "TableMaterialScaled",
+                                                         "TableMaterialShifted",
+                                                         "TableModalDamping",
+                                                         "ViscousDamper2",
+                                                         "ViscousDamperProp"};
 static_assert(std::is_sorted(IGNORED_CARDS.begin(), IGNORED_CARDS.end()));
 
 constexpr std::string_view DYNAMIC_TABLE_PREFIX = "TableDynamic";
 constexpr std::string_view MATERIAL_TABLE_PREFIX = "TableMaterial";
 constexpr std::string_view CONTROL_SURFACE_CARD = "AeroControlSurface";
-constexpr std::string_view LIMIT_TABLE_CARD = "TableDynamic1"; // the form of the tables of position limits read
+constexpr std::string_view LIMIT_TABLE_CARD = "TableDynamic"; // the form of the tables of position limits read
 
 bool isTableOfOneVariable(std::string_view card) noexcept
 {
@@ -63,7 +89,7 @@ bool holdsCard(const input::ModelSnapshot& snapshot, std::string_view card)
 }
 
 // A dynamic table may give the deflection limits of a control surface against the dynamic pressure (TQLLIM, TQULIM).
-// The table of the control surfaces names them (data contract 77) and the trim reads them, TableDynamic1 alone
+// The table of the control surfaces names them (data contract 77) and the trim reads them, TableDynamic alone
 // (aero::TrimVariables). Of an earlier contract that table has no limit for such a surface, as for one with blank
 // limits, so the trim cannot tell them apart: there the dynamic tables are refused, not ignored, with control surfaces
 // in the model.
@@ -81,7 +107,7 @@ bool isTableOfControlSurfaceLimits(const input::ModelSnapshot& snapshot, std::st
            !namesLimitTables(snapshot);
 }
 
-// Whether a TableDynamic1 of the model is a table of a position limit the trim reads: it is then no ignored card.
+// Whether a TableDynamic of the model is a table of a position limit the trim reads: it is then no ignored card.
 bool isReadLimitTable(const input::ModelSnapshot& snapshot, std::string_view card, bool readsAeroCards)
 {
     if (!readsAeroCards || card != LIMIT_TABLE_CARD || !namesLimitTables(snapshot))
@@ -276,12 +302,12 @@ input::SupportCatalog staticSupportCatalog(const elements::ElementRegistry& regi
     // and are refused at the load assembly without it) and the supports of inertia relief (FreeBodySupport,
     // FreeBodySupportSet: dofSetsTable).
     constexpr std::array<const char*, 22> LOAD_CARDS{
-        "PointForceLoad",         "PointForceLoad1",      "PointForceLoad2",         "PointMomentLoad",
-        "PointMomentLoad1",       "PointMomentLoad2",     "ScalarPointLoad",         "GravityLoad",
-        "AccelFieldLoad",         "AccelNodeLoad",        "RotationalForceLoad",     "PointsPressureLoad",
-        "BeamDistributedLoad",    "ShellPressureLoad",    "FacePressureLoad",        "NodeTemperatureLoad",
-        "DefaultTemperatureLoad", "PlateTemperatureLoad", "LineElemTemperatureLoad", "FreeBodySupport",
-        "FreeBodySupportSet",     "AxialDeformationLoad"};
+        "PointForceLoad",           "PointForceLoadAlongLine", "PointForceLoadNormal",    "PointMomentLoad",
+        "PointMomentLoadAlongLine", "PointMomentLoadNormal",   "ScalarPointLoad",         "GravityLoad",
+        "AccelFieldLoad",           "AccelNodeLoad",           "RotationalForceLoad",     "PointsPressureLoad",
+        "BeamDistributedLoad",      "ShellPressureLoad",       "FacePressureLoad",        "NodeTemperatureLoad",
+        "DefaultTemperatureLoad",   "PlateTemperatureLoad",    "LineElemTemperatureLoad", "FreeBodySupport",
+        "FreeBodySupportSet",       "AxialDeformationLoad"};
     for (const char* card : CONSTRAINT_CARDS)
         catalog.addCard(card);
     for (const char* card : LOAD_CARDS)
@@ -300,22 +326,22 @@ input::SupportCatalog staticSupportCatalog(const elements::ElementRegistry& regi
                                         "ScalarPoint",
                                         "ExtraPoint",
                                         "ShellNormal",
-                                        "RectFrame1",
-                                        "RectFrame2",
-                                        "RectFrame3",
-                                        "CylindricalFrame1",
-                                        "CylindricalFrame2",
-                                        "SphericalFrame1",
-                                        "SphericalFrame2",
+                                        "RectFrameByNodes",
+                                        "RectFrameByPoints",
+                                        "RectFrameMoving",
+                                        "CylindricalFrameByNodes",
+                                        "CylindricalFrameByPoints",
+                                        "SphericalFrameByNodes",
+                                        "SphericalFrameByPoints",
                                         "SinglePointConstrUnion",
                                         "MultiPointConstrUnion",
                                         "LoadCombination",
                                         "Parameter",
                                         "ModelParams",
                                         "NonStructMass",
-                                        "NonStructMass1",
+                                        "NonStructMassList",
                                         "NonStructMassLumped",
-                                        "NonStructMassLumped1",
+                                        "NonStructMassLumpedList",
                                         "NonStructMassUnion",
                                         "Bar2Defaults",
                                         "Bar2Stations",
@@ -323,16 +349,16 @@ input::SupportCatalog staticSupportCatalog(const elements::ElementRegistry& regi
                                         "SurfaceFacet",
                                         "SurfaceLine",
                                         "Beam2Defaults",
-                                        "IdListSet1",
-                                        "TypedListSet3",
-                                        "PropertyListSet4",
+                                        "IdList",
+                                        "TypedIdList",
+                                        "PropertyIdList",
                                         "ContactTable",
-                                        "ContactTable1",
+                                        "ContactPairList",
                                         "ContactPair",
                                         "ContactSet",
                                         "ContactSetUnion",
                                         "ContactBody",
-                                        "ContactBody1",
+                                        "ContactBodyWithParams",
                                         "ContactElemSurface",
                                         "ContactFaceRegion",
                                         "ContactMaterialRegion",
@@ -384,17 +410,18 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         // These source cards are consumed by the aerodynamic tables. Their geometric and field restrictions are
         // checked by the aero module before factorisation, just as structural element fields are checked there.
         constexpr const char* AERO_CARDS[]{
-            "AeroStaticParams", "AeroLiftingPanel1", "AeroLiftingPanelProp1", "AeroFactorList", "AeroBoxList",
-            "AeroSurfaceSpline1", "AeroBeamSpline2", "AeroSurfaceSpline4", "AeroBeamSpline5", "AeroFiniteBeamSpline7",
-            "AeroSplineEquation3", "AeroRigidSpline", "AeroBody2", "AeroBodyProp2", "AeroControlSurface",
-            "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink", "AeroDivergence",
-            "AeroControlSchedule", "AeroDownwash", "AeroPressureVector", "AeroForceVector", "AeroControlVector",
+            "AeroStaticParams", "AeroLiftingPanel", "AeroLiftingPanelProp", "AeroFactorList", "AeroBoxList",
+            "AeroSurfaceSpline", "AeroBeamSpline", "AeroSurfaceSplineBoxList", "AeroBeamSplineBoxList",
+            "AeroFiniteBeamSpline", "AeroSplineEquation", "AeroRigidSpline", "AeroBody", "AeroBodyProp",
+            "AeroControlSurface", "AeroRigidTrimVariable", "AeroController", "AeroTrim", "AeroTrim2", "AeroTrimLink",
+            "AeroDivergence", "AeroControlSchedule", "AeroDownwash", "AeroPressureVector", "AeroForceVector",
+            "AeroControlVector",
             // The direct matrix input: aero::TrimCorrections reads the matrices of its names and refuses, naming
             // them, the forms it does not take; a matrix of another name is read only when a user vector names it.
             "DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference", "DirectMatrixAeroK",
             // The monitor points and their components: O_o_Model's aeroMonitorPointsTable gives them resolved
             // (output::monitorDefinitionsOf), and its controlSurfacesTable the structure of each control surface.
-            "MonitorIntegratedLoad1", "MonitorNodeForceSum3", "MonitorDisplacement", "MonitorChordNormalCoeffs",
+            "MonitorIntegratedLoad", "MonitorNodeForceSum", "MonitorDisplacement", "MonitorChordNormalCoeffs",
             "AeroComponent", "AeroComponentUnion", "AeroControlSurfaceNodes",
             // The method of complex eigenvalues a divergence analysis selects: its number of roots wanted.
             "ComplexEigenMethod"};
@@ -424,13 +451,29 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
     {
         // The diagnostics of the catalog name the card by its deck keyword (LanczosEigenMethod): the list is of neutral
         // names.
-        constexpr std::string_view DESIGN_DECLARATIONS[]{
-            "DesignVar",           "DesignVarLink",        "DesignDiscreteValues", "DesignPropRelation1",
-            "DesignPropRelation2", "DesignMatRelation1",   "DesignMatRelation2",   "DesignElemRelation1",
-            "DesignElemRelation2", "DesignLoadRelation1",  "DesignResp1",          "DesignResp2",
-            "DesignResp3",         "DesignConstr",         "DesignConstrUnion",    "DesignConstrScreen",
-            "DesignConstants",     "DesignFieldConstants", "DesignEquation",       "DesignNodeMove",
-            "DesignShapeBasis",    "DesignOptimParams",    "ModeTracking"};
+        constexpr std::string_view DESIGN_DECLARATIONS[]{"DesignVar",
+                                                         "DesignVarLink",
+                                                         "DesignDiscreteValues",
+                                                         "DesignPropRelationLinear",
+                                                         "DesignPropRelationEquation",
+                                                         "DesignMatRelationLinear",
+                                                         "DesignMatRelationEquation",
+                                                         "DesignElemRelationLinear",
+                                                         "DesignElemRelationEquation",
+                                                         "DesignLoadRelationLinear",
+                                                         "DesignRespStructural",
+                                                         "DesignRespCombined",
+                                                         "DesignRespUserRoutine",
+                                                         "DesignConstr",
+                                                         "DesignConstrUnion",
+                                                         "DesignConstrScreen",
+                                                         "DesignConstants",
+                                                         "DesignFieldConstants",
+                                                         "DesignEquation",
+                                                         "DesignNodeMove",
+                                                         "DesignShapeBasis",
+                                                         "DesignOptimParams",
+                                                         "ModeTracking"};
         const bool designDeclaration = std::find(std::begin(DESIGN_DECLARATIONS), std::end(DESIGN_DECLARATIONS),
                                                  diagnostic.card) != std::end(DESIGN_DECLARATIONS);
         if (diagnostic.code != "unsupported-card" || (!isIgnoredByStaticRun(diagnostic.card) && !designDeclaration))

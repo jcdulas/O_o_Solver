@@ -165,7 +165,7 @@ constexpr std::array<ParameterDefinition, DESIGN_OPTIM_PARAMS_COUNT> DEFINITIONS
      "penalty that relaxes an infeasible approximate problem (0: none; the optimisers handle an infeasible start "
      "themselves)"},
     {DesignOptimParams::PropertyLimitViolation, "PropertyLimitViolation", Integer, Driver, 0.0, -INF, INF, false, false,
-     "a property beyond its limits (DesignPropRelation1.minValue, DesignPropRelation1.maxValue) is a "
+     "a property beyond its limits (DesignPropRelationLinear.minValue, DesignPropRelationLinear.maxValue) is a "
      "warning instead of an error when non-zero (0: an error)"},
     {DesignOptimParams::PropertyTolerance, "PropertyTolerance", Real, Driver, INF, 0.0, INF, true, false,
      "largest difference allowed between a property of the bulk data and its value from the design variables "

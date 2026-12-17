@@ -82,7 +82,7 @@ struct StaticSensitivityInputs
 // function than the response is never returned.
 //
 // Refused (OptimisationError naming it): an element type without the Derivatives facet that a designed field reaches;
-// inertia relief and SUBCOMs (SensitivitySystem); a DesignResp3 callable without gradient=.
+// inertia relief and SUBCOMs (SensitivitySystem); a DesignRespUserRoutine callable without gradient=.
 //
 // Determinism: every loop is serial in a fixed order (fields, elements, subcases, items); the factorisation and the
 // block solves are deterministic for any number of threads.

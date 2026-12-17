@@ -21,7 +21,7 @@ inline constexpr const char* MISSING_REFERENCE =
     "missing-design-reference"; // a DesignVar, DesignEquation or DesignConstants not defined
 inline constexpr const char* MISSING_TARGET = "missing-design-target";     // a card, ID or field the model lacks
 inline constexpr const char* FIELD_DRIVEN_TWICE = "field-driven-twice";    // two relations on one field
-inline constexpr const char* INVALID_RESPONSE = "invalid-design-response"; // DesignResp1/2/3 fields, cycles
+inline constexpr const char* INVALID_RESPONSE = "invalid-design-response"; // DesignRespStructural/2/3 fields, cycles
 inline constexpr const char* UNSUPPORTED_RESPONSE = "unsupported-design-response"; // a type or option not supported
 inline constexpr const char* MISSING_RESPONSE_TARGET = "missing-response-target";  // a grid, element, property absent
 inline constexpr const char* INVALID_CONSTRAINT =

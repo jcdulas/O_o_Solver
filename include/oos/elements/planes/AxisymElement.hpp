@@ -1,14 +1,14 @@
 #pragma once
 
-// The axisymmetric solids under loads symmetric about their axis: AxisymTria6 (its material on the card) and
+// The axisymmetric solids under loads symmetric about their axis: AxisymTria6InlineMat (its material on the card) and
 // AxisymQuad4, AxisymQuad8 (a SolidProp):
 //
-//   | AxisymTria6 | EID | MID | G1 | G2 | G3 | G4 | G5 | G6 | THETA |
+//   | AxisymTria6InlineMat | EID | MID | G1 | G2 | G3 | G4 | G5 | G6 | THETA |
 //   | AxisymQuad4 | EID | PID | G1 | G2 | G3 | G4 | THETA |
 //   | AxisymQuad8 | EID | PID | G1 | ... | G8 | THETA |
 //
-// The AxisymTria6 has its corners at G1, G3 and G5 and the grid points at the middle of its sides at G2, G4 and G6,
-// all of them or none (a three-node triangle then); the quadrilaterals have their corners first. Formulation:
+// The AxisymTria6InlineMat has its corners at G1, G3 and G5 and the grid points at the middle of its sides at G2, G4
+// and G6, all of them or none (a three-node triangle then); the quadrilaterals have their corners first. Formulation:
 // AxisymKernel.hpp and docs/axisymmetric-elements.md.
 //
 // Geometry: the grid points lie in the X-Z plane (Z the axis) or the X-Y plane (Y the axis) of the basic system, at a
@@ -24,9 +24,9 @@
 // Facets: stiffness, mass (consistent, or the HRZ diagonal), recovery, derivatives (differenced). Not yet: thermal
 // loads, pressures, differential stiffness (each refused with its diagnostic).
 //
-// Refused by check(): an unknown or repeated grid point, some of the mid-side nodes of an AxisymTria6 and not all, a
-// material other than IsoMat, a PID that is not a SolidProp, E not positive, NU outside (−1, ½), an element off the
-// X-Z and X-Y planes, a grid point at a negative radius, a degenerate or distorted element, a material angle.
+// Refused by check(): an unknown or repeated grid point, some of the mid-side nodes of an AxisymTria6InlineMat and not
+// all, a material other than IsoMat, a PID that is not a SolidProp, E not positive, NU outside (−1, ½), an element off
+// the X-Z and X-Y planes, a grid point at a negative radius, a degenerate or distorted element, a material angle.
 
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/IsotropicMaterial.hpp"
@@ -47,7 +47,7 @@ class AxisymElement final : public ElementFamily
 {
 public:
     // `shape` the shape of the card with all its grid points (Tria6, Quad4, Quad8); `hasProperty` false for the
-    // AxisymTria6, whose material is on the card.
+    // AxisymTria6InlineMat, whose material is on the card.
     AxisymElement(std::string card, PlaneShape shape, bool hasProperty)
         : m_card(std::move(card)), m_shape(shape), m_hasProperty(hasProperty)
     {

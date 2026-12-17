@@ -54,12 +54,12 @@ struct TrimOptions
     ProgressMonitor* monitor = nullptr;                    // not owned, may be null: the stages of the run
     // The memory the structural result tables may take; nothing: half of the memory budget left at the start.
     std::optional<std::uint64_t> outputLimitBytes;
-    // The MonitorIntegratedLoad1 of the model, their components resolved (O_o_Model gives the AeroComponent and
+    // The MonitorIntegratedLoad of the model, their components resolved (O_o_Model gives the AeroComponent and
     // AeroComponentUnion as card objects only: the caller resolves them). The trim adds its own points: the whole
     // vehicle, structural and aerodynamic (named after the configuration), and the hinge moment of each
     // AeroControlSurface.
     std::vector<output::MonitorPoint1Definition> monitorPoints;
-    // The MonitorNodeForceSum3 of the model, their GRIDSET and ELEMSET expanded (output::MonitorPoint3).
+    // The MonitorNodeForceSum of the model, their GRIDSET and ELEMSET expanded (output::MonitorPoint3).
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
     // The MonitorDisplacement of the model, their components resolved (output::MonitorDisplacementPoint).
     std::vector<output::MonitorDisplacementDefinition> monitorDisplacements;
@@ -73,7 +73,7 @@ struct TrimOptions
     // The condensed path (static condensation with the spline nodes retained): a plan of the snapshot
     // (CondensationPlanner) whose condensed units keep the splines' grid points and the FreeBodySupport points on their
     // boundaries (trimRetainedPoints; null: the full path); the units to recover (nothing: those whose outputs are
-    // asked for, and those of the elements of a MonitorNodeForceSum3); the condensation cache and the name of the model
+    // asked for, and those of the elements of a MonitorNodeForceSum); the condensation cache and the name of the model
     // in its entries.
     std::shared_ptr<const reduction::CondensationPlan> condensation;
     // The index of the snapshot the condensation planner made (CondensationPlanner::analysisModel, sharedIndex), taken
@@ -179,10 +179,10 @@ struct TrimSubcaseResult
     // points: that air alone). A structural monitor point leaves out the loads of the held DOFs (the s set: a load
     // there goes straight into its reaction).
     std::vector<std::array<std::array<double, 6>, output::MONITOR_CONTRIBUTION_COUNT>> monitorLoads;
-    // The resultant of each MonitorNodeForceSum3 (TrimResults::monitorPoints3, in that order) in the trimmed state: the
+    // The resultant of each MonitorNodeForceSum (TrimResults::monitorPoints3, in that order) in the trimmed state: the
     // six loads along and about the axes of its CD.
     std::vector<std::array<double, 6>> monitor3Loads;
-    // The same per contribution (output::MonitorContribution, as monitorLoads): each MonitorNodeForceSum3 under the
+    // The same per contribution (output::MonitorContribution, as monitorLoads): each MonitorNodeForceSum under the
     // rigid air, the elastic restrained air, the inertia (the mass times the acceleration, as a load) and the applied
     // loads alone, on the structure held at its supports; the restrained applied is the rest of the trimmed state, so
     // that elastic restrained − inertial + restrained applied = monitor3Loads. Empty on the condensed path, which gives
@@ -271,7 +271,7 @@ struct TrimResults
     base::Mat3 basicToReference = base::Mat3::identity();
     base::Vec3 referenceOffset;
     std::string configuration;
-    // The monitor points: the caller's MonitorIntegratedLoad1, then the whole vehicle (structural, aerodynamic) and the
+    // The monitor points: the caller's MonitorIntegratedLoad, then the whole vehicle (structural, aerodynamic) and the
     // hinge moments.
     std::vector<output::MonitorPoint1Definition> monitorPoints;
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
@@ -364,7 +364,7 @@ struct TrimResults
 // element of a slender body; the design derivatives of a model with DownwashMatrix or AeroPressureMatrix, of a
 // subcase with thermal loads, enforced displacements, scheduled or redundant control surfaces; applied loads, thermal
 // loads and enforced displacements on the condensed path; the trim variables of AeroController or of other
-// AeroRigidTrimVariable labels when free (they act only through user matrices); panels other than AeroLiftingPanel1,
+// AeroRigidTrimVariable labels when free (they act only through user matrices); panels other than AeroLiftingPanel,
 // the splines aero::SplineMatrix refuses.
 //
 // Determinism: the assembly, factor, solves and the dense algebra (serial, fixed order) give the same bits for any

@@ -32,10 +32,10 @@ function surface({ id, first, inner, innerChord, outer, outerChord, spanBoxes, c
   const corners = [inner, [inner[0] + 1, inner[1], inner[2]], [outer[0] + 1, outer[1], outer[2]],
     [inner[0], outer[1], outer[2]]];
   return [...corners.map((corner, k) => `Node;${first + k};;${point(corner)}`),
-    `AeroLiftingPanel1;${id};10;;${spanBoxes};${chordBoxes};;;1;${point(inner)};${real(innerChord)};` +
+    `AeroLiftingPanel;${id};10;;${spanBoxes};${chordBoxes};;;1;${point(inner)};${real(innerChord)};` +
       `${point(outer)};${real(outerChord)}`,
-    `IdListSet1;${id};${[0, 1, 2, 3].map((k) => first + k).join(";")}`,
-    `AeroSurfaceSpline1;${id + 1};${id};${id};${id + spanBoxes * chordBoxes - 1};${id}`];
+    `IdList;${id};${[0, 1, 2, 3].map((k) => first + k).join(";")}`,
+    `AeroSurfaceSpline;${id + 1};${id};${id};${id + spanBoxes * chordBoxes - 1};${id}`];
 }
 
 // The deck of rigid surfaces at an incidence (or a sideslip): everything follows the clamped grid point 10. `machs`
@@ -45,7 +45,7 @@ function deckOf({ surfaces, machs = [ROOT_TWO], symmetric = false, variable = "A
   return ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     ...machs.flatMap((_, k) => [`SubcaseStart;${k + 1}`, `TrimSelection;${k + 5}`]), "[model]", "Node;10;;0.;0.;0.",
     `RigidBodyStar;90;10;123456;${followers.join(";")}`, "SinglePointConstrList;1;123456;10",
-    `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`, "AeroLiftingPanelProp1;10", ...surfaces.flatMap(surface),
+    `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`, "AeroLiftingPanelProp;10", ...surfaces.flatMap(surface),
     `AeroRigidTrimVariable;70;${variable}`,
     ...machs.map((mach, k) => `AeroTrim;${k + 5};${real(mach)};${PRESSURE}.;${variable};${INCIDENCE}`), ...extra,
     ""].join("\n");

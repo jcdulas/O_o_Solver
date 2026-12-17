@@ -57,7 +57,7 @@ std::cout << report.usesModalTangents;
 ```
 
 `mode` is numbered from 1. `Displacement`, `Stress`, `Strain`, `Force`, `CompositeStress` and `CompositeStrain`
-support the selector. In a model `DesignResp1` card, a positive integer `attributeB` selects the mode of a
+support the selector. In a model `DesignRespStructural` card, a positive integer `attributeB` selects the mode of a
 non-composite displacement, stress, strain or force response. Composite declarations use `mode` separately from
 the ply selector. Returned field item labels include their selected `mode`; static item labels keep their existing layout.
 

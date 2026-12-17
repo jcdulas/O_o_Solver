@@ -15,7 +15,7 @@ std::string regionText(const ScreeningRegion& region)
     case ScreeningRegion::Kind::Unlimited:
         return "no DesignConstrScreen.maxRetained";
     case ScreeningRegion::Kind::Region:
-        return std::string("DesignResp1.regionId ").append(std::to_string(region.id));
+        return std::string("DesignRespStructural.regionId ").append(std::to_string(region.id));
     case ScreeningRegion::Kind::Response:
         return std::string("response ").append(std::to_string(region.id));
     case ScreeningRegion::Kind::Property:

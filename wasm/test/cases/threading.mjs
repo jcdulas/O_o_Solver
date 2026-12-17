@@ -136,7 +136,7 @@ test("optimization retains its workers and releases them with its last evaluatio
   skip: !info.enabled,
 }, () => {
   oor.writeFile("/work/threaded-design.oos", plate() +
-    "DesignVar;1;THICKNESS;0.02;0.01;0.1\nDesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.\n");
+    "DesignVar;1;THICKNESS;0.02;0.01;0.1\nDesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.\n");
   const deck = oor.readModel("/work/threaded-design.oos", { strict: true });
   const threads = Math.min(4, info.maximumThreads);
   const problem = solver.optimizationFromReader(oor, deck, {

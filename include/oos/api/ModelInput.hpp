@@ -56,7 +56,7 @@ public:
     // The card tables, by neutral card type: the elements of one card type ("ShellQuad4"), the properties
     // ("ShellProp"), the eigenvalue methods ("LanczosEigenMethod", with the column of their ID), the material cards the
     // shells and solids read field by field ("OrthoMat2D"), the load cards with their field formats
-    // ("PointForceLoad"), the aeroelastic cards ("AeroBeamSpline2", with their ID column).
+    // ("PointForceLoad"), the aeroelastic cards ("AeroBeamSpline", with their ID column).
     void addElementTable(const std::string& card, std::vector<std::uint8_t> package);
     void addPropertyTable(const std::string& card, std::vector<std::uint8_t> package);
     void addMethodTable(const std::string& card, const std::string& idColumn, std::vector<std::uint8_t> package);

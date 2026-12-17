@@ -441,7 +441,7 @@ export interface TrimSubcaseResult {
   // its tables against the dynamic pressure, or its constant limits).
   positionLimits: Float64Array;
   monitorLoads: { name: string; loads: Float64Array }[];
-  // Each MonitorNodeForceSum3: its six loads in the trimmed state, and (not on the condensed path) the same per
+  // Each MonitorNodeForceSum: its six loads in the trimmed state, and (not on the condensed path) the same per
   // contribution, as monitorLoads: rigid air, elastic restrained, inertial, rigid applied, restrained applied.
   monitor3Loads: { name: string; loads: Float64Array; contributions?: Float64Array }[];
   // Each MonitorDisplacement: T1, T2, T3, R1, R2, R3 along and about the axes of its CD, relative to the supports;
@@ -476,7 +476,7 @@ export interface AeroelasticResult {
   // them, 0 on the others.
   monitorPoints: { name: string; label: string; positionFrameId: number; displacementFrameId: number;
     point: Float64Array; component: string; isAerodynamic: boolean; pointClass: string; surfaceComponent: number }[];
-  // The sets of grid points and of elements of each MonitorNodeForceSum3 (0: not given).
+  // The sets of grid points and of elements of each MonitorNodeForceSum (0: not given).
   monitorPoints3: { name: string; label: string; positionFrameId: number; displacementFrameId: number; point: Float64Array;
     gridSetId: number; elementSetId: number }[];
   monitorDisplacements: { name: string; label: string; positionFrameId: number; displacementFrameId: number;

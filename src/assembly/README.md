@@ -107,8 +107,8 @@ folders in that order, which is the order in which the pieces depend on one anot
   is asked for them alone (`ElementFamily::appendStiffnessDofs`: the shells of the mixed hybrid formulation).
 - `assemble/StiffnessAssembler`, `assemble/MassAssembler`: Kgg and Mgg through linalg's `SparseAssembler`
   (ElementDof → NodeDof); the mass lumped or coupled (Parameter CoupledMass), times Parameter WeightToMass once assembled, with the
-  non-structural mass of an NonStructMass set (`assemble/NonStructuralMassShares`: NonStructMass and NonStructMass1 per unit length or area;
-  NonStructMassLumped and NonStructMassLumped1 refused). `assemble/ParamLookup` reads the PARAMs: a value that is not what a PARAM expects stops the run (`bad-param`).
+  non-structural mass of an NonStructMass set (`assemble/NonStructuralMassShares`: NonStructMass and NonStructMassList per unit length or area;
+  NonStructMassLumped and NonStructMassLumpedList refused). `assemble/ParamLookup` reads the PARAMs: a value that is not what a PARAM expects stops the run (`bad-param`).
 - `constraints/MsetCouplings`: the node couplings the m-set elimination adds (each element group touching a dependent
   point, extended with the points of its Gm rows; each dependent point with its Gm points), so that Kgg and Knn share
   one pattern. `constraints/MsetElimination`: Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm on the block structure,
@@ -117,7 +117,7 @@ folders in that order, which is the order in which the pieces depend on one anot
   reads Knn with the blocks the elimination changed, saved before it (`changedBlocks`, `reduceSaving`, linalg's
   `SavedBlocks` and `OriginalMatrix`): the forces of constraint keep their bits, and no second matrix is held.
 - `singularities/NodeDiagonalBlockSet`: the 3 × 3 blocks of Knn for `GridPointSingularities`.
-- `loads/LoadVectorBuilder`: Pg of a load set from loadsTable (PointForceLoad, PointForceLoad1, PointForceLoad2, PointMomentLoad, PointMomentLoad1, PointMomentLoad2 in
+- `loads/LoadVectorBuilder`: Pg of a load set from loadsTable (PointForceLoad, PointForceLoadAlongLine, PointForceLoadNormal, PointMomentLoad, PointMomentLoadAlongLine, PointMomentLoadNormal in
   basic turned into CD; ScalarPointLoad; GravityLoad as Mgg·r), pressureTable (ShellPressureLoad, FacePressureLoad through the pressure facet; PointsPressureLoad on the
   face of its grid points: a triangle's P·A·n in thirds, a quadrilateral as two sets of overlapping triangles at half
   the pressure each) and lineLoadsTable (BeamDistributedLoad through the line-load facet); everything else is a diagnostic.

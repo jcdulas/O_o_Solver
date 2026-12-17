@@ -12,10 +12,10 @@
 namespace oos::aero
 {
 
-// The beam spline of AeroBeamSpline2 and AeroBeamSpline5 (the beam spline of Rodden, Harder & Bellinger, NASA CR-3094,
-// 1979): a free beam along the y axis of the spline, loaded at the structural stations y_i by forces F_i, by moments
-// M_i about x when the slopes are attached (DTHX ≥ 0) and by torques T_i when the twists are (DTHY ≥ 0), with EI = 1
-// and GJ = 1 / DTOR:
+// The beam spline of AeroBeamSpline and AeroBeamSplineBoxList (the beam spline of Rodden, Harder & Bellinger, NASA
+// CR-3094, 1979): a free beam along the y axis of the spline, loaded at the structural stations y_i by forces F_i, by
+// moments M_i about x when the slopes are attached (DTHX ≥ 0) and by torques T_i when the twists are (DTHY ≥ 0), with
+// EI = 1 and GJ = 1 / DTOR:
 //     w(y) = a0 + a1 y + Σ F_i |y − y_i|³ / 12 − Σ M_i (y − y_i)|y − y_i| / 4,
 //     θ(y) = b0 − DTOR Σ T_i |y − y_i| / 2,
 // the Green functions of w'''' = F δ, of a couple (Maxwell's reciprocal: the slope at j of a force at i is the

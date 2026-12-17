@@ -17,10 +17,10 @@ namespace oos::aero
 namespace
 {
 
-// The panels the doublet-lattice boxes come from (AeroLiftingPanel1) and the slender bodies (AeroBody2: AeroBodies);
+// The panels the doublet-lattice boxes come from (AeroLiftingPanel) and the slender bodies (AeroBody: AeroBodies);
 // the others are refused.
-constexpr std::string_view LIFTING_SURFACE_CARD = "AeroLiftingPanel1";
-constexpr std::string_view BODY_CARD = "AeroBody2";
+constexpr std::string_view LIFTING_SURFACE_CARD = "AeroLiftingPanel";
+constexpr std::string_view BODY_CARD = "AeroBody";
 // The quarter chord, where the doublet line (the bound vortex) of a box lies (Albano & Rodden 1969).
 constexpr double DOUBLET_LINE_CHORD_FRACTION = 0.25;
 // Where the boundary condition of a panel of constant pressure is met along its chord at mid span, and the largest
@@ -46,7 +46,7 @@ void layOutForSupersonicFlow(AeroBox& box)
                                     base::norm(acrossFlow(box.trailingEnd - box.leadingEnd)));
     if (!(span > 0.0) || offFlow > SIDE_ALONG_FLOW_TOLERANCE * size)
         throw base::SolverError(base::concatenate(
-            {"AeroLiftingPanel1 box ", std::to_string(box.id),
+            {"AeroLiftingPanel box ", std::to_string(box.id),
              ": the supersonic method (panels of constant pressure) expects a box with a span and its two sides along "
              "the flow, the x axis of the aerodynamic coordinate system; found a span of ",
              std::to_string(span), " and a side that leaves the flow by ", std::to_string(offFlow),
@@ -80,16 +80,16 @@ void checkPanels(const input::ModelSnapshot& snapshot)
         if (types[row] != LIFTING_SURFACE_CARD)
             throw base::UnsupportedCardError(base::concatenate(
                 {std::string(types[row]), " ", elementId,
-                 ": expected AeroLiftingPanel1 lifting surfaces or AeroBody2 bodies (the doublet-lattice method; "
+                 ": expected AeroLiftingPanel lifting surfaces or AeroBody bodies (the doublet-lattice method; "
                  "Mach boxes and strip theory come later), found this panel; model the surface with "
-                 "AeroLiftingPanel1 panels"}));
+                 "AeroLiftingPanel panels"}));
         if (!hasBoxes.isValid(row))
             throw base::SolverError(
-                base::concatenate({"AeroLiftingPanel1 ", elementId,
+                base::concatenate({"AeroLiftingPanel ", elementId,
                                    ": expected its boxes, found none (an AeroFactorList of its "
                                    "divisions is missing or has fewer than two "
-                                   "points); add the AeroFactorList or give AeroLiftingPanel1.spanBoxCount and "
-                                   "AeroLiftingPanel1.chordBoxCount"}));
+                                   "points); add the AeroFactorList or give AeroLiftingPanel.spanBoxCount and "
+                                   "AeroLiftingPanel.chordBoxCount"}));
     }
 }
 
@@ -128,7 +128,7 @@ AeroBoxes::AeroBoxes(const input::ModelSnapshot& snapshot, const AeroReference& 
     if (!snapshot.hasTable(input::TableRole::AeroBoxes))
         throw base::SolverError(
             "a static aeroelastic analysis needs the aerodynamic boxes (aeroBoxesTable of "
-            "O_o_Model), and the snapshot has none; add AeroLiftingPanel1 panels to the "
+            "O_o_Model), and the snapshot has none; add AeroLiftingPanel panels to the "
             "model or take the snapshot with its aero tables");
     checkPanels(snapshot);
     const base::ContractReader& table = snapshot.aeroTable(input::TableRole::AeroBoxes);

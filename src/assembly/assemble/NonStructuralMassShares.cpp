@@ -154,10 +154,10 @@ NonStructuralMassShares::NonStructuralMassShares(const ElementSet& set, const in
         {
             sink.report(nsmProblem(
                 "nsm-lumped-unsupported", card, setId,
-                base::concatenate({"expected NonStructMass or NonStructMass1 (a mass per unit length or area), found ",
-                                   card,
-                                   " (a lumped mass shared between elements), which this version does not distribute; "
-                                   "write the mass as NonStructMass or NonStructMass1 per unit length or area"})));
+                base::concatenate(
+                    {"expected NonStructMass or NonStructMassList (a mass per unit length or area), found ", card,
+                     " (a lumped mass shared between elements), which this version does not distribute; "
+                     "write the mass as NonStructMass or NonStructMassList per unit length or area"})));
             continue;
         }
         if (kind != "perArea" && kind != "perLength")

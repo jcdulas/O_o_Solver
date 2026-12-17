@@ -16,20 +16,20 @@
 namespace oos::design
 {
 
-// The DesignResp1 response types (the RTYPE of the entry): those of a static analysis, and the eigenvalue types of the
-// MODES and BUCK analyses of SOL 200: EIGN (the eigenvalue λ = ω² of a normal mode, in (radians/time)²), FREQ (its
-// natural frequency √λ / 2π, in cycles/time) and LAMA (the load factor of a buckling mode); the types of the SAERO
-// analysis: TRIM (the value of a trim variable, its
-// AeroRigidTrimVariable or AeroControlSurface in ATTA) and STABDER (an elastic stability derivative coefficient of a
-// trim variable, ATTA its AeroRigidTrimVariable or AeroControlSurface, ATTB the restraint flag, 0 unrestrained or 1
-// restrained, ATT1 the component 1 to 6: CX, CY, CZ, CMX, CMY, CMZ). The other types of the format (AeroFlutter,
-// AeroDivergence...) are refused, naming them.
+// The DesignRespStructural response types (the RTYPE of the entry): those of a static analysis, and the eigenvalue
+// types of the MODES and BUCK analyses of SOL 200: EIGN (the eigenvalue λ = ω² of a normal mode, in (radians/time)²),
+// FREQ (its natural frequency √λ / 2π, in cycles/time) and LAMA (the load factor of a buckling mode); the types of the
+// SAERO analysis: TRIM (the value of a trim variable, its AeroRigidTrimVariable or AeroControlSurface in ATTA) and
+// STABDER (an elastic stability derivative coefficient of a trim variable, ATTA its AeroRigidTrimVariable or
+// AeroControlSurface, ATTB the restraint flag, 0 unrestrained or 1 restrained, ATT1 the component 1 to 6: CX, CY, CZ,
+// CMX, CMY, CMZ). The other types of the format (AeroFlutter, AeroDivergence...) are refused, naming them.
 //
 // Compliance to Rotation are the response kinds of the optimisation aids, SectionLoad and CutLoad those of the
 // analytical sizing tools, ContourDisplacement and ContourForce those of the external local models: extensions of
 // O_o_Solver that no entry of the input format writes. A caller's declaration makes them
 // (add_response(kind="compliance"...)), never a deck (ResponseTables refuses their names); to_model() refuses
-// them, but for a section load, which it writes as a DesignResp2 of DesignResp1 FORCE items with constant coefficients.
+// them, but for a section load, which it writes as a DesignRespCombined of DesignRespStructural FORCE items with
+// constant coefficients.
 enum class ResponseType : std::uint8_t
 {
     Weight,                 // WEIGHT: an entry of the rigid-body mass matrix of the grid point weight generator
@@ -68,9 +68,9 @@ enum class ResponseType : std::uint8_t
     Divergence // a divergence dynamic pressure (ATTA the root, ATTB the Mach number) of a static aeroelastic subcase
 };
 
-// The response type of an RTYPE ("Weight", "Displacement"...), or nothing for a type that is not a static DesignResp1
-// type. The names of the extension types ("Compliance", "MeanDisplacement", "DeflectionToThickness", "Rotation") are
-// found too: the reader of the deck's tables refuses them (isExtensionType).
+// The response type of an RTYPE ("Weight", "Displacement"...), or nothing for a type that is not a static
+// DesignRespStructural type. The names of the extension types ("Compliance", "MeanDisplacement",
+// "DeflectionToThickness", "Rotation") are found too: the reader of the deck's tables refuses them (isExtensionType).
 [[nodiscard]] std::optional<ResponseType> findResponseType(std::string_view rtype) noexcept;
 [[nodiscard]] std::string_view responseTypeName(ResponseType type) noexcept;
 // Whether the type is a response kind that no entry of the input format has (Compliance ... Rotation, SectionLoad,
@@ -87,7 +87,7 @@ enum class ResponseType : std::uint8_t
 [[nodiscard]] bool isElementType(ResponseType type) noexcept;
 // Whether the type is a response of a MODES analysis (EIGN, FREQ), or of an eigenvalue analysis (EIGN, FREQ, LAMA):
 // one item per subcase of its analysis, the root of the mode its ATTA names. Field responses instead select MODES
-// with DesignResp1Definition::mode.
+// with DesignRespStructuralDefinition::mode.
 [[nodiscard]] bool isModalType(ResponseType type) noexcept;
 [[nodiscard]] bool isEigenType(ResponseType type) noexcept;
 // Whether the type is a response of the SAERO analysis only (TRIM, STABDER): one item per subcase of that analysis.
@@ -117,7 +117,7 @@ template <class TrimState>
 // The analysis of a subcase (Case Control ANALYSIS = STATICS, MODES, BUCK, SAERO): a response is evaluated in the
 // subcases of the analysis its type reads (DesignResponses::analysisOf), a global one once; the types of a
 // static analysis are evaluated in the STATICS and SAERO subcases (the trimmed state of a SAERO subcase is a static
-// state: a DesignResp1 DISP, STRESS ... of a SOL 200 SAERO subcase reads it). A SAERO subcase has a trim
+// state: a DesignRespStructural DISP, STRESS ... of a SOL 200 SAERO subcase reads it). A SAERO subcase has a trim
 // (Aeroelastic), a divergence analysis alone (Divergence: no trimmed state, only divergence pressures) or both
 // (TrimAndDivergence).
 enum class SubcaseAnalysis : std::uint8_t
@@ -131,15 +131,15 @@ enum class SubcaseAnalysis : std::uint8_t
 };
 [[nodiscard]] SubcaseAnalysis analysisOfType(ResponseType type) noexcept;
 
-// A DesignResp1 entry, or a response declared by the caller with the meaning of one:
+// A DesignRespStructural entry, or a response declared by the caller with the meaning of one:
 //
-//   | DesignResp1 | ID | LABEL | RTYPE | PTYPE | REGION | ATTA | ATTB | ATT1 |
+//   | DesignRespStructural | ID | LABEL | RTYPE | PTYPE | REGION | ATTA | ATTB | ATT1 |
 //   |        | ATT2 | -etc.- |
 //
 // `propertyType` is the ownerKind: "Elements" when the ATTi are element IDs, a property card ("ShellProp", "RodProp")
 // when they are property IDs, empty when blank (grid responses, weight). An empty `targets` means every target (ATTi
 // blank or ALL for WEIGHT, VOLUME, FRMASS; the whole model for a caller's response without elements).
-struct DesignResp1Definition
+struct DesignRespStructuralDefinition
 {
     std::int32_t id = 0;
     std::string label;
@@ -173,31 +173,32 @@ struct DesignResp1Definition
     std::optional<std::int32_t> mode;
 };
 
-// What an argument of an equation response refers to (the flags of DesignResp2 and DesignResp3, in the order the
-// entries list their argument groups).
+// What an argument of an equation response refers to (the flags of DesignRespCombined and DesignRespUserRoutine, in the
+// order the entries list their argument groups).
 enum class ArgumentKind : std::uint8_t
 {
     DesignVariable, // "DesignVar" DVIDi: the value of the variable
     TableConstant,  // "DesignConstants" LABLi: a constant of the design model
-    DesignResp1,    // "DesignResp1" NRk: every item of the response, in its item order (a positional argument each)
+    DesignRespStructural, // "DesignRespStructural" NRk: every item of the response, in its item order (a positional
+                          // argument each)
     Node,           // "DesignNodes" Gm Cm: the basic coordinate Cm (1 to 3) of grid point Gm
-    DesignPropRelation1, // "DesignPropRelation1" ... "DesignMatRelation2": the value of the designed field of that
-                         // relation
-    DesignElemRelation1,
-    DesignMatRelation1,
-    DesignPropRelation2,
-    DesignElemRelation2,
-    DesignMatRelation2,
-    DesignResp2 // "DesignResp2" NRRk: another equation response (its value in the same subcase)
+    DesignPropRelationLinear, // "DesignPropRelationLinear" ... "DesignMatRelationEquation": the value of the designed
+                              // field of that relation
+    DesignElemRelationLinear,
+    DesignMatRelationLinear,
+    DesignPropRelationEquation,
+    DesignElemRelationEquation,
+    DesignMatRelationEquation,
+    DesignRespCombined // "DesignRespCombined" NRRk: another equation response (its value in the same subcase)
 };
 
 [[nodiscard]] std::optional<ArgumentKind> findArgumentKind(std::string_view flag) noexcept;
 [[nodiscard]] std::string_view argumentKindName(ArgumentKind kind) noexcept;
 
-// One argument of an equation response. `id` is the DesignVar, DesignResp1, relation or DesignResp2 ID, or the grid
-// point of a DNODE (with its `component`); `label` the DesignConstants label. `name` is the keyword the argument is
-// given under to a caller's callable (empty for a deck DesignResp3: the arguments are then passed by kind, DesignVar,
-// DesignConstants, DesignResp1...).
+// One argument of an equation response. `id` is the DesignVar, DesignRespStructural, relation or DesignRespCombined ID,
+// or the grid point of a DNODE (with its `component`); `label` the DesignConstants label. `name` is the keyword the
+// argument is given under to a caller's callable (empty for a deck DesignRespUserRoutine: the arguments are then passed
+// by kind, DesignVar, DesignConstants, DesignRespStructural...).
 struct ResponseArgument
 {
     ArgumentKind kind = ArgumentKind::DesignVariable;
@@ -213,32 +214,33 @@ struct ResponseArgument
 // How an equation response computes its value.
 enum class EquationForm : std::uint8_t
 {
-    Expression, // a DesignEquation program (DesignResp2, add_equation_response(expression=)): exact derivatives
-    Callable,   // a caller's callable by batch (DesignResp3 by GROUP and TYPE, add_equation_response(function=))
-    Function    // a built-in function of every argument value (DesignResp2.function: AggregateFunction.hpp)
+    Expression, // a DesignEquation program (DesignRespCombined, add_equation_response(expression=)): exact derivatives
+    Callable,   // a caller's callable by batch (DesignRespUserRoutine by GROUP and TYPE,
+                // add_equation_response(function=))
+    Function    // a built-in function of every argument value (DesignRespCombined.function: AggregateFunction.hpp)
 };
 
-// A DesignResp2 or DesignResp3 entry, or an equation response declared by the caller:
+// A DesignRespCombined or DesignRespUserRoutine entry, or an equation response declared by the caller:
 //
-//   | DesignResp2 | ID | LABEL | EQID | REGION | ...  then the argument lists "DesignVar", "DesignConstants",
-//   "DesignResp1", "DNODE", | DesignResp3 | ID | LABEL | GROUP | TYPE | REGION |   "DesignPropRelation1" ...
-//   "DesignResp2" (in that order)
+//   | DesignRespCombined | ID | LABEL | EQID | REGION | ...  then the argument lists "DesignVar", "DesignConstants",
+//   "DesignRespStructural", "DNODE", | DesignRespUserRoutine | ID | LABEL | GROUP | TYPE | REGION |
+//   "DesignPropRelationLinear" ... "DesignRespCombined" (in that order)
 //
-// `callable` names the registered callable of a DesignResp3 ("GROUP/TYPE") or of a caller's declaration. `byLabel`
-// (add_equation_response(by="label")) gives the response one item per label of its response arguments (an entity and
-// a subcase), the arguments matched by label; otherwise the rules of the cards apply: the response has one value per
-// subcase (or one for the model when every argument is global), its DesignResp1 arguments expanded into one positional
-// argument per item.
+// `callable` names the registered callable of a DesignRespUserRoutine ("GROUP/TYPE") or of a caller's declaration.
+// `byLabel` (add_equation_response(by="label")) gives the response one item per label of its response arguments (an
+// entity and a subcase), the arguments matched by label; otherwise the rules of the cards apply: the response has one
+// value per subcase (or one for the model when every argument is global), its DesignRespStructural arguments expanded
+// into one positional argument per item.
 struct EquationResponseDefinition
 {
     std::int32_t id = 0;
     std::string label;
-    std::string card = "DesignResp2"; // the card type: "DesignResp2" or "DesignResp3"
+    std::string card = "DesignRespCombined"; // the card type: "DesignRespCombined" or "DesignRespUserRoutine"
     EquationForm form = EquationForm::Expression;
     std::int64_t equationId = 0; // the DesignEquation program of an Expression
     // Header arguments of an Expression bound by name (constants= of a caller's declaration); the arguments fill the
-    // other header arguments in order. A deck DesignResp2 binds none: its DesignConstants constants are positional
-    // arguments.
+    // other header arguments in order. A deck DesignRespCombined binds none: its DesignConstants constants are
+    // positional arguments.
     std::vector<std::pair<std::string, double>> constants;
     std::string callable; // the registered callable of a Callable
     // The built-in function of a Function and its settings: every argument value of an item, in the order of the
@@ -247,7 +249,7 @@ struct EquationResponseDefinition
     std::optional<std::int32_t> region;
     std::vector<ResponseArgument> arguments;
     bool byLabel = false;
-    std::vector<std::int32_t> subcases; // as DesignResp1Definition::subcases
+    std::vector<std::int32_t> subcases; // as DesignRespStructuralDefinition::subcases
 };
 
 // What an argument of an external response is (an external local model receives the arguments it needs: contour
@@ -301,7 +303,7 @@ struct ExternalResponseDefinition
     std::string evaluator;
     std::vector<std::int32_t> outputs;
     std::optional<std::int32_t> region;
-    std::vector<std::int32_t> subcases; // as DesignResp1Definition::subcases
+    std::vector<std::int32_t> subcases; // as DesignRespStructuralDefinition::subcases
 };
 
 // The mode tracking asked for a subcase of an eigenvalue analysis (what the mode tracking selection of a subcase and
@@ -324,7 +326,7 @@ struct ModeTrackingRequest
 // subcases whose responses follow their modes, one request per subcase.
 struct ResponseParts
 {
-    std::vector<DesignResp1Definition> designResp1;
+    std::vector<DesignRespStructuralDefinition> designRespStructural;
     std::vector<EquationResponseDefinition> equations;
     std::vector<ExternalResponseDefinition> externals;
     std::vector<output::ZoneDefinition> zones;

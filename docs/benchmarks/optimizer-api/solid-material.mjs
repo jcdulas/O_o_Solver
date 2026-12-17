@@ -26,7 +26,7 @@ function cantilever(card) {
   const tip = node(nx, ny, 1);
   lines.push("SolidProp;1;1", "IsoMat;1;1.e6;;0.25;2.", "Parameter;GeometryDeclarations;Given",
     `PointForceLoad;2;${tip};;1.;1.;0.;0.`, "DesignVar;1;E;1.e6;5.e5;2.e6",
-    "DesignMatRelation1;1;IsoMat;1;youngsModulus;;;;1;1.", `DesignResp1;10;U;Displacement;;;1;;${tip}`);
+    "DesignMatRelationLinear;1;IsoMat;1;youngsModulus;;;;1;1.", `DesignRespStructural;10;U;Displacement;;;1;;${tip}`);
   return { text: lines.join("\n") + "\n", elements };
 }
 

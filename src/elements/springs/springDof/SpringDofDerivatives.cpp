@@ -1,12 +1,12 @@
-#include "oos/elements/springs/springDofProperty/SpringDofPropertyElement.hpp"
 #include "oos/elements/springs/SpringFieldDerivatives.hpp"
+#include "oos/elements/springs/springDof/SpringDofElement.hpp"
 
 namespace oos::elements
 {
 
-// The Derivatives facet of SpringDofProperty: the semi-analytic derivatives difference the facets on the
+// The Derivatives facet of SpringDof: the semi-analytic derivatives difference the facets on the
 // overlaid snapshots (design/sensitivity/ElementDerivatives); this says what each designed field can change.
-FieldUse SpringDofPropertyElement::designFieldUse(const DesignedField& field) const
+FieldUse SpringDofElement::designFieldUse(const DesignedField& field) const
 {
     // SpringProp: K is the spring rate (the stiffness and the spring force), S the stress coefficient (the recovery
     // only), GE a damping (no static effect).
@@ -14,8 +14,8 @@ FieldUse SpringDofPropertyElement::designFieldUse(const DesignedField& field) co
         {"SpringProp", "stressCoefficient", FieldUse::recoveryOnly()}});
 }
 
-bool SpringDofPropertyElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementMatrixBlock& block) const
+bool SpringDofElement::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
+                                                const DesignedField& field, ElementMatrixBlock& block) const
 {
     const SpringField kind = springFieldOf(field, "SpringProp", true);
     if (kind != SpringField::Stiffness)
@@ -24,9 +24,9 @@ bool SpringDofPropertyElement::stiffnessFieldDerivative(const ElementBatchView& 
     return appendSpringStiffnessRate(row, resolve(view, columns, row).required().connection, kind, block);
 }
 
-bool SpringDofPropertyElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        const NodalDisplacements& displacements, ElementResultBlock& rates) const
+bool SpringDofElement::recoveryFieldRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                          ElementOutput output, const NodalDisplacements& displacements,
+                                          ElementResultBlock& rates) const
 {
     requireOutput(output);
     const SpringField kind = springFieldOf(field, "SpringProp", true);
@@ -38,16 +38,15 @@ bool SpringDofPropertyElement::recoveryFieldRates(const ElementBatchView& view, 
         spring.stiffness, spring.stressCoefficient, rates);
 }
 
-bool SpringDofPropertyElement::stiffnessFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
-        const DesignedField& field, ElementMatrixBlock& /*block*/) const
+bool SpringDofElement::stiffnessFieldSecondDerivative(const ElementBatchView& /*view*/, std::int64_t /*row*/,
+                                                      const DesignedField& field, ElementMatrixBlock& /*block*/) const
 {
     // K = k s s^T is linear in the spring rate.
     return springFieldOf(field, "SpringProp", true) == SpringField::Stiffness;
 }
 
-bool SpringDofPropertyElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        RecoverySlopes& rates) const
+bool SpringDofElement::recoverySlopeRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
+                                          ElementOutput output, RecoverySlopes& rates) const
 {
     requireOutput(output);
     const SpringField kind = springFieldOf(field, "SpringProp", true);
@@ -59,10 +58,10 @@ bool SpringDofPropertyElement::recoverySlopeRates(const ElementBatchView& view, 
         spring.stressCoefficient, rates);
 }
 
-bool SpringDofPropertyElement::recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row,
-        const DesignedField& field, ElementOutput output,
-        const NodalDisplacements& /*displacements*/,
-        ElementResultBlock& rates) const
+bool SpringDofElement::recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row,
+                                                const DesignedField& field, ElementOutput output,
+                                                const NodalDisplacements& /*displacements*/,
+                                                ElementResultBlock& rates) const
 {
     requireOutput(output);
     // At fixed displacement, force is linear in k and stress is linear in each of k and S.
@@ -70,10 +69,10 @@ bool SpringDofPropertyElement::recoveryFieldSecondRates(const ElementBatchView& 
         output, rates);
 }
 
-bool SpringDofPropertyElement::recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
-                                              const DesignedField& first, const DesignedField& second,
-                                              ElementOutput output, const NodalDisplacements& displacements,
-                                              ElementResultBlock& rates) const
+bool SpringDofElement::recoveryFieldMixedRates(const ElementBatchView& view, std::int64_t row,
+                                               const DesignedField& first, const DesignedField& second,
+                                               ElementOutput output, const NodalDisplacements& displacements,
+                                               ElementResultBlock& rates) const
 {
     requireOutput(output);
     const Columns columns(view);

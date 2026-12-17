@@ -20,8 +20,8 @@ SinglePointConstrList;1;23456;2
 PointForceLoad;2;2;;10.;1.;0.;0.
 DesignVar;1;AREA;2.;0.5;5.
 DesignVar;2;MODULUS;1000.;500.;2000.
-DesignPropRelation1;1;RodProp;1;area;;;;1;1.
-DesignMatRelation1;2;IsoMat;1;youngsModulus;;;;2;1.
+DesignPropRelationLinear;1;RodProp;1;area;;;;1;1.
+DesignMatRelationLinear;2;IsoMat;1;youngsModulus;;;;2;1.
 `;
 const declarations = {
   responses: [
@@ -44,14 +44,14 @@ function makeDeck(name = "optimization") {
   return oor.readModel(`/work/${name}.oos`, { strict: true });
 }
 
-for (const family of ["SpringDofProperty", "SpringDofInline", "SpringScalarProperty", "SpringScalarInline"])
+for (const family of ["SpringDof", "SpringDofInline", "SpringScalar", "SpringScalarInline"])
   test(`${family} uses exact spring field derivatives`, () => {
     const scalar = family.includes("Scalar");
-    const property = family.includes("Property");
+    const property = !family.includes("Inline");
     const spring = {
-      SpringDofProperty: "SpringDofProperty;1;1;1;1;2;1\nSpringProp;1;1000.;;2.",
+      SpringDof: "SpringDof;1;1;1;1;2;1\nSpringProp;1;1000.;;2.",
       SpringDofInline: "SpringDofInline;1;1000.;1;1;2;1;;2.",
-      SpringScalarProperty: "SpringScalarProperty;1;1;101;0\nSpringProp;1;1000.;;2.",
+      SpringScalar: "SpringScalar;1;1;101;0\nSpringProp;1;1000.;;2.",
       SpringScalarInline: "SpringScalarInline;1;1000.;101;0",
     }[family];
     const model = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\n${scalar ? "" : "SinglePointConstrSelection;1\n"}StaticLoadSelection;2\n[model]\n${scalar
@@ -102,10 +102,10 @@ for (const family of ["SpringDofProperty", "SpringDofInline", "SpringScalarPrope
     } finally { point.delete(); problem.delete(); nativeModel.delete(); deck.delete(); }
   });
 
-for (const family of ["SpringScalarProperty", "SpringScalarInline"])
+for (const family of ["SpringScalar", "SpringScalarInline"])
   test(`${family} supplies an exact modal eigenvalue gradient`, () => {
-    const property = family === "SpringScalarProperty";
-    const spring = property ? "SpringScalarProperty;1;1;101;0\nSpringProp;1;1000."
+    const property = family === "SpringScalar";
+    const spring = property ? "SpringScalar;1;1;101;0\nSpringProp;1;1000."
       : "SpringScalarInline;1;1000.;101;0";
     const model = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nEigenMethodSelection;3\n[model]\nScalarPoint;101\n${spring}\nMassScalarInline;2;2.;101;0\nLanczosEigenMethod;3;;;1\n`;
     oor.writeFile(`/work/${family}-modal-derivative.oos`, model);
@@ -128,7 +128,7 @@ for (const family of ["SpringScalarProperty", "SpringScalarInline"])
   });
 
 test("axial bushing property rates cover stiffness, stress and strain", () => {
-  const model = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nPointForceLoad;2;2;;10.;1.;0.;0.\nBushing1D;1;1;1;2;0\nBushProp1D;1;1000.;;2.;3.;4.\n`;
+  const model = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nPointForceLoad;2;2;;10.;1.;0.;0.\nBushing1D;1;1;1;2;0\nBushing1DProp;1;1000.;;2.;3.;4.\n`;
   oor.writeFile("/work/axial-bushing-derivatives.oos", model);
   const deck = oor.readModel("/work/axial-bushing-derivatives.oos", { strict: true });
   const nativeModel = solver.modelFromReader(oor, deck);
@@ -138,7 +138,7 @@ test("axial bushing property rates cover stiffness, stress and strain", () => {
     variables: initial.map((value, index) => ({ id: index + 1, initialValue: value,
       lower: value * 0.5, upper: value * 1.5 })),
     relations: fields.map((field, index) => ({ id: index + 1, targetKind: "property",
-      targetCard: "BushProp1D", targetId: 1, field,
+      targetCard: "Bushing1DProp", targetId: 1, field,
       terms: [{ variableId: index + 1, coefficient: 1 }] })),
     responses: [
       { id: 10, type: "Displacement", attributeA: 1, targets: [2] },
@@ -158,7 +158,7 @@ test("axial bushing property rates cover stiffness, stress and strain", () => {
 });
 
 test("axial bushing mass and stiffness have exact modal rates", () => {
-  const model = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nBushing1D;1;1;1;2;0\nBushProp1D;1;1000.;;2.;3.;4.\nLanczosEigenMethod;3;;;1\n`;
+  const model = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nBushing1D;1;1;1;2;0\nBushing1DProp;1;1000.;;2.;3.;4.\nLanczosEigenMethod;3;;;1\n`;
   oor.writeFile("/work/axial-bushing-modal.oos", model);
   const deck = oor.readModel("/work/axial-bushing-modal.oos", { strict: true });
   const nativeModel = solver.modelFromReader(oor, deck);
@@ -166,7 +166,7 @@ test("axial bushing mass and stiffness have exact modal rates", () => {
     variables: [{ id: 1, initialValue: 1000, lower: 500, upper: 1500 },
       { id: 2, initialValue: 2, lower: 1, upper: 3 }],
     relations: ["stiffness", "mass"].map((field, index) => ({ id: index + 1,
-      targetKind: "property", targetCard: "BushProp1D", targetId: 1, field,
+      targetKind: "property", targetCard: "Bushing1DProp", targetId: 1, field,
       terms: [{ variableId: index + 1, coefficient: 1 }] })),
     responses: [{ id: 10, type: "Eigenvalue", attributeA: 1 }],
   }, { analyses: { modes: [1] } });
@@ -180,10 +180,10 @@ test("axial bushing mass and stiffness have exact modal rates", () => {
   } finally { point.delete(); problem.delete(); nativeModel.delete(); deck.delete(); }
 });
 
-for (const family of ["MassScalarInline", "MassScalarProperty", "MassDofInline", "MassDofProperty"])
+for (const family of ["MassScalarInline", "MassScalar", "MassDofInline", "MassDof"])
   test(`${family} supplies an exact modal mass rate`, () => {
     const scalar = family.includes("Scalar");
-    const property = family.includes("Property");
+    const property = !family.includes("Inline");
     const points = scalar ? "ScalarPoint;101" : "Node;1;;0.;0.;0.\nNode;2;;1.;0.;0.";
     const constraints = scalar ? "" : "SinglePointConstrSelection;1\n";
     const support = scalar ? "" : "SinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\n";
@@ -226,7 +226,7 @@ const MATRIX_MASS_FIELDS = Array.from({ length: 21 }, (_, fieldItem) => {
 });
 
 function pointMassOptimization(card, fields) {
-  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nRectFrame2;5;;0.;0.;0.;0.;0.;1.;0.;1.;0.\nRectFrame2;6;;0.;0.;0.;1.;0.;0.;0.;1.;0.\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.;6\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\n${card};2;2;5;2.\nLanczosEigenMethod;3;;;6\n`;
+  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nRectFrameByPoints;5;;0.;0.;0.;0.;0.;1.;0.;1.;0.\nRectFrameByPoints;6;;0.;0.;0.;1.;0.;0.;0.;1.;0.\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.;6\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushingProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\n${card};2;2;5;2.\nLanczosEigenMethod;3;;;6\n`;
   oor.writeFile(`/work/${card}-analytic-rates.oos`, text);
   const deck = oor.readModel(`/work/${card}-analytic-rates.oos`, { strict: true });
   const model = solver.modelFromReader(oor, deck);
@@ -265,14 +265,14 @@ for (const [card, fields] of [["PointMassInertia", RIGID_MASS_FIELDS], ["PointMa
     });
 
 test("six-component bushing gives exact stiffness and recovery rates", () => {
-  const text = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointForceLoad;2;2;;10.;1.;2.;3.\nPointMomentLoad;2;2;;5.;1.;2.;3.\n`;
+  const text = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushingProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointForceLoad;2;2;;10.;1.;2.;3.\nPointMomentLoad;2;2;;5.;1.;2.;3.\n`;
   oor.writeFile("/work/bushing-analytic-rates.oos", text);
   const deck = oor.readModel("/work/bushing-analytic-rates.oos", { strict: true });
   const model = solver.modelFromReader(oor, deck);
   const x = [1000, 1300, 1700, 800, 1100, 1500, 2, 3, 4, 5];
   const problem = solver.createOptimization(model, {
     variables: x.map((value, index) => ({ id: index + 1, initialValue: value, lower: value / 2, upper: value * 2 })),
-    relations: x.map((value, index) => ({ id: index + 1, targetKind: "property", targetCard: "BushProp",
+    relations: x.map((value, index) => ({ id: index + 1, targetKind: "property", targetCard: "BushingProp",
       targetId: 1, field: index < 6 ? "stiffness" : "recovery", fieldItem: index < 6 ? index : index - 6,
       terms: [{ variableId: index + 1, coefficient: 1 }] })),
     responses: ["Force", "Stress", "Strain"].flatMap((type, group) => Array.from({ length: 6 }, (_, component) => ({
@@ -303,13 +303,13 @@ test("six-component bushing gives exact stiffness and recovery rates", () => {
 });
 
 for (const grounded of [false, true]) test(`six-component bushing exact modal mass rate grounded=${grounded}`, () => {
-  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nBushing;1;1;${grounded ? "2;0" : "1;2"};;;;;0\nBushProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nLanczosEigenMethod;3;;;1\n`;
+  const text = `[executive]\nSolutionSequence;103\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nBushing;1;1;${grounded ? "2;0" : "1;2"};;;;;0\nBushingProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nLanczosEigenMethod;3;;;1\n`;
   oor.writeFile(`/work/bushing-mass-${grounded}.oos`, text);
   const deck = oor.readModel(`/work/bushing-mass-${grounded}.oos`, { strict: true });
   const model = solver.modelFromReader(oor, deck);
   const problem = solver.createOptimization(model, {
     variables: [{ id: 1, initialValue: 2, lower: 1, upper: 3 }],
-    relations: [{ id: 1, targetKind: "property", targetCard: "BushProp", targetId: 1, field: "mass",
+    relations: [{ id: 1, targetKind: "property", targetCard: "BushingProp", targetId: 1, field: "mass",
       terms: [{ variableId: 1, coefficient: 1 }] }],
     responses: [{ id: 10, type: "Eigenvalue", attributeA: 1 }],
   }, { analyses: { modes: [1] } });
@@ -323,20 +323,20 @@ for (const grounded of [false, true]) test(`six-component bushing exact modal ma
   } finally { point.delete(); problem.delete(); model.delete(); deck.delete(); }
 });
 
-for (const family of ["SpringDofInline", "SpringDofProperty", "SpringScalarProperty", "Bushing1D", "Bushing"])
+for (const family of ["SpringDofInline", "SpringDof", "SpringScalar", "Bushing1D", "Bushing"])
   test(`${family} uses analytic mixed stiffness and stress Hessian blocks`, () => {
-    const scalar = family === "SpringScalarProperty";
+    const scalar = family === "SpringScalar";
     const property = family !== "SpringDofInline";
     const card = family.startsWith("Spring") ? (property ? "SpringProp" : family)
-      : family === "Bushing1D" ? "BushProp1D" : "BushProp";
+      : family === "Bushing1D" ? "Bushing1DProp" : "BushingProp";
     const coefficient = family.startsWith("Spring") ? "stressCoefficient"
       : family === "Bushing1D" ? "stressFactor" : "recovery";
     const records = {
       SpringDofInline: "SpringDofInline;1;1000.;1;1;2;1;;2.",
-      SpringDofProperty: "SpringDofProperty;1;1;1;1;2;1\nSpringProp;1;1000.;;2.",
-      SpringScalarProperty: "SpringScalarProperty;1;1;101;0\nSpringProp;1;1000.;;2.",
-      Bushing1D: "Bushing1D;1;1;1;2;0\nBushProp1D;1;1000.;;;2.;1.",
-      Bushing: "Bushing;1;1;1;2;;;;;0\nBushProp;1;Stiffness;1000.;1000.;1000.;1000.;1000.;1000.",
+      SpringDof: "SpringDof;1;1;1;1;2;1\nSpringProp;1;1000.;;2.",
+      SpringScalar: "SpringScalar;1;1;101;0\nSpringProp;1;1000.;;2.",
+      Bushing1D: "Bushing1D;1;1;1;2;0\nBushing1DProp;1;1000.;;;2.;1.",
+      Bushing: "Bushing;1;1;1;2;;;;;0\nBushingProp;1;Stiffness;1000.;1000.;1000.;1000.;1000.;1000.",
     }[family];
     const setup = scalar ? "ScalarPoint;101\nScalarPointLoad;2;101;10.\nSpringScalarInline;3;500.;101;0"
       : "Node;1;;0.;0.;0.\nNode;2;;1.;0.;0.\nSinglePointConstrList;1;123456;1\nSinglePointConstrList;1;23456;2\nPointForceLoad;2;2;;10.;1.;0.;0.\nSpringDofInline;3;500.;1;1;2;1";
@@ -358,7 +358,7 @@ for (const family of ["SpringDofInline", "SpringDofProperty", "SpringScalarPrope
       const result = point.hessianVector({ responses: { 10: [1] } }, [1, 0, 0, 1], 2);
       assert.equal(result.report.hasHessianBlocks, true, result.report.hessianBlocksReason);
       assert.equal(result.report.perturbedLinearisations, 0);
-      const sign = family === "SpringDofInline" || family === "SpringDofProperty" ? -1 : 1;
+      const sign = family === "SpringDofInline" || family === "SpringDof" ? -1 : 1;
       vectorNear(result.values, [sign * -2 * 2 * 10 * 500 / 1500 ** 3,
         sign * 10 * 500 / 1500 ** 2, sign * 10 * 500 / 1500 ** 2, 0], 1e-5);
       const blocks = point.blocks({ responses: { 10: [1] } });
@@ -370,7 +370,7 @@ for (const family of ["SpringDofInline", "SpringDofProperty", "SpringScalarPrope
   });
 
 test("rigid mass and offset use analytic mixed inertial Hessian blocks", () => {
-  const text = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointMassInertia;2;2;;2.\nGravityLoad;2;;10.;1.;0.;0.\n`;
+  const text = `[executive]\nSolutionSequence;101\n[case]\nSubcaseStart;1\nSinglePointConstrSelection;1\nStaticLoadSelection;2\n[model]\nNode;1;;0.;0.;0.\nNode;2;;0.;0.;0.\nSinglePointConstrList;1;123456;1\nBushing;1;1;1;2;;;;;0\nBushingProp;1;Stiffness;1000.;1300.;1700.;800.;1100.;1500.\nPointMassInertia;2;2;;2.\nGravityLoad;2;;10.;1.;0.;0.\n`;
   oor.writeFile("/work/rigid-mass-mixed-hessian.oos", text);
   const deck = oor.readModel("/work/rigid-mass-mixed-hessian.oos", { strict: true });
   const model = solver.modelFromReader(oor, deck);
@@ -651,7 +651,7 @@ test("a JavaScript response supplies its gradient and Hessian-vector chain rule"
   const problem = solver.optimizationFromReader(oor, deck, {
     ...declarations, callables: { square },
     equationResponses: [{ id: 12, label: "squared-tip", callable: "square",
-      arguments: [{ kind: "DesignResp1", id: 10, name: "u" }] }],
+      arguments: [{ kind: "DesignRespStructural", id: 10, name: "u" }] }],
   });
   const point = problem.evaluate();
   try {
@@ -829,8 +829,8 @@ PointForceLoad;2;3;0;10;1;0;0
 DesignVar;1;MOVE;0.;-0.2;0.2
 DesignNodeMove;1;3;0;1.;0.;1.;0.
 DesignVar;2;AREA;1.;0.5;2.
-DesignPropRelation1;11;RodProp;1;area;;;;2;1.
-DesignResp1;10;TIP;Displacement;;;1;;3
+DesignPropRelationLinear;11;RodProp;1;area;;;;2;1.
+DesignRespStructural;10;TIP;Displacement;;;1;;3
 `;
   for (const variant of ["reference", "leg", "full rank with UM", "chain", "changing null space"]) {
     let model = input;

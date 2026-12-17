@@ -73,8 +73,8 @@ struct ResponseContext
     const solutions::TrimResults* trim = nullptr;
 
     // The first row of each section or cut of a section or cut loads table, by the group that declares it (the
-    // response ID) and by its ID: built on first use for each table (DesignResp1Response::sectionValues reads it for
-    // each response and subcase).
+    // response ID) and by its ID: built on first use for each table (DesignRespStructuralResponse::sectionValues reads
+    // it for each response and subcase).
     using FirstSectionRows = std::map<std::int32_t, std::size_t>;
     std::map<const output::SectionLoadTable*, std::map<std::int32_t, FirstSectionRows>> sectionFirstRows;
 

@@ -6,7 +6,7 @@ spar element must stay below an allowable (thousands of response items), and the
 load of the box (its first buckling factors above 1).
 
 Given as they are, these are thousands of constraint rows whose gradients cost one solve per design variable. Here
-each family is one response of the deck, a DesignResp2 with the function KreisselmeierSteinhauser:
+each family is one response of the deck, a DesignRespCombined with the function KreisselmeierSteinhauser:
 
 - the smooth maximum of the stresses, measured in the allowable: never below the largest of them, so that one
   constraint "aggregate <= allowable" holds every stress below it;
@@ -122,20 +122,20 @@ def write_deck(path, n, aggregated):
             properties.append(prop)
             lines += [f"ShellProp;{prop};1;{THICKNESS};1;;1",
                       f"DesignVar;{prop};T{prop};{THICKNESS};{SMALLEST_THICKNESS};{LARGEST_THICKNESS}",
-                      f"DesignPropRelation1;{prop};ShellProp;{prop};thickness;;;;{prop};1."]
+                      f"DesignPropRelationLinear;{prop};ShellProp;{prop};thickness;;;;{prop};1."]
     targets = ";".join(str(prop) for prop in properties)
-    lines.append(f"DesignResp1;{WEIGHT_RESPONSE};MASS;Weight")
+    lines.append(f"DesignRespStructural;{WEIGHT_RESPONSE};MASS;Weight")
     for response, item in zip(STRESS_RESPONSES, VON_MISES_ITEMS):
-        lines.append(f"DesignResp1;{response};VM{item};Stress;ShellProp;;{item};;{targets}")
+        lines.append(f"DesignRespStructural;{response};VM{item};Stress;ShellProp;;{item};;{targets}")
     factors = [FIRST_FACTOR_RESPONSE + mode for mode in range(BUCKLING_MODES)]
     for mode, response in enumerate(factors, start=1):
-        lines.append(f"DesignResp1;{response};LAMBDA{mode};BucklingFactor;;;{mode}")
+        lines.append(f"DesignRespStructural;{response};LAMBDA{mode};BucklingFactor;;;{mode}")
     if aggregated:
         lines += [
-            f"DesignResp2;{STRESS_AGGREGATE};KSVM;;KreisselmeierSteinhauser;;;{STRESS_PARAMETER};{ALLOWABLE};;"
-            f"DesignResp1;{len(STRESS_RESPONSES)};{';'.join(str(r) for r in STRESS_RESPONSES)}",
-            f"DesignResp2;{BUCKLING_AGGREGATE};KSBUCK;;KreisselmeierSteinhauser;;Minimum;{BUCKLING_PARAMETER};1.;;"
-            f"DesignResp1;{len(factors)};{';'.join(str(r) for r in factors)}",
+            f"DesignRespCombined;{STRESS_AGGREGATE};KSVM;;KreisselmeierSteinhauser;;;{STRESS_PARAMETER};{ALLOWABLE};;"
+            f"DesignRespStructural;{len(STRESS_RESPONSES)};{';'.join(str(r) for r in STRESS_RESPONSES)}",
+            f"DesignRespCombined;{BUCKLING_AGGREGATE};KSBUCK;;KreisselmeierSteinhauser;;Minimum;{BUCKLING_PARAMETER};1.;;"
+            f"DesignRespStructural;{len(factors)};{';'.join(str(r) for r in factors)}",
             f"DesignConstr;{CONSTRAINT_SET};{STRESS_AGGREGATE};;;{ALLOWABLE}",
             f"DesignConstr;{CONSTRAINT_SET};{BUCKLING_AGGREGATE};1."]
     else:

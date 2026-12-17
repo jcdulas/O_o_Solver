@@ -85,9 +85,9 @@ struct StaticOptions
     // refused before the analysis (OutputVolumeError); nothing: no limit.
     std::optional<std::uint64_t> sinkLimitBytes;
     // Outputs added to the requests of every solved subcase, whatever its Case Control asks (the outputs the design
-    // responses of a DesignProblem read: a DesignResp1 is evaluated whether or not the deck requests its output). A
-    // kind requested here and by the Case Control takes the union of their points or elements, with the describers of
-    // the Case Control; a kind the Case Control does not request takes the describers given here.
+    // responses of a DesignProblem read: a DesignRespStructural is evaluated whether or not the deck requests its
+    // output). A kind requested here and by the Case Control takes the union of their points or elements, with the
+    // describers of the Case Control; a kind the Case Control does not request takes the describers given here.
     std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT> requiredOutputs{};
     // Outputs added as requiredOutputs are, but that take on the condensed path only what the analysis knows without
     // recovering a unit for them (the interface's points and the units recovered for another reason): the
@@ -113,7 +113,7 @@ struct StaticOptions
     // The load basis handed over to the caller: the run keeps
     // the units, the coefficients and the displacements of the basis of each constraint set (StaticResults::loadBasis)
     // and recovers no case: no table, no check, no SUBCOM is made. Full path only, without sections, zones, envelopes,
-    // MonitorNodeForceSum3 or external units (std::invalid_argument otherwise). A subcase with a thermal load is
+    // MonitorNodeForceSum or external units (std::invalid_argument otherwise). A subcase with a thermal load is
     // refused (an error naming it), or with excludesThermalCases left out and listed (KeptLoadBasis::excludedCases),
     // and so is a SUBCOM with one or that combines such a subcase; a subcase loaded by line loads (BeamDistributedLoad)
     // is refused: its bar forces are in the station layout, not the superposition of its units.
@@ -175,8 +175,8 @@ struct StaticOptions
     // (StaticResults::zones). Empty (the default): none. On the condensed path, the units that hold a member of a zone
     // are recovered.
     output::ZoneRequest zones;
-    // The MonitorNodeForceSum3 of the model, their GRIDSET and ELEMSET expanded (output::MonitorPoint3;
-    // MonitorNodeForceSum3 is supported in SOL 101 too): their loads in every case
+    // The MonitorNodeForceSum of the model, their GRIDSET and ELEMSET expanded (output::MonitorPoint3;
+    // MonitorNodeForceSum is supported in SOL 101 too): their loads in every case
     // (StaticResults::monitorPoints3Loads). On the condensed path, the units that hold an element of an ELEMSET are
     // recovered.
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
@@ -271,7 +271,7 @@ struct LoadBasisRecord
     assembly::LoadBasisReport report;
 };
 
-// The loads of the MonitorNodeForceSum3 of a case (StaticResults::monitorPoints3Loads): per point of
+// The loads of the MonitorNodeForceSum of a case (StaticResults::monitorPoints3Loads): per point of
 // StaticOptions::monitorPoints3, in that order, the six loads along and about the axes of its CD.
 struct MonitorPoint3Loads
 {
@@ -349,7 +349,7 @@ struct StaticResults
     std::optional<output::SectionLoadTable> cutLoads;
     // The contour data of the zones of StaticOptions::zones, in their order (empty when none was asked for).
     std::vector<output::ZoneTable> zones;
-    // The MonitorNodeForceSum3 of StaticOptions::monitorPoints3, and their loads in each case (MonitorPoint3Loads, in
+    // The MonitorNodeForceSum of StaticOptions::monitorPoints3, and their loads in each case (MonitorPoint3Loads, in
     // the order of the checks: the subcases, then the SUBCOMs).
     std::vector<output::MonitorPoint3Definition> monitorPoints3;
     std::vector<MonitorPoint3Loads> monitorPoints3Loads;

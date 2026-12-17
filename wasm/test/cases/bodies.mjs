@@ -1,4 +1,4 @@
-// The slender bodies of a static aeroelastic model (AeroBody2): their own forces and what they add to the flow about
+// The slender bodies of a static aeroelastic model (AeroBody): their own forces and what they add to the flow about
 // the lifting surfaces.
 //
 // A body at an incidence carries, section by section, the plane flow about its section. Its lift is the change of the
@@ -20,18 +20,18 @@ const FIRST_ELEMENT = 3001;
 function runOf({ halfWidths, nose = -2, length = 4, inner = 5, withBody = true, aspectRatio = 1 }) {
   const name = `/work/bodies-${runOf.count = (runOf.count ?? 0) + 1}.oos`;
   const real = (value) => Number.isInteger(value) ? `${value}.` : `${value}`;
-  const body = withBody ? [`AeroBodyProp2;300;ZDirection;1.;${real(aspectRatio)};302`,
-    `AeroBody2;${FIRST_ELEMENT};300;;${ELEMENTS};1;;;1;${real(nose)};0.;0.;${real(length)}`,
-    `AeroFactorList;302;${halfWidths.map(real).join(";")}`, "IdListSet1;51;21;22;23",
-    `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`] : [];
+  const body = withBody ? [`AeroBodyProp;300;ZDirection;1.;${real(aspectRatio)};302`,
+    `AeroBody;${FIRST_ELEMENT};300;;${ELEMENTS};1;;;1;${real(nose)};0.;0.;${real(length)}`,
+    `AeroFactorList;302;${halfWidths.map(real).join(";")}`, "IdList;51;21;22;23",
+    `AeroBeamSpline;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`] : [];
   oor.writeFile(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     "SubcaseStart;1", "TrimSelection;5", "[model]", `Node;1;;0.;${real(inner)};0.`, `Node;2;;0.5;${real(inner)};0.`,
     `Node;3;;0.5;${real(inner + 0.5)};0.`, `Node;4;;0.;${real(inner + 0.5)};0.`, "Node;10;;0.;0.;0.",
     `Node;21;;${real(nose)};0.;0.`, "Node;22;;0.;0.;0.5", `Node;23;;${real(nose + length)};0.;0.`,
     "RigidBodyStar;90;10;123456;1;2;3;4;21;22;23", "SinglePointConstrList;1;123456;10", "AeroStaticParams;;;1.;1.;1.",
-    "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;2;2;;;1;0.;${real(inner)};0.;0.5;0.;${real(inner + 0.5)};0.;0.5`,
-    "IdListSet1;50;1;2;3;4", "AeroSurfaceSpline1;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;2;2;;;1;0.;${real(inner)};0.;0.5;0.;${real(inner + 0.5)};0.;0.5`,
+    "IdList;50;1;2;3;4", "AeroSurfaceSpline;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     `AeroTrim;5;0.;${PRESSURE}.;AngleOfAttack;${INCIDENCE}`, ...body, ""].join("\n"));
   const deck = oor.readModel(name);
   let model;
@@ -135,24 +135,24 @@ function interferenceRunOf({ inner, bothWings = false, symmetric = false, orient
   const wing = (id, first, side) => [
     `Node;${first};;${at(0, side * inner)}`, `Node;${first + 1};;${at(0.5, side * inner)}`,
     `Node;${first + 2};;${at(0.5, side * (inner + 0.5))}`, `Node;${first + 3};;${at(0, side * (inner + 0.5))}`,
-    `AeroLiftingPanel1;${id};10;;2;2;;;1;${at(0, side > 0 ? inner : -inner - 0.5)};0.5;` +
+    `AeroLiftingPanel;${id};10;;2;2;;;1;${at(0, side > 0 ? inner : -inner - 0.5)};0.5;` +
       `${at(0, side > 0 ? inner + 0.5 : -inner)};0.5`,
-    `IdListSet1;${id};${first};${first + 1};${first + 2};${first + 3}`,
-    `AeroSurfaceSpline1;${id + 1};${id};${id};${id + 3};${id}`];
+    `IdList;${id};${first};${first + 1};${first + 2};${first + 3}`,
+    `AeroSurfaceSpline;${id + 1};${id};${id};${id + 3};${id}`];
   const left = bothWings ? wing(200, 5, -1) : [];
   oor.writeFile(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     "SubcaseStart;1", "TrimSelection;5", "[model]", "Node;10;;0.;0.;0.", "Node;21;;-200.;0.;0.", "Node;22;;0.;0.;0.5",
     "Node;23;;200.;0.;0.", `RigidBodyStar;90;10;123456;1;2;3;4;${bothWings ? "5;6;7;8;" : ""}21;22;23`,
     "SinglePointConstrList;1;123456;10", `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`,
-    "AeroLiftingPanelProp1;10", ...wing(100, 1, 1), ...left,
+    "AeroLiftingPanelProp;10", ...wing(100, 1, 1), ...left,
     `AeroRigidTrimVariable;70;${fin ? "SideSlip" : "AngleOfAttack"}`,
     [`AeroTrim;5;0.;${PRESSURE}.;${fin ? "SideSlip" : "AngleOfAttack"};${INCIDENCE}`, ...trim].join(";"),
-    `AeroBodyProp2;300;${orientation};1.;${real(aspectRatio)};${halfWidths ? 302 : ""};;303;;1;` +
+    `AeroBodyProp;300;${orientation};1.;${real(aspectRatio)};${halfWidths ? 302 : ""};;303;;1;` +
       `${TUBE_STATIONS.length - 1}`,
     ...(halfWidths ? [`AeroFactorList;302;${halfWidths.map(real).join(";")}`] : []),
-    `AeroBody2;${FIRST_ELEMENT};300;;${ELEMENTS};;;304;1;-200.;0.;0.;400.`, "AeroFactorList;303;45.;135.;225.;315.",
-    `AeroFactorList;304;${TUBE_STATIONS.map((x) => real((x + 200) / 400)).join(";")}`, "IdListSet1;51;21;22;23",
-    `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`,
+    `AeroBody;${FIRST_ELEMENT};300;;${ELEMENTS};;;304;1;-200.;0.;0.;400.`, "AeroFactorList;303;45.;135.;225.;315.",
+    `AeroFactorList;304;${TUBE_STATIONS.map((x) => real((x + 200) / 400)).join(";")}`, "IdList;51;21;22;23",
+    `AeroBeamSpline;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`,
     ...extra, ""].join("\n"));
   const deck = oor.readModel(name);
   let model;
@@ -458,9 +458,9 @@ function mirroredRunOf({ bodyY = 0, bodyZ = 0, wingY, wingZ, copies = [[1, 1]], 
     const z = sz * wingZ;
     const wing = [`Node;${firstNode};;0.;${real(y1)};${real(z)}`, `Node;${firstNode + 1};;0.5;${real(y1)};${real(z)}`,
       `Node;${firstNode + 2};;0.5;${real(y2)};${real(z)}`, `Node;${firstNode + 3};;0.;${real(y2)};${real(z)}`,
-      `AeroLiftingPanel1;${panel};10;;2;2;;;1;0.;${real(y1)};${real(z)};0.5;0.;${real(y2)};${real(z)};0.5`,
-      `IdListSet1;${panel};${firstNode};${firstNode + 1};${firstNode + 2};${firstNode + 3}`,
-      `AeroSurfaceSpline1;${panel + 1};${panel};${panel};${panel + 3};${panel}`];
+      `AeroLiftingPanel;${panel};10;;2;2;;;1;0.;${real(y1)};${real(z)};0.5;0.;${real(y2)};${real(z)};0.5`,
+      `IdList;${panel};${firstNode};${firstNode + 1};${firstNode + 2};${firstNode + 3}`,
+      `AeroSurfaceSpline;${panel + 1};${panel};${panel};${panel + 3};${panel}`];
     nodes.push(firstNode, firstNode + 1, firstNode + 2, firstNode + 3);
     const [y, zb] = [sy * bodyY + 0, sz * bodyZ + 0];
     if (bodyPlaces.has(`${y};${zb}`)) return wing;
@@ -470,17 +470,17 @@ function mirroredRunOf({ bodyY = 0, bodyZ = 0, wingY, wingZ, copies = [[1, 1]], 
     return [...wing,
       `Node;${firstNode + 10};;-200.;${real(y)};${real(zb)}`, `Node;${firstNode + 11};;0.;${real(y)};${real(zb + 0.5)}`,
       `Node;${firstNode + 12};;200.;${real(y)};${real(zb)}`,
-      `AeroBody2;${body};300;;${ELEMENTS};;;304;1;-200.;${real(y)};${real(zb)};400.`,
-      `IdListSet1;${51 + 1000 * k};${firstNode + 10};${firstNode + 11};${firstNode + 12}`,
-      `AeroBeamSpline2;${61 + 1000 * k};${body};${body};${body + ELEMENTS - 1};${51 + 1000 * k};0.;1.;;-1.;-1.`];
+      `AeroBody;${body};300;;${ELEMENTS};;;304;1;-200.;${real(y)};${real(zb)};400.`,
+      `IdList;${51 + 1000 * k};${firstNode + 10};${firstNode + 11};${firstNode + 12}`,
+      `AeroBeamSpline;${61 + 1000 * k};${body};${body};${body + ELEMENTS - 1};${51 + 1000 * k};0.;1.;;-1.;-1.`];
   });
   oor.writeFile(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     "SubcaseStart;1", "TrimSelection;5", "[model]", "Node;1000;;0.;0.;0.",
     `RigidBodyStar;90;1000;123456;${nodes.join(";")}`,
     "SinglePointConstrList;1;123456;1000", `AeroStaticParams;;;1.;1.;1.;${keys[0]};${keys[1]}`,
-    "AeroLiftingPanelProp1;10", ...cards, "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10", ...cards, "AeroRigidTrimVariable;70;AngleOfAttack",
     `AeroTrim;5;${real(mach)};${PRESSURE}.;AngleOfAttack;${INCIDENCE}`,
-    `AeroBodyProp2;300;${orientation};1.;${real(aspectRatio)};;;303;;1;${TUBE_STATIONS.length - 1}`,
+    `AeroBodyProp;300;${orientation};1.;${real(aspectRatio)};;;303;;1;${TUBE_STATIONS.length - 1}`,
     "AeroFactorList;303;45.;135.;225.;315.",
     `AeroFactorList;304;${TUBE_STATIONS.map((x) => real((x + 200) / 400)).join(";")}`, ""].join("\n"));
   const deck = oor.readModel(name);
@@ -583,14 +583,14 @@ function firstWingLiftOf(groups) {
     const outer = real(0.5 * k + 0.5);
     return [`Node;${first};;0.;${inner};0.`, `Node;${first + 1};;0.5;${inner};0.`,
       `Node;${first + 2};;0.5;${outer};0.`, `Node;${first + 3};;0.;${outer};0.`,
-      `AeroLiftingPanel1;${id};10;;2;2;;;${group};0.;${inner};0.;0.5;0.;${outer};0.;0.5`,
-      `IdListSet1;${id};${first};${first + 1};${first + 2};${first + 3}`,
-      `AeroSurfaceSpline1;${id + 1};${id};${id};${id + 3};${id}`];
+      `AeroLiftingPanel;${id};10;;2;2;;;${group};0.;${inner};0.;0.5;0.;${outer};0.;0.5`,
+      `IdList;${id};${first};${first + 1};${first + 2};${first + 3}`,
+      `AeroSurfaceSpline;${id + 1};${id};${id};${id + 3};${id}`];
   });
   const nodes = groups.flatMap((_, k) => [1, 2, 3, 4].map((n) => 4 * k + n)).join(";");
   oor.writeFile(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     "SubcaseStart;1", "TrimSelection;5", "[model]", "Node;90;;0.;0.;1.", `RigidBodyStar;91;90;123456;${nodes}`,
-    "SinglePointConstrList;1;123456;90", "AeroStaticParams;;;1.;1.;1.", "AeroLiftingPanelProp1;10", ...wings,
+    "SinglePointConstrList;1;123456;90", "AeroStaticParams;;;1.;1.;1.", "AeroLiftingPanelProp;10", ...wings,
     "AeroRigidTrimVariable;70;AngleOfAttack", `AeroTrim;5;0.;${PRESSURE}.;AngleOfAttack;${INCIDENCE}`,
     ""].join("\n"));
   const deck = oor.readModel(name);

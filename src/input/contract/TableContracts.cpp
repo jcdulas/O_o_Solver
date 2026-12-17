@@ -85,9 +85,9 @@ TableContract contractOf(TableRole role)
                               required("nodeId", INT32), required("dof", UTF8), required("weight", FLOAT64),
                               optional("alpha", FLOAT64)});
     case TableRole::Loads:
-        // g1 to g4 (O_o_Model contract 44): the grid points that define the direction of a PointForceLoad1,
-        // PointForceLoad2, PointMomentLoad1 or PointMomentLoad2 (null for the other cards), from which a design point
-        // derives it again when the grid points move.
+        // g1 to g4 (O_o_Model contract 44): the grid points that define the direction of a PointForceLoadAlongLine,
+        // PointForceLoadNormal, PointMomentLoadAlongLine or PointMomentLoadNormal (null for the other cards), from
+        // which a design point derives it again when the grid points move.
         return tableOf(role,
                        {required("setId", INT32), required("sourceSetId", INT32), required("card", TEXTS),
                         required("scale", FLOAT64), required("targetType", TEXTS), required("targetId", INT32),
@@ -337,10 +337,9 @@ TableContract contractOf(TableRole role)
                               required("refChord", FLOAT64), required("refSpan", FLOAT64), required("refArea", FLOAT64),
                               required("refDensity", FLOAT64), required("symXz", INT32), required("symXy", INT32)});
     case TableRole::AeroPanels:
-        // O_o_Model aeroPanelsTable: one row per AeroLiftingPanel1 to AeroPistonPanel5 card, its type and the IDs of
-        // its boxes.
-        // A body (AeroBody2) also reads its property, its divisions, its interference group, its nose (basic
-        // system) and its length.
+        // O_o_Model aeroPanelsTable: one row per AeroLiftingPanel, AeroBody, AeroMachBoxPanel, AeroStripPanel,
+        // AeroPistonPanel card, its type and the IDs of its boxes. A body (AeroBody) also reads its property, its
+        // divisions, its interference group, its nose (basic system) and its length.
         return tableOf(role, {required("elementId", INT32), required("type", TEXTS), required("firstBox", INT32),
                               required("boxCount", INT64), optional("propId", INT32), optional("spanBoxCount", INT32),
                               optional("chordBoxCount", INT32), optional("chordDivisionListId", INT32),
@@ -348,7 +347,7 @@ TableContract contractOf(TableRole role)
                               optional("x1", FLOAT64), optional("y1", FLOAT64), optional("z1", FLOAT64),
                               optional("x12", FLOAT64)});
     case TableRole::AeroBoxes:
-        // O_o_Model aeroBoxesTable: one row per box of an AeroLiftingPanel1, AeroStripPanel4 or AeroPistonPanel5 panel
+        // O_o_Model aeroBoxesTable: one row per box of an AeroLiftingPanel, AeroStripPanel or AeroPistonPanel panel
         // in the basic system, corners 1 and 2 on the inboard edge (leading, trailing), 3 and 4 on the outboard edge
         // (trailing, leading); control the point at three quarters of the chord at mid span; chord the length along the
         // flow at mid span; normal the unit normal of the box.
@@ -363,7 +362,7 @@ TableContract contractOf(TableRole role)
         // limits PLLIM, PULIM, HMLLIM, HMULIM (null for none); positionLowerTableId and positionUpperTableId the tables
         // of the position limits against the dynamic pressure, TQLLIM and TQULIM (null for none; data contract 77);
         // structureNodes1 and structureNodes2 the grid points of its components (AeroControlSurfaceNodes),
-        // structureNodeCount null when a list of theirs is missing, structureSetId1 and structureSetId2 the IdListSet1
+        // structureNodeCount null when a list of theirs is missing, structureSetId1 and structureSetId2 the IdList
         // that give them (null for none; data contract 78).
         return tableOf(role, {required("id", INT32),
                               required("label", UTF8),
@@ -396,9 +395,9 @@ TableContract contractOf(TableRole role)
                               required("state", TEXTS), required("variableKind", TEXTS)});
     case TableRole::Splines:
         // O_o_Model splinesTable: one row per SPLINE card; caero the panel, firstBox and lastBox BOX1 and BOX2
-        // (AeroSurfaceSpline1, AeroBeamSpline2) or the extremes of the AeroBoxList (AeroSurfaceSpline4,
-        // AeroBeamSpline5), aelist its AeroBoxList (null for AeroSurfaceSpline1, AeroBeamSpline2), setg the structural
-        // set, dz DZ, method METH, usage FORCE, DISP or BOTH.
+        // (AeroSurfaceSpline, AeroBeamSpline) or the extremes of the AeroBoxList (AeroSurfaceSplineBoxList,
+        // AeroBeamSplineBoxList), aelist its AeroBoxList (null for AeroSurfaceSpline, AeroBeamSpline), setg the
+        // structural set, dz DZ, method METH, usage FORCE, DISP or BOTH.
         return tableOf(role, {required("elementId", INT32), required("type", TEXTS), required("aeroPanelId", INT32),
                               required("firstBox", INT32), required("lastBox", INT32), required("aeroBoxListId", INT32),
                               required("nodeSetId", INT32), required("dz", FLOAT64), required("method", TEXTS),
@@ -425,13 +424,13 @@ TableContract contractOf(TableRole role)
                         required("columnId", INT32), required("columnComponent", INT32)},
                        {"real", "imag"});
     case TableRole::MonitorPoints:
-        // O_o_Model aeroMonitorPointsTable: one row per MonitorIntegratedLoad1 (kind "integratedLoad1"), per
-        // MonitorNodeForceSum3 ("nodeForceSum3"), per MonitorDisplacement ("displacement") and per
+        // O_o_Model aeroMonitorPointsTable: one row per MonitorIntegratedLoad (kind "integratedLoad1"), per
+        // MonitorNodeForceSum ("nodeForceSum3"), per MonitorDisplacement ("displacement") and per
         // MonitorChordNormalCoeffs ("chordNormalCoeffs"), with what it sums or follows resolved: ids the boxes or the
         // grid points, panelIds the aerodynamic panels of a component given by its panels or of the strips,
-        // elementIds the elements of a MonitorNodeForceSum3; isResolved false when a component, a list, a set or a
+        // elementIds the elements of a MonitorNodeForceSum; isResolved false when a component, a list, a set or a
         // panel is missing; sampledComponents the INDDOF of a displacement, momentChordFraction the MREF of the
-        // strips, nodeSetId and elementSetId the sets of a MonitorNodeForceSum3 (data contract 78).
+        // strips, nodeSetId and elementSetId the sets of a MonitorNodeForceSum (data contract 78).
         return tableOf(role, {required("kind", TEXTS),
                               required("name", UTF8),
                               required("label", UTF8),
@@ -506,7 +505,7 @@ TableContract contractOf(TableRole role)
              optional("nearDistance", FLOAT64), ColumnContract{"glueOptionSource", TEXTS, true, {UTF8}}});
     case TableRole::ContactTables:
         // O_o_Model contactTablesTable (contract 39): one row per contact table and pair of bodies; tableId
-        // the ID a BCONTACT names, tableCard its card by its neutral name (ContactTable, ContactTable1, ContactPair,
+        // the ID a BCONTACT names, tableCard its card by its neutral name (ContactTable, ContactPairList, ContactPair,
         // ContactSet, ContactSetUnion, ContactSlideline), pairCard the card that pairs the bodies ("ContactTable 5",
         // "ContactPair 3": the `table` text of contactNodePairs), null for a table with no pair left.
         return tableOf(role, {required("tableId", INT32), ColumnContract{"tableCard", TEXTS, false, {UTF8}},

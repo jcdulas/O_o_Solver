@@ -672,8 +672,8 @@ function twoPlateWing(extra = []) {
       bulk.push(`SpringDofInline;${spring++};1.e4;${id(0, i, n)};${c};${id(1, i, 0)};${c}`);
   bulk.push(`SinglePointConstrList;1;123456;${Array.from({ length: n + 1 }, (_, i) => id(0, i, 0)).join(";")}`,
     "ShellProp;1;1;0.1;1;;1", "IsoMat;1;1.e6;;0.3;1.", "AeroStaticParams;0;0;1.;2.2;2.2",
-    "AeroLiftingPanelProp1;10", "AeroLiftingPanel1;100;10;0;2;2;0;0;1;0.;0.;0.;1.;0.;2.2;0.;1.",
-    `IdListSet1;50;${ids.join(";")}`, "AeroSurfaceSpline1;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10", "AeroLiftingPanel;100;10;0;2;2;0;0;1;0.;0.;0.;1.;0.;2.2;0.;1.",
+    `IdList;50;${ids.join(";")}`, "AeroSurfaceSpline;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     "AeroTrim;5;0.1;10.;AngleOfAttack;0.05", ...extra);
   return ["[executive]", "SolutionSequence;144", "[case]", "DisplacementOutput;All", "SinglePointConstrForceOutput;All",
     "StressOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1", "TrimSelection;5", "[model]", ...bulk,
@@ -1259,8 +1259,8 @@ function designedPlatePair(n = PLATE_DIVISIONS) {
   const corner = 1000 + n * (n + 1) + 1;
   const inside = (n - 1) * (n + 1) + 2;
   return [...lines, "ShellProp;2;1;0.1;1;;1", "DesignVar;1;THICK;0.1;0.02;1.",
-    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", `DesignResp1;10;TIP;Displacement;;;3;;${corner}`,
-    `DesignResp1;11;ROOT;Displacement;;;3;;${inside}`, ""].join("\n");
+    "DesignPropRelationLinear;1;ShellProp;2;thickness;;;;1;1.", `DesignRespStructural;10;TIP;Displacement;;;3;;${corner}`,
+    `DesignRespStructural;11;ROOT;Displacement;;;3;;${inside}`, ""].join("\n");
 }
 
 // The responses and the gradients of a design point, by response ID.
@@ -1383,7 +1383,7 @@ test("the normal modes of a design on the condensed path are close to those of t
   // cut-off, so the roots and their derivatives are approximate.
   const text = designedPlatePair().replace("[model]",
     "SubcaseStart;7\nSinglePointConstrSelection;1\nEigenMethodSelection;9\n[model]") +
-    "LanczosEigenMethod;9;;;2\nDesignResp1;20;F1;Frequency;;;1\nDesignResp1;21;F2;Frequency;;;2\n";
+    "LanczosEigenMethod;9;;;2\nDesignRespStructural;20;F1;Frequency;;;1\nDesignRespStructural;21;F2;Frequency;;;2\n";
   const analyses = { statics: [1], modes: [7] };
   withDesignedPlates(text, (deck) => {
     const full = solver.optimizationFromReader(oor, deck, {}, { analyses });
@@ -1448,8 +1448,8 @@ function designedOnePlate() {
   });
   const moved = (n - 2) * (n + 1) + n - 1;
   return [...lines, "ShellProp;2;1;0.01;1;;1", "DesignVar;1;THICK;0.01;0.002;0.1",
-    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", "DesignVar;2;MOVE;0.;-0.05;0.05",
-    `DesignNodeMove;2;${moved};0;1.;0.;0.;1.`, `DesignResp1;10;TIP;Displacement;;;3;;${n * (n + 1) + 1}`, ""].join("\n");
+    "DesignPropRelationLinear;1;ShellProp;2;thickness;;;;1;1.", "DesignVar;2;MOVE;0.;-0.05;0.05",
+    `DesignNodeMove;2;${moved};0;1.;0.;0.;1.`, `DesignRespStructural;10;TIP;Displacement;;;3;;${n * (n + 1) + 1}`, ""].join("\n");
 }
 
 test("a design on the automatic units of a plate in one piece gives the gradients of the full path", () => {
@@ -1514,7 +1514,7 @@ function designedWing() {
     return isOfTipPlate ? ["ShellQuad4", fields[1], "2", ...fields.slice(3)].join(";") : line;
   });
   return [...lines, "ShellProp;2;1;0.1;1;;1", "DesignVar;1;THICK;0.1;0.02;1.",
-    "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.", "DesignResp1;10;TIP;Displacement;;;3;;109", ""].join("\n");
+    "DesignPropRelationLinear;1;ShellProp;2;thickness;;;;1;1.", "DesignRespStructural;10;TIP;Displacement;;;3;;109", ""].join("\n");
 }
 
 test("a trim design on the condensed path gives the responses and the gradients of the full path", () => {

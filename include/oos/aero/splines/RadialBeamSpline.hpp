@@ -10,7 +10,7 @@
 namespace oos::aero
 {
 
-// The radial interpolation of a beam spline (AeroBeamSpline5, method RigidSurfaceSpline): the motion of the beam
+// The radial interpolation of a beam spline (AeroBeamSplineBoxList, method RigidSurfaceSpline): the motion of the beam
 // spline, a deflection w(y) and a twist θ(y) along the y axis of the spline, a box at (x, y) moving by
 // h = w(y) − x·θ(y) (BeamSpline), but each interpolated by the Wendland function of the card, of the distance along
 // the axis over its core radius R, Φ(d) = φ(|d| / R) (SurfaceSpline::Kernel), in place of the Green functions of a

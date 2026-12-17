@@ -9,9 +9,9 @@
 namespace oos::design
 {
 
-// The strength ratio of a ply, for the CompositeStrengthRatio response of a DesignResp1: the factor λ by which its
-// stresses would be multiplied to reach failure, F(λ·σ) = 1 for the failure criterion F of the laminate's theory, and
-// the strength ratio of a bond. The same values as the strength ratio table of the laminated shells
+// The strength ratio of a ply, for the CompositeStrengthRatio response of a DesignRespStructural: the factor λ by which
+// its stresses would be multiplied to reach failure, F(λ·σ) = 1 for the failure criterion F of the laminate's theory,
+// and the strength ratio of a bond. The same values as the strength ratio table of the laminated shells
 // (elements::plyStrengthRatio, elements::bondStrengthRatio, which give the formulas).
 //
 // Thread-safety: stateless.

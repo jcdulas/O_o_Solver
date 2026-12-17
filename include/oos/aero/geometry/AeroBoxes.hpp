@@ -65,7 +65,7 @@ struct AeroBox
     std::int32_t groupId = 0;
 };
 
-// The boxes of the AeroLiftingPanel1 panels of a model (aeroBoxesTable, aeroPanelsTable), in the
+// The boxes of the AeroLiftingPanel panels of a model (aeroBoxesTable, aeroPanelsTable), in the
 // aerodynamic frame of the AeroStaticParams and in the order O_o_Model gives them (by panel, then span strip, then
 // chordwise), the order of the aerodynamic j set.
 //
@@ -90,8 +90,8 @@ public:
     // The boxes laid out for a regime. Throws SolverError when the snapshot has no boxes table or a panel has no
     // boxes (an AeroFactorList missing), what AeroBodies throws, in the supersonic regime for a box whose sides are
     // not along the flow or that has no span, and UnsupportedCardError
-    // for a panel other than AeroLiftingPanel1 and AeroBody2 (AeroMachBoxPanel3 Mach boxes, AeroStripPanel4 and
-    // AeroPistonPanel5 strips: not supported yet).
+    // for a panel other than AeroLiftingPanel and AeroBody (AeroMachBoxPanel Mach boxes, AeroStripPanel and
+    // AeroPistonPanel strips: not supported yet).
     AeroBoxes(const input::ModelSnapshot& snapshot, const AeroReference& reference, base::MemoryBudget& budget,
               FlowRegime regime = FlowRegime::Subsonic);
     // From given boxes (tests, and the image models of the symmetry checks).

@@ -344,7 +344,7 @@ void solvePressures(const linalg::DenseLu& factor, linalg::DenseMatrixView norma
         throw base::SolverError(base::concatenate({"the aerodynamic influence matrix is singular at box row ",
                                                    std::to_string(factor.singularColumn()),
                                                    ": two boxes are at the same place or a box has no area; check the "
-                                                   "AeroLiftingPanel1 panels for overlaps"}));
+                                                   "AeroLiftingPanel panels for overlaps"}));
     factor.solve(normalwash);
 }
 

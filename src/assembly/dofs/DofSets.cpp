@@ -165,7 +165,8 @@ DofSets::DofSets(const DofMap& dofMap, const DofSetInputs& inputs, base::MemoryB
         diagnostic.id = dofMap.pointIdOf(inputs.o.front());
         diagnostic.message = base::concatenate(
             {"the model omits ", std::to_string(inputs.o.size()),
-             " degrees of freedom (OmittedDofSet, OmittedDofSet1, or AnalysisDofSet, AnalysisDofSet1 which omit the "
+             " degrees of freedom (OmittedDofSet, OmittedDofSetList, or AnalysisDofSet, AnalysisDofSetList which omit "
+             "the "
              "others); the o-set reduction is not "
              "supported by this version of O_o_Solver: remove these cards (the condensation of components replaces "
              "them)"});

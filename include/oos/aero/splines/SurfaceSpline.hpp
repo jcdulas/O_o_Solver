@@ -12,20 +12,20 @@
 namespace oos::aero
 {
 
-// The infinite plate spline (IPS) of AeroSurfaceSpline1 and AeroSurfaceSpline4 (Harder & Desmarais, "Interpolation
+// The infinite plate spline (IPS) of AeroSurfaceSpline and AeroSurfaceSplineBoxList (Harder & Desmarais, "Interpolation
 // using surface splines", J. Aircraft 9 (1972) 189; the surface spline of Rodden, Harder & Bellinger, NASA CR-3094,
 // 1979): the deflection normal to the plane of a panel is that of an infinite plate loaded by point forces P_i at the
 // structural points,
 //     w(x, y) = a0 + a1 x + a2 y + Σ_i P_i K(r_i),    K(r) = r² ln r² / (16π D),    r_i the distance to point i,
 // with the forces in equilibrium (Σ P_i = Σ x_i P_i = Σ y_i P_i = 0) and the plate attached to the structure by springs
-// of flexibility DZ (AeroSurfaceSpline1 DZ, 0: the plate passes through every point): a0 + a1 x_j + a2 y_j + Σ_i K_ji
+// of flexibility DZ (AeroSurfaceSpline DZ, 0: the plate passes through every point): a0 + a1 x_j + a2 y_j + Σ_i K_ji
 // P_i + DZ P_j = u_j. D = 1, as in NASA CR-3094: the interpolation does not depend on it when DZ = 0, and DZ is a
 // flexibility relative to it. The polynomial part holds the rigid motions (a plunge and the rotations about x and y),
 // which the spline reproduces exactly, whatever DZ. TPS (the thin plate spline of METH) has the same kernel up to a
 // factor, so the same interpolation.
 //
-// The radial interpolation of AeroSurfaceSpline4 (method RigidSurfaceSpline, the radial interpolation spline) is the
-// same system with another function of the distance in place of K: a function of Wendland ("Piecewise polynomial,
+// The radial interpolation of AeroSurfaceSplineBoxList (method RigidSurfaceSpline, the radial interpolation spline) is
+// the same system with another function of the distance in place of K: a function of Wendland ("Piecewise polynomial,
 // positive definite and compactly supported radial functions of minimal degree", Advances in Computational
 // Mathematics 4 (1995) 389), which vanishes beyond a radius R, the core radius of the card. With ρ = r / R < 1,
 //     WendlandFunction0: φ(ρ) = (1 − ρ)²,          continuous, its slope broken at the structural points;

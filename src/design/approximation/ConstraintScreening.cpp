@@ -15,11 +15,12 @@ namespace oos::design
 namespace
 {
 
-// The RTYPEs a DesignConstrScreen may name: the response types of DesignResp1 (static, dynamic, aeroelastic and the
-// others; a type no response of the problem has screens nothing), EQUA for the DesignResp2, DesignResp3, and ALL.
+// The RTYPEs a DesignConstrScreen may name: the response types of DesignRespStructural (static, dynamic, aeroelastic
+// and the others; a type no response of the problem has screens nothing), EQUA for the DesignRespCombined,
+// DesignRespUserRoutine, and ALL.
 constexpr std::string_view KNOWN_TYPES[] = {"All",
                                             "Equation",
-                                            "DesignResp3",
+                                            "DesignRespUserRoutine",
                                             "Weight",
                                             "Volume",
                                             "FractionalMass",
@@ -105,7 +106,7 @@ ConstraintScreening::ConstraintScreening(std::vector<ScreeningRule> rules) : m_r
         if (!isKnownType(rule.responseType))
             throw base::OptimisationError(
                 base::concatenate({"DesignConstrScreen ", rule.responseType,
-                                   ": expected a response type of DesignResp1, EQUA, DesignResp3 or "
+                                   ": expected a response type of DesignRespStructural, EQUA, DesignRespUserRoutine or "
                                    "ALL, found '",
                                    rule.responseType, "'; correct the DesignConstrScreen.responseKind"}));
         if (rule.maximumRetained < 1)

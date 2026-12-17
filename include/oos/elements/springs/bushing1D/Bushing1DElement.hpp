@@ -1,20 +1,20 @@
 #pragma once
 
-// Bushing1D — rod-type spring and damper (Bushing1D, BushProp1D):
+// Bushing1D — rod-type spring and damper (Bushing1D, Bushing1DProp):
 //
 //   | Bushing1D | EID | PID | GA | GB | CID |
-//   | BushProp1D | PID | K   | C  | M  |     | SA | SE |
+//   | Bushing1DProp | PID | K   | C  | M  |     | SA | SE |
 //
-// Formulation (Bushing1D, BushProp1D, the linear part): one axial spring K along the element x-axis between GA and GB,
-// on their translations only (no rotational stiffness, like a Rod2 without torsion): e = x·(u_B − u_A), the axial
+// Formulation (Bushing1D, Bushing1DProp, the linear part): one axial spring K along the element x-axis between GA and
+// GB, on their translations only (no rotational stiffness, like a Rod2 without torsion): e = x·(u_B − u_A), the axial
 // displacement, f = K·e, the element force; K = K·hᵀ·h with h the row of x·(u_B − u_A) over the translations of GA
 // and GB in their displacement systems. A blank GB grounds the second end. The x-axis runs from GA to GB, or is the
 // x-axis of CID when CID is given (needed when GB is blank or GA and GB coincide: SpringAxes).
 //
-// Facets: stiffness; mass (BushProp1D M, the mass of the element, lumped on the translations: M/2 at GA and at GB, M at
-// GA when GB is blank — the split is assumed, not validated); recovery: the stress and strain tables of the data
+// Facets: stiffness; mass (Bushing1DProp M, the mass of the element, lumped on the translations: M/2 at GA and at GB, M
+// at GA when GB is blank — the split is assumed, not validated); recovery: the stress and strain tables of the data
 // contract (stress.bushing1D, strain.bushing1D: element force, axial displacement, axial velocity 0 in statics, axial
-// stress SA·f, axial strain SE·e, plastic strain 0, failed 0; BushProp1D: SA, SE the stress and strain recovery
+// stress SA·f, axial strain SE·e, plastic strain 0, failed 0; Bushing1DProp: SA, SE the stress and strain recovery
 // coefficients). C, the viscous damping, plays no part in SOL 101, 103, 105. The data contract has no force table of
 // Bushing1D (the stress table holds the force).
 //
@@ -23,9 +23,9 @@
 // density) without SA, for a grounded bush or one of zero length.
 // The stiffness, mass and recovery rates of K, M, SA and SE are closed form.
 //
-// Not supported, refused by check(): the nonlinear groups of BushProp1D (SHOCKA, SPRING, DAMPER, GENER: field groups
-// not 0); a cylindrical or spherical CID. Problems: an unknown grid point, a PID that is not a BushProp1D, CID missing
-// where it is needed, an unknown CID.
+// Not supported, refused by check(): the nonlinear groups of Bushing1DProp (SHOCKA, SPRING, DAMPER, GENER: field groups
+// not 0); a cylindrical or spherical CID. Problems: an unknown grid point, a PID that is not a Bushing1DProp, CID
+// missing where it is needed, an unknown CID.
 
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/core/ElementProblem.hpp"
@@ -68,7 +68,7 @@ public:
     bool recoveryFieldSecondRates(const ElementBatchView& view, std::int64_t row, const DesignedField& field,
                                   ElementOutput output, const NodalDisplacements& displacements,
                                   ElementResultBlock& rates) const override;
-    [[nodiscard]] std::vector<std::string> propertyCards() const override { return {"BushProp1D"}; }
+    [[nodiscard]] std::vector<std::string> propertyCards() const override { return {"Bushing1DProp"}; }
 
     void check(const ElementBatchView& view, base::DiagnosticSink& sink) const override;
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
@@ -91,7 +91,7 @@ public:
                                std::span<ElementResultBlock> blocks) const override;
 
     // One resolved Bushing1D: its grid rows, h (the axial displacement over the translations of GA, then GB), and the
-    // BushProp1D constants.
+    // Bushing1DProp constants.
     struct Bush
     {
         std::int32_t rowA = 0;

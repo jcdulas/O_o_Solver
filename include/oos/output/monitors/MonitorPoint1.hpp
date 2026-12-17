@@ -30,7 +30,7 @@ enum MonitorContribution : std::size_t
 };
 inline constexpr std::size_t MONITOR_CONTRIBUTION_COUNT = 5;
 
-// A MonitorIntegratedLoad1 as the caller gives it: O_o_Model gives the MonitorIntegratedLoad1 fields as columns but
+// A MonitorIntegratedLoad as the caller gives it: O_o_Model gives the MonitorIntegratedLoad fields as columns but
 // the AeroComponent and AeroComponentUnion only as card objects, so the caller resolves the component of each monitor
 // point to its boxes (an AeroComponent of AeroBoxList or CAERO lists) or its grid points (of SET1 lists), the
 // AeroComponentUnion expanded.
@@ -39,7 +39,7 @@ struct MonitorPoint1Definition
     std::string name;
     std::string label;
     std::string component; // the AeroComponent or AeroComponentUnion
-    // The class of the point: the CLASS of a MonitorIntegratedLoad1 (GENERAL by default), and for the points the trim
+    // The class of the point: the CLASS of a MonitorIntegratedLoad (GENERAL by default), and for the points the trim
     // adds, "vehicleCoefficients" (the whole vehicle) and "hingeMoment" (a component of an AeroControlSurface about its
     // hinge line: its boxes, or the structural grid points of its AeroControlSurfaceNodes list).
     std::string pointClass = "GENERAL";
@@ -53,7 +53,7 @@ struct MonitorPoint1Definition
     std::int32_t surfaceComponent = 0;
 };
 
-// The integrated loads of a MonitorIntegratedLoad1: the resultant of the forces of its component about its point, the
+// The integrated loads of a MonitorIntegratedLoad: the resultant of the forces of its component about its point, the
 // forces along the axes of CD and the moments about them through the point. A structural component sums the g-set loads
 // of its grid points (the loads in their displacement systems turned to the basic one), an aerodynamic component the
 // forces of its boxes (along their normals at their force points).

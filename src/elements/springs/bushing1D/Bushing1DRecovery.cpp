@@ -16,8 +16,8 @@ std::vector<std::string> Bushing1DElement::outputColumns(ElementOutput output) c
     return {};
 }
 
-// e = h·u, f = K·e; BushProp1D: stress SA·f, strain SE·e. A linear static analysis has no velocity, no plastic strain
-// and no failure.
+// e = h·u, f = K·e; Bushing1DProp: stress SA·f, strain SE·e. A linear static analysis has no velocity, no plastic
+// strain and no failure.
 void Bushing1DElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
                                const NodalDisplacements& displacements, ElementResultBlock& block) const
 {

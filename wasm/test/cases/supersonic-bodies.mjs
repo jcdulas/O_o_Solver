@@ -1,4 +1,4 @@
-// The slender bodies of a static aeroelastic model above Mach 1 (AeroBody2 beside the panels of constant pressure).
+// The slender bodies of a static aeroelastic model above Mach 1 (AeroBody beside the panels of constant pressure).
 //
 // - The forces of the slender body theory do not depend on the Mach number: a body alone has the forces it has
 //   below Mach 1. The lift the wings give a body comes along it by the pressure on its tube, and far behind it is
@@ -41,18 +41,18 @@ const ELEMENTS = 8;
 
 function smallWingRunOf({ halfWidths, nose, length, inner = 5, mach, withBody = true }) {
   const name = `/work/supersonic-bodies-small-${smallWingRunOf.count = (smallWingRunOf.count ?? 0) + 1}.oos`;
-  const body = withBody ? ["AeroBodyProp2;300;ZDirection;1.;1.;302",
-    `AeroBody2;${FIRST_ELEMENT};300;;${ELEMENTS};1;;;1;${real(nose)};0.;0.;${real(length)}`,
-    `AeroFactorList;302;${halfWidths.map(real).join(";")}`, "IdListSet1;51;21;22;23",
-    `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`] : [];
+  const body = withBody ? ["AeroBodyProp;300;ZDirection;1.;1.;302",
+    `AeroBody;${FIRST_ELEMENT};300;;${ELEMENTS};1;;;1;${real(nose)};0.;0.;${real(length)}`,
+    `AeroFactorList;302;${halfWidths.map(real).join(";")}`, "IdList;51;21;22;23",
+    `AeroBeamSpline;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + ELEMENTS - 1};51;0.;1.;;-1.;-1.`] : [];
   return runOfDeck(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     "SubcaseStart;1", "TrimSelection;5", "[model]", `Node;1;;0.;${real(inner)};0.`, `Node;2;;0.5;${real(inner)};0.`,
     `Node;3;;0.5;${real(inner + 0.5)};0.`, `Node;4;;0.;${real(inner + 0.5)};0.`, "Node;10;;0.;0.;0.",
     `Node;21;;${real(nose)};0.;0.`, "Node;22;;0.;0.;0.5", `Node;23;;${real(nose + length)};0.;0.`,
     "RigidBodyStar;90;10;123456;1;2;3;4;21;22;23", "SinglePointConstrList;1;123456;10", "AeroStaticParams;;;1.;1.;1.",
-    "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;2;2;;;1;0.;${real(inner)};0.;0.5;0.;${real(inner + 0.5)};0.;0.5`,
-    "IdListSet1;50;1;2;3;4", "AeroSurfaceSpline1;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;2;2;;;1;0.;${real(inner)};0.;0.5;0.;${real(inner + 0.5)};0.;0.5`,
+    "IdList;50;1;2;3;4", "AeroSurfaceSpline;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     `AeroTrim;5;${real(mach)};${PRESSURE}.;AngleOfAttack;${INCIDENCE}`, ...body, ""], (run) => {
     const ids = Array.from(run.aeroelastic.boxIds);
     const forces = Array.from(run.aeroelastic.subcases[0].boxForces);
@@ -123,23 +123,23 @@ function wingBodyRunOf({ inner, boxes, machs = [ROOT_TWO], symmetric = false, as
     `Node;${first};;0.;${real(side * inner)};0.`, `Node;${first + 1};;${CHORD}.;${real(side * inner)};0.`,
     `Node;${first + 2};;${CHORD}.;${real(side * (inner + SPAN))};0.`,
     `Node;${first + 3};;0.;${real(side * (inner + SPAN))};0.`,
-    `AeroLiftingPanel1;${id};10;;${boxes};${boxes};;;1;${side > 0 ? root(side) : tip(side)};` +
+    `AeroLiftingPanel;${id};10;;${boxes};${boxes};;;1;${side > 0 ? root(side) : tip(side)};` +
       `${side > 0 ? tip(side) : root(side)}`,
-    `IdListSet1;${id};${first};${first + 1};${first + 2};${first + 3}`,
-    `AeroSurfaceSpline1;${id + 1};${id};${id};${id + boxes * boxes - 1};${id}`];
+    `IdList;${id};${first};${first + 1};${first + 2};${first + 3}`,
+    `AeroSurfaceSpline;${id + 1};${id};${id};${id + boxes * boxes - 1};${id}`];
   const fractions = (stations) => stations.map((x) => real((x - NOSE) / LENGTH)).join(";");
   const body = withBody ? [
-    `AeroBodyProp2;300;ZDirection;1.;${real(aspectRatio)};;;303;;1;${tubeStations.length - 1}`,
-    `AeroBody2;${FIRST_ELEMENT};300;;;;305;304;1;${NOSE}.;0.;0.;${LENGTH}.`,
+    `AeroBodyProp;300;ZDirection;1.;${real(aspectRatio)};;;303;;1;${tubeStations.length - 1}`,
+    `AeroBody;${FIRST_ELEMENT};300;;;;305;304;1;${NOSE}.;0.;0.;${LENGTH}.`,
     `AeroFactorList;303;${TUBE_ANGLES.join(";")}`, `AeroFactorList;304;${fractions(tubeStations)}`,
-    `AeroFactorList;305;${fractions(SLENDER_STATIONS)}`, "IdListSet1;51;21;22;23",
-    `AeroBeamSpline2;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + SLENDER_ELEMENTS - 1};51;0.;1.;;-1.;-1.`,
+    `AeroFactorList;305;${fractions(SLENDER_STATIONS)}`, "IdList;51;21;22;23",
+    `AeroBeamSpline;61;${FIRST_ELEMENT};${FIRST_ELEMENT};${FIRST_ELEMENT + SLENDER_ELEMENTS - 1};51;0.;1.;;-1.;-1.`,
   ] : [];
   return runOfDeck(name, ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1",
     ...machs.flatMap((_, k) => [`SubcaseStart;${k + 1}`, `TrimSelection;${k + 5}`]), "[model]", "Node;10;;0.;0.;0.",
     `Node;21;;${NOSE}.;0.;0.`, "Node;22;;0.;0.;0.5", `Node;23;;${NOSE + LENGTH}.;0.;0.`,
     `RigidBodyStar;90;10;123456;1;2;3;4;${symmetric ? "" : "5;6;7;8;"}21;22;23`, "SinglePointConstrList;1;123456;10",
-    `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`, "AeroLiftingPanelProp1;10", ...wing(RIGHT, 1, 1),
+    `AeroStaticParams;;;1.;1.;1.${symmetric ? ";1" : ""}`, "AeroLiftingPanelProp;10", ...wing(RIGHT, 1, 1),
     ...(symmetric ? [] : wing(LEFT, 5, -1)), "AeroRigidTrimVariable;70;AngleOfAttack",
     ...machs.map((mach, k) => `AeroTrim;${k + 5};${real(mach)};${PRESSURE}.;AngleOfAttack;${INCIDENCE}`), ...body,
     ""], (run) => {

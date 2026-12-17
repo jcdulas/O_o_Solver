@@ -27,9 +27,9 @@ struct ResponseScreening
 ResponseScreening screeningOf(const DesignResponses& responses, std::int32_t id)
 {
     ResponseScreening result;
-    if (const DesignResp1Response* response = responses.findDesignResp1(id))
+    if (const DesignRespStructuralResponse* response = responses.findDesignRespStructural(id))
     {
-        const DesignResp1Definition& definition = response->definition();
+        const DesignRespStructuralDefinition& definition = response->definition();
         result.type = std::string(responseTypeName(definition.type));
         result.region = definition.region;
         result.isGlobal = isGlobalType(definition.type);
@@ -40,8 +40,9 @@ ResponseScreening screeningOf(const DesignResponses& responses, std::int32_t id)
     }
     else if (const EquationResponse* equation = responses.findEquation(id))
     {
-        // DesignConstrScreen: RTYPE = EQUA screens the DesignResp2 constraints, DesignResp3 those of the DesignResp3.
-        result.type = equation->definition().card == "DesignResp3" ? "DesignResp3" : "Equation";
+        // DesignConstrScreen: RTYPE = EQUA screens the DesignRespCombined constraints, DesignRespUserRoutine those of
+        // the DesignRespUserRoutine.
+        result.type = equation->definition().card == "DesignRespUserRoutine" ? "DesignRespUserRoutine" : "Equation";
         result.region = equation->definition().region;
     }
     return result;

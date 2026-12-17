@@ -126,7 +126,7 @@ for (const values of product({ element: LINE_ELEMENTS, load: ["force", "gravity"
       "missing-target": `NonStructMass;20;${target};999;2.\n`,
       negative: `NonStructMass;20;${target};1;-2.\n`,
       lumped: `NonStructMassLumped;20;${target};1;2.\n`,
-      "lumped-list": `NonStructMassLumped1;20;${target};2.;1\n`,
+      "lumped-list": `NonStructMassLumpedList;20;${target};2.;1\n`,
     };
     const codes = { "missing-set": "nsm-unknown-set", "missing-target": "nsm-unknown-target",
       negative: "nsm-invalid-value", lumped: "nsm-lumped-unsupported", "lumped-list": "nsm-lumped-unsupported" };

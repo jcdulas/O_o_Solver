@@ -24,8 +24,8 @@ function plate(formulation, { nx = 4, ny = 4, a = 300, b = 260, more = [] } = {}
     "BarProp;2;2;30.;400.;900.;700.", "Parameter;CoupledMass;1", "Parameter;WeightToMass;1.e-9",
     "LanczosEigenMethod;6;;;3", "LanczosEigenMethod;7;;;2", "DefaultTemperatureLoad;8;-8.",
     "RotationalForceLoad;3;0;;4.;0.;0.;1.", `Parameter;ElementFormulation;${formulation}`,
-    "Parameter;GeometryDeclarations;Given", ...VARIABLES, "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.",
-    "DesignPropRelation1;2;BarProp;2;area;;;;2;1.", "DesignMatRelation1;3;IsoMat;1;density;;;;3;1.",
+    "Parameter;GeometryDeclarations;Given", ...VARIABLES, "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.",
+    "DesignPropRelationLinear;2;BarProp;2;area;;;;2;1.", "DesignMatRelationLinear;3;IsoMat;1;density;;;;3;1.",
     `DesignNodeMove;4;${node(1, 1)};0;1.;1.;0.6;0.`];
   for (let j = 0; j <= ny; ++j)
     for (let i = 0; i <= nx; ++i) {
@@ -140,7 +140,7 @@ test("the shape of a ring whose pressure follows it", () => {
   // A quarter of a ring of ShellQuad4: the load factor of the pressure, which its load stiffness lowers from 4 to 3
   // times EI/R³, for its thickness and a grid point that leaves the circle.
   const radius = 100, count = 8, records = ["IsoMat;1;2.1e5;;0.", "ShellProp;1;1;1.;1", "LanczosEigenMethod;7;;;1",
-    "DesignVar;1;T;1.;0.5;2.", "DesignVar;2;X;0.;-5.;5.", "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.",
+    "DesignVar;1;T;1.;0.5;2.", "DesignVar;2;X;0.;-5.;5.", "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.",
     "DesignNodeMove;2;7;0;1.;1.;1.;0.", "DesignNodeMove;2;8;0;1.;1.;1.;0."];
   for (let i = 0; i <= count; ++i)
     for (let k = 0; k < 2; ++k) {
@@ -171,7 +171,7 @@ test("the shape of a ring whose pressure follows it", () => {
 test("the derivatives of a double root of a prestressed beam and of its buckling", () => {
   const count = 6, records = ["IsoMat;1;210000.;;0.3;7.85e-9", "BarProp;1;1;100.;1200.;1200.;2000.", "Parameter;CoupledMass;1",
     "LanczosEigenMethod;6;;;2", "LanczosEigenMethod;7;;;2", "DesignVar;1;E;210000.;1.e5;3.e5", "DesignVar;2;K;500.;100.;900.",
-    "DesignMatRelation1;1;IsoMat;1;youngsModulus;;;;1;1.", "DesignElemRelation1;2;SpringDofInline;50;stiffness;;;;2;1.",
+    "DesignMatRelationLinear;1;IsoMat;1;youngsModulus;;;;1;1.", "DesignElemRelationLinear;2;SpringDofInline;50;stiffness;;;;2;1.",
     `SpringDofInline;50;500.;${count + 1};1`, `PointForceLoad;2;${count + 1};;-900.;1.;0.;0.`,
     `PointForceLoad;3;${count + 1};;2000.;1.;0.;0.`];
   for (let i = 0; i <= count; ++i) {

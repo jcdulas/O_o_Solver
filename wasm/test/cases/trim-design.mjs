@@ -46,9 +46,9 @@ function slidingWing({ trim = [], extra = [], caseLines = [], mach = 0.3, root =
   bulk.push("ShellProp;1;1;0.02;1;;1", "IsoMat;1;1.e6;;0.3;1.",
     `SinglePointConstrList;1;${root};${Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, 0)).join(";")}`,
     "FreeBodySupport;1;3", `PointMassInertia;900;${TIP_NODE};0;0.5`, "Parameter;AutoSingularityConstr;Yes",
-    `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`, "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;4;${BOXES_A_STRIP};;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
-    `IdListSet1;50;${nodes.join(";")}`, "AeroSurfaceSpline1;60;100;100;115;50",
+    `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`, "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;4;${BOXES_A_STRIP};;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
+    `IdList;50;${nodes.join(";")}`, "AeroSurfaceSpline;60;100;100;115;50",
     "AeroRigidTrimVariable;70;AngleOfAttack", "AeroRigidTrimVariable;71;RigidAccelZ",
     `AeroTrim;5;${real(mach)};${real(PRESSURE)};${trimFields(["RigidAccelZ", 1, ...trim])}`, ...extra);
   return ["[executive]", "SolutionSequence;144", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
@@ -56,7 +56,7 @@ function slidingWing({ trim = [], extra = [], caseLines = [], mach = 0.3, root =
 }
 
 // A flap on the trailing boxes, its hinge line at three quarters of the chord along the span (the y axis of system 7).
-const FLAP = ["RectFrame2;7;;0.75;0.;0.;0.75;0.;1.;1.75;0.;0.", `AeroBoxList;26;${TRAILING.join(";")}`,
+const FLAP = ["RectFrameByPoints;7;;0.75;0.;0.;0.75;0.;1.;1.75;0.;0.", `AeroBoxList;26;${TRAILING.join(";")}`,
   "AeroControlSurface;80;Flap;7;26"];
 // A weighting matrix of the k set by position: each force row its own factor, which also puts a moment on its box.
 const WEIGHTING = [`DirectMatrix;AeroWeightingMatrix;0;1;1;0;${K_SET};${K_SET}`,
@@ -262,7 +262,7 @@ test("the design derivatives of a trim move a scheduled control surface along th
 // The trailing edge grid points as the structure of the flap (with the mass at the tip among them): its hinge moment
 // is that of the air on its boxes less that of their inertia, whose mass moves with the thickness and the density.
 const FLAP_NODES = Array.from({ length: SPAN_CELLS + 1 }, (_, j) => nodeOf(CHORD_CELLS, j));
-const FLAP_STRUCTURE = [`IdListSet1;61;${FLAP_NODES.join(";")}`, "AeroControlSurfaceNodes;5;Flap;61"];
+const FLAP_STRUCTURE = [`IdList;61;${FLAP_NODES.join(";")}`, "AeroControlSurfaceNodes;5;Flap;61"];
 // The sliding wing with its flap structure, the acceleration given (the angle of attack free) or free (the angle
 // given): the second moves the acceleration, and the inertia of the flap with it, along the design.
 const flapWing = (freeAcceleration) => {
@@ -363,15 +363,15 @@ function wingBody(mach, extra = []) {
   bulk.push("ShellProp;1;1;0.02;1;;1", "IsoMat;1;1.e6;;0.3;1.", "BarProp;2;1;0.05;0.002;0.002;0.004",
     `SinglePointConstrList;1;123456;${Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, 0)).join(";")};23`,
     "Parameter;AutoSingularityConstr;Yes", `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`,
-    "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;4;${BOXES_A_STRIP};;;1;0.;${real(radius)};0.;${real(CHORD)};0.;` +
+    "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;4;${BOXES_A_STRIP};;;1;0.;${real(radius)};0.;${real(CHORD)};0.;` +
       `${real(radius + SPAN)};0.;${real(CHORD)}`,
-    `IdListSet1;50;${nodes.join(";")}`, "AeroSurfaceSpline1;60;100;100;115;50",
-    `AeroBodyProp2;300;ZDirection;${real(radius)};1.;302;;303;;1;${tube.length - 1}`,
+    `IdList;50;${nodes.join(";")}`, "AeroSurfaceSpline;60;100;100;115;50",
+    `AeroBodyProp;300;ZDirection;${real(radius)};1.;302;;303;;1;${tube.length - 1}`,
     "AeroFactorList;302;0.;0.3;0.45;0.5;0.5;0.5;0.5;0.5", "AeroFactorList;303;45.;135.;225.;315.",
-    "AeroBody2;3001;300;;7;;;304;1;-3.;0.;0.;7.",
-    `AeroFactorList;304;${tube.map((x) => real((x + 3) / 7)).join(";")}`, "IdListSet1;51;21;22;23;24;25",
-    "AeroBeamSpline2;61;3001;3001;3007;51;0.;1.;;-1.;-1.", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroBody;3001;300;;7;;;304;1;-3.;0.;0.;7.",
+    `AeroFactorList;304;${tube.map((x) => real((x + 3) / 7)).join(";")}`, "IdList;51;21;22;23;24;25",
+    "AeroBeamSpline;61;3001;3001;3007;51;0.;1.;;-1.;-1.", "AeroRigidTrimVariable;70;AngleOfAttack",
     `AeroTrim;5;${real(mach)};${real(PRESSURE)};AngleOfAttack;0.05`, ...extra);
   return ["[executive]", "SolutionSequence;144", "[case]", "SubcaseStart;1", "SinglePointConstrSelection;1",
     "TrimSelection;5", "[model]", ...bulk, ""].join("\n");
@@ -417,9 +417,9 @@ function pivotedWing() {
     "Node;1;;0.;0.;0.", `Node;2;;${real(CHORD)};0.;0.`, `Node;3;;${real(CHORD)};${real(SPAN)};0.`,
     `Node;4;;0.;${real(SPAN)};0.`, `Node;10;;${real(CHORD / 2)};${real(SPAN / 2)};0.`,
     "RigidBodyStar;90;10;123456;1;2;3;4", "SinglePointConstrList;1;12346;10", `SpringDofInline;20;${real(SPRING)};10;5`,
-    `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`, "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;4;4;;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
-    "IdListSet1;50;1;2;3;4", "AeroSurfaceSpline1;60;100;100;115;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`, "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;4;4;;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
+    "IdList;50;1;2;3;4", "AeroSurfaceSpline;60;100;100;115;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     "AeroTrim;5;0.3;100.;AngleOfAttack;0.05", "AeroDivergence;7;1;0.3;1.5", ""].join("\n");
 }
 const SPRING_STIFFNESS = { id: 1, targetKind: "element", targetCard: "SpringDofInline", targetId: 20,
@@ -477,9 +477,9 @@ function clampedWing() {
   bulk.push("ShellProp;1;1;0.02;1;;1", "IsoMat;1;1.e6;;0.3;1.",
     `SinglePointConstrList;1;123456;${Array.from({ length: CHORD_CELLS + 1 }, (_, i) => nodeOf(i, 0)).join(";")}`,
     "Parameter;AutoSingularityConstr;Yes", `AeroStaticParams;;;${real(CHORD)};${real(SPAN)};${real(CHORD * SPAN)}`,
-    "AeroLiftingPanelProp1;10",
-    `AeroLiftingPanel1;100;10;;4;${BOXES_A_STRIP};;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
-    `IdListSet1;50;${nodes.join(";")}`, "AeroSurfaceSpline1;60;100;100;115;50",
+    "AeroLiftingPanelProp;10",
+    `AeroLiftingPanel;100;10;;4;${BOXES_A_STRIP};;;1;0.;0.;0.;${real(CHORD)};0.;${real(SPAN)};0.;${real(CHORD)}`,
+    `IdList;50;${nodes.join(";")}`, "AeroSurfaceSpline;60;100;100;115;50",
     "AeroRigidTrimVariable;70;AngleOfAttack", "AeroTrim;5;0.3;0.1;AngleOfAttack;0.05", "AeroDivergence;7;2;0.3;0.6");
   return ["[executive]", "SolutionSequence;144", "[case]", "SinglePointConstrSelection;1", "SubcaseStart;1",
     "TrimSelection;5", "SubcaseStart;2", "DivergenceSelection;7", "[model]", ...bulk, ""].join("\n");

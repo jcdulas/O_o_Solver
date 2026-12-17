@@ -312,7 +312,7 @@ test("a ring of 120 Bar2 pulled apart by two forces, its supports in a skew disp
   // along the axes of the ring, in which the supports and the forces are stated.
   const [radius, count, f] = [0.5, 120, 100.0];
   const [o, z, x] = [SKEW.place([0, 0, 0]), SKEW.place([0, 0, 1]), SKEW.place([1, 0, 0])];
-  const lines = [`RectFrame2;5;;${fields(o)};${fields(z)};${fields(x)}`, `Node;1000;;${fields(o)};5`,
+  const lines = [`RectFrameByPoints;5;;${fields(o)};${fields(z)};${fields(x)}`, `Node;1000;;${fields(o)};5`,
     "SinglePointConstrList;1;123456;1000"];
   for (let k = 0; k < count; ++k) {
     const angle = (2 * Math.PI * k) / count;
@@ -786,7 +786,7 @@ for (const card of ["Rod2", "Bar2", "Beam2"])
       : `BeamProp;1;1;${real(SECTION.area)};${real(SECTION.i1)};${real(SECTION.i2)};;${real(SECTION.j)}`;
     // A rod has no stiffness across its axis: its free grid points are held there, in a displacement system along
     // the rod (the automatic constraint of the singular components would hold basic axes, which are skew to it).
-    const frame = `RectFrame2;5;;${fields(SKEW.place([0, 0, 0]))};${fields(SKEW.place([0, 0, 1]))};` +
+    const frame = `RectFrameByPoints;5;;${fields(SKEW.place([0, 0, 0]))};${fields(SKEW.place([0, 0, 1]))};` +
       `${fields(SKEW.place([1, 0, 0]))}`;
     const model = (held) => deck(101, ["SubcaseStart;1", "SinglePointConstrSelection;1", "DeformationLoadSelection;4",
       "DisplacementOutput;All", "ElemForceOutput;All"],
@@ -815,7 +815,7 @@ for (const card of ["Rod2", "Bar2", "Beam2"])
 
 // A rectangular displacement system along the axes of the skew frame: the supports of a line in a skew direction
 // are stated in it (grid points with line elements hold what they state: spec section 5.6).
-const SKEW_FRAME = `RectFrame2;5;;${fields(SKEW.place([0, 0, 0]))};${fields(SKEW.place([0, 0, 1]))};` +
+const SKEW_FRAME = `RectFrameByPoints;5;;${fields(SKEW.place([0, 0, 0]))};${fields(SKEW.place([0, 0, 1]))};` +
   `${fields(SKEW.place([1, 0, 0]))}`;
 
 // The frequency (ω²) of the mode of wavenumber k of a simply supported beam with shear flexibility and rotary

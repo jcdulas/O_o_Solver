@@ -48,9 +48,10 @@ struct SuperelementPart
     // An external superelement: its matrices. Null for a part.
     std::shared_ptr<const ExternalSuperelementMatrices> external;
     std::vector<SuperelementBoundaryPoint> boundary; // sorted by nodeId
-    // The q set of a part (GeneralizedDofSet, GeneralizedDofSet1, SuperelementGeneralizedDofSet,
-    // SuperelementGeneralizedDofSet1 of its scalar points): its generalised coordinates, the fixed-interface modes of
-    // its Craig-Bampton reduction in a modal analysis, increasing. Empty: the part is reduced statically (Guyan) there.
+    // The q set of a part (GeneralizedDofSet, GeneralizedDofSetList, SuperelementGeneralizedDofSet,
+    // SuperelementGeneralizedDofSetList of its scalar points): its generalised coordinates, the fixed-interface modes
+    // of its Craig-Bampton reduction in a modal analysis, increasing. Empty: the part is reduced statically (Guyan)
+    // there.
     std::vector<base::EntityId> modalPoints;
 };
 

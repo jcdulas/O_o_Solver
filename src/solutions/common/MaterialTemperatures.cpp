@@ -54,7 +54,7 @@ constexpr std::uint8_t YOUNG_BLANK = 1;
 constexpr std::uint8_t SHEAR_BLANK = 2;
 constexpr std::uint8_t POISSON_BLANK = 4;
 
-// The axes of a TableMaterial1: linear, or logarithmic (TableAxis of O_o_Model).
+// The axes of a TableMaterial: linear, or logarithmic (TableAxis of O_o_Model).
 constexpr std::uint8_t LOG_AXIS = 1;
 
 // Two temperatures closer than this, relative to the larger, are one temperature.
@@ -106,7 +106,9 @@ std::optional<double> materialTableValue(const input::ModelSnapshot& snapshot, s
     if (found.table == nullptr)
     {
         problem =
-            base::concatenate({"the model has no TableMaterial1 to TableMaterial4 of ID ", std::to_string(tableId)});
+            base::concatenate({"the model has no TableMaterial, TableMaterialShifted, TableMaterialScaled or "
+                               "TableMaterialPolynomial of ID ",
+                               std::to_string(tableId)});
         return std::nullopt;
     }
     const base::ContractReader& reader = found.table->reader();
@@ -119,7 +121,7 @@ std::optional<double> materialTableValue(const input::ModelSnapshot& snapshot, s
         const double highest = reader.values<double>("abscissaMaximum", base::NullPolicy::Allow)[row];
         if (scale == 0.0)
         {
-            problem = "the scale of the TableMaterial4 is zero";
+            problem = "the scale of the TableMaterialPolynomial is zero";
             return std::nullopt;
         }
         const double x =
@@ -150,7 +152,7 @@ std::optional<double> materialTableValue(const input::ModelSnapshot& snapshot, s
             const double scale = reader.values<double>("abscissaScale", base::NullPolicy::Allow)[row];
             if (scale == 0.0)
             {
-                problem = "the scale of the TableMaterial3 is zero";
+                problem = "the scale of the TableMaterialScaled is zero";
                 return std::nullopt;
             }
             x /= scale;
@@ -160,7 +162,7 @@ std::optional<double> materialTableValue(const input::ModelSnapshot& snapshot, s
         reader.lists<double>("x")[found.row], reader.lists<double>("y")[found.row], x, logX, logY, problem);
     if (!y)
         return std::nullopt;
-    // TableMaterial1 gives the constant itself; the others a factor of the constant of the card
+    // TableMaterial gives the constant itself; the others a factor of the constant of the card
     return found.form == 1 ? *y : cardValue * *y;
 }
 
@@ -341,7 +343,8 @@ Constants constantsAt(const input::ModelSnapshot& snapshot, std::int32_t materia
                     ? base::concatenate({"the table ", std::to_string(-tableIds[k]),
                                          " of the expansion coefficient has a negative ID: a table of thermal strains, "
                                          "which this version does not take; give a table of the coefficient"})
-                    : base::concatenate({"expected the ID of a TableMaterial1 to TableMaterial4, found ",
+                    : base::concatenate({"expected the ID of a TableMaterial, TableMaterialShifted, "
+                                         "TableMaterialScaled or TableMaterialPolynomial, found ",
                                          std::to_string(tableIds[k])})));
             continue;
         }
@@ -409,10 +412,11 @@ MaterialTemperaturePlan planMaterialTemperatures(const input::ModelSnapshot& sna
     if (!plan.hasTemperatureMaterials)
         for (const input::SourceCard& source : snapshot.sourceCards())
             if (source.card == MATERIAL_TEMPERATURE_CARD && source.count > 0)
-                sink.report(problemOf(MATERIAL_TEMPERATURE_CARD.data(), 0, "",
-                                      "the model has IsoMatTemperature cards and the snapshot was taken without their "
-                                      "table (\"materials/IsoMatTemperature\"); take it with that table and those of "
-                                      "its TableMaterial1 to TableMaterial4"));
+                sink.report(problemOf(
+                    MATERIAL_TEMPERATURE_CARD.data(), 0, "",
+                    "the model has IsoMatTemperature cards and the snapshot was taken without their "
+                    "table (\"materials/IsoMatTemperature\"); take it with that table and those of "
+                    "its TableMaterial, TableMaterialShifted, TableMaterialScaled or TableMaterialPolynomial"));
     if (!snapshot.hasTable(input::TableRole::Subcases))
         return plan;
 

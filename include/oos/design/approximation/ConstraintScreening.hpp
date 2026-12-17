@@ -15,8 +15,9 @@ namespace oos::design
 // The group of a constraint for the NSTR limit of DesignConstrScreen: constraints of the same response type, region and
 // subcase compete for NSTR places.
 //   Region:   the REGION field of the response (the same for every response of that type and REGION);
-//   Response: one region per response ID (a grid response without REGION; a DesignResp2 or DesignResp3 without REGION);
-//   Property: one region per property of the element (an element response without REGION: each property ID the
+//   Response: one region per response ID (a grid response without REGION; a DesignRespCombined or DesignRespUserRoutine
+//   without REGION); Property: one region per property of the element (an element response without REGION: each
+//   property ID the
 //             response reads makes its own region), the property card distinguishing equal IDs of other cards;
 //   Unlimited: no NSTR (WEIGHT, VOLUME, FRMASS: one value each, so only TRS applies).
 struct ScreeningRegion
@@ -36,8 +37,8 @@ struct ScreeningRegion
 };
 
 // One constraint as the screening sees it: its DesignConstrScreen type ("Stress", "Displacement", "Equation" for a
-// DesignResp2, "DesignResp3"), its region, its subcase (0 for a global response), its normalised value, and whether the
-// explicit group keeps it.
+// DesignRespCombined, "DesignRespUserRoutine"), its region, its subcase (0 for a global response), its normalised
+// value, and whether the explicit group keeps it.
 struct ScreeningEntry
 {
     std::string responseType;
@@ -71,8 +72,8 @@ public:
     static constexpr double DEFAULT_THRESHOLD = -0.5;
     static constexpr std::int32_t DEFAULT_MAXIMUM_RETAINED = 20;
 
-    // Throws OptimisationError for a DesignConstrScreen of an RTYPE that is not a response type of DesignResp1 (nor
-    // EQUA, DesignResp3, ALL), an NSTR below 1, a type given twice.
+    // Throws OptimisationError for a DesignConstrScreen of an RTYPE that is not a response type of DesignRespStructural
+    // (nor EQUA, DesignRespUserRoutine, ALL), an NSTR below 1, a type given twice.
     explicit ConstraintScreening(std::vector<ScreeningRule> rules);
 
     // The rule of a response type (ALL, its own, or the defaults).

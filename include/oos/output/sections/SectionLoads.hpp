@@ -134,7 +134,7 @@ public:
     // The coefficients of the element forces in the rows of section s on `set`: per member, w·T/W (W the total weight
     // for "average", 1 for "sum"), components × components of its family, row-major in an array of
     // MAX_SECTION_COMPONENTS columns: row k of the section is Σ_m Σ_l C_m(k, l)·F_m(l). The design module
-    // uses them as the constant coefficients of a DesignResp2 of DesignResp1 FORCE items.
+    // uses them as the constant coefficients of a DesignRespCombined of DesignRespStructural FORCE items.
     using Coefficients = std::array<double, MAX_SECTION_COMPONENTS * MAX_SECTION_COMPONENTS>;
     [[nodiscard]] std::vector<Coefficients> memberCoefficients(std::size_t section,
                                                                const assembly::ElementSet& set) const;

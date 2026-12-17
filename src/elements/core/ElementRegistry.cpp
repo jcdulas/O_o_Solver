@@ -8,10 +8,10 @@
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/fasteners/fastener/FastenerElement.hpp"
 #include "oos/elements/fasteners/weld/WeldElement.hpp"
+#include "oos/elements/masses/massDof/MassDofElement.hpp"
 #include "oos/elements/masses/massDofInline/MassDofInlineElement.hpp"
-#include "oos/elements/masses/massDofProperty/MassDofPropertyElement.hpp"
+#include "oos/elements/masses/massScalar/MassScalarElement.hpp"
 #include "oos/elements/masses/massScalarInline/MassScalarInlineElement.hpp"
-#include "oos/elements/masses/massScalarProperty/MassScalarPropertyElement.hpp"
 #include "oos/elements/masses/pointMassInertia/PointMassInertiaElement.hpp"
 #include "oos/elements/masses/pointMassMatrix/PointMassMatrixElement.hpp"
 #include "oos/elements/mixedHybrid/families/MixedHybridLineFamily.hpp"
@@ -36,10 +36,10 @@
 #include "oos/elements/springs/bushing/BushingElement.hpp"
 #include "oos/elements/springs/bushing1D/Bushing1DElement.hpp"
 #include "oos/elements/springs/gap2/Gap2Element.hpp"
+#include "oos/elements/springs/springDof/SpringDofElement.hpp"
 #include "oos/elements/springs/springDofInline/SpringDofInlineElement.hpp"
-#include "oos/elements/springs/springDofProperty/SpringDofPropertyElement.hpp"
+#include "oos/elements/springs/springScalar/SpringScalarElement.hpp"
 #include "oos/elements/springs/springScalarInline/SpringScalarInlineElement.hpp"
-#include "oos/elements/springs/springScalarProperty/SpringScalarPropertyElement.hpp"
 
 #include <optional>
 #include <stdexcept>
@@ -82,9 +82,9 @@ ElementRegistry ElementRegistry::standard()
 {
     ElementRegistry registry;
     // Springs.
-    registry.add(std::make_unique<SpringDofPropertyElement>());
+    registry.add(std::make_unique<SpringDofElement>());
     registry.add(std::make_unique<SpringDofInlineElement>());
-    registry.add(std::make_unique<SpringScalarPropertyElement>());
+    registry.add(std::make_unique<SpringScalarElement>());
     registry.add(std::make_unique<SpringScalarInlineElement>());
     registry.add(std::make_unique<BushingElement>());
     registry.add(std::make_unique<Bushing1DElement>());
@@ -92,9 +92,9 @@ ElementRegistry ElementRegistry::standard()
     // Masses.
     registry.add(std::make_unique<PointMassMatrixElement>());
     registry.add(std::make_unique<PointMassInertiaElement>());
-    registry.add(std::make_unique<MassDofPropertyElement>());
+    registry.add(std::make_unique<MassDofElement>());
     registry.add(std::make_unique<MassDofInlineElement>());
-    registry.add(std::make_unique<MassScalarPropertyElement>());
+    registry.add(std::make_unique<MassScalarElement>());
     registry.add(std::make_unique<MassScalarInlineElement>());
     // Rods.
     registry.add(std::make_unique<Rod2Element>());
@@ -130,7 +130,7 @@ ElementRegistry ElementRegistry::standard()
     registry.add(std::make_unique<PlaneElement>("PlaneStrainTria6", PlaneShape::Tria6, PlaneState::Strain));
     registry.add(std::make_unique<PlaneElement>("PlaneStrainQuad8", PlaneShape::Quad8, PlaneState::Strain));
     // Axisymmetric solids.
-    registry.add(std::make_unique<AxisymElement>("AxisymTria6", PlaneShape::Tria6, false));
+    registry.add(std::make_unique<AxisymElement>("AxisymTria6InlineMat", PlaneShape::Tria6, false));
     registry.add(std::make_unique<AxisymElement>("AxisymQuad4", PlaneShape::Quad4, true));
     registry.add(std::make_unique<AxisymElement>("AxisymQuad8", PlaneShape::Quad8, true));
     // The mixed hybrid formulation (chosen for the whole model: ElementFormulation.hpp), after each card's default.

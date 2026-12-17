@@ -40,10 +40,10 @@ input::CoordinateFrame rectangularFrame(const input::ModelSnapshot& snapshot, st
 {
     const input::CoordinateFrame frame = aero::frameOf(snapshot, frameId, "MonitorDisplacement");
     if (frame.kind != input::CoordinateFrame::Kind::Rectangular)
-        throw base::SolverError(base::concatenate(
-            {"MonitorDisplacement ", name, ": expected a rectangular ", field,
-             " (a RectFrame1 or RectFrame2), found the cylindrical or spherical system ", std::to_string(frameId),
-             "; give the point and the axes in a rectangular system"}));
+        throw base::SolverError(
+            base::concatenate({"MonitorDisplacement ", name, ": expected a rectangular ", field,
+                               " (a RectFrameByNodes or RectFrameByPoints), found the cylindrical or spherical system ",
+                               std::to_string(frameId), "; give the point and the axes in a rectangular system"}));
     return frame;
 }
 
@@ -92,7 +92,7 @@ MonitorDisplacementPoint::MonitorDisplacementPoint(const MonitorDisplacementDefi
                 throw base::SolverError(base::concatenate(
                     {"MonitorDisplacement ", definition.name, ": its component ", definition.component,
                      " names the box ", std::to_string(id),
-                     ", which no AeroLiftingPanel1 of the model has; correct the AeroBoxList or CAERO list of the "
+                     ", which no AeroLiftingPanel of the model has; correct the AeroBoxList or CAERO list of the "
                      "AeroComponent"}));
             const aero::AeroBox& box = boxes[*found];
             if (base::norm(box.normal) == 0.0)
@@ -117,10 +117,10 @@ MonitorDisplacementPoint::MonitorDisplacementPoint(const MonitorDisplacementDefi
         }
         const std::optional<std::int32_t> row = dofMap.points().findGrid(id);
         if (!row)
-            throw base::SolverError(base::concatenate(
-                {"MonitorDisplacement ", definition.name, ": its component ", definition.component,
-                 " names the grid point ", std::to_string(id),
-                 ", which the model does not have; correct the IdListSet1 of the AeroComponent"}));
+            throw base::SolverError(
+                base::concatenate({"MonitorDisplacement ", definition.name, ": its component ", definition.component,
+                                   " names the grid point ", std::to_string(id),
+                                   ", which the model does not have; correct the IdList of the AeroComponent"}));
         const base::Vec3 arm = armOf(dofMap.positionInBasic(*row));
         distanceSum += base::norm(arm);
         ++pointCount;

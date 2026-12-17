@@ -24,13 +24,13 @@ struct PointKind
 constexpr const char* UNRESOLVED_COMPONENT =
     " names a component that the model does not define entirely (an AeroComponent, an AeroComponentUnion or one of "
     "their lists is missing, a union joins boxes with grid points, or the component is one of an aerodynamic mesh)";
-constexpr PointKind INTEGRATED_LOAD{"integratedLoad1", "MonitorIntegratedLoad1", UNRESOLVED_COMPONENT};
-constexpr PointKind NODE_FORCE_SUM{"nodeForceSum3", "MonitorNodeForceSum3",
+constexpr PointKind INTEGRATED_LOAD{"integratedLoad1", "MonitorIntegratedLoad", UNRESOLVED_COMPONENT};
+constexpr PointKind NODE_FORCE_SUM{"nodeForceSum3", "MonitorNodeForceSum",
                                    " names a set of grid points or of elements that the model does not have"};
 constexpr PointKind DISPLACEMENT{"displacement", "MonitorDisplacement", UNRESOLVED_COMPONENT};
 constexpr PointKind CHORD_COEFFICIENTS{"chordNormalCoeffs", "MonitorChordNormalCoeffs",
                                        " names an aerodynamic panel that the model does not have or that is not an "
-                                       "AeroLiftingPanel1 (or ALL, and the model has none)"};
+                                       "AeroLiftingPanel (or ALL, and the model has none)"};
 constexpr PointKind KINDS[]{INTEGRATED_LOAD, NODE_FORCE_SUM, DISPLACEMENT, CHORD_COEFFICIENTS};
 
 // The boxes of the aerodynamic panels `panels` (aeroBoxesTable: the panel of each box), added to `ids`.
@@ -85,7 +85,7 @@ MonitorDefinitions monitorDefinitionsOf(const input::ModelSnapshot& snapshot, ba
         hasFraction ? table.values<double>("momentChordFraction", base::NullPolicy::Allow) : std::span<const double>{};
     const base::ValidityView hasFractionValue =
         hasFraction ? table.validity("momentChordFraction") : base::ValidityView{};
-    // The sets of a MonitorNodeForceSum3, in a table that gives them (data contract 78).
+    // The sets of a MonitorNodeForceSum, in a table that gives them (data contract 78).
     const auto setIdOf = [&table](const char* column, std::int64_t row) -> std::int32_t
     {
         if (!table.hasColumn(column) || !table.validity(column).isValid(row))

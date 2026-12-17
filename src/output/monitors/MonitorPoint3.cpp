@@ -18,11 +18,11 @@ namespace
 input::CoordinateFrame rectangularFrame(const input::ModelSnapshot& snapshot, std::int32_t frameId,
                                         const MonitorPoint3Definition& definition, const char* field)
 {
-    const input::CoordinateFrame frame = aero::frameOf(snapshot, frameId, "MonitorNodeForceSum3");
+    const input::CoordinateFrame frame = aero::frameOf(snapshot, frameId, "MonitorNodeForceSum");
     if (frame.kind != input::CoordinateFrame::Kind::Rectangular)
         throw base::SolverError(
-            base::concatenate({"MonitorNodeForceSum3 ", definition.name, ": expected a rectangular ", field,
-                               " (a RectFrame1 or RectFrame2), found the cylindrical or spherical system ",
+            base::concatenate({"MonitorNodeForceSum ", definition.name, ": expected a rectangular ", field,
+                               " (a RectFrameByNodes or RectFrameByPoints), found the cylindrical or spherical system ",
                                std::to_string(frameId), "; give the point and the axes in a rectangular system"}));
     return frame;
 }
@@ -41,14 +41,14 @@ MonitorPoint3::MonitorPoint3(MonitorPoint3Definition definition, const input::Mo
 {
     if (m_definition.grids.empty())
         throw base::SolverError(
-            base::concatenate({"MonitorNodeForceSum3 ", m_definition.name,
-                               ": expected the grid points of its MonitorNodeForceSum3.nodeSetId, found "
-                               "none; correct the IdListSet1 its MonitorNodeForceSum3.nodeSetId names"}));
+            base::concatenate({"MonitorNodeForceSum ", m_definition.name,
+                               ": expected the grid points of its MonitorNodeForceSum.nodeSetId, found "
+                               "none; correct the IdList its MonitorNodeForceSum.nodeSetId names"}));
     const input::CoordinateFrame positionFrame =
         rectangularFrame(snapshot, m_definition.positionFrameId, m_definition, "positionFrameId");
     m_point = positionFrame.origin + positionFrame.axes * m_definition.pointInPositionFrame;
     m_cdAxes = rectangularFrame(snapshot, m_definition.displacementFrameId, m_definition,
-                                "MonitorNodeForceSum3.displacementFrameId")
+                                "MonitorNodeForceSum.displacementFrameId")
                    .axes;
     // AXES: the digits 1 to 6 of the components reported.
     for (std::int32_t digits = m_definition.axes; digits > 0; digits /= 10)
@@ -64,10 +64,9 @@ MonitorPoint3::MonitorPoint3(MonitorPoint3Definition definition, const input::Mo
     {
         const std::optional<std::int32_t> row = dofMap.points().findGrid(grid);
         if (!row)
-            throw base::SolverError(
-                base::concatenate({"MonitorNodeForceSum3 ", m_definition.name,
-                                   ": its MonitorNodeForceSum3.nodeSetId names the grid point ", std::to_string(grid),
-                                   ", which the model does not have; correct the IdListSet1"}));
+            throw base::SolverError(base::concatenate(
+                {"MonitorNodeForceSum ", m_definition.name, ": its MonitorNodeForceSum.nodeSetId names the grid point ",
+                 std::to_string(grid), ", which the model does not have; correct the IdList"}));
         m_rows.push_back(*row);
     }
     std::sort(m_rows.begin(), m_rows.end());
@@ -76,7 +75,7 @@ MonitorPoint3::MonitorPoint3(MonitorPoint3Definition definition, const input::Mo
         return;
     CutDefinition cut;
     cut.id = 1;
-    cut.name = base::concatenate({"MonitorNodeForceSum3 ", m_definition.name});
+    cut.name = base::concatenate({"MonitorNodeForceSum ", m_definition.name});
     cut.grids = m_definition.grids;
     cut.elements = m_definition.elements;
     cut.point = m_definition.pointInPositionFrame;
@@ -90,7 +89,7 @@ MonitorPoint3::MonitorPoint3(MonitorPoint3Definition definition, const input::Mo
         for (const base::Diagnostic& diagnostic : sink.diagnostics())
             problems.append(problems.empty() ? "" : "; ").append(diagnostic.message);
         // The remedy given by each diagnostic, in `problems`.
-        throw base::SolverError(base::concatenate({"MonitorNodeForceSum3 ", m_definition.name, ": ", problems}));
+        throw base::SolverError(base::concatenate({"MonitorNodeForceSum ", m_definition.name, ": ", problems}));
     }
 }
 

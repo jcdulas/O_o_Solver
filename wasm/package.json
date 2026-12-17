@@ -1,6 +1,6 @@
 {
   "name": "oos-solver",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Solve in-memory finite element models for statics, vibration, buckling and aeroelastic trim, and evaluate design sensitivities. JavaScript/WebAssembly interface to the O_o C++ library, also available for Python.",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
     "oos_solver_core*.mjs"
   ],
   "peerDependencies": {
-    "oo-model": ">=0.2.0"
+    "oo-model": ">=0.7.0"
   },
   "engines": {
     "node": ">=24"

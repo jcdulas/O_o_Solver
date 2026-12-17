@@ -72,8 +72,9 @@ struct Placement
     base::Mat3 axes;
 };
 
-// RectFrame1: the origin A = G1, the z axis from A to B = G2, C = G3 in the x-z plane: k = (B − A)/|B − A|,
-// j = k × (C − A)/|k × (C − A)|, i = j × k (CylindricalFrame1 and SphericalFrame1 define their reference frames alike).
+// RectFrameByNodes: the origin A = G1, the z axis from A to B = G2, C = G3 in the x-z plane: k = (B − A)/|B − A|,
+// j = k × (C − A)/|k × (C − A)|, i = j × k (CylindricalFrameByNodes and SphericalFrameByNodes define their reference
+// frames alike).
 [[nodiscard]] Placement frameFromPoints(base::Vec3 a, base::Vec3 b, base::Vec3 c)
 {
     const base::Vec3 k = base::normalized(b - a);
@@ -82,7 +83,8 @@ struct Placement
     return {a, base::matrixFromRows(i, j, k).transposed()};
 }
 
-// The direction of a PointForceLoad1 or PointMomentLoad1 (from G1 to G2) or of a PointForceLoad2 or PointMomentLoad2
+// The direction of a PointForceLoadAlongLine or PointMomentLoadAlongLine (from G1 to G2) or of a PointForceLoadNormal
+// or PointMomentLoadNormal
 // ((G2 − G1) × (G4 − G3)), not made unit: its length tells a degenerate direction.
 [[nodiscard]] base::Vec3 directionOf(LoadForm form, const std::array<base::Vec3, 4>& points)
 {
@@ -189,8 +191,9 @@ private:
             design_code::UNSUPPORTED_TARGET, SHAPE_CARD, variableId, SHAPE_FIELD,
             base::concatenate({why,
                                " (O_o_Model resolves it when it reads the model; it "
-                               "gives the grid points of the PointForceLoad1, PointForceLoad2, PointMomentLoad1, "
-                               "PointMomentLoad2 and CORD1x cards, "
+                               "gives the grid points of the PointForceLoadAlongLine, PointForceLoadNormal, "
+                               "PointMomentLoadAlongLine, "
+                               "PointMomentLoadNormal and CORD1x cards, "
                                "from which O_o_Solver derives their directions and frames at a design point)"})));
     }
 
@@ -299,7 +302,7 @@ private:
             refuse(bases,
                    base::concatenate(
                        {"the shape variables move the grid points of coordinate system ", std::to_string(frameId),
-                        " (a RectFrame1, CylindricalFrame1 or SphericalFrame1), whose frame "
+                        " (a RectFrameByNodes, CylindricalFrameByNodes or SphericalFrameByNodes), whose frame "
                         "O_o_Solver derives "
                         "from G1, G2, G3 as the format defines it (origin "
                         "G1, z along G1 to G2, G3 in the x-z plane) and finds ",
@@ -375,8 +378,8 @@ private:
         return base::concatenate({card, " on grid point ", std::to_string(gridId), " (load set ", set, ")"});
     }
 
-    // loadsTable: PointForceLoad1, PointForceLoad2, PointMomentLoad1, PointMomentLoad2 from their moved grid points;
-    // FORCE, MOMENT and GravityLoad given in a moved system.
+    // loadsTable: PointForceLoadAlongLine, PointForceLoadNormal, PointMomentLoadAlongLine, PointMomentLoadNormal from
+    // their moved grid points; FORCE, MOMENT and GravityLoad given in a moved system.
     void bindLoadTable()
     {
         if (!m_snapshot.hasTable(input::TableRole::Loads))
@@ -405,8 +408,8 @@ private:
         {
             const std::string_view card = cards[row];
             const std::int32_t gridId = targets[row].value_or(0);
-            const bool isOnePair = card == "PointForceLoad1" || card == "PointMomentLoad1";
-            const bool isTwoPairs = card == "PointForceLoad2" || card == "PointMomentLoad2";
+            const bool isOnePair = card == "PointForceLoadAlongLine" || card == "PointMomentLoadAlongLine";
+            const bool isTwoPairs = card == "PointForceLoadNormal" || card == "PointMomentLoadNormal";
             const std::array<std::string, 3>& columns =
                 card.starts_with("PointMomentLoad") ? MOMENT_COLUMNS
                                                     : (card == "GravityLoad" ? ACCELERATION_COLUMNS : FORCE_COLUMNS);
@@ -467,8 +470,8 @@ private:
         }
     }
 
-    // A PointForceLoad1, PointForceLoad2, PointMomentLoad1 or PointMomentLoad2 whose grid points move: bound when its
-    // direction from the base points is O_o_Model's.
+    // A PointForceLoadAlongLine, PointForceLoadNormal, PointMomentLoadAlongLine or PointMomentLoadNormal whose grid
+    // points move: bound when its direction from the base points is O_o_Model's.
     void bindDirection(std::int64_t row, std::string_view card, LoadForm form,
                        const std::array<std::optional<std::int32_t>, 4>& defining, std::int32_t gridId,
                        const std::array<std::string, 3>& columns, base::Vec3 vector)

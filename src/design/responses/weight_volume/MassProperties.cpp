@@ -23,9 +23,8 @@ namespace
 // ElementMatrixBlock sized by the range).
 constexpr std::int64_t RANGE_ELEMENTS = 2048;
 
-constexpr std::array<std::string_view, 6> CONCENTRATED_MASS_CARDS{"PointMassMatrix",    "PointMassInertia",
-                                                                  "MassDofProperty",    "MassDofInline",
-                                                                  "MassScalarProperty", "MassScalarInline"};
+constexpr std::array<std::string_view, 6> CONCENTRATED_MASS_CARDS{
+    "PointMassMatrix", "PointMassInertia", "MassDof", "MassDofInline", "MassScalar", "MassScalarInline"};
 
 struct EntityMotions
 {

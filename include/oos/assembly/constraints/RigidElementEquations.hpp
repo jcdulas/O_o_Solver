@@ -91,7 +91,7 @@ struct LocalConstraintRows
 //   has whole (elements::FormulationModel::readForcesOverFaces): it then names the unknowns of these faces too. With
 //   the UM option the grid points stay points.
 //
-// RigidBar1, RigidJoint, RigidSpline, RigidTriaPlate, RigidTriaPlate1, RigidShellSolidConnection are refused
+// RigidBarFromA, RigidJoint, RigidSpline, RigidTriaPlate, RigidTriaPlateFromA, RigidShellSolidConnection are refused
 // ("unsupported-rigid-element"): the supported rigid elements are RigidBodyMulti, RigidBodyStar, RigidInterpolation,
 // RigidBar and RigidRod. The thermal fields (ALPHA, TREF) are read by
 // assembly::addRigidExpansion.

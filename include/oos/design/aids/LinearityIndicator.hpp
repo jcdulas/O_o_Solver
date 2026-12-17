@@ -111,7 +111,7 @@ struct LinearityReport
 //     that a mesh numbered both ways keeps its normal) and t̄ the mean of their thicknesses;
 //   - per grid point the magnitude of its rotation vector |θ| = (θ1² + θ2² + θ3²)^½, invariant of the frame;
 // and a warning above LINEARITY_DEFLECTION_RATIO and LINEARITY_ROTATION. The same quantities are the response kinds
-// deflection_to_thickness and rotation (DesignResp1Response), with their gradients (StaticSensitivity).
+// deflection_to_thickness and rotation (DesignRespStructuralResponse), with their gradients (StaticSensitivity).
 //
 // Shells: those of LinearityGeometry, which gives the normals and areas; the thickness of an element is its volume
 // (assembly::ElementVolumes: the mass with every density 1, so T·A, ∫t dA with corner thicknesses, Σt_k·A for a

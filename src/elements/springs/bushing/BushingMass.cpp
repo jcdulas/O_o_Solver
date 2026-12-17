@@ -4,7 +4,7 @@
 namespace oos::elements
 {
 
-// BushProp M lumped on the translations (BushingElement.hpp): M/2 at GA and at GB, M at GA for a grounded Bushing. A
+// BushingProp M lumped on the translations (BushingElement.hpp): M/2 at GA and at GB, M at GA for a grounded Bushing. A
 // mass m·I on the translations is the same in every displacement system (Rᵀ·m·I·R = m·I), and the lumped and coupled
 // forms coincide. A Bushing without mass appends nothing.
 void BushingElement::computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& /*options*/,

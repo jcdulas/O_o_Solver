@@ -41,7 +41,7 @@ struct BatchResult
     std::vector<std::vector<double>> partials;
 };
 
-// A user function called by batch: the caller's callables of a DesignResp3 (by GROUP and TYPE), of
+// A user function called by batch: the caller's callables of a DesignRespUserRoutine (by GROUP and TYPE), of
 // add_equation_response (function=, gradient=) and of add_relation(function=). The binding implements it with the
 // caller's objects; the C++ code owns the convention: blocks of EQUATION_BATCH_ITEMS in a fixed order, the shape and
 // finiteness checks (BatchCaller).

@@ -56,7 +56,7 @@ void requireTwoStations(std::span<const double> stations)
     if (distinct.size() < 2)
         throw base::SolverError(base::concatenate(
             {"a beam spline needs structural points at two stations along its axis at least, found ",
-             std::to_string(distinct.size()), "; add points to its AeroBeamSpline5.nodeSetId"}));
+             std::to_string(distinct.size()), "; add points to its AeroBeamSplineBoxList.nodeSetId"}));
 }
 
 // The deflection columns: [a0, a1, F, M] for a unit deflection, then a unit slope, of each station.
@@ -95,8 +95,8 @@ void interpolateBending(std::span<const double> stations, const BeamSpline::Flex
     if (factor.isSingular())
         throw base::SolverError(
             "the bending system of the radial interpolation of a beam spline is singular (structural points at the "
-            "same station with no attachment flexibility); give AeroBeamSpline5.linearFlexibility > 0 (and "
-            "AeroBeamSpline5.rotationFlexibilityX > 0 with attached slopes) or remove the repeated points");
+            "same station with no attachment flexibility); give AeroBeamSplineBoxList.linearFlexibility > 0 (and "
+            "AeroBeamSplineBoxList.rotationFlexibilityX > 0 with attached slopes) or remove the repeated points");
     const std::size_t attached = n + couples;
     linalg::DenseMatrix coefficients(budget, order, attached, "radial beam spline bending coefficients");
     for (std::size_t k = 0; k < attached; ++k)
@@ -147,7 +147,7 @@ void interpolateTwist(std::span<const double> stations, const BeamSpline::Flexib
     if (factor.isSingular())
         throw base::SolverError(
             "the twist system of the radial interpolation of a beam spline is singular (repeated stations with "
-            "attached twists and no flexibility); give AeroBeamSpline5.rotationFlexibilityY > 0 or remove the "
+            "attached twists and no flexibility); give AeroBeamSplineBoxList.rotationFlexibilityY > 0 or remove the "
             "repeated points");
     linalg::DenseMatrix coefficients(budget, TWIST_TERMS + n, n, "radial beam spline twist coefficients");
     for (std::size_t k = 0; k < n; ++k)

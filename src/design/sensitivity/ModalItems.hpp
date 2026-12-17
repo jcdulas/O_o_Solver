@@ -5,7 +5,7 @@
 #include "oos/assembly/assemble/PreloadState.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
-#include "oos/design/responses/DesignResp1Response.hpp"
+#include "oos/design/responses/DesignRespStructuralResponse.hpp"
 #include "oos/design/sensitivity/AffectedElements.hpp"
 #include "oos/design/sensitivity/ElementDerivatives.hpp"
 #include "oos/design/sensitivity/ElementItemFunction.hpp"
@@ -49,7 +49,7 @@ public:
 
     explicit ModalItems(Inputs inputs);
     [[nodiscard]] bool isEmpty() const noexcept { return m_items.empty(); }
-    void add(const ItemKey& key, const DesignResp1Response& response, const ResponseItem& label, double value);
+    void add(const ItemKey& key, const DesignRespStructuralResponse& response, const ResponseItem& label, double value);
     void prepare();
 
     using MassOf = std::function<ElementMatrixDerivative(const elements::MassOptions&)>;

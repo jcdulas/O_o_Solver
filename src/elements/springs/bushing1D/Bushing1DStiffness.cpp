@@ -25,7 +25,7 @@ void Bushing1DElement::computeStiffness(const ElementBatchView& view, ElementRan
     }
 }
 
-// BushProp1D M lumped on the translations: M/2 at GA and at GB, M at GA when grounded (Bushing1DElement.hpp); m·I is
+// Bushing1DProp M lumped on the translations: M/2 at GA and at GB, M at GA when grounded (Bushing1DElement.hpp); m·I is
 // the same in every displacement system.
 void Bushing1DElement::computeMass(const ElementBatchView& view, ElementRange range, const MassOptions& /*options*/,
                                     ElementMatrixBlock& block) const

@@ -87,7 +87,7 @@ struct TubePoint
 // (SlenderBodyTheory) with a strength μ that is an unknown of the lattice. The doublets a flow v_n through a section
 // asks for are those of its moment ∮ v_n·z·ds along z (the potential of the section in a unit crossflow is
 // proportional to z on it): read at the points (a·cos θ, b·sin θ) of the mid section of the element, at the angles θ
-// of the AeroBodyProp2, where the arc is ds = √(a²·sin² θ + b²·cos² θ)·dθ and the outward normal is along
+// of the AeroBodyProp, where the arc is ds = √(a²·sin² θ + b²·cos² θ)·dθ and the outward normal is along
 // (b·cos θ, a·sin θ),
 //     ε = Σ v_n·sin θ·(ds/dθ)·Δθ / (a·Σ sin² θ·Δθ)   (cos θ and b in place of sin θ and a along y)
 // is the crossflow angle a uniform crossflow would give at these points, and the equation of the element is

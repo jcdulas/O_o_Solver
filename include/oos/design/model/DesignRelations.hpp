@@ -19,9 +19,9 @@
 namespace oos::design
 {
 
-// What a relation designs: a property field (DesignPropRelation1, DesignPropRelation2), a material field
-// (DesignMatRelation1, DesignMatRelation2), or a connection or element field (DesignElemRelation1,
-// DesignElemRelation2).
+// What a relation designs: a property field (DesignPropRelationLinear, DesignPropRelationEquation), a material field
+// (DesignMatRelationLinear, DesignMatRelationEquation), or a connection or element field (DesignElemRelationLinear,
+// DesignElemRelationEquation).
 enum class TargetKind
 {
     Property,
@@ -50,8 +50,8 @@ struct RelationTerm
 };
 
 // One argument of an equation relation, in the order of the DesignEquation header: a design variable, or a
-// DesignConstants constant named by its label (DesignPropRelation2: the DesignVar values, then the DesignConstants
-// values).
+// DesignConstants constant named by its label (DesignPropRelationEquation: the DesignVar values, then the
+// DesignConstants values).
 struct RelationArgument
 {
     std::int32_t variableId = 0; // when `constantLabel` is empty
@@ -62,11 +62,12 @@ struct RelationArgument
 
 // One relation between design variables and one designed field. The field is named as the column of the data
 // contract that holds it ("t" of ShellProp, "e" of IsoMat, "offset" of ShellQuad4); `fieldItem` is the item of a
-// fixed-list column ("stiffness" of BushProp: K1 is item 0), -1 for a scalar column.
+// fixed-list column ("stiffness" of BushingProp: K1 is item 0), -1 for a scalar column.
 struct DesignRelation
 {
-    std::string card; // DesignPropRelation1, DesignPropRelation2, DesignMatRelation1, DesignMatRelation2,
-                      // DesignElemRelation1, DesignElemRelation2 (the caller's declarations name theirs)
+    std::string card; // DesignPropRelationLinear, DesignPropRelationEquation, DesignMatRelationLinear,
+                      // DesignMatRelationEquation, DesignElemRelationLinear, DesignElemRelationEquation (the caller's
+                      // declarations name theirs)
     std::int32_t id = 0;
     TargetKind targetKind = TargetKind::Property;
     std::string targetCard; // TYPE: ShellProp, IsoMat, ShellQuad4
@@ -81,7 +82,7 @@ struct DesignRelation
     std::optional<double> lowerBound;        // PMIN, MPMIN, CPMIN: kept for the optimiser
     std::optional<double> upperBound;        // PMAX, MPMAX, CPMAX
 
-    // "DesignPropRelation1 12 (ShellProp 3 t)", as messages name the relation.
+    // "DesignPropRelationLinear 12 (ShellProp 3 t)", as messages name the relation.
     [[nodiscard]] std::string label() const;
 };
 
@@ -104,11 +105,11 @@ struct FieldValue
 
 // The relations of a design model, and their evaluation with derivatives.
 //
-// Values: Linear, field = C0 + Σ COEFi·x_i (DesignPropRelation1, DesignMatRelation1, DesignElemRelation1); Equation,
-// field = f(arguments) with f the DesignEquation program evaluated with exact forward-mode derivatives
-// (ExpressionEvaluator), the DesignConstants constants bound by position (DesignPropRelation2: the DesignVar IDs then
-// the DesignConstants labels, matched to the DesignEquation arguments in order). Derivatives with respect to the
-// independent variables by the chain rule through the links:
+// Values: Linear, field = C0 + Σ COEFi·x_i (DesignPropRelationLinear, DesignMatRelationLinear,
+// DesignElemRelationLinear); Equation, field = f(arguments) with f the DesignEquation program evaluated with exact
+// forward-mode derivatives (ExpressionEvaluator), the DesignConstants constants bound by position
+// (DesignPropRelationEquation: the DesignVar IDs then the DesignConstants labels, matched to the DesignEquation
+// arguments in order). Derivatives with respect to the independent variables by the chain rule through the links:
 //     d(field)/d(x_k) = Σ_v ∂(field)/∂(v) · d(v)/d(x_k),
 // with ∂(field)/∂(v) = COEF (Linear), the evaluator's exact partials (Equation), or the supplied gradient, and
 // d(v)/d(x_k) from DesignLinks::expand (1 for v = x_k, CMULT·Ci for a dependent variable).

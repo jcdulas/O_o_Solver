@@ -78,8 +78,8 @@ struct HessianVectorResult
 // point, the mass properties, the deflection over thickness), differenced by the stencils of
 // SECOND_DERIVATIVE_STEP_RELATIVE extrapolated (central within the bounds of the variables, one-sided at a bound);
 // ∇_w L·du_k is the difference quotient of L along w = u + ε·du_k, exact for an item linear in u. The design
-// relations enter through the design points themselves (a DesignPropRelation2 is evaluated at x ± h: its curvature
-// is in L).
+// relations enter through the design points themselves (a DesignPropRelationEquation is evaluated at x ± h: its
+// curvature is in L).
 //
 // The Hessian-vector product: (H·v)_j = Σ_k ∂²L/∂x_j∂x_k·v_k + ∂_j(∇_w L·du_v) + μᵀ·b_j, with du_v = K⁻¹·Σ_k v_k·b_k
 // and μ = K⁻¹·∂_v(∇_w L) (the derivative along v of the item's weights less ∂K/∂v·λ): two solves per product besides
@@ -91,12 +91,11 @@ struct HessianVectorResult
 // from the bounds (a one-sided stencil has three states where a central one has two).
 //
 // Refused (OptimisationError naming them): an item that is not linear in u (von Mises, principal stresses, strain
-// energies, a rotation magnitude: their ∇²_w r is not formed), an equation response (DesignResp2, DesignResp3: the
-// second derivatives of the equation are not formed), a field of a vibration mode (a response with a mode selector:
-// the Hessian-vector product with weights of design/external/VectorJacobianProducts takes them), a mean displacement
-// whose applied forces change with the design,
-// the relations given by functions of the caller (the design points need their values), and what StaticSensitivity
-// refuses.
+// energies, a rotation magnitude: their ∇²_w r is not formed), an equation response (DesignRespCombined,
+// DesignRespUserRoutine: the second derivatives of the equation are not formed), a field of a vibration mode (a
+// response with a mode selector: the Hessian-vector product with weights of design/external/VectorJacobianProducts
+// takes them), a mean displacement whose applied forces change with the design, the relations given by functions of the
+// caller (the design points need their values), and what StaticSensitivity refuses.
 //
 // Thread-safety: run on the calling thread. Ownership: none kept.
 class SecondDerivatives

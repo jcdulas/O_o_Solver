@@ -51,12 +51,12 @@ std::optional<std::vector<std::int32_t>> boxListItems(const input::ModelSnapshot
 }
 
 // The card of the tables of the position limits, and the code of a logarithmic axis on it (TableAxis of O_o_Model).
-constexpr const char* LIMIT_TABLE_CARD = "TableDynamic1";
+constexpr const char* LIMIT_TABLE_CARD = "TableDynamic";
 constexpr std::uint8_t LOG_AXIS = 1;
 
-// The table of a position limit of the AeroControlSurface `label`: the TableDynamic1 `tableId` of the snapshot
+// The table of a position limit of the AeroControlSurface `label`: the TableDynamic `tableId` of the snapshot
 // (`field` names the limit in the messages). Throws SolverError when the snapshot has no such table: this version
-// reads the limits of a TableDynamic1 only.
+// reads the limits of a TableDynamic only.
 TrimVariables::LimitTable limitTableOf(const input::ModelSnapshot& snapshot, std::int32_t tableId,
                                        const std::string& label, const char* field)
 {
@@ -65,9 +65,9 @@ TrimVariables::LimitTable limitTableOf(const input::ModelSnapshot& snapshot, std
     const auto found = std::find(ids.begin(), ids.end(), tableId);
     if (found == ids.end())
         throw base::SolverError(base::concatenate(
-            {"AeroControlSurface ", label, ": expected the TableDynamic1 ", std::to_string(tableId), " of its ", field,
+            {"AeroControlSurface ", label, ": expected the TableDynamic ", std::to_string(tableId), " of its ", field,
              " among the card tables of the model, found none; a table of a position limit is a "
-             "TableDynamic1 in this version: add the card, or give the limit as a value"}));
+             "TableDynamic in this version: add the card, or give the limit as a value"}));
     const auto row = static_cast<std::size_t>(found - ids.begin());
     const base::ContractReader& reader = table->reader();
     TrimVariables::LimitTable limit;
@@ -97,7 +97,7 @@ HingeLine hingeLineOf(const input::ModelSnapshot& snapshot, const AeroReference&
     if (frame.kind != input::CoordinateFrame::Kind::Rectangular)
         throw base::SolverError(base::concatenate(
             {"AeroControlSurface ", label, ": expected a rectangular AeroControlSurface.", field,
-             " (its y axis is the hinge line), found a cylindrical or spherical system; use a RectFrame2"}));
+             " (its y axis is the hinge line), found a cylindrical or spherical system; use a RectFrameByPoints"}));
     return {base::normalized(reference.directionInAeroFrame(
                 base::Vec3{frame.axes(0, 1), frame.axes(1, 1), frame.axes(2, 1)})),
             reference.pointInAeroFrame(frame.origin)};
@@ -123,7 +123,7 @@ std::pair<double, double> TrimVariables::ControlSurface::positionLimitsAt(double
                                     limitTable->isLogPressure, limitTable->isLogLimit, problem);
         if (!value)
             throw base::SolverError(
-                base::concatenate({"AeroControlSurface ", label, ": the TableDynamic1 ", std::to_string(limitTable->id),
+                base::concatenate({"AeroControlSurface ", label, ": the TableDynamic ", std::to_string(limitTable->id),
                                    " of a position limit has no value at the dynamic pressure ",
                                    std::to_string(dynamicPressure), ": ", problem}));
         return *value;

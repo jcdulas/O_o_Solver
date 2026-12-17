@@ -31,7 +31,8 @@ namespace oos::assembly
 // of a combination then listed under its SID with its factors applied; or, when O_o_Model lists each set once,
 // a LOAD entry the sets it reaches with their combined_factor); each value is the row's times its term's factor, and
 // the terms are read in their order, the rows of each in table order:
-// - loadsTable: PointForceLoad, PointForceLoad1, PointForceLoad2, PointMomentLoad, PointMomentLoad1, PointMomentLoad2
+// - loadsTable: PointForceLoad, PointForceLoadAlongLine, PointForceLoadNormal, PointMomentLoad,
+// PointMomentLoadAlongLine, PointMomentLoadNormal
 //   per grid point, the force and the moment in the basic system, scaled; they are turned into the displacement system
 //   CD of the grid point (f_cd = Rᵀ·f_basic, R the CD axes in basic). ScalarPointLoad on a scalar point (its value in
 //   fx);

@@ -1,6 +1,6 @@
 #pragma once
 
-// The kernel of the axisymmetric solids (AxisymTria6, AxisymQuad4, AxisymQuad8): the isoparametric solid of
+// The kernel of the axisymmetric solids (AxisymTria6InlineMat, AxisymQuad4, AxisymQuad8): the isoparametric solid of
 // revolution under loads symmetric about its axis, on the grid points of a coordinate plane of the basic system (the
 // X-Z plane, Z the axis, or the X-Y plane, Y the axis; the radius r = X ≥ 0). The formulation and its sources are in
 // docs/axisymmetric-elements.md:

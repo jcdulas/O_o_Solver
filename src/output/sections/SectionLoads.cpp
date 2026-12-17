@@ -395,13 +395,13 @@ void SectionLoads::resolve(const input::ModelSnapshot& snapshot, base::Diagnosti
                                                "or correct the frameId"}),
                             "", *definition.frameId));
                     else if (frame->kind != input::CoordinateFrame::Kind::Rectangular)
-                        refuse(
-                            sectionProblem(definition, "section-frame",
-                                           base::concatenate({"expected a rectangular coordinate system (RectFrame1 or "
-                                                              "RectFrame2), found the cylindrical or spherical system ",
-                                                              std::to_string(*definition.frameId),
-                                                              "; give an axis or a rectangular frameId"}),
-                                           "", *definition.frameId));
+                        refuse(sectionProblem(
+                            definition, "section-frame",
+                            base::concatenate({"expected a rectangular coordinate system (RectFrameByNodes or "
+                                               "RectFrameByPoints), found the cylindrical or spherical system ",
+                                               std::to_string(*definition.frameId),
+                                               "; give an axis or a rectangular frameId"}),
+                            "", *definition.frameId));
                     else
                         section.axis = {frame->axes(0, 0), frame->axes(1, 0), frame->axes(2, 0)};
                 }

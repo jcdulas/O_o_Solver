@@ -195,11 +195,10 @@ SurfaceSpline::Interpolation FinitePlateSpline::interpolate(std::span<const std:
     const std::size_t n = points.size();
     const auto refuse = [n]()
     {
-        throw base::SolverError(
-            base::concatenate({"a finite plate spline needs at least three structural points not on a line, found ",
-                               std::to_string(n),
-                               " that do not hold its plate; add points off the line to its AeroSurfaceSpline1."
-                               "nodeSetId, or use a beam spline (AeroBeamSpline2, AeroBeamSpline5)"}));
+        throw base::SolverError(base::concatenate(
+            {"a finite plate spline needs at least three structural points not on a line, found ", std::to_string(n),
+             " that do not hold its plate; add points off the line to its AeroSurfaceSpline."
+             "nodeSetId, or use a beam spline (AeroBeamSpline, AeroBeamSplineBoxList)"}));
     };
     if (n < 3 || SurfaceSpline::areOnALine(points))
         refuse();

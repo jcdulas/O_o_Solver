@@ -16,10 +16,10 @@ function solidMaterialTest(element, elementFormulation, field,
   if (anisotropic) text = text.replace(/^IsoMat;1;.*$/m,
     "AnisoMat3D;1;1300.;230.;170.;0.;0.;0.;1100.;190.;0.;0.;0.;900.;0.;0.;0.;370.;0.;0.;400.;0.;310.;2.");
   const material = anisotropic ? "AnisoMat3D" : "IsoMat";
-  text += `DesignVar;1;X;${x};${x * 0.5};${zeroDensity ? 1 : x * 1.5}\nDesignMatRelation1;1;${material};1;${field};;;;1;1.\n` +
-    `DesignResp1;10;U;Displacement;;;${axis};;${tip}\n`;
+  text += `DesignVar;1;X;${x};${x * 0.5};${zeroDensity ? 1 : x * 1.5}\nDesignMatRelationLinear;1;${material};1;${field};;;;1;1.\n` +
+    `DesignRespStructural;10;U;Displacement;;;${axis};;${tip}\n`;
   if (field === "density")
-    text += "DesignResp1;11;MASS;Weight\nDesignResp1;12;JYY;Weight;;;5;5\nDesignResp1;13;VOL;Volume\n";
+    text += "DesignRespStructural;11;MASS;Weight\nDesignRespStructural;12;JYY;Weight;;;5;5\nDesignRespStructural;13;VOL;Volume\n";
   if (element === "SolidHexa" && field === "poissonRatio" && order === "linear")
     text = text.replace("Node;7;;1.;1.;1.", "Node;7;;1.12;0.97;1.08");
   oor.writeFile("/work/solid-material.oos", text);
@@ -84,8 +84,8 @@ for (const elementFormulation of ["ClassicFormulation", "MixedHybridFormulation"
       text = text.replace("IsoMat;1;1000.;;0.;1.", "IsoMat;1;1000.;;0.23;2.")
         .replace("[model]", "SubcaseStart;2\nSinglePointConstrSelection;1\nEigenMethodSelection;3\n[model]");
       text += `LanczosEigenMethod;3;;;2\nDesignVar;1;X;${x};${x * 0.5};${x * 1.5}\n` +
-        `DesignMatRelation1;1;IsoMat;1;${field};;;;1;1.\nDesignResp1;10;F;Frequency;;;1\n` +
-        "DesignResp1;11;U;Displacement;;;1;;2\n";
+        `DesignMatRelationLinear;1;IsoMat;1;${field};;;;1;1.\nDesignRespStructural;10;F;Frequency;;;1\n` +
+        "DesignRespStructural;11;U;Displacement;;;1;;2\n";
       oor.writeFile("/work/solid-frequency.oos", text);
       const deck = oor.readModel("/work/solid-frequency.oos", { strict: true });
       const problem = solver.optimizationFromReader(oor, deck, {}, { analyses: { statics: [1], modes: [2] } },
@@ -117,8 +117,8 @@ for (const elementFormulation of ["ClassicFormulation", "MixedHybridFormulation"
       // Break mesh symmetries so that the selected factor is simple.
       if (element === "SolidHexa") text = text.replace("Node;7;;1.;1.;1.", "Node;7;;1.12;0.97;1.08");
       text += "LanczosEigenMethod;3;0.001;;1\nDesignVar;1;E;1000.;500.;1500.\nDesignVar;2;NU;0.23;0.1;0.4\n" +
-        "DesignMatRelation1;1;IsoMat;1;youngsModulus;;;;1;1.\nDesignMatRelation1;2;IsoMat;1;poissonRatio;;;;2;1.\n" +
-        "DesignResp1;10;FACTOR;BucklingFactor;;;1\n";
+        "DesignMatRelationLinear;1;IsoMat;1;youngsModulus;;;;1;1.\nDesignMatRelationLinear;2;IsoMat;1;poissonRatio;;;;2;1.\n" +
+        "DesignRespStructural;10;FACTOR;BucklingFactor;;;1\n";
       oor.writeFile("/work/solid-buckling.oos", text);
       const deck = oor.readModel("/work/solid-buckling.oos", { strict: true });
       const problem = solver.optimizationFromReader(oor, deck, {}, { analyses: { buckling: [2] } },

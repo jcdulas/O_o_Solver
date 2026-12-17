@@ -14,16 +14,16 @@ Bushing1DElement::Columns::Columns(const ElementBatchView& view)
     : ga(view.columns().values<std::int32_t>("nodeA")),
       gb(view.columns().values<std::int32_t>("nodeB")),
       frameId(view.columns().values<std::int32_t>("frameId")),
-      properties(view, "BushProp1D")
+      properties(view, "Bushing1DProp")
 {
     if (properties.table == nullptr)
         return;
-    const base::ContractReader& bushProp1D = properties.table->reader();
-    k = bushProp1D.values<double>("stiffness");
-    m = bushProp1D.values<double>("mass");
-    sa = bushProp1D.values<double>("stressFactor");
-    se = bushProp1D.values<double>("strainFactor");
-    groups = bushProp1D.values<std::uint8_t>("groups");
+    const base::ContractReader& bushing1DProp = properties.table->reader();
+    k = bushing1DProp.values<double>("stiffness");
+    m = bushing1DProp.values<double>("mass");
+    sa = bushing1DProp.values<double>("stressFactor");
+    se = bushing1DProp.values<double>("strainFactor");
+    groups = bushing1DProp.values<std::uint8_t>("groups");
 }
 
 std::span<const ElementDof> Bushing1DElement::translationDofs(const Bush& bush, std::array<ElementDof, 6>& dofs)
@@ -61,8 +61,8 @@ Resolution<Bushing1DElement::Bush> Bushing1DElement::resolve(const ElementBatchV
     if (columns.groups[p] != 0)
         return Result::failure(
             elementProblem(view, row, problem_code::UNSUPPORTED_FIELD, "propId",
-                           base::concatenate({"BushProp1D ", std::to_string(columns.properties.propIds[r]),
-                                              ": expected the linear spring BushProp1D.stiffness alone, found "
+                           base::concatenate({"Bushing1DProp ", std::to_string(columns.properties.propIds[r]),
+                                              ": expected the linear spring Bushing1DProp.stiffness alone, found "
                                               "nonlinear groups (SHOCKA, SPRING, DAMPER "
                                               "or GENER); they are not supported in a linear analysis: remove them"})));
     bush.stiffness = columns.k[p];

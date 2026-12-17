@@ -29,20 +29,20 @@ bool isBound(double value) noexcept
 std::string screeningTypeOf(const DesignResponses& responses, std::int32_t id)
 {
     std::string type = responses.screeningType(id);
-    return type == "DesignResp2" ? std::string("Equation")
-                                 : type; // DesignConstrScreen screens the DesignResp2 constraints as EQUA
+    return type == "DesignRespCombined" ? std::string("Equation")
+                                        : type; // DesignConstrScreen screens the DesignRespCombined constraints as EQUA
 }
 
-// The eigenvalue form of an EIGN, FREQ or LAMA item (EigenApproximation): under APRCOD = 1 the ATTB of its DesignResp1
-// chooses (EIGN, FREQ: blank the Rayleigh quotient, 1 direct, 2 inverse; LAMA: blank or 1 direct, 2 inverse); under
-// the mixed method (APRCOD = 2) EIGN and FREQ take the Rayleigh quotient and LAMA the direct form, the quotient being
-// the default and usually the better form; the other kinds (convex, reciprocal, the hints) treat them as any response.
-// A root of several modes has no Rayleigh quotient (its derivative is that of a
-// subspace): it takes the direct form. Nothing for another response.
+// The eigenvalue form of an EIGN, FREQ or LAMA item (EigenApproximation): under APRCOD = 1 the ATTB of its
+// DesignRespStructural chooses (EIGN, FREQ: blank the Rayleigh quotient, 1 direct, 2 inverse; LAMA: blank or 1 direct,
+// 2 inverse); under the mixed method (APRCOD = 2) EIGN and FREQ take the Rayleigh quotient and LAMA the direct form,
+// the quotient being the default and usually the better form; the other kinds (convex, reciprocal, the hints) treat
+// them as any response. A root of several modes has no Rayleigh quotient (its derivative is that of a subspace): it
+// takes the direct form. Nothing for another response.
 std::optional<EigenApproximation> eigenFormOf(const DesignProblem& problem, std::int32_t responseId, std::size_t item,
                                               const DesignGradients& gradients, ApproximationKind kind)
 {
-    const DesignResp1Response* response = problem.responses().findDesignResp1(responseId);
+    const DesignRespStructuralResponse* response = problem.responses().findDesignRespStructural(responseId);
     if (response == nullptr || !isEigenType(response->definition().type))
         return std::nullopt;
     if (kind != ApproximationKind::Direct && kind != ApproximationKind::Mixed)
@@ -51,7 +51,8 @@ std::optional<EigenApproximation> eigenFormOf(const DesignProblem& problem, std:
     const std::optional<double> code = response->definition().attributeB;
     EigenApproximation form;
     form.isFrequency = type == ResponseType::Frequency;
-    // DesignResp1 ATTB of an eigenvalue response: 1 direct linearisation, 2 inverse (the reciprocal variables).
+    // DesignRespStructural ATTB of an eigenvalue response: 1 direct linearisation, 2 inverse (the reciprocal
+    // variables).
     if (kind == ApproximationKind::Direct && code && *code == 2.0)
     {
         form.kind = ApproximationKind::Reciprocal;
@@ -179,7 +180,7 @@ ApproximateProblem::ApproximateProblem(ApproximationInputs inputs, Approximation
                                    " cut by the move limits and the property limits are empty ([",
                                    std::to_string(m_lower[i]), ", ", std::to_string(m_upper[i]),
                                    "]); check its DesignVar.lowerBound, DesignVar.upperBound and the "
-                                   "DesignPropRelation1.minValue, DesignPropRelation1.maxValue of the "
+                                   "DesignPropRelationLinear.minValue, DesignPropRelationLinear.maxValue of the "
                                    "properties it drives"}));
 
     // Response constraints first (the order of the listing: the retained responses, then the dependent variables).

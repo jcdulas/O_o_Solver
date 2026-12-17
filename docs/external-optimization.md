@@ -372,7 +372,7 @@ buckling factor or a component of a simple buckling mode. The same design point 
 | `BucklingFactor` | Mode number in attribute A | Load factor of the selected buckling subcase |
 | `BucklingDisplacement` | Node targets, component digits in attribute A, mode number | Signed component of the recovered mode under the eigensolver's normalisation |
 
-In model design cards, write `DesignResp1;6;PHI;Displacement;Buckling;;3;1;4` to select component 3 of mode 1
+In model design cards, write `DesignRespStructural;6;PHI;Displacement;Buckling;;3;1;4` to select component 3 of mode 1
 at node 4. This spelling preserves node references when Model exports its design tables. The native declaration
 accepts `{ id: 6, type: "BucklingDisplacement", attributeA: 3, mode: 1, targets: [4] }`. Individual shape
 derivatives require a simple root and a locally unique normalisation. The mode is not a physical displacement amplitude.
@@ -425,7 +425,7 @@ units and bind it to trim set 5. The native relation uses `targetKind: "trim"`, 
 
 ```text
 DesignVar;2;Q;10.;5.;15.
-DesignElemRelation1;2;AeroTrim;5;dynamicPressure;;;;2;1.
+DesignElemRelationLinear;2;AeroTrim;5;dynamicPressure;;;;2;1.
 ```
 
 At thickness 0.1 and dynamic pressure 10, the fixture gives a positive factor of 1084.08554.

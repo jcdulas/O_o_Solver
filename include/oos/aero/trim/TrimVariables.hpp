@@ -47,7 +47,7 @@ public:
         bool isControlSurface = false;
     };
 
-    // A table of a position limit against the dynamic pressure (a TableDynamic1 of AeroControlSurface TQLLIM or
+    // A table of a position limit against the dynamic pressure (a TableDynamic of AeroControlSurface TQLLIM or
     // TQULIM): its ID, its points (the dynamic pressure, the limit in radians) and whether each axis is logarithmic.
     struct LimitTable
     {
@@ -94,7 +94,7 @@ public:
         // exist.
         std::vector<std::int32_t> structureNodes1;
         std::vector<std::int32_t> structureNodes2;
-        // The IdListSet1 of each (0: none, or a table without them).
+        // The IdList of each (0: none, or a table without them).
         std::int32_t structureSetId1 = 0;
         std::int32_t structureSetId2 = 0;
         bool hasAllStructureNodes = true;

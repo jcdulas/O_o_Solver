@@ -180,7 +180,7 @@ void readZones(const val& declarations, design::ResponseParts& parts)
     });
 }
 
-void readSections(const val& value, design::DesignResp1Definition& response)
+void readSections(const val& value, design::DesignRespStructuralDefinition& response)
 {
     response.zones = numbers<std::int32_t>(get(value, "zones"));
     each(get(value, "sections"), [&](const val& source)
@@ -385,7 +385,7 @@ std::shared_ptr<api::OptimizationProblem> createOptimization(const std::shared_p
             each(get(declarations, "responses"),
                  [&](const val& value)
                  {
-                     design::DesignResp1Definition response;
+                     design::DesignRespStructuralDefinition response;
                      response.id = idOf(value["id"]);
                      response.label = option<std::string>(value, "label", "");
                      const auto type = design::findResponseType(value["type"].as<std::string>());
@@ -404,7 +404,7 @@ std::shared_ptr<api::OptimizationProblem> createOptimization(const std::shared_p
                      if (present(get(value, "mode")))
                          response.mode = idOf(value["mode"]);
                      readSections(value, response);
-                     input.responses.designResp1.push_back(std::move(response));
+                     input.responses.designRespStructural.push_back(std::move(response));
                  });
             each(get(declarations, "equationResponses"),
                  [&](const val& value)

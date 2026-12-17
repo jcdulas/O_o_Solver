@@ -33,7 +33,7 @@ class RigidStabilityDerivatives
 {
 public:
     // The coefficients of every variable of TrimVariables at `mach`, in its order. Throws SolverError for a model
-    // without AeroStaticParams or boxes, UnsupportedCardError for panels other than AeroLiftingPanel1,
+    // without AeroStaticParams or boxes, UnsupportedCardError for panels other than AeroLiftingPanel,
     // MemoryBudgetError when the influence matrix (8 n² bytes for n boxes) does not fit `budget`.
     [[nodiscard]] static std::vector<StabilityCoefficients> compute(const input::ModelSnapshot& snapshot, double mach,
                                                                     base::MemoryBudget& budget);

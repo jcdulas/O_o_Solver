@@ -32,10 +32,10 @@ def fixture(nx, ny):
         prop, field = "RodProp", "area"
     add("DesignVar", 1, "SIZE", 2., 0.5, 5.)
     add("DesignVar", 2, "E", 1000., 500., 2000.)
-    add("DesignPropRelation1", 1, prop, 1, field, None, None, None, 1, 1.)
-    add("DesignMatRelation1", 2, "IsoMat", 1, "youngsModulus", None, None, None, 2, 1.)
-    add("DesignResp1", 10, "TIP", "Displacement", None, None, 1, None, nx + 1)
-    add("DesignResp1", 11, "VOLUME", "Volume")
+    add("DesignPropRelationLinear", 1, prop, 1, field, None, None, None, 1, 1.)
+    add("DesignMatRelationLinear", 2, "IsoMat", 1, "youngsModulus", None, None, None, 2, 1.)
+    add("DesignRespStructural", 10, "TIP", "Displacement", None, None, 1, None, nx + 1)
+    add("DesignRespStructural", 11, "VOLUME", "Volume")
     add("DesignConstr", 7, 10, 0.005, None, 0.02)
     add("DesignConstr", 7, 11, None, None, 8.)
     return cards

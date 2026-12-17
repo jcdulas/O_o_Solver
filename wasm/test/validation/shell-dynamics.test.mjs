@@ -1255,7 +1255,7 @@ function pressurisedSector({ degrees, shape, distortion }) {
   const sector = (degrees * Math.PI) / 180;
   const m = mesh({ nx: 6, ny: 3, shape, distortion, map: (s, t) => [
     radius * Math.cos(sector * s), radius * Math.sin(sector * s), length * t] });
-  const lines = ["CylindricalFrame2;7;;0.;0.;0.;0.;0.;1.;1.;0.;0.",
+  const lines = ["CylindricalFrameByPoints;7;;0.;0.;0.;0.;0.;1.;1.;0.;0.",
     ...m.lines.map((line) => (line.startsWith("Node;") ? `${line};7` : line)), ...m.smooth(),
     shellProp(thickness), isoMat(),
     `ShellPressureLoad;2;${real(pressure)};1;Through;${m.elements.length}`];

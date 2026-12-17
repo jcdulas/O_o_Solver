@@ -146,7 +146,7 @@ function plateDeck({ length = 2, width = 1, force = 1,
 const ROD = ["Node;1;;0.;0.;0.", "Node;2;;3.;0.;0.", "Rod2;1;1;1;2", "RodProp;1;1;2.", "IsoMat;1;1000.;;0.3;1.",
   "SinglePointConstrList;1;123456;1", "SinglePointConstrList;1;23456;2"];
 const ROD_SIZING = ["DesignVar;1;AREA;2.;0.5;5.", "DesignVar;2;MODULUS;1000.;500.;2000.",
-  "DesignPropRelation1;1;RodProp;1;area;;;;1;1.", "DesignMatRelation1;2;IsoMat;1;youngsModulus;;;;2;1."];
+  "DesignPropRelationLinear;1;RodProp;1;area;;;;1;1.", "DesignMatRelationLinear;2;IsoMat;1;youngsModulus;;;;2;1."];
 const ROD_LENGTH = ["DesignVar;3;LENGTH;0.;-0.5;0.5", "DesignNodeMove;3;2;0;1.;1.;0.;0."];
 
 // --- 1. An equation response that reads a buckling factor ------------------------------------------------------------
@@ -183,7 +183,7 @@ function factorEquation() {
     responses: [{ id: 10, type: "BucklingFactor", attributeA: 1, tracksMode: true, subcases: [2] }],
     callables: { squared },
     equationResponses: [{ id: 12, label: "factor-squared", callable: "squared", subcases: [2],
-      arguments: [{ kind: "DesignResp1", id: 10, name: "factor" }] }],
+      arguments: [{ kind: "DesignRespStructural", id: 10, name: "factor" }] }],
   }, { analyses: { buckling: [2] } });
 }
 
@@ -270,7 +270,7 @@ test("the root gradients of a shell with a selected mass set are the analysis' i
     "Node;4;;0.;1.;0.", "ShellQuad4;1;1;1;2;3;4", "ShellProp;1;1;0.1;1;;1", "IsoMat;1;1000.;;0.3;1.",
     "SinglePointConstrList;1;123456;1;4", "SinglePointConstrList;1;23456;2;3", "LanczosEigenMethod;3;;;1",
     "NonStructMass;20;ShellProp;1;0.1", "DesignVar;1;THICK;0.1;0.05;0.2",
-    "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.", "DesignVar;2;LENGTH;0.;-0.5;0.5",
+    "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.", "DesignVar;2;LENGTH;0.;-0.5;0.5",
     "DesignNodeMove;2;2;0;1.;1.;0.;0.", "DesignNodeMove;2;3;0;1.;1.;0.;0."]);
   withDeckDesign(text, "mass-set-shell", { responses: ROOT_RESPONSES }, { analyses: { modes: [1] } },
     (problem) => assertGradients(problem, [0.1, 0], SHAPE_GRADIENT_TOLERANCE));
@@ -408,7 +408,7 @@ for (const [name, loads] of [["a pressure", ["ShellPressureLoad;2;1.;1;Through;3
 const RELIEVED_TRIANGLE = deckText(101, ["SubcaseStart;1", "StaticLoadSelection;2"], ["Node;1;;0.;0.;0.",
   "Node;2;;1.;0.;0.", "Node;3;;0.;1.;0.", "ShellTria3;1;1;1;2;3", "ShellProp;1;1;0.1;1;;1", "IsoMat;1;1000.;;0.3;1.",
   "FreeBodySupport;1;123;2;23;3;3", "Parameter;InertiaRelief;-1", "PointForceLoad;2;3;;1.;1.;0.;0.",
-  "DesignVar;1;THICK;0.1;0.05;0.2", "DesignPropRelation1;1;ShellProp;1;thickness;;;;1;1."]);
+  "DesignVar;1;THICK;0.1;0.05;0.2", "DesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1."]);
 
 for (const type of ["Compliance", "MeanDisplacement"])
   test(`the gradient of a ${type} response under inertia relief is refused`, () => {

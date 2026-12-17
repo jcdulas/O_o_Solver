@@ -234,12 +234,12 @@ test("a beam spline whose system is cylindrical is refused", () => {
   // The axis of a beam spline is the y axis of a rectangular system: the wing of the trim fixture, its surface spline
   // made a beam spline along the y axis of system 8, here a cylindrical one.
   const wing = readFileSync(new URL("../fixtures/trim-rbe3-wing.oos", import.meta.url), "utf8");
-  const surface = "AeroSurfaceSpline1;60;100;100;103;50";
+  const surface = "AeroSurfaceSpline;60;100;100;103;50";
   assert.ok(wing.includes(surface), "the fixture has the surface spline 60");
-  const text = wing.replace(surface, "CylindricalFrame2;8;;0.;0.;0.;0.;0.;1.;1.;0.3;0.\n" +
-    "AeroBeamSpline2;60;100;100;103;50;0.01;1.2;8;-1.;-1.;Both");
+  const text = wing.replace(surface, "CylindricalFrameByPoints;8;;0.;0.;0.;0.;0.;1.;1.;0.3;0.\n" +
+    "AeroBeamSpline;60;100;100;103;50;0.01;1.2;8;-1.;-1.;Both");
   withModel(text, (model) => assert.throws(() => model.aeroTransfer().delete(), (error) => {
-    assert.match(error.message, /AeroBeamSpline2 60/);
+    assert.match(error.message, /AeroBeamSpline 60/);
     assert.match(error.message, /rectangular/);
     return true;
   }));

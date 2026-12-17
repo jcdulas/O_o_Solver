@@ -81,8 +81,8 @@ const SCALAR_POINT_CARDS = ["ScalarPoint", "ExtraPoint"];
 // The material cards whose own fields the shells and solids read (beyond materialsTable), and the temperature-dependent
 // materials with their tables, which the analyses evaluate at the temperature of the subcases.
 const MATERIAL_CARDS = [
-  "IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial1", "TableMaterial2",
-  "TableMaterial3", "TableMaterial4",
+  "IsoMat", "AnisoMat2D", "OrthoMat2D", "AnisoMat3D", "OrthoMat3D", "IsoMatTemperature", "TableMaterial", "TableMaterialShifted",
+  "TableMaterialScaled", "TableMaterialPolynomial",
 ];
 // The eigenvalue method cards and the column of their ID.
 const METHOD_CARDS = { LanczosEigenMethod: "id", RealEigenMethod: "id", BucklingEigenMethod: "id" };
@@ -107,17 +107,17 @@ const PREREQUISITE_QUERIES = {
   dofSetsTable: ["dofSetsTable", { cards: ["FreeBodySupport", "FreeBodySupportSet"] }],
 };
 // The load cards whose field formats the deck tolerance of the load basis reads.
-const LOAD_FORMAT_CARDS = ["PointForceLoad", "PointForceLoad1", "PointForceLoad2", "PointMomentLoad",
-  "PointMomentLoad1", "PointMomentLoad2", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
+const LOAD_FORMAT_CARDS = ["PointForceLoad", "PointForceLoadAlongLine", "PointForceLoadNormal", "PointMomentLoad",
+  "PointMomentLoadAlongLine", "PointMomentLoadNormal", "ScalarPointLoad", "PointsPressureLoad", "BeamDistributedLoad",
   "ShellPressureLoad", "FacePressureLoad", "AxisymTractionLoad",
   "LoadCombination"];
 const LOAD_PRECISION_COLUMNS = ["id", "significantDigits"];
 // The aeroelastic model of a static aeroelastic trim, taken when the model has aerodynamic panels.
 const AERO_TABLES = ["aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
   "aeroTrimCasesTable", "splinesTable", "splineNodes"];
-const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroSplineEquation3: "id", AeroRigidSpline: "id",
-  AeroSurfaceSpline1: "id", AeroSurfaceSpline4: "id", AeroBodyProp2: "id",
-  AeroBoxList: "id", TableDynamic1: "id",
+const AERO_CARDS = { AeroBeamSpline: "id", AeroBeamSplineBoxList: "id", AeroSplineEquation: "id", AeroRigidSpline: "id",
+  AeroSurfaceSpline: "id", AeroSurfaceSplineBoxList: "id", AeroBodyProp: "id",
+  AeroBoxList: "id", TableDynamic: "id",
   AeroRigidTrimVariable: "id", AeroController: "id", AeroTrimLink: "id", AeroDivergence: "id",
   AeroControlSchedule: "id", AeroFactorList: "id", AeroControlVector: "id", AeroDownwash: "controlVectorId",
   AeroPressureVector: "controlVectorId", AeroForceVector: "controlVectorId", ComplexEigenMethod: "id" };
@@ -125,17 +125,17 @@ const AERO_CARDS = { AeroBeamSpline2: "id", AeroBeamSpline5: "id", AeroSplineEqu
 // trim variable name): the matrices, then their terms.
 const DIRECT_MATRIX_CARDS = ["DirectMatrix", "DirectMatrixAeroJ", "DirectMatrixAeroJInterference",
   "DirectMatrixAeroK"];
-const MONITOR_POINT_CARDS = ["MonitorIntegratedLoad1", "MonitorNodeForceSum3", "MonitorDisplacement",
+const MONITOR_POINT_CARDS = ["MonitorIntegratedLoad", "MonitorNodeForceSum", "MonitorDisplacement",
   "MonitorChordNormalCoeffs"];
-const AERO_PANEL_CARDS = ["AeroLiftingPanel1", "AeroBody2", "AeroMachBoxPanel3", "AeroStripPanel4",
-  "AeroPistonPanel5"];
+const AERO_PANEL_CARDS = ["AeroLiftingPanel", "AeroBody", "AeroMachBoxPanel", "AeroStripPanel",
+  "AeroPistonPanel"];
 // The element deformations: the axial deformation cards, one row per card.
 const DEFORMATION_CARD = "AxialDeformationLoad";
 const DEFORMATION_COLUMNS = ["id", "element", "deformation"];
 // Glued contact, taken when the Bulk Data has a contact table: the node pairs (the grid points of each secondary
 // surface near its primary surface, with a face of that surface; the solver projects the points on the faces itself)
 // and the pairs of bodies, both with the reader's own contact rule, and the pairs each contact selection selects.
-const CONTACT_TABLE_CARDS = ["ContactTable", "ContactTable1", "ContactPair", "ContactSet", "ContactSetUnion",
+const CONTACT_TABLE_CARDS = ["ContactTable", "ContactPairList", "ContactPair", "ContactSet", "ContactSetUnion",
   "ContactSlideline"];
 const CONTACT_PAIR_QUERIES = ["contactNodePairs", "contactPairsTable"];
 const CONTACT_RULE = "components";

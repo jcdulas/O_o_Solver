@@ -1,22 +1,22 @@
 #include "oos/elements/core/LinearRowRecovery.hpp"
 #include "oos/elements/springs/SpringFieldDerivatives.hpp"
-#include "oos/elements/springs/springScalarProperty/SpringScalarPropertyElement.hpp"
+#include "oos/elements/springs/springScalar/SpringScalarElement.hpp"
 
 #include <array>
 
 namespace oos::elements
 {
 
-// Output columns of the O_o_Model data contract (forces.springScalarProperty: spring_force;
-// stress.springScalarProperty: spring_stress).
-std::vector<std::string> SpringScalarPropertyElement::outputColumns(ElementOutput output) const
+// Output columns of the O_o_Model data contract (forces.springScalar: spring_force;
+// stress.springScalar: spring_stress).
+std::vector<std::string> SpringScalarElement::outputColumns(ElementOutput output) const
 {
     return springOutputColumns(output);
 }
 
-// SpringScalarProperty, SpringProp: force f = K (u1 − u2), stress S · f, strain S · (u1 − u2).
-void SpringScalarPropertyElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
-                                          const NodalDisplacements& displacements, ElementResultBlock& block) const
+// SpringScalar, SpringProp: force f = K (u1 − u2), stress S · f, strain S · (u1 − u2).
+void SpringScalarElement::recover(const ElementBatchView& view, ElementRange range, ElementOutput output,
+                                  const NodalDisplacements& displacements, ElementResultBlock& block) const
 {
     requireOutput(output);
     block.reset(outputColumns(output));
@@ -31,13 +31,13 @@ void SpringScalarPropertyElement::recover(const ElementBatchView& view, ElementR
     }
 }
 
-std::vector<ColumnForm> SpringScalarPropertyElement::outputColumnForms(ElementOutput output) const
+std::vector<ColumnForm> SpringScalarElement::outputColumnForms(ElementOutput output) const
 {
     return linearColumnForms(outputColumns(output).size());
 }
 
-bool SpringScalarPropertyElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
-                                                 RecoverySlopes& slopes) const
+bool SpringScalarElement::recoverySlopes(const ElementBatchView& view, std::int64_t row, ElementOutput output,
+                                         RecoverySlopes& slopes) const
 {
     const std::array<RecoveryOutput, 1> outputs{RecoveryOutput::of(output)};
     return recoverySlopesOfOutputs(view, row, outputs, std::span<RecoverySlopes>(&slopes, 1));
@@ -45,9 +45,9 @@ bool SpringScalarPropertyElement::recoverySlopes(const ElementBatchView& view, s
 
 // The spring resolved once for every output: f = K·Σ_d s_d·u_d, the stress S·f and the strain S·Σ_d s_d·u_d, their
 // slopes K·s_d, S·K·s_d and S·s_d.
-bool SpringScalarPropertyElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
-                                                          std::span<const RecoveryOutput> outputs,
-                                                          std::span<RecoverySlopes> slopes) const
+bool SpringScalarElement::recoverySlopesOfOutputs(const ElementBatchView& view, std::int64_t row,
+                                                  std::span<const RecoveryOutput> outputs,
+                                                  std::span<RecoverySlopes> slopes) const
 {
     for (const RecoveryOutput& output : outputs)
         if (!output.isLayer)
@@ -68,14 +68,14 @@ bool SpringScalarPropertyElement::recoverySlopesOfOutputs(const ElementBatchView
         });
 }
 
-std::size_t SpringScalarPropertyElement::vectorisedRecoveryMinCases(ElementOutput output) const
+std::size_t SpringScalarElement::vectorisedRecoveryMinCases(ElementOutput output) const
 {
     return outputColumns(output).empty() ? 0 : SPRING_VECTORISED_RECOVERY_MIN_CASES;
 }
 
 // Every column Linear: nothing to complete.
-void SpringScalarPropertyElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
-                                                        std::span<ElementResultBlock> /*blocks*/) const
+void SpringScalarElement::completeRecoveredRows(const ElementBatchView& /*view*/, ElementOutput output,
+                                                std::span<ElementResultBlock> /*blocks*/) const
 {
     requireOutput(output);
 }

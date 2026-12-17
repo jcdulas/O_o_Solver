@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { oor, solver, test } from "./support.mjs";
 
 const wing = readFileSync(new URL("../fixtures/trim-rbe3-wing.oos", import.meta.url), "utf8");
-const thickness = "DesignVar;1;T;0.1;0.05;0.2\nDesignPropRelation1;1;ShellProp;1;thickness;;;;1;1.";
+const thickness = "DesignVar;1;T;0.1;0.05;0.2\nDesignPropRelationLinear;1;ShellProp;1;thickness;;;;1;1.";
 const cases = [
   ["thickness", thickness, 0.1, 1e-5],
-  ["dynamic pressure", "DesignVar;1;Q;10.;5.;15.\nDesignElemRelation1;1;AeroTrim;5;dynamicPressure;;;;1;1.", 10, 1e-3],
+  ["dynamic pressure", "DesignVar;1;Q;10.;5.;15.\nDesignElemRelationLinear;1;AeroTrim;5;dynamicPressure;;;;1;1.", 10, 1e-3],
   ["leg Y", "DesignVar;1;Y;0.;-0.1;0.1\nDesignNodeMove;1;4;0;1.;0.;1.;0.", 0, 2e-5],
   ["attachment X", "DesignVar;1;X;0.;-0.1;0.1\nDesignNodeMove;1;6;0;1.;1.;0.;0.", 0, 2e-5],
 ];
@@ -98,8 +98,8 @@ test("the XYZ gradient contracts with a physical move at the current thickness",
 
 for (const [kind, flexibility] of [["bending", "-1.;-1."], ["bending and torsion", "0.01;0.02"]]) {
   test("beam spline transports loads and motion with " + kind, () => {
-    const beam = wing.replace("AeroSurfaceSpline1;60;100;100;103;50",
-      "RectFrame2;8;;0.;0.;0.;0.;0.;1.;1.;0.3;0.\nAeroBeamSpline2;60;100;100;103;50;0.01;1.2;8;" + flexibility + ";Both");
+    const beam = wing.replace("AeroSurfaceSpline;60;100;100;103;50",
+      "RectFrameByPoints;8;;0.;0.;0.;0.;0.;1.;1.;0.3;0.\nAeroBeamSpline;60;100;100;103;50;0.01;1.2;8;" + flexibility + ";Both");
     withProblem(beam + "DesignVar;1;Y;0.;-0.1;0.1\nDesignNodeMove;1;6;0;1.;0.;1.;0.", problem => {
       const expected = centralDifference(value => at(problem, value, values), 0, 1e-5);
       at(problem, 0, point => {

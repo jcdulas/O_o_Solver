@@ -1,4 +1,4 @@
-#include "oos/design/responses/DesignResp1Response.hpp"
+#include "oos/design/responses/DesignRespStructuralResponse.hpp"
 
 #include "oos/assembly/assemble/ElementSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
@@ -34,14 +34,15 @@ namespace oos::design
 namespace
 {
 
-// The ownerKind of a DesignResp1 whose attributes are element IDs (otherwise a property card: ShellProp, RodProp).
+// The ownerKind of a DesignRespStructural whose attributes are element IDs (otherwise a property card: ShellProp,
+// RodProp).
 constexpr std::string_view ELEMENTS_OWNER = "Elements";
 
-constexpr const char* CARD = "DesignResp1";
-// DesignResp1: ATTA and ATTB of WEIGHT default to 3 (the weight along z), rows and columns 1 to 6.
+constexpr const char* CARD = "DesignRespStructural";
+// DesignRespStructural: ATTA and ATTB of WEIGHT default to 3 (the weight along z), rows and columns 1 to 6.
 constexpr std::int32_t DEFAULT_WEIGHT_ENTRY = 3;
 constexpr std::int32_t RIGID_BODY_SIZE = 6;
-// DesignResp1: the lamina number of a composite response defaults to 1.
+// DesignRespStructural: the lamina number of a composite response defaults to 1.
 constexpr std::int32_t DEFAULT_LAMINA = 1;
 // The item codes tried when a caller's response names its items by a column (the largest item code that O_o_Solver
 // maps is 111, the Beam2 end B margin).
@@ -52,12 +53,12 @@ constexpr std::int32_t NO_WEIGHT_REFERENCE_NODE = -1;
 constexpr std::int32_t STRAIN_ENERGY_DENSITY_ITEM = 4;
 // The column of the element strain energy in the strain energy table (StiffnessRecovery), whence the density.
 constexpr std::string_view STRAIN_ENERGY_COLUMN = "strainEnergy";
-// DesignResp1: the approximation codes ATTB of EIGN, FREQ and LAMA (blank: the Rayleigh quotient for EIGN and
+// DesignRespStructural: the approximation codes ATTB of EIGN, FREQ and LAMA (blank: the Rayleigh quotient for EIGN and
 // FREQ, the direct linearisation for LAMA).
 constexpr double EIGEN_APPROXIMATION_DIRECT = 1.0;
 constexpr double EIGEN_APPROXIMATION_INVERSE = 2.0;
 
-base::Diagnostic problem(const char* code, const DesignResp1Definition& definition, std::string field,
+base::Diagnostic problem(const char* code, const DesignRespStructuralDefinition& definition, std::string field,
                          std::string message)
 {
     return designProblem(code, CARD, definition.id, std::move(field), std::move(message));
@@ -147,8 +148,10 @@ void addMembers(output::OutputRequestPlan& request, const std::vector<std::int32
 
 } // namespace
 
-DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const input::ModelSnapshot& snapshot,
-                                         const ElementCatalog& catalog, std::vector<base::Diagnostic>& problems)
+DesignRespStructuralResponse::DesignRespStructuralResponse(DesignRespStructuralDefinition definition,
+                                                           const input::ModelSnapshot& snapshot,
+                                                           const ElementCatalog& catalog,
+                                                           std::vector<base::Diagnostic>& problems)
     : m_definition(std::move(definition))
 {
     const ResponseType type = m_definition.type;
@@ -170,15 +173,15 @@ DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const
     if (m_definition.attributeB && !takesAttributeB)
         problems.push_back(
             problem(design_code::UNSUPPORTED_RESPONSE, m_definition, "attributeB",
-                    base::concatenate({"expected DesignResp1.attributeB blank on a ", responseTypeName(type),
+                    base::concatenate({"expected DesignRespStructural.attributeB blank on a ", responseTypeName(type),
                                        " response, found ", std::to_string(*m_definition.attributeB),
                                        "; only a positive integer there selects the vibration mode of a "
                                        "displacement, stress, strain or force field (or use the mode selector)"})));
     if (m_definition.region && (isGlobalType(type) || isEigenType(type) || isAeroelasticType(type)))
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "regionId",
-                    base::concatenate({"expected DesignResp1.regionId blank on a ", responseTypeName(type),
-                                       " response (no DesignResp1.regionId for this type), found ",
+                    base::concatenate({"expected DesignRespStructural.regionId blank on a ", responseTypeName(type),
+                                       " response (no DesignRespStructural.regionId for this type), found ",
                                        std::to_string(*m_definition.region)})));
     switch (type)
     {
@@ -193,18 +196,18 @@ DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const
             if (isColumn)
                 m_weightColumn = static_cast<std::int32_t>(column);
             if (m_weightRow < 1 || m_weightRow > RIGID_BODY_SIZE || !isColumn)
-                problems.push_back(
-                    problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
-                            base::concatenate({"expected DesignResp1.attributeA and "
-                                               "DesignResp1.attributeB of WEIGHT as integers from 1 to 6 (a row "
-                                               "and a column of the rigid-body weight matrix), found ",
-                                               std::to_string(m_weightRow), " and ", std::to_string(column)})));
+                problems.push_back(problem(
+                    design_code::INVALID_RESPONSE, m_definition, "attributeA",
+                    base::concatenate({"expected DesignRespStructural.attributeA and "
+                                       "DesignRespStructural.attributeB of WEIGHT as integers from 1 to 6 (a row "
+                                       "and a column of the rigid-body weight matrix), found ",
+                                       std::to_string(m_weightRow), " and ", std::to_string(column)})));
         }
         for (const std::int32_t superelementId : m_definition.targets)
             if (superelementId != 0)
                 problems.push_back(problem(
                     design_code::UNSUPPORTED_RESPONSE, m_definition, "attribute1",
-                    base::concatenate({"expected DesignResp1.attributes blank, ALL or 0 (the residual), found "
+                    base::concatenate({"expected DesignRespStructural.attributes blank, ALL or 0 (the residual), found "
                                        "superelement ",
                                        std::to_string(superelementId), "; superelements are not supported yet"})));
         break;
@@ -259,34 +262,36 @@ DesignResp1Response::DesignResp1Response(DesignResp1Definition definition, const
     }
 }
 
-void DesignResp1Response::resolveDivergence(std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveDivergence(std::vector<base::Diagnostic>& problems)
 {
     // ATTA the root (1 the lowest, blank 1), ATTB the Mach number of the AeroDivergence card (blank: each of them).
     if (m_definition.attributeA && *m_definition.attributeA < 1)
-        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
-                                   base::concatenate({"expected the root of Divergence in DesignResp1.attributeA, an "
-                                                      "integer of at least 1 (blank: 1), found ",
-                                                      std::to_string(*m_definition.attributeA)})));
+        problems.push_back(
+            problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
+                    base::concatenate({"expected the root of Divergence in DesignRespStructural.attributeA, an "
+                                       "integer of at least 1 (blank: 1), found ",
+                                       std::to_string(*m_definition.attributeA)})));
     if (m_definition.attributeB && !(std::isfinite(*m_definition.attributeB) && *m_definition.attributeB >= 0.0))
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeB",
                                    base::concatenate({"expected the Mach number of Divergence in "
-                                                      "DesignResp1.attributeB (blank: each Mach number of the "
+                                                      "DesignRespStructural.attributeB (blank: each Mach number of the "
                                                       "AeroDivergence card), found ",
                                                       std::to_string(*m_definition.attributeB)})));
     if (!m_definition.propertyType.empty() || !m_definition.targets.empty() || !m_definition.componentName.empty())
-        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
-                                   "expected no DesignResp1.ownerKind nor DesignResp1.attributes for Divergence (one "
-                                   "item per subcase and Mach number: the root of DesignResp1.attributeA), found "
-                                   "some"));
+        problems.push_back(problem(
+            design_code::INVALID_RESPONSE, m_definition, "attribute1",
+            "expected no DesignRespStructural.ownerKind nor DesignRespStructural.attributes for Divergence (one "
+            "item per subcase and Mach number: the root of DesignRespStructural.attributeA), found "
+            "some"));
 }
 
-void DesignResp1Response::divergenceValues(std::int32_t subcase, ResponseContext& context,
-                                           ResponseValues& values) const
+void DesignRespStructuralResponse::divergenceValues(std::int32_t subcase, ResponseContext& context,
+                                                    ResponseValues& values) const
 {
     const auto name = [&]
     {
-        return base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
-                                  ", Divergence)"});
+        return base::concatenate(
+            {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label, ", Divergence)"});
     };
     const solutions::DivergenceSubcaseResult* divergence = nullptr;
     if (context.trim != nullptr)
@@ -317,13 +322,16 @@ void DesignResp1Response::divergenceValues(std::int32_t subcase, ResponseContext
         values.values.push_back(result.dynamicPressures[static_cast<std::size_t>(root - 1)]);
     }
     if (!isFound && m_definition.attributeB)
-        throw base::OptimisationError(base::concatenate(
-            {name(), ": Mach ", std::to_string(*m_definition.attributeB), " is not on the AeroDivergence card of "
-             "subcase ", std::to_string(subcase), "; give in DesignResp1.attributeB one of its Mach numbers, or "
-             "leave it blank for each of them"}));
+        throw base::OptimisationError(
+            base::concatenate({name(), ": Mach ", std::to_string(*m_definition.attributeB),
+                               " is not on the AeroDivergence card of "
+                               "subcase ",
+                               std::to_string(subcase),
+                               "; give in DesignRespStructural.attributeB one of its Mach numbers, or "
+                               "leave it blank for each of them"}));
 }
 
-void DesignResp1Response::resolveAeroelastic(std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveAeroelastic(std::vector<base::Diagnostic>& problems)
 {
     const ResponseType type = m_definition.type;
     if (isTrimLoadType(type))
@@ -338,53 +346,54 @@ void DesignResp1Response::resolveAeroelastic(std::vector<base::Diagnostic>& prob
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
                     base::concatenate({"expected the ID of the AeroRigidTrimVariable, AeroControlSurface or "
-                                       "AeroController of a trim variable in DesignResp1.attributeA of ",
+                                       "AeroController of a trim variable in DesignRespStructural.attributeA of ",
                                        responseTypeName(type), ", found ",
                                        m_definition.attributeA ? std::to_string(*m_definition.attributeA) : "blank"})));
     if (!m_definition.propertyType.empty())
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "ownerKind",
-                                   base::concatenate({"expected DesignResp1.ownerKind blank for ",
+                                   base::concatenate({"expected DesignRespStructural.ownerKind blank for ",
                                                       responseTypeName(type), ", found ", m_definition.propertyType})));
     if (type == ResponseType::TrimVariable)
     {
         if (!m_definition.targets.empty() || !m_definition.componentName.empty())
-            problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
-                                       "expected no DesignResp1.attributes for TRIM (one item per subcase: the "
-                                       "value of the trim variable of DesignResp1.attributeA), "
-                                       "found some"));
+            problems.push_back(
+                problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
+                        "expected no DesignRespStructural.attributes for TRIM (one item per subcase: the "
+                        "value of the trim variable of DesignRespStructural.attributeA), "
+                        "found some"));
         return;
     }
     // STABDER: ATTB the restraint flag (0 unrestrained, 1 restrained), ATT1 the component.
     const double flag = m_definition.attributeB.value_or(0.0);
     if (flag != 0.0 && flag != 1.0)
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeB",
-                                   base::concatenate({"expected DesignResp1.attributeB of STABDER blank or 0 "
+                                   base::concatenate({"expected DesignRespStructural.attributeB of STABDER blank or 0 "
                                                       "(unrestrained) or 1 (restrained), found ",
                                                       std::to_string(flag)})));
     m_isRestrained = flag == 1.0;
     if (m_definition.targets.size() != 1 || m_definition.targets.front() < 1 || m_definition.targets.front() > 6)
-        problems.push_back(
-            problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
-                    base::concatenate({"expected one component of STABDER in DesignResp1.attribute1, 1 to 6 (CX, CY, "
-                                       "CZ, CMX, CMY, CMZ), "
-                                       "found ",
-                                       std::to_string(m_definition.targets.size()), " DesignResp1.attributes",
-                                       m_definition.targets.empty()
-                                           ? std::string("; give the component in DesignResp1.attribute1")
-                                           : base::concatenate({" from ", std::to_string(m_definition.targets.front()),
-                                                                "; give one component in DesignResp1.attribute1"})})));
+        problems.push_back(problem(
+            design_code::INVALID_RESPONSE, m_definition, "attribute1",
+            base::concatenate({"expected one component of STABDER in DesignRespStructural.attribute1, 1 to 6 (CX, CY, "
+                               "CZ, CMX, CMY, CMZ), "
+                               "found ",
+                               std::to_string(m_definition.targets.size()), " DesignRespStructural.attributes",
+                               m_definition.targets.empty()
+                                   ? std::string("; give the component in DesignRespStructural.attribute1")
+                                   : base::concatenate({" from ", std::to_string(m_definition.targets.front()),
+                                                        "; give one component in DesignRespStructural.attribute1"})})));
     else
         m_stabilityComponent = m_definition.targets.front();
 }
 
-void DesignResp1Response::aeroelasticValues(std::int32_t subcase, ResponseContext& context,
-                                            ResponseValues& values) const
+void DesignRespStructuralResponse::aeroelasticValues(std::int32_t subcase, ResponseContext& context,
+                                                     ResponseValues& values) const
 {
     const ResponseType type = m_definition.type;
     const auto name = [&]
     {
-        return base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
-                                  responseTypeName(type), ")"});
+        return base::concatenate({"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
+                                  ", ", responseTypeName(type), ")"});
     };
     const solutions::TrimSubcaseResult* trimmed = nullptr;
     if (context.trim != nullptr)
@@ -408,11 +417,10 @@ void DesignResp1Response::aeroelasticValues(std::int32_t subcase, ResponseContex
     const auto found = std::find_if(trimmed->variables.begin(), trimmed->variables.end(),
                                     [&](const solutions::TrimVariableValue& value) { return value.id == variable; });
     if (found == trimmed->variables.end())
-        throw base::OptimisationError(
-            base::concatenate({name(), ": AeroRigidTrimVariable, AeroControlSurface or AeroController ",
-                               std::to_string(variable), " is not a variable of the AeroTrim of subcase ",
-                               std::to_string(subcase),
-                               "; name in DesignResp1.attributeA the ID of one of its variables"}));
+        throw base::OptimisationError(base::concatenate(
+            {name(), ": AeroRigidTrimVariable, AeroControlSurface or AeroController ", std::to_string(variable),
+             " is not a variable of the AeroTrim of subcase ", std::to_string(subcase),
+             "; name in DesignRespStructural.attributeA the ID of one of its variables"}));
     if (type == ResponseType::TrimVariable)
     {
         values.items.push_back({subcase, variable, 0, 0});
@@ -428,22 +436,22 @@ void DesignResp1Response::aeroelasticValues(std::int32_t subcase, ResponseContex
     if (!m_isRestrained && !trimmed->hasUnrestrained)
         throw base::OptimisationError(base::concatenate(
             {name(),
-             ": the unrestrained derivatives (DesignResp1.attributeB 0) need the FreeBodySupport DOFs of a "
+             ": the unrestrained derivatives (DesignRespStructural.attributeB 0) need the FreeBodySupport DOFs of a "
              "free trim, and subcase ",
-             std::to_string(subcase), " has none; ask the restrained one (DesignResp1.attributeB 1)"}));
+             std::to_string(subcase), " has none; ask the restrained one (DesignRespStructural.attributeB 1)"}));
     const std::array<double, 6>& coefficients = m_isRestrained ? row->elasticRestrained : row->elasticUnrestrained;
     values.items.push_back({subcase, variable, m_stabilityComponent, m_isRestrained ? 1 : 0});
     values.values.push_back(coefficients[static_cast<std::size_t>(m_stabilityComponent - 1)]);
 }
 
-void DesignResp1Response::resolveEigen(std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveEigen(std::vector<base::Diagnostic>& problems)
 {
     const ResponseType type = m_definition.type;
     if (!m_definition.attributeA || *m_definition.attributeA < 1)
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
-                    base::concatenate({"expected the mode number in DesignResp1.attributeA of ", responseTypeName(type),
-                                       " (an integer of at least 1), found ",
+                    base::concatenate({"expected the mode number in DesignRespStructural.attributeA of ",
+                                       responseTypeName(type), " (an integer of at least 1), found ",
                                        m_definition.attributeA ? std::to_string(*m_definition.attributeA) : "blank"})));
     if (m_definition.attributeB)
     {
@@ -452,28 +460,29 @@ void DesignResp1Response::resolveEigen(std::vector<base::Diagnostic>& problems)
         if (code != EIGEN_APPROXIMATION_DIRECT && code != EIGEN_APPROXIMATION_INVERSE)
             problems.push_back(problem(
                 design_code::INVALID_RESPONSE, m_definition, "attributeB",
-                base::concatenate({"expected DesignResp1.attributeB of ", responseTypeName(type),
+                base::concatenate({"expected DesignRespStructural.attributeB of ", responseTypeName(type),
                                    " blank, 1 (direct linearisation) or 2 (inverse), the approximation code, found ",
                                    std::to_string(code)})));
     }
-    // DesignResp1: the ownerKind of Eigenvalue and Frequency may name the source of the mode, Structure (the default)
-    // or Fluid.
+    // DesignRespStructural: the ownerKind of Eigenvalue and Frequency may name the source of the mode, Structure (the
+    // default) or Fluid.
     const std::string& source = m_definition.propertyType;
     if (!source.empty() && !(isModalType(type) && source == "Structure"))
         problems.push_back(
             problem(design_code::UNSUPPORTED_RESPONSE, m_definition, "ownerKind",
-                    base::concatenate({"expected DesignResp1.ownerKind of ", responseTypeName(type),
+                    base::concatenate({"expected DesignRespStructural.ownerKind of ", responseTypeName(type),
                                        isModalType(type) ? " blank or Structure (O_o_Solver has no fluid)" : " blank",
                                        ", found ", source})));
     if (!m_definition.targets.empty() || !m_definition.componentName.empty() || !m_definition.plies.empty())
-        problems.push_back(
-            problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
-                    base::concatenate(
-                        {"expected no DesignResp1.attributes for ", responseTypeName(type),
-                         " (one item per subcase: the root of the mode of DesignResp1.attributeA), found some"})));
+        problems.push_back(problem(
+            design_code::INVALID_RESPONSE, m_definition, "attribute1",
+            base::concatenate(
+                {"expected no DesignRespStructural.attributes for ", responseTypeName(type),
+                 " (one item per subcase: the root of the mode of DesignRespStructural.attributeA), found some"})));
 }
 
-void DesignResp1Response::eigenValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const
+void DesignRespStructuralResponse::eigenValues(std::int32_t subcase, ResponseContext& context,
+                                               ResponseValues& values) const
 {
     const ResponseType type = m_definition.type;
     const char* analysis = type == ResponseType::BucklingFactor ? "buckling" : "modes";
@@ -482,9 +491,9 @@ void DesignResp1Response::eigenValues(std::int32_t subcase, ResponseContext& con
                                     { return candidate->subcase == subcase && candidate->analysis == analysis; });
     if (table == context.eigenvalueTables.end())
         throw base::OptimisationError(base::concatenate(
-            {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, ", ", responseTypeName(type),
-             "): expected the eigenvalues of subcase ", std::to_string(subcase), ", which is not a ",
-             type == ResponseType::BucklingFactor ? "Buckling" : "NormalModes",
+            {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
+             responseTypeName(type), "): expected the eigenvalues of subcase ", std::to_string(subcase),
+             ", which is not a ", type == ResponseType::BucklingFactor ? "Buckling" : "NormalModes",
              " subcase of the analysis; select the subcases of its analysis (SubcaseDesignConstrSelection, "
              "subcases=)"}));
     const std::int32_t asked = m_definition.attributeA.value_or(1);
@@ -495,7 +504,7 @@ void DesignResp1Response::eigenValues(std::int32_t subcase, ResponseContext& con
     const std::vector<output::EigenvalueRow>& rows = (*table)->rows;
     if (mode < 1 || static_cast<std::size_t>(mode) > rows.size())
         throw base::OptimisationError(
-            base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
+            base::concatenate({"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
                                responseTypeName(type), "): mode ", std::to_string(mode), " of subcase ",
                                std::to_string(subcase), " is not among the ", std::to_string(rows.size()),
                                " roots the analysis found; ask the method of the subcase (LanczosEigenMethod "
@@ -506,14 +515,14 @@ void DesignResp1Response::eigenValues(std::int32_t subcase, ResponseContext& con
     values.values.push_back(type == ResponseType::Frequency ? row.cycles : row.eigenvalue);
 }
 
-void DesignResp1Response::resolveZones(std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveZones(std::vector<base::Diagnostic>& problems)
 {
     if (m_definition.attributeA || !m_definition.targets.empty() || !m_definition.propertyType.empty())
-        problems.push_back(
-            problem(design_code::INVALID_RESPONSE, m_definition, "attributes",
-                    base::concatenate({"expected no item code, DesignResp1.ownerKind nor DesignResp1.attributes for ",
-                                       responseTypeName(m_definition.type),
-                                       " (the contours of its zones give its items), found some"})));
+        problems.push_back(problem(
+            design_code::INVALID_RESPONSE, m_definition, "attributes",
+            base::concatenate(
+                {"expected no item code, DesignRespStructural.ownerKind nor DesignRespStructural.attributes for ",
+                 responseTypeName(m_definition.type), " (the contours of its zones give its items), found some"})));
     if (m_definition.zones.empty())
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "zone",
                                    base::concatenate({"expected the zones of ", responseTypeName(m_definition.type),
@@ -531,7 +540,8 @@ void DesignResp1Response::resolveZones(std::vector<base::Diagnostic>& problems)
         m_zoneComponent = static_cast<std::int32_t>(found - output::ZONE_COMPONENTS.begin()) + 1;
 }
 
-void DesignResp1Response::zoneValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const
+void DesignRespStructuralResponse::zoneValues(std::int32_t subcase, ResponseContext& context,
+                                              ResponseValues& values) const
 {
     const bool isForce = m_definition.type == ResponseType::ContourForce;
     for (const std::int32_t zone : m_definition.zones)
@@ -540,7 +550,7 @@ void DesignResp1Response::zoneValues(std::int32_t subcase, ResponseContext& cont
                                         [&](const output::ZoneTable& candidate) { return candidate.id == zone; });
         if (table == context.zones.end() || !table->hasValues)
             throw base::OptimisationError(base::concatenate(
-                {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
+                {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label, ", ",
                  responseTypeName(m_definition.type), "): expected the contour data of zone ", std::to_string(zone),
                  " in the analysis (DesignProblem::evaluateStatics computes them), found none; evaluate the response "
                  "on an analysis of the design problem that declares the zone"}));
@@ -548,7 +558,7 @@ void DesignResp1Response::zoneValues(std::int32_t subcase, ResponseContext& cont
                                                      table->cases.begin());
         if (column == table->cases.size())
             throw base::OptimisationError(base::concatenate(
-                {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
+                {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
                  "): the analysis did not solve subcase ", std::to_string(subcase), " for zone ", std::to_string(zone),
                  "; analyse every subcase the response reads (DesignProblem(subcases=...))"}));
         const std::size_t rows = table->contourDofCount();
@@ -563,15 +573,17 @@ void DesignResp1Response::zoneValues(std::int32_t subcase, ResponseContext& cont
     }
 }
 
-void DesignResp1Response::resolveSections(const input::ModelSnapshot& snapshot, std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveSections(const input::ModelSnapshot& snapshot,
+                                                   std::vector<base::Diagnostic>& problems)
 {
     const bool isSection = m_definition.type == ResponseType::SectionLoad;
     const char* what = isSection ? "section" : "cut";
     if (m_definition.attributeA || !m_definition.targets.empty() || !m_definition.propertyType.empty())
         problems.push_back(problem(
             design_code::INVALID_RESPONSE, m_definition, "attributes",
-            base::concatenate({"expected no item code, DesignResp1.ownerKind nor DesignResp1.attributes for ",
-                               responseTypeName(m_definition.type), " (its ", what, "s give its items), found some"})));
+            base::concatenate(
+                {"expected no item code, DesignRespStructural.ownerKind nor DesignRespStructural.attributes for ",
+                 responseTypeName(m_definition.type), " (its ", what, "s give its items), found some"})));
     if ((isSection ? m_definition.sections.size() : m_definition.cuts.size()) == 0 ||
         !(isSection ? m_definition.cuts.empty() : m_definition.sections.empty()))
     {
@@ -632,14 +644,15 @@ void DesignResp1Response::resolveSections(const input::ModelSnapshot& snapshot, 
             problem(design_code::INVALID_RESPONSE, m_definition, isSection ? "sections" : "cuts", diagnostic.message));
 }
 
-void DesignResp1Response::sectionValues(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const
+void DesignRespStructuralResponse::sectionValues(std::int32_t subcase, ResponseContext& context,
+                                                 ResponseValues& values) const
 {
     const bool isSection = m_definition.type == ResponseType::SectionLoad;
     const output::SectionLoadTable* table = isSection ? context.sectionLoads : context.cutLoads;
     const auto refuse = [&](const std::string& what)
     {
         // The remedy given by each caller, in `what`.
-        throw base::OptimisationError(base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (",
+        throw base::OptimisationError(base::concatenate({"DesignRespStructural ", std::to_string(m_definition.id), " (",
                                                          m_definition.label, ", ", responseTypeName(m_definition.type),
                                                          ") in subcase ", std::to_string(subcase), ": ", what}));
     };
@@ -669,8 +682,8 @@ void DesignResp1Response::sectionValues(std::int32_t subcase, ResponseContext& c
     }
 }
 
-void DesignResp1Response::resolvePointTargets(const input::ModelSnapshot& snapshot,
-                                              std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolvePointTargets(const input::ModelSnapshot& snapshot,
+                                                       std::vector<base::Diagnostic>& problems)
 {
     const bool isDeflection = m_definition.type == ResponseType::DeflectionToThickness;
     // The candidates: the corners of the shells (deflection over thickness), every grid point (rotation).
@@ -708,8 +721,8 @@ void DesignResp1Response::resolvePointTargets(const input::ModelSnapshot& snapsh
     }
 }
 
-void DesignResp1Response::resolveGridTargets(const input::ModelSnapshot& snapshot,
-                                             std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveGridTargets(const input::ModelSnapshot& snapshot,
+                                                      std::vector<base::Diagnostic>& problems)
 {
     const std::int32_t digits = m_definition.attributeA.value_or(0);
     std::set<std::int32_t> seen;
@@ -732,7 +745,7 @@ void DesignResp1Response::resolveGridTargets(const input::ModelSnapshot& snapsho
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
                     base::concatenate({"expected the grid points of ", responseTypeName(m_definition.type),
-                                       " in DesignResp1.attributes, found none"})));
+                                       " in DesignRespStructural.attributes, found none"})));
     const std::span<const std::int32_t> ids = snapshot.nodes().ids();
     const std::unordered_set<std::int32_t> grids(ids.begin(), ids.end());
     for (const std::int32_t grid : m_definition.targets)
@@ -748,7 +761,8 @@ void DesignResp1Response::resolveGridTargets(const input::ModelSnapshot& snapsho
     }
 }
 
-void DesignResp1Response::resolveMassTargets(const ElementCatalog& catalog, std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveMassTargets(const ElementCatalog& catalog,
+                                                      std::vector<base::Diagnostic>& problems)
 {
     if (m_definition.targets.empty())
         return;
@@ -756,8 +770,8 @@ void DesignResp1Response::resolveMassTargets(const ElementCatalog& catalog, std:
     {
         problems.push_back(
             problem(design_code::INVALID_RESPONSE, m_definition, "ownerKind",
-                    "expected the property card of the DesignResp1.attributes of FRMASS in "
-                    "DesignResp1.ownerKind, "
+                    "expected the property card of the DesignRespStructural.attributes of FRMASS in "
+                    "DesignRespStructural.ownerKind, "
                     "found " +
                         (m_definition.propertyType.empty() ? std::string("blank") : m_definition.propertyType)));
         return;
@@ -785,33 +799,35 @@ void DesignResp1Response::resolveMassTargets(const ElementCatalog& catalog, std:
     m_massElements = std::make_shared<const std::vector<std::int32_t>>(std::move(selected));
 }
 
-void DesignResp1Response::resolveElementTargets(const ElementCatalog& catalog, std::vector<base::Diagnostic>& problems)
+void DesignRespStructuralResponse::resolveElementTargets(const ElementCatalog& catalog,
+                                                         std::vector<base::Diagnostic>& problems)
 {
     const ResponseType type = m_definition.type;
     const bool usesName = !m_definition.componentName.empty();
     if (!usesName && !m_definition.attributeA)
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attributeA",
                                    base::concatenate({"expected the item code of ", responseTypeName(type),
-                                                      " in DesignResp1.attributeA, found it blank"})));
+                                                      " in DesignRespStructural.attributeA, found it blank"})));
     // An owner kind that is neither Elements nor a property card of the model: said as such, rather than as
     // attributes the model does not have (the reader resolves no attribute of an owner kind it does not know).
     const bool isUnknownOwner = !m_definition.propertyType.empty() && m_definition.propertyType != ELEMENTS_OWNER &&
                                 catalog.snapshot().findPropertyTable(m_definition.propertyType) == nullptr;
     if (isUnknownOwner)
-        problems.push_back(
-            problem(design_code::INVALID_RESPONSE, m_definition, "ownerKind",
-                    base::concatenate({"expected DesignResp1.ownerKind = Elements (the attributes are element IDs) or "
-                                       "a property card of the model (ShellProp, CompProp, RodProp...) for ",
-                                       responseTypeName(type), ", found ", m_definition.propertyType,
-                                       "; correct the owner kind"})));
+        problems.push_back(problem(
+            design_code::INVALID_RESPONSE, m_definition, "ownerKind",
+            base::concatenate({"expected DesignRespStructural.ownerKind = Elements (the attributes are element IDs) or "
+                               "a property card of the model (ShellProp, CompProp, RodProp...) for ",
+                               responseTypeName(type), ", found ", m_definition.propertyType,
+                               "; correct the owner kind"})));
     else if (m_definition.targets.empty())
         problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "attribute1",
                                    base::concatenate({"expected the elements or properties of ", responseTypeName(type),
-                                                      " in DesignResp1.attributes, found none"})));
+                                                      " in DesignRespStructural.attributes, found none"})));
     if (m_definition.propertyType.empty())
-        problems.push_back(problem(design_code::INVALID_RESPONSE, m_definition, "ownerKind",
-                                   "expected DesignResp1.ownerKind = Elements or a property card for an element "
-                                   "response, found it blank"));
+        problems.push_back(
+            problem(design_code::INVALID_RESPONSE, m_definition, "ownerKind",
+                    "expected DesignRespStructural.ownerKind = Elements or a property card for an element "
+                    "response, found it blank"));
     if (isComposite(type))
     {
         // ATTB, the lamina: a ply number, an integer of at least 1 (isIntegerWithin: no conversion before the test).
@@ -821,13 +837,13 @@ void DesignResp1Response::resolveElementTargets(const ElementCatalog& catalog, s
         else if (isIntegerWithin(lamina, 1, std::numeric_limits<std::int32_t>::max()))
             m_plies.push_back(static_cast<std::int32_t>(lamina));
         else
-            problems.push_back(
-                problem(design_code::INVALID_RESPONSE, m_definition, "attributeB",
-                        base::concatenate({"expected the lamina of ", responseTypeName(type),
-                                           " in DesignResp1.attributeB as an integer of at least 1 (the number of a "
-                                           "ply of the laminate), found ",
-                                           std::to_string(lamina),
-                                           "; give the number of one ply, or several with the plies selector"})));
+            problems.push_back(problem(
+                design_code::INVALID_RESPONSE, m_definition, "attributeB",
+                base::concatenate({"expected the lamina of ", responseTypeName(type),
+                                   " in DesignRespStructural.attributeB as an integer of at least 1 (the number of a "
+                                   "ply of the laminate), found ",
+                                   std::to_string(lamina),
+                                   "; give the number of one ply, or several with the plies selector"})));
     }
     // The elements, in the order of the ATTi (the elements of a property in increasing ID).
     std::vector<const ElementEntry*> selected;
@@ -859,12 +875,12 @@ void DesignResp1Response::resolveElementTargets(const ElementCatalog& catalog, s
         const std::vector<const ElementEntry*> elements = catalog.elementsOfProperty(m_definition.propertyType, target);
         // A property no element references would give no item, and a constraint on it would constrain nothing.
         if (elements.empty())
-            problems.push_back(
-                problem(design_code::MISSING_RESPONSE_TARGET, m_definition, "attributes",
-                        base::concatenate({"expected the elements of ", m_definition.propertyType, " ",
-                                           std::to_string(target), " for ", responseTypeName(type),
-                                           ", found no element that references this property; name a property the "
-                                           "elements of the model use, or remove it from DesignResp1.attributes"})));
+            problems.push_back(problem(
+                design_code::MISSING_RESPONSE_TARGET, m_definition, "attributes",
+                base::concatenate({"expected the elements of ", m_definition.propertyType, " ", std::to_string(target),
+                                   " for ", responseTypeName(type),
+                                   ", found no element that references this property; name a property the "
+                                   "elements of the model use, or remove it from DesignRespStructural.attributes"})));
         selected.insert(selected.end(), elements.begin(), elements.end());
     }
     const elements::ElementRegistry registry = elements::ElementRegistry::forModel(catalog.snapshot());
@@ -927,7 +943,7 @@ void DesignResp1Response::resolveElementTargets(const ElementCatalog& catalog, s
     }
 }
 
-void DesignResp1Response::addRequiredOutputs(
+void DesignRespStructuralResponse::addRequiredOutputs(
     std::array<output::OutputRequestPlan, output::OUTPUT_KIND_COUNT>& outputs) const
 {
     const ResponseType type = m_definition.type;
@@ -950,7 +966,7 @@ void DesignResp1Response::addRequiredOutputs(
         addMembers(outputs[static_cast<std::size_t>(output::OutputKind::Stress)], ids); // the ply stresses
 }
 
-ElementFilter DesignResp1Response::massFilter() const
+ElementFilter DesignRespStructuralResponse::massFilter() const
 {
     // The elements of the properties (resolveMassTargets), shared by the copies of the filter: a search by element ID
     // in the sorted list. The card and the property ID a filter receives are the element's, and a property ID alone
@@ -961,7 +977,7 @@ ElementFilter DesignResp1Response::massFilter() const
     return [](std::string_view card, std::int32_t, std::int32_t) { return !MassProperties::isConcentratedMass(card); };
 }
 
-base::Vec3 DesignResp1Response::weightReference(const input::ModelSnapshot& snapshot)
+base::Vec3 DesignRespStructuralResponse::weightReference(const input::ModelSnapshot& snapshot)
 {
     // The reference point of WEIGHT: the grid point of PARAM WeightReferenceNode, the origin when it is not a grid
     // point.
@@ -983,20 +999,22 @@ base::Vec3 DesignResp1Response::weightReference(const input::ModelSnapshot& snap
     return reference;
 }
 
-double DesignResp1Response::massOfSelection(const input::ModelSnapshot& snapshot, ResponseContext& context) const
+double DesignRespStructuralResponse::massOfSelection(const input::ModelSnapshot& snapshot,
+                                                     ResponseContext& context) const
 {
     return MassProperties::rigidBodyMass(snapshot, {0.0, 0.0, 0.0}, context.massFormulation, massFilter(),
                                          *context.budget)(0, 0);
 }
 
-double DesignResp1Response::elementItem(const ElementTarget& target, std::int32_t code, const ItemLocation& location,
-                                         std::int32_t lamina, std::int32_t subcase, ResponseContext& context,
-                                         std::int32_t mode) const
+double DesignRespStructuralResponse::elementItem(const ElementTarget& target, std::int32_t code,
+                                                 const ItemLocation& location, std::int32_t lamina,
+                                                 std::int32_t subcase, ResponseContext& context,
+                                                 std::int32_t mode) const
 {
     const auto missing = [&](const std::string& what)
     {
         throw base::OptimisationError(
-            base::concatenate({"DesignResp1 ",
+            base::concatenate({"DesignRespStructural ",
                                std::to_string(m_definition.id),
                                " (",
                                m_definition.label,
@@ -1067,12 +1085,12 @@ double DesignResp1Response::elementItem(const ElementTarget& target, std::int32_
                                            {stresses[0], stresses[1], stresses[2]}, *value);
 }
 
-double DesignResp1Response::selfAdjointValue(std::int32_t subcase, ResponseContext& context) const
+double DesignRespStructuralResponse::selfAdjointValue(std::int32_t subcase, ResponseContext& context) const
 {
     const auto refuse = [&](const std::string& what)
     {
         // The remedy given by each caller, in `what`.
-        throw base::OptimisationError(base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (",
+        throw base::OptimisationError(base::concatenate({"DesignRespStructural ", std::to_string(m_definition.id), " (",
                                                          m_definition.label, ", ", responseTypeName(m_definition.type),
                                                          ") in subcase ", std::to_string(subcase), ": ", what}));
     };
@@ -1105,7 +1123,7 @@ double DesignResp1Response::selfAdjointValue(std::int32_t subcase, ResponseConte
     return compliance / magnitude;
 }
 
-double DesignResp1Response::pointValue(std::int32_t grid, std::int32_t subcase, ResponseContext& context) const
+double DesignRespStructuralResponse::pointValue(std::int32_t grid, std::int32_t subcase, ResponseContext& context) const
 {
     const bool isDeflection = m_definition.type == ResponseType::DeflectionToThickness;
     std::array<double, 3> values{};
@@ -1115,7 +1133,7 @@ double DesignResp1Response::pointValue(std::int32_t grid, std::int32_t subcase, 
         const std::optional<double> value = context.results->nodalValue("displacements", subcase, grid, component);
         if (!value)
             throw base::OptimisationError(
-                base::concatenate({"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
+                base::concatenate({"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
                                    "): expected the displacements of grid point ", std::to_string(grid), " in subcase ",
                                    std::to_string(subcase),
                                    ", found none in the results of the analysis; evaluate the response on an analysis "
@@ -1127,14 +1145,15 @@ double DesignResp1Response::pointValue(std::int32_t grid, std::int32_t subcase, 
     const ShellPointGeometry* point = context.linearityIndicator().findShellPoint(grid);
     if (point == nullptr)
         throw base::OptimisationError(base::concatenate(
-            {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, "): grid point ",
+            {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label, "): grid point ",
              std::to_string(grid),
              " has no shell element of positive area and thickness around it at this design point; its deflection "
              "over thickness is not defined: leave the grid point out of nodes= or give its shells a thickness"}));
     return LinearityIndicator::deflectionRatio(*point, values);
 }
 
-void DesignResp1Response::evaluate(std::int32_t subcase, ResponseContext& context, ResponseValues& values) const
+void DesignRespStructuralResponse::evaluate(std::int32_t subcase, ResponseContext& context,
+                                            ResponseValues& values) const
 {
     const ResponseType type = m_definition.type;
     std::int32_t mode = m_definition.mode.value_or(0);
@@ -1167,13 +1186,13 @@ void DesignResp1Response::evaluate(std::int32_t subcase, ResponseContext& contex
     {
         if (context.initialSnapshot == nullptr)
             throw base::OptimisationError(base::concatenate(
-                {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
+                {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
                  "): FRMASS needs the mass at the initial design, which this evaluation was not given; evaluate it "
                  "through the design problem, which keeps the initial design"}));
         const double initial = massOfSelection(*context.initialSnapshot, context);
         if (initial <= 0.0)
             throw base::OptimisationError(base::concatenate(
-                {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label,
+                {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
                  "): expected a positive mass of the selected elements at the initial design (the denominator of "
                  "FRMASS), found ",
                  std::to_string(initial), "; select elements with a density"}));
@@ -1193,8 +1212,9 @@ void DesignResp1Response::evaluate(std::int32_t subcase, ResponseContext& contex
                 const std::optional<double> value = context.results->nodalValue(kind, subcase, grid, component, mode);
                 if (!value)
                     throw base::OptimisationError(base::concatenate(
-                        {"DesignResp1 ", std::to_string(m_definition.id), " (", m_definition.label, "): expected the ",
-                         kind, " of grid point ", std::to_string(grid), " in subcase ", std::to_string(subcase),
+                        {"DesignRespStructural ", std::to_string(m_definition.id), " (", m_definition.label,
+                         "): expected the ", kind, " of grid point ", std::to_string(grid), " in subcase ",
+                         std::to_string(subcase),
                          ", found none in the results of the analysis; evaluate the response on an analysis of the "
                          "design problem, which recovers the grid points of its responses"}));
                 append({subcase, grid, component, 0, mode}, *value);

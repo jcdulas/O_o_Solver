@@ -17,13 +17,14 @@ namespace
 input::CoordinateFrame rectangularFrame(const input::ModelSnapshot& snapshot, std::int32_t frameId,
                                         const MonitorPoint1Definition& definition, const char* field)
 {
-    const input::CoordinateFrame frame = aero::frameOf(snapshot, frameId, "MonitorIntegratedLoad1");
+    const input::CoordinateFrame frame = aero::frameOf(snapshot, frameId, "MonitorIntegratedLoad");
     if (frame.kind != input::CoordinateFrame::Kind::Rectangular)
-        throw base::SolverError(base::concatenate(
-            {"MonitorIntegratedLoad1 ", definition.name, ": expected a rectangular ", field,
-             " (a RectFrame1 or RectFrame2), found the ", "cylindrical or spherical system ", std::to_string(frameId),
-             "; give the point and the axes in a rectangular "
-             "system"}));
+        throw base::SolverError(
+            base::concatenate({"MonitorIntegratedLoad ", definition.name, ": expected a rectangular ", field,
+                               " (a RectFrameByNodes or RectFrameByPoints), found the ",
+                               "cylindrical or spherical system ", std::to_string(frameId),
+                               "; give the point and the axes in a rectangular "
+                               "system"}));
     return frame;
 }
 
@@ -35,10 +36,10 @@ MonitorPoint1::MonitorPoint1(const MonitorPoint1Definition& definition, const in
     : m_definition(definition), m_dofMap(&dofMap), m_boxes(&boxes)
 {
     const input::CoordinateFrame positionFrame =
-        rectangularFrame(snapshot, definition.positionFrameId, definition, "MonitorIntegratedLoad1.positionFrameId");
+        rectangularFrame(snapshot, definition.positionFrameId, definition, "MonitorIntegratedLoad.positionFrameId");
     m_point = positionFrame.origin + positionFrame.axes * definition.pointInPositionFrame;
     m_cdAxes = rectangularFrame(snapshot, definition.displacementFrameId, definition,
-                                "MonitorIntegratedLoad1.displacementFrameId")
+                                "MonitorIntegratedLoad.displacementFrameId")
                    .axes;
     m_aeroAxes = reference.aeroFrame.axes;
     m_aeroOrigin = reference.aeroFrame.origin;
@@ -56,9 +57,9 @@ MonitorPoint1::MonitorPoint1(const MonitorPoint1Definition& definition, const in
             const std::optional<std::size_t> box = boxes.find(id);
             if (!box)
                 throw base::SolverError(base::concatenate(
-                    {"MonitorIntegratedLoad1 ", definition.name, ": its component ", definition.component,
+                    {"MonitorIntegratedLoad ", definition.name, ": its component ", definition.component,
                      " names the box ", std::to_string(id),
-                     ", which no AeroLiftingPanel1 of the model has; correct the AeroBoxList or CAERO list of "
+                     ", which no AeroLiftingPanel of the model has; correct the AeroBoxList or CAERO list of "
                      "the AeroComponent"}));
             m_boxIndices.push_back(*box);
         }
@@ -68,12 +69,12 @@ MonitorPoint1::MonitorPoint1(const MonitorPoint1Definition& definition, const in
             throw base::SolverError(
                 base::concatenate({"AeroControlSurfaceNodes of the control surface ", definition.name, ": its list ",
                                    definition.component, " names the grid point ", std::to_string(id),
-                                   ", which the model does not have; correct the IdListSet1 of the card"}));
+                                   ", which the model does not have; correct the IdList of the card"}));
         else
             throw base::SolverError(
-                base::concatenate({"MonitorIntegratedLoad1 ", definition.name, ": its component ", definition.component,
+                base::concatenate({"MonitorIntegratedLoad ", definition.name, ": its component ", definition.component,
                                    " names the grid point ", std::to_string(id),
-                                   ", which the model does not have; correct the IdListSet1 of the AeroComponent"}));
+                                   ", which the model does not have; correct the IdList of the AeroComponent"}));
     }
 }
 

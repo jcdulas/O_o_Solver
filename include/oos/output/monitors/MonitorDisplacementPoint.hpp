@@ -18,7 +18,7 @@ namespace oos::output
 {
 
 // A MonitorDisplacement as O_o_Model gives it (aeroMonitorPointsTable, kind "displacement"): its component resolved
-// to grid points or to boxes as for a MonitorIntegratedLoad1.
+// to grid points or to boxes as for a MonitorIntegratedLoad.
 struct MonitorDisplacementDefinition
 {
     static constexpr std::int32_t DEFAULT_SAMPLED_COMPONENTS = 123;

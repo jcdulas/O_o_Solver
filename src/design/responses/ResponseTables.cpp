@@ -20,8 +20,8 @@ namespace
 
 using namespace table_columns;
 
-// The DesignResp1 types of other analyses, refused with the version that brings them (none is planned for the types
-// left).
+// The DesignRespStructural types of other analyses, refused with the version that brings them (none is planned for the
+// types left).
 std::string laterStepOf(const std::string& /*rtype*/)
 {
     return "no planned version";
@@ -82,10 +82,10 @@ base::TableContract designResponsesContract()
 namespace
 {
 
-// The built-in function of a DesignResp2 (its `function`, `method`, `constant1` and `constant2` fields): the method
-// Minimum is the smooth minimum of a KreisselmeierSteinhauser function, constant 1 its parameter or the exponent of a
-// PNorm, constant 2 the scale of a KreisselmeierSteinhauser function; a null constant takes the function's default.
-// The functions of the format that are an optimisation method of their own (the minimisation of the largest
+// The built-in function of a DesignRespCombined (its `function`, `method`, `constant1` and `constant2` fields): the
+// method Minimum is the smooth minimum of a KreisselmeierSteinhauser function, constant 1 its parameter or the exponent
+// of a PNorm, constant 2 the scale of a KreisselmeierSteinhauser function; a null constant takes the function's
+// default. The functions of the format that are an optimisation method of their own (the minimisation of the largest
 // response, the matching of responses) are refused by name.
 AggregateDefinition aggregateOf(std::int32_t id, const std::string& function, const std::string& method,
                                 std::optional<double> constant1, std::optional<double> constant2)
@@ -93,13 +93,13 @@ AggregateDefinition aggregateOf(std::int32_t id, const std::string& function, co
     const std::optional<AggregateKind> kind = findAggregateKind(function);
     if (!kind)
         throw base::UnsupportedCardError(base::concatenate(
-            {"DesignResp2 ", std::to_string(id), ": DesignResp2.function = ", function,
+            {"DesignRespCombined ", std::to_string(id), ": DesignRespCombined.function = ", function,
              " is not supported; give Sum, Average, SumOfSquares, RootSumSquare, Maximum, Minimum, "
              "KreisselmeierSteinhauser or PNorm, or write the function as a DesignEquation and give its "
-             "DesignResp2.equationId"}));
+             "DesignRespCombined.equationId"}));
     if (!method.empty() && method != "Maximum" && method != "Minimum")
         throw base::UnsupportedCardError(
-            base::concatenate({"DesignResp2 ", std::to_string(id), ": DesignResp2.methodName = ", method,
+            base::concatenate({"DesignRespCombined ", std::to_string(id), ": DesignRespCombined.methodName = ", method,
                                " is not supported; give Minimum or Maximum (the smooth minimum or maximum of "
                                "KreisselmeierSteinhauser), or leave it blank"}));
     AggregateDefinition definition;
@@ -142,25 +142,28 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
     {
         const std::int32_t id = ids[static_cast<std::size_t>(row)];
         const std::string type = types[row];
-        // The card type (DesignResp1, DesignResp2, DesignResp3); without it, the response type says it.
+        // The card type (DesignRespStructural, DesignRespCombined, DesignRespUserRoutine); without it, the response
+        // type says it.
         std::string card = cards[row];
         if (card.empty())
-            card = type == "DesignResp2" || type == "DesignResp3" ? type : std::string("DesignResp1");
-        if (card == "DesignResp1")
+            card = type == "DesignRespCombined" || type == "DesignRespUserRoutine"
+                       ? type
+                       : std::string("DesignRespStructural");
+        if (card == "DesignRespStructural")
         {
             const std::optional<ResponseType> found = findResponseType(type);
             if (!found)
-                throw base::UnsupportedCardError(
-                    base::concatenate({"DesignResp1 ", std::to_string(id), ": DesignResp1.responseKind ", type,
-                                       " is not a response type of this version; it comes with ", laterStepOf(type),
-                                       "; remove the response or replace it by a supported "
-                                       "response type"}));
+                throw base::UnsupportedCardError(base::concatenate(
+                    {"DesignRespStructural ", std::to_string(id), ": DesignRespStructural.responseKind ", type,
+                     " is not a response type of this version; it comes with ", laterStepOf(type),
+                     "; remove the response or replace it by a supported "
+                     "response type"}));
             if (isExtensionType(*found))
                 throw base::UnsupportedCardError(base::concatenate(
-                    {"DesignResp1 ", std::to_string(id), ": DesignResp1.responseKind ", type,
+                    {"DesignRespStructural ", std::to_string(id), ": DesignRespStructural.responseKind ", type,
                      " is not a response type of the input format; it is a response kind of O_o_Solver's optimisation "
                      "aids: declare it with DesignProblem.add_response(kind=...)"}));
-            DesignResp1Definition definition;
+            DesignRespStructuralDefinition definition;
             definition.id = id;
             definition.label = labels[row];
             definition.type = *found;
@@ -169,18 +172,20 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
             definition.attributeA = numericAttribute<std::int32_t>(responses, "attributeA", row);
             definition.attributeB = numericAttribute<double>(responses, "attributeB", row);
             definition.targets = targets[row];
-            parts.designResp1.push_back(std::move(definition));
+            parts.designRespStructural.push_back(std::move(definition));
             continue;
         }
-        if (card != "DesignResp2" && card != "DesignResp3")
-            refuseRow(responses, row,
-                      "expected a responseCard DesignResp1, DesignResp2 or DesignResp3, found '" + card + "'");
+        if (card != "DesignRespCombined" && card != "DesignRespUserRoutine")
+            refuseRow(
+                responses, row,
+                "expected a responseCard DesignRespStructural, DesignRespCombined or DesignRespUserRoutine, found '" +
+                    card + "'");
         EquationResponseDefinition definition;
         definition.id = id;
         definition.label = labels[row];
         definition.card = card;
         definition.region = regions[row];
-        if (card == "DesignResp2")
+        if (card == "DesignRespCombined")
         {
             if (!functions[row].empty())
             {
@@ -191,7 +196,7 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
             {
                 if (!equations[row])
                     refuseRow(responses, row,
-                              "expected the equation_id of DesignResp2 " + std::to_string(id) + ", found null");
+                              "expected the equation_id of DesignRespCombined " + std::to_string(id) + ", found null");
                 definition.form = EquationForm::Expression;
                 definition.equationId = *equations[row];
             }
@@ -218,23 +223,26 @@ ResponseParts readResponseTables(const base::ContractReader& responses, const ba
     {
         const auto r = static_cast<std::size_t>(row);
         const std::string kindName = kinds[row];
-        // The ATTi of a DesignResp1 are rows of kind "attribute" (O_o_Model contract 39); the solver reads what a
-        // DesignResp1 measures from the targets of designResponsesTable.
+        // The ATTi of a DesignRespStructural are rows of kind "attribute" (O_o_Model contract 39); the solver reads
+        // what a DesignRespStructural measures from the targets of designResponsesTable.
         if (kindName == "attribute")
             continue;
         const auto owner = equationOf.find(owners[r]);
         if (owner == equationOf.end())
             refuseRow(*arguments, row,
-                      "expected the response_id of a DesignResp2 or DesignResp3 of designResponsesTable, found " +
+                      "expected the response_id of a DesignRespCombined or DesignRespUserRoutine of "
+                      "designResponsesTable, found " +
                           std::to_string(owners[r]));
-        if (kindName == "DesignLoadRelation1")
-            throw base::UnsupportedCardError(base::concatenate(
-                {parts.equations[owner->second].card, " ", std::to_string(owners[r]),
-                 ": DesignLoadRelation1 arguments are not supported (DesignLoadRelation1 relates loads, which are not "
-                 "designed); remove them from the equation"}));
+        if (kindName == "DesignLoadRelationLinear")
+            throw base::UnsupportedCardError(
+                base::concatenate({parts.equations[owner->second].card, " ", std::to_string(owners[r]),
+                                   ": DesignLoadRelationLinear arguments are not supported (DesignLoadRelationLinear "
+                                   "relates loads, which are not "
+                                   "designed); remove them from the equation"}));
         const std::optional<ArgumentKind> kind = findArgumentKind(kindName);
         if (!kind)
-            refuseRow(*arguments, row, "expected an argument kind DesignVar ... DesignResp2, found '" + kindName + "'");
+            refuseRow(*arguments, row,
+                      "expected an argument kind DesignVar ... DesignRespCombined, found '" + kindName + "'");
         ResponseArgument argument;
         argument.kind = *kind;
         argument.id = argumentIds[row].value_or(0);

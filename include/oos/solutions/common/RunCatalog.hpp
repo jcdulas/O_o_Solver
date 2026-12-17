@@ -28,12 +28,12 @@ enum class AnalysisKind : std::uint8_t
 // cards of the registry with their field rules (ElementRegistry::addSupportTo, which input cannot call itself, being
 // below elements), and the constraint and load cards the assembly applies: SinglePointConstr, SinglePointConstrList,
 // EnforcedMotionConstr (singlePointConstrTable, SinglePointConstrUnion expanded), GRID.PS (the permanent constraints),
-// MPC (multiPointConstrTable, MultiPointConstrUnion expanded), PointForceLoad, PointForceLoad1, PointForceLoad2,
-// PointMomentLoad, PointMomentLoad1, PointMomentLoad2, ScalarPointLoad, GravityLoad (loadsTable, LOAD expanded), ACCEL,
-// AccelNodeLoad, RotationalForceLoad (inertialLoadsTable), PointsPressureLoad, ShellPressureLoad, FacePressureLoad
-// (pressureTable), BeamDistributedLoad (lineLoadsTable), the temperature cards, FreeBodySupport and FreeBodySupportSet
-// (dofSetsTable), and the rigid elements RigidBodyMulti, RigidBodyStar, RigidInterpolation, RigidBar, RigidRod
-// (rigidElementsTable; RigidElimination refuses what it cannot eliminate).
+// MPC (multiPointConstrTable, MultiPointConstrUnion expanded), PointForceLoad, PointForceLoadAlongLine,
+// PointForceLoadNormal, PointMomentLoad, PointMomentLoadAlongLine, PointMomentLoadNormal, ScalarPointLoad, GravityLoad
+// (loadsTable, LOAD expanded), ACCEL, AccelNodeLoad, RotationalForceLoad (inertialLoadsTable), PointsPressureLoad,
+// ShellPressureLoad, FacePressureLoad (pressureTable), BeamDistributedLoad (lineLoadsTable), the temperature cards,
+// FreeBodySupport and FreeBodySupportSet (dofSetsTable), and the rigid elements RigidBodyMulti, RigidBodyStar,
+// RigidInterpolation, RigidBar, RigidRod (rigidElementsTable; RigidElimination refuses what it cannot eliminate).
 [[nodiscard]] input::SupportCatalog staticSupportCatalog(const elements::ElementRegistry& registry);
 
 // Whether a static run ignores the card (the cards with no effect on the analysis are ignored with a warning, never
@@ -54,11 +54,12 @@ enum class AnalysisKind : std::uint8_t
 // analysis has no load). The PARAMs that change nothing in this version (none at present) are listed in
 // SupportReport::ignored as warnings ("ignored-parameter"), whether given in the Bulk Data or in the Case Control.
 //
-// The temperature-dependent materials (IsoMatTemperature, with TableMaterial1 to TableMaterial4) and the selection of
-// a temperature set for the materials (TEMPERATURE(MATERIAL)) are taken when `evaluatesMaterialTemperatures` is true
-// (the run evaluates them first: api::runAnalysis, MaterialTemperatures.hpp) or the snapshot has them evaluated
-// (ModelSnapshot::hasMaterialsAtTemperature), the TableMaterial cards when the model has an IsoMatTemperature card
-// (else they are ignored, as tables no card names); otherwise IsoMatTemperature and the selection are refused.
+// The temperature-dependent materials (IsoMatTemperature, with TableMaterial, TableMaterialShifted, TableMaterialScaled
+// or TableMaterialPolynomial) and the selection of a temperature set for the materials (TEMPERATURE(MATERIAL)) are
+// taken when `evaluatesMaterialTemperatures` is true (the run evaluates them first: api::runAnalysis,
+// MaterialTemperatures.hpp) or the snapshot has them evaluated (ModelSnapshot::hasMaterialsAtTemperature), the
+// TableMaterial cards when the model has an IsoMatTemperature card (else they are ignored, as tables no card names);
+// otherwise IsoMatTemperature and the selection are refused.
 [[nodiscard]] base::SupportReport checkSupport(const input::ModelSnapshot& snapshot,
                                                const elements::ElementRegistry& registry, AnalysisKind analysis,
                                                bool usesAeroTransfer = false,

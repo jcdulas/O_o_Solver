@@ -10,7 +10,7 @@ namespace oos::input
 {
 
 // The rigid elements of the model, expanded by O_o_Model (rigidElementsTable): one row per grid point of each
-// RigidBar, RigidBar1, RigidBodyMulti, RigidBodyStar, RigidInterpolation, RigidRod, RigidTriaPlate... with its role
+// RigidBar, RigidBarFromA, RigidBodyMulti, RigidBodyStar, RigidInterpolation, RigidRod, RigidTriaPlate... with its role
 // ("independent", "dependent", and for a RigidInterpolation the weighted legs), its components as a text of digits,
 // and the RigidInterpolation weight (null for the other cards). The optional column `alpha` is the thermal expansion
 // coefficient of the element (its ALPHA), repeated on each of its rows (null for a card that has none; absent from a

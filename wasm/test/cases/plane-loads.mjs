@@ -102,7 +102,7 @@ function cylinder(card, count, isPressure, angle = 0) {
     bulk.push(`AxisymTractionLoad;2;1;${real(PRESSURE)};;${node(0, 0)};${node(0, rows)};${real(angle)}`);
   return { text: deck(isPressure ? ["StaticLoadSelection;2"] : THERMAL, bulk), inner: node(0, 0), outer: node(columns, 0) };
 }
-for (const [card, count, tolerance] of [["AxisymQuad4", 24, 2e-3], ["AxisymQuad8", 4, 1e-4], ["AxisymTria6", 8, 3e-4]])
+for (const [card, count, tolerance] of [["AxisymQuad4", 24, 2e-3], ["AxisymQuad8", 4, 1e-4], ["AxisymTria6InlineMat", 8, 3e-4]])
   test(`a thick cylinder of ${card} under a pressure and under a temperature`, () => {
     for (const [isPressure, exact] of [[true, lame], [false, hot]]) {
       const { text, inner, outer } = cylinder(card, count, isPressure);

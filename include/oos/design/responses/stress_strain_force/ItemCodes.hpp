@@ -28,11 +28,11 @@ enum class ItemPlace : std::uint8_t
 inline constexpr std::string_view FAILURE_INDEX_COLUMN = "failureIndex";
 inline constexpr std::string_view BOND_FAILURE_INDEX_COLUMN = "bondFailureIndex";
 
-// What one item code of a DesignResp1 reads in the element result tables of the data contract (the tables O_o_Solver
-// makes, output/arrays/ElementResultBuilder and StiffnessRecovery): the table kind, whether it is the composite table
-// of the element ("ShellQuad4Composite", the row of the lamina ATTB), the column by its name in the table (so the order
-// of the table's columns does not matter), the layer of a shell row (1: Z1 or the membrane strains, 2: Z2 or the
-// curvatures; 0: the element has one row per place) and the place.
+// What one item code of a DesignRespStructural reads in the element result tables of the data contract (the tables
+// O_o_Solver makes, output/arrays/ElementResultBuilder and StiffnessRecovery): the table kind, whether it is the
+// composite table of the element ("ShellQuad4Composite", the row of the lamina ATTB), the column by its name in the
+// table (so the order of the table's columns does not matter), the layer of a shell row (1: Z1 or the membrane strains,
+// 2: Z2 or the curvatures; 0: the element has one row per place) and the place.
 struct ItemLocation
 {
     std::string tableKind; // "stress", "strain", "forces", "strainEnergy", "failureIndices"
@@ -81,7 +81,7 @@ struct ItemLocation
 // The FORCE item code of force column `component` of a member of a section of family `family` (output::SectionLoads:
 // the components of its family, a beam's at end A then at end B) on an element of card `card`: the code whose location
 // is that column at the centre, or at end A or B of a beam; 0 when none. A section's rows are then the weighted sums
-// of these items (DesignProblem.to_model()'s DesignResp2, the closed second derivatives of the section loads).
+// of these items (DesignProblem.to_model()'s DesignRespCombined, the closed second derivatives of the section loads).
 [[nodiscard]] std::int32_t sectionForceItemCode(output::SectionFamily family, std::string_view card,
                                                 std::size_t component);
 

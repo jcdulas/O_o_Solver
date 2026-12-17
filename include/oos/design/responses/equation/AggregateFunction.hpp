@@ -13,8 +13,8 @@
 namespace oos::design
 {
 
-// The built-in functions a DesignResp2 may name in the place of a DesignEquation (its `function` field): one value
-// from all its argument values, however many (the variadic functions of a DesignEquation stop at 96 arguments).
+// The built-in functions a DesignRespCombined may name in the place of a DesignEquation (its `function` field): one
+// value from all its argument values, however many (the variadic functions of a DesignEquation stop at 96 arguments).
 // Sum, Average, SumOfSquares, RootSumSquare, Maximum and Minimum are those of the input format; the last two are
 // envelope functions for the constraints of an optimisation, an extension of O_o_Solver:
 //
@@ -52,7 +52,7 @@ inline constexpr double DEFAULT_P_NORM_EXPONENT = 6.0;
 inline constexpr double SMALLEST_P_NORM_EXPONENT = 2.0;
 
 // A built-in function with its settings (the `function`, `methodName`, `constant1` and `constant2` fields of a
-// DesignResp2).
+// DesignRespCombined).
 struct AggregateDefinition
 {
     AggregateKind kind = AggregateKind::Sum;
@@ -99,7 +99,7 @@ private:
 };
 
 // A built-in function as the callable of an equation response: every argument value of an item, in the order of the
-// arguments, is one argument of the function (a DesignResp1 of a thousand items gives a thousand).
+// arguments, is one argument of the function (a DesignRespStructural of a thousand items gives a thousand).
 //
 // Thread-safety: immutable (its calls change nothing). Ownership: a value.
 class AggregateCallable final : public BatchCallable

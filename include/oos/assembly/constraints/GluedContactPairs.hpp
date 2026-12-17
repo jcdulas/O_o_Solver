@@ -47,7 +47,7 @@ struct GluedPair
 // would select), passes. Never guesses a glue from the columns of contract 38.
 void requireGlueContract(const input::ModelSnapshot& snapshot);
 
-// The pairs of contact bodies the BCONTACT of a subcase selects (BCONTACT, ContactTable, ContactTable1, ContactPair),
+// The pairs of contact bodies the BCONTACT of a subcase selects (BCONTACT, ContactTable, ContactPairList, ContactPair),
 // in the order of contactPairsTable, those with an IGLUE of 1 to 4 (or −1 to −4) kept:
 // - IGLUE 0 or blank (touching contact) is an error diagnostic "touching-contact" naming the table and the pair;
 //   another IGLUE an error "invalid-glue-option" (IGLUE is 0 to 4 in magnitude; every nonzero value is the same tie

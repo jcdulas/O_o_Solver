@@ -1,7 +1,7 @@
 #pragma once
 
 #include "oos/base/memory/BudgetedBuffer.hpp"
-#include "oos/design/responses/DesignResp1Response.hpp"
+#include "oos/design/responses/DesignRespStructuralResponse.hpp"
 #include "oos/design/sensitivity/AffectedElements.hpp"
 #include "oos/design/sensitivity/ElementItemFunction.hpp"
 #include "oos/solutions/common/AnalysisModel.hpp"
@@ -15,7 +15,7 @@ namespace oos::design::detail
 
 struct WeightedRecoveredField
 {
-    const DesignResp1Response* response;
+    const DesignRespStructuralResponse* response;
     ResponseItem label;
     double weight;
     double value;

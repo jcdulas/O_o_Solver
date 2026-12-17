@@ -8,7 +8,7 @@ structure, and the deformed structure changes the air loads. O_o_Solver gives th
 - the **stability and control derivatives** of each trim variable, rigid and elastic;
 - the **divergence** dynamic pressures of each subcase that asks for them.
 
-The aerodynamic model is laid on the boxes of the `AeroLiftingPanel1` panels, joined to the structure by splines:
+The aerodynamic model is laid on the boxes of the `AeroLiftingPanel` panels, joined to the structure by splines:
 the doublet lattice at zero frequency below Mach 1, panels of constant pressure [above](#supersonic-flow). This
 page says what the analysis reads, the conventions it follows where the model format leaves a choice, and what it
 gives back.
@@ -122,7 +122,7 @@ surfaces, each divided by its largest allowed deflection (the larger of its two 
 by default), within
 
 - the position limits of the control surfaces (`deflectionLowerLimit`, `deflectionUpperLimit`, or the
-  `TableDynamic1` of `lowerLimitTableId` and `upperLimitTableId` in their place: the limit at the dynamic pressure of
+  `TableDynamic` of `lowerLimitTableId` and `upperLimitTableId` in their place: the limit at the dynamic pressure of
   the subcase, linear between two points of the table and along its first or last two points beyond them; another
   form of table is refused, naming the surface), and
 - their hinge moment limits (`hingeMomentLowerLimit`, `hingeMomentUpperLimit`).
@@ -241,8 +241,8 @@ together; a blank group is the group 0.
 
 ## Slender bodies
 
-An `AeroBody2` is a body along the flow (a fuselage, a tank, a nacelle), cut into slender elements, with the
-half-width of its section at each cut (`AeroBodyProp2`: one value at each end of the elements, so one more than the
+An `AeroBody` is a body along the flow (a fuselage, a tank, a nacelle), cut into slender elements, with the
+half-width of its section at each cut (`AeroBodyProp`: one value at each end of the elements, so one more than the
 elements). Its section is a circle, or an ellipse whose height is the aspect ratio of the property times its width. It
 moves along z, along y or both, as its property says.
 
@@ -258,8 +258,8 @@ moves along z, along y or both, as its property says.
   variables act on them as on the boxes.
 
 - **The effect of the lifting surfaces on it.** The lifting surfaces of its group see the body as its interference
-  tube, a cylinder about its axis cut into interference elements (their number or their list on the `AeroBody2`;
-  their half-width is the width of the `AeroBodyProp2` or the mean of the two values of its list of interference
+  tube, a cylinder about its axis cut into interference elements (their number or their list on the `AeroBody`;
+  their half-width is the width of the `AeroBodyProp` or the mean of the two values of its list of interference
   half-widths at the ends of each element). The section of the tube has the aspect ratio of the body: a circle of
   radius a, or an ellipse of half-width a and half-height b.
   - Each box has an image in the tube. In a circle it is the horseshoe vortex between the images of the two ends of
@@ -273,7 +273,7 @@ moves along z, along y or both, as its property says.
     e(y) = a·(a + b)/(y + √(y² − a² + b²)). A flat body takes more of the lift of its wing than a circular one of the
     same width, a tall body less. The load is put on the slender element at the station of the quarter-chord line.
   - Near the quarter-chord lines the flow is not plane, and the images leave a flow through the tube. Each
-    interference element answers the mean of it, read at the angles of the `AeroBodyProp2` around its mid section
+    interference element answers the mean of it, read at the angles of the `AeroBodyProp` around its mid section
     (the point of the angle θ is at a·cos θ along y and b·sin θ along z from the axis), by the doublets of its
     section, whose strength is solved with the pressures of the boxes. They act on the boxes, and give the body a
     moment and no force: an element of length Δx and strength μ takes the moment −2·q·μ·Δx on its slope (nose up for
@@ -314,7 +314,7 @@ whose images fall near its foci.
 
 ## Supersonic flow
 
-Above Mach 1 each box of an `AeroLiftingPanel1` panel is a panel of constant pressure in the linearised supersonic
+Above Mach 1 each box of an `AeroLiftingPanel` panel is a panel of constant pressure in the linearised supersonic
 flow (B² = M² − 1). The model does not change: the same panels, splines, trim variables, control surfaces, monitor
 points, divergence analysis, design derivatives and results. The Mach number of the `AeroTrim` or of the
 `AeroDivergence` selects the method.
@@ -480,15 +480,15 @@ The splines carry the motion of the structure to the boxes and the loads of the 
 
 | Card | Interpolation |
 | --- | --- |
-| `AeroSurfaceSpline1`, `AeroSurfaceSpline4` | The infinite plate spline (methods `InfinitePlateSpline`, `ThinPlateSpline`) |
-| `AeroSurfaceSpline1`, `AeroSurfaceSpline4`, method `FiniteSurfaceSpline` | The finite plate spline: a plate of `elemCountX` by `elemCountY` elements laid over the points |
-| `AeroSurfaceSpline4`, method `RigidSurfaceSpline` | The radial interpolation: a function of Wendland that vanishes beyond the core radius of the card (`WendlandFunction0`, `WendlandFunction2`) |
-| `AeroBeamSpline2`, `AeroBeamSpline5` | The beam spline |
-| `AeroBeamSpline5`, method `RigidSurfaceSpline` | The radial interpolation along the beam, with the function and the core radius of the card |
-| `AeroSplineEquation3` | One component of one box as a combination of components of grid points |
+| `AeroSurfaceSpline`, `AeroSurfaceSplineBoxList` | The infinite plate spline (methods `InfinitePlateSpline`, `ThinPlateSpline`) |
+| `AeroSurfaceSpline`, `AeroSurfaceSplineBoxList`, method `FiniteSurfaceSpline` | The finite plate spline: a plate of `elemCountX` by `elemCountY` elements laid over the points |
+| `AeroSurfaceSplineBoxList`, method `RigidSurfaceSpline` | The radial interpolation: a function of Wendland that vanishes beyond the core radius of the card (`WendlandFunction0`, `WendlandFunction2`) |
+| `AeroBeamSpline`, `AeroBeamSplineBoxList` | The beam spline |
+| `AeroBeamSplineBoxList`, method `RigidSurfaceSpline` | The radial interpolation along the beam, with the function and the core radius of the card |
+| `AeroSplineEquation` | One component of one box as a combination of components of grid points |
 | `AeroRigidSpline` | The boxes of a list as the rigid body that six components of grid points hold |
 
-An `AeroSplineEquation3` gives the plunge of its box (component 3) or its rotation about its span (component 5); a
+An `AeroSplineEquation` gives the plunge of its box (component 3) or its rotation about its span (component 5); a
 box may have one equation for each, and the components of the grid points are those of their displacement systems.
 The six components of an `AeroRigidSpline` must fix the three translations and the three rotations of a body.
 
@@ -542,7 +542,7 @@ As an example, a rigid wing of chord 1 and span 2 (16 boxes) that pivots at mid-
 diverges at a dynamic pressure of 605.7 at Mach 0, 590.9 at Mach 0.3 and 541.1 at Mach 0.6: the spring divided by
 the pitching moment of a unit angle of attack about the pivot, which grows with the Mach number.
 
-In a design, the `Divergence` response of a `DesignResp1` reads these pressures: `attributeA` the root (1 the lowest,
+In a design, the `Divergence` response of a `DesignRespStructural` reads these pressures: `attributeA` the root (1 the lowest,
 blank 1), `attributeB` the Mach number of the card (blank: each of them, an item each), in the subcases that have a
 divergence analysis, with a trim or alone. A root is an eigenvalue μ = 1/q_D of E·p = μ·D·p, so that along a
 property or material variable
@@ -558,9 +558,9 @@ moves only other grid points changes the stiffness alone and is taken.
 
 A model can ask for the loads of a part of the vehicle at a point:
 
-- a `MonitorIntegratedLoad1` sums the loads of a component, an `AeroComponent` or an `AeroComponentUnion`: the boxes
-  of `AeroBoxList` cards, every box of aerodynamic panels, or the grid points of `IdListSet1` cards;
-- a `MonitorNodeForceSum3` sums, at the grid points of a set, the forces of the elements of another set and the
+- a `MonitorIntegratedLoad` sums the loads of a component, an `AeroComponent` or an `AeroComponentUnion`: the boxes
+  of `AeroBoxList` cards, every box of aerodynamic panels, or the grid points of `IdList` cards;
+- a `MonitorNodeForceSum` sums, at the grid points of a set, the forces of the elements of another set and the
   nodal loads its last field does not exclude: with the letter `S`, for instance, the load a section carries without
   the forces of its supports.
 
@@ -586,7 +586,7 @@ hung on a held point). The structural coefficients of the derivatives (splined, 
 leave them out the same way: a wing clamped at grid points of the spline loses, on the structure, the air the spline
 puts on them. The inertia is zero there already.
 
-A `MonitorNodeForceSum3` gives its loads in the trimmed state (`monitor3Loads`) and per contribution as well, each one
+A `MonitorNodeForceSum` gives its loads in the trimmed state (`monitor3Loads`) and per contribution as well, each one
 the loads of its grid points under that part of the loads alone (one solve each on the structure held at its
 supports: the rigid air, the elastic restrained air, the inertia as a load, the applied loads); its restrained applied
 is the rest of the trimmed state, so that the three add up exactly. Across a cut whose last field is blank, each part
@@ -595,7 +595,7 @@ it gives the trimmed state only, with an information (`trim-free-body-contributi
 
 A `MonitorDisplacement` gives, in each trim subcase, the displacement of a point that follows a component: the rigid
 motion that fits best, in the least-squares sense, the displacements its components (`COMP`, 123 when blank) sample
-at the grid points of its `IdListSet1` cards, or at the boxes of its aerodynamic component. The rotations are weighted
+at the grid points of its `IdList` cards, or at the boxes of its aerodynamic component. The rotations are weighted
 by the square of the mean distance of the points to the monitor point, so that the fit does not depend on the unit of
 length. A box gives two samples of the elastic trimmed state, read through the splines: digit 3 its plunge along its
 normal at its centre, digit 5 its rotation about its spanwise axis (minus its slope); its other digits are ignored.
@@ -618,7 +618,7 @@ behind a wing). The definition of these coefficients has no public reference: th
 
 An `AeroControlSurfaceNodes` names the grid points of the structure of a control surface (`LIST1`, `LIST2` for a
 second hinge line). Each list has a hinge moment monitor point of its own, named after the surface, its component the
-list: the loads of these grid points about the hinge line, as a structural `MonitorIntegratedLoad1` there would give
+list: the loads of these grid points about the hinge line, as a structural `MonitorIntegratedLoad` there would give
 them (the air through the splines, the inertia, the applied loads); the point of the boxes has no inertia. The hinge
 moment of the surface (`hingeMoments`, and what its limits hold) is that of the air on its boxes less that of the
 inertia of these grid points, the mass times the acceleration (as the balance of the monitor points): what turns the
@@ -647,7 +647,7 @@ inertial part are not taken.
 | `supportAccelerations` | | The accelerations of the supported degrees of freedom |
 | `isRedundant`, `limitsReached` | `is_redundant`, `limits_reached` | A redundant trim and the limits it sits on |
 | `positionLimits` | `position_limits` | The position limits of each control surface at the dynamic pressure of the subcase, lower and upper |
-| `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points, per contribution (a `MonitorNodeForceSum3`: `loads` in the trimmed state, `contributions` per contribution where given) |
+| `monitorLoads`, `monitor3Loads` | `monitor_loads`, `monitor3_loads` | The loads of the monitor points, per contribution (a `MonitorNodeForceSum`: `loads` in the trimmed state, `contributions` per contribution where given) |
 | `monitorDisplacements` | `monitor_displacements` | The six displacements of each `MonitorDisplacement` |
 | `chordCoefficients` | `chord_coefficients` | Cn and Cm of each strip of each `MonitorChordNormalCoeffs`, rigid and elastic restrained |
 
@@ -681,11 +681,11 @@ solved for, the one `appliedLoads` gives in a trim). Another analysis reports th
 
 ## What is not supported
 
-- Panels other than `AeroLiftingPanel1` and `AeroBody2` (Mach boxes, strips, piston theory).
+- Panels other than `AeroLiftingPanel` and `AeroBody` (Mach boxes, strips, piston theory).
 - Mach 1.
 - The effect of the lifting surfaces on a body that has no interference elements or no angles for them; a direct
   matrix by the IDs of the interference elements (`DirectMatrixAeroJInterference`).
-- `AeroFiniteSurfaceSpline6`, `AeroFiniteBeamSpline7`, `AeroSplineRelaxation` and `AeroUserSpline`.
+- `AeroFiniteSurfaceSpline`, `AeroFiniteBeamSpline`, `AeroSplineRelaxation` and `AeroUserSpline`.
 - On the condensed path: the force vectors of a trim whose design derivatives are asked for, or beside the
   `EnforcedMotionConstr` of its load set.
 - In a design: the derivatives of a redundant trim; along a shape, those of a free trim, of a trim with applied or

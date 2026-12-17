@@ -13,17 +13,17 @@ the folders in that order, which is the order in which the pieces depend on one 
 
 - `AeroReference`: the AeroStaticParams (ACSID, RCSID, REFC, REFB, REFS, SYMXZ, SYMXY) read from O_o_Model's
   `aeroReferenceTable`, with the frames of ACSID and RCSID from `coordsTable`.
-- `AeroBodies`: the slender bodies (AeroBody2, AeroBodyProp2): axis, slender elements, half-widths, directions of
+- `AeroBodies`: the slender bodies (AeroBody, AeroBodyProp): axis, slender elements, half-widths, directions of
   motion, and the interference tube (its elements, their radius and their angles). `AeroBoxes` gives each of their
   degrees of freedom, slender then interference, a box of its own after the lifting boxes.
-- `AeroBoxes`: the boxes of the AeroLiftingPanel1 panels (`aeroBoxesTable`) in the aerodynamic frame: the quarter-chord line
+- `AeroBoxes`: the boxes of the AeroLiftingPanel panels (`aeroBoxesTable`) in the aerodynamic frame: the quarter-chord line
   (the doublet line, at k = 0 the bound vortex) oriented along n × x, the control point at three quarters of the
   chord at mid span, the force point at the middle of the quarter-chord line, with the interference group of the
   panel (boxes and bodies of different groups do not act on each other), and its four corners. Laid out for the
   supersonic regime (`FlowRegime`, from a Mach number; a run with both regimes lays the boxes out twice), a box
   has its control point at 95 % of its chord at mid span and its force point at its center, and its sides must be
   along the flow.
-  Other panels (AeroMachBoxPanel3 to AeroPistonPanel5) are refused. `projectedAreaOf` gives the area of a slender
+  Other panels (AeroMachBoxPanel, AeroStripPanel and AeroPistonPanel) are refused. `projectedAreaOf` gives the area of a slender
   element seen along its motion, on which a pressure given on it acts.
 - `PlaneMirrors`: the mirrors of the symmetry keys (about the xz plane, the xy plane, both) and what each does to a
   point, a velocity or a force; the lattice, the panels and the bodies take their images from it.
@@ -68,20 +68,20 @@ the folders in that order, which is the order in which the pieces depend on one 
 
 ## `splines/`
 
-- `SurfaceSpline`: the infinite plate spline (Harder & Desmarais) of AeroSurfaceSpline1 and AeroSurfaceSpline4 (METH IPS, TPS), and
-  the radial interpolation of AeroSurfaceSpline4 with a Wendland function of compact support (WendlandFunction0, WendlandFunction2), with the
+- `SurfaceSpline`: the infinite plate spline (Harder & Desmarais) of AeroSurfaceSpline and AeroSurfaceSplineBoxList (METH IPS, TPS), and
+  the radial interpolation of AeroSurfaceSplineBoxList with a Wendland function of compact support (WendlandFunction0, WendlandFunction2), with the
   attachment flexibility DZ.
 - `FinitePlateSpline`: the finite plate spline (method FiniteSurfaceSpline, after Appa 1989): a mesh of bicubic Hermite rectangles
   (Bogner-Fox-Schmit) over the points and the boxes, of least bending energy through the points.
-- `BeamSpline`: the beam spline of AeroBeamSpline2 and AeroBeamSpline5 (deflection, slopes when DTHX ≥ 0, twist when DTHY ≥ 0, DTOR).
-- `RadialBeamSpline`: the radial interpolation of AeroBeamSpline5 (method RigidSurfaceSpline): the deflection and the
+- `BeamSpline`: the beam spline of AeroBeamSpline and AeroBeamSplineBoxList (deflection, slopes when DTHX ≥ 0, twist when DTHY ≥ 0, DTOR).
+- `RadialBeamSpline`: the radial interpolation of AeroBeamSplineBoxList (method RigidSurfaceSpline): the deflection and the
   twist of the beam spline interpolated with the Wendland function of the card along the axis, the slopes as Hermite
   data with WendlandFunction2.
-- `SplineMatrix`: the splines of a model from `splinesTable`, `splineNodes` and the AeroBeamSpline2, AeroBeamSpline5 and AeroBoxList
+- `SplineMatrix`: the splines of a model from `splinesTable`, `splineNodes` and the AeroBeamSpline, AeroBeamSplineBoxList and AeroBoxList
   card tables: the plunge and slope of each box at its center from the motions of the grid points (GKA), and the box
-  forces given back to the grid points by the transpose. An AeroSplineEquation3 (one component of a box from components
+  forces given back to the grid points by the transpose. An AeroSplineEquation (one component of a box from components
   of grid points) and an AeroRigidSpline (the rigid body six components hold) fill their rows themselves, from their
-  card tables. AeroFiniteSurfaceSpline6, AeroFiniteBeamSpline7 and AeroUserSpline are refused.
+  card tables. AeroFiniteSurfaceSpline, AeroFiniteBeamSpline and AeroUserSpline are refused.
   The CID of a beam spline is a rectangular system (its y axis is the axis of the spline): a cylindrical or spherical
   one is refused, as for the aerodynamic and reference systems and the hinge lines.
 
@@ -89,7 +89,7 @@ the folders in that order, which is the order in which the pieces depend on one 
 
 - `TrimVariables`: the normalwash of a unit value of AngleOfAttack, SideSlip, RollRate, PitchRate, YawRate and of each AeroControlSurface (linear
   downwash; the boxes of a second component turn about the hinge line of its own system), and the limits of each
-  control surface, its position limits at a dynamic pressure from the TableDynamic1 of TQLLIM and TQULIM.
+  control surface, its position limits at a dynamic pressure from the TableDynamic of TQLLIM and TQULIM.
 - `RigidStabilityDerivatives`: the rigid, unsplined stability and control derivatives of the trim listing, in the
   reference frame.
 - `TrimCase`: the trim case of a subcase from `aeroTrimCasesTable` (Mach, Q, AEQR, the variables and their states) and
@@ -129,8 +129,8 @@ the folders in that order, which is the order in which the pieces depend on one 
 - `HingeMoments`: the hinge moments of the AeroControlSurface about their hinge lines (each component of a surface
   about its own), of the weighted loads at the centers of the boxes when the model weights the theoretical forces.
 
-The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad1, plus the whole-vehicle and hinge
+The monitor points are `output/monitors/MonitorPoint1` (MonitorIntegratedLoad, plus the whole-vehicle and hinge
 moment points, of the boxes and of the grid points of AeroControlSurfaceNodes), `output/monitors/MonitorPoint3`
-(MonitorNodeForceSum3, on the cut loads of `output/sections/CutLoads`), `output/monitors/MonitorDisplacementPoint`
+(MonitorNodeForceSum, on the cut loads of `output/sections/CutLoads`), `output/monitors/MonitorDisplacementPoint`
 (MonitorDisplacement, on the boxes through their plunge and slope) and `output/monitors/ChordStripCoefficients`
 (MonitorChordNormalCoeffs).

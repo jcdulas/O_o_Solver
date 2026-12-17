@@ -139,7 +139,7 @@ struct ItemSlopeCache
 // reads (a stress depends on the designed fields directly, as on the displacements), so that the
 // sensitivities can difference them with respect to either: the same computation as the analysis (the family's
 // recover() and recoverLayers(), the row of the place and layer ResultLookup reads, the strength ratio of
-// DesignResp1Response, the strain energy ½·u_eᵀ·K_e·u_e of StiffnessRecovery), on any view of the element.
+// DesignRespStructuralResponse, the strain energy ½·u_eᵀ·K_e·u_e of StiffnessRecovery), on any view of the element.
 //
 // ESE item 3 (the percentage of the total) is given as the element's strain energy (item 2): the total depends on
 // every element, so the caller forms the percentage from it.

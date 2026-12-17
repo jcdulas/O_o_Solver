@@ -76,9 +76,9 @@ Resolution<ScalarConnection> resolveScalarConnection(const ElementBatchView& vie
         return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD,
                                               std::string(pointName).append("1"),
                                               "expected at least one connected point, found both ends blank; give "
-                                              "SpringDofProperty.node1 or SpringDofProperty.node2 "
-                                              "(SpringScalarProperty.scalarPoint1 or "
-                                              "SpringScalarProperty.scalarPoint2)"));
+                                              "SpringDof.node1 or SpringDof.node2 "
+                                              "(SpringScalar.scalarPoint1 or "
+                                              "SpringScalar.scalarPoint2)"));
     if (connection.count == 2 && connection.dofs[0] == connection.dofs[1])
         return Result::failure(elementProblem(
             view, row, problem_code::DUPLICATE_DOF, std::string(pointName).append("2"),

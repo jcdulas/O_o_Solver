@@ -10,7 +10,7 @@
 namespace oos::aero
 {
 
-// The finite plate spline of AeroSurfaceSpline1 and AeroSurfaceSpline4 (method FiniteSurfaceSpline), after Appa,
+// The finite plate spline of AeroSurfaceSpline and AeroSurfaceSplineBoxList (method FiniteSurfaceSpline), after Appa,
 // "Finite-surface spline", Journal of Aircraft 26 (1989) 495: the deflection normal to the plane of a panel is that of
 // a rectangular plate of finite extent, cut into elements laid over the structural points (not the elements of the
 // structure), which passes through those points, or is tied to them by springs of flexibility DZ, and is free

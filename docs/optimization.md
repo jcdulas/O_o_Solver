@@ -303,18 +303,18 @@ other: constrained, used as the objective, read by another equation response, di
 (`hessianVector`).
 
 **Model cards** (any interface that reads the design of a deck: `optimizationFromReader`, `prepare_optimization`,
-`prepareOptimization`). The function is the fourth field of a `DesignResp2`, its side, parameter and scale the three
+`prepareOptimization`). The function is the fourth field of a `DesignRespCombined`, its side, parameter and scale the three
 after the region:
 
 ```text
-DesignResp1;101;VM1;Stress;ShellProp;;9;;11;12;13
-DesignResp1;102;VM2;Stress;ShellProp;;17;;11;12;13
-DesignResp2;300;KSVM;;KreisselmeierSteinhauser;;;50.;2.5E+8;;DesignResp1;2;101;102
+DesignRespStructural;101;VM1;Stress;ShellProp;;9;;11;12;13
+DesignRespStructural;102;VM2;Stress;ShellProp;;17;;11;12;13
+DesignRespCombined;300;KSVM;;KreisselmeierSteinhauser;;;50.;2.5E+8;;DesignRespStructural;2;101;102
 DesignConstr;7;300;;;2.5E+8
 
-DesignResp1;201;LAMBDA1;BucklingFactor;;;1
-DesignResp1;202;LAMBDA2;BucklingFactor;;;2
-DesignResp2;301;KSBUCK;;KreisselmeierSteinhauser;;Minimum;20.;;;DesignResp1;2;201;202
+DesignRespStructural;201;LAMBDA1;BucklingFactor;;;1
+DesignRespStructural;202;LAMBDA2;BucklingFactor;;;2
+DesignRespCombined;301;KSBUCK;;KreisselmeierSteinhauser;;Minimum;20.;;;DesignRespStructural;2;201;202
 DesignConstr;7;301;1.
 ```
 
@@ -324,7 +324,7 @@ DesignConstr;7;301;1.
 const problem = solver.optimizationFromReader(oor, deck, {
   responses: [{ id: 101, type: "Stress", propertyType: "ShellProp", attributeA: 9, targets: [11, 12, 13] }],
   equationResponses: [{ id: 300, function: "KreisselmeierSteinhauser", parameter: 50, scale: 2.5e8,
-    arguments: [{ kind: "DesignResp1", id: 101 }] }],
+    arguments: [{ kind: "DesignRespStructural", id: 101 }] }],
   constraints: [{ responseId: 300, upper: 2.5e8 }],
 });
 ```
@@ -332,8 +332,8 @@ const problem = solver.optimizationFromReader(oor, deck, {
 **Python**
 
 ```python
-deck.add_card("DesignResp2", [300, "KSVM", None, "KreisselmeierSteinhauser", None, None, 50.0, 2.5e8, None,
-                              "DesignResp1", 2, 101, 102])
+deck.add_card("DesignRespCombined", [300, "KSVM", None, "KreisselmeierSteinhauser", None, None, 50.0, 2.5e8, None,
+                              "DesignRespStructural", 2, 101, 102])
 deck.add_card("DesignConstr", [7, 300, None, None, 2.5e8])
 problem = prepare_optimization(deck)
 ```
@@ -343,9 +343,9 @@ problem = prepare_optimization(deck)
 ```cpp
 // integer() and real() construct typed fields as in Getting started; {} is a blank field.
 const auto word = [](const char* text) { return Field{Field::Kind::Text, 0, 0., text}; };
-oor::api::insertCards(*deck, {{"DesignResp2",
+oor::api::insertCards(*deck, {{"DesignRespCombined",
     {integer(300), word("KSVM"), {}, word("KreisselmeierSteinhauser"), {}, {}, real(50.0), real(2.5e8), {},
-     word("DesignResp1"), integer(2), integer(101), integer(102)}}});
+     word("DesignRespStructural"), integer(2), integer(101), integer(102)}}});
 const auto problem = oos::api::prepareOptimization(deck);
 ```
 

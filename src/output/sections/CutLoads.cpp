@@ -145,11 +145,12 @@ CutLoads::CutLoads(std::vector<CutDefinition> definitions, const input::ModelSna
             else if ((*frame)->kind != input::CoordinateFrame::Kind::Rectangular)
                 refuse(cutProblem(
                     definition, "cut-frame",
-                    base::concatenate({"expected a rectangular ", field,
-                                       " (RectFrame1 or RectFrame2), found the cylindrical or spherical system ",
-                                       std::to_string(frameId),
-                                       "; give the point and the axes in a "
-                                       "rectangular system"}),
+                    base::concatenate(
+                        {"expected a rectangular ", field,
+                         " (RectFrameByNodes or RectFrameByPoints), found the cylindrical or spherical system ",
+                         std::to_string(frameId),
+                         "; give the point and the axes in a "
+                         "rectangular system"}),
                     frameId));
         }
         if (!isValid)

@@ -22,10 +22,10 @@ namespace
 
 // PERFORMANCE: the DesignEquation programs by equation ID and the DesignConstants constants by label, indexed once per
 // construction or check instead of a linear search per relation and argument (R relations bound to C constants cost R ·
-// C: thousands of DesignPropRelation2 of a dozen constants each made the declarations quadratic, 2.9 ms per relation at
-// 4 544). The first entry of an ID or label wins, as the linear search did (a label given twice is reported by
-// checkDesignModel). Measured: 6 400 DesignPropRelation2 of 12 constants each in one declarations() block: 33.3 s
-// before (5.2 ms per relation, almost all the block's rebuild), 0.34 s after (the rebuild 0.12 s).
+// C: thousands of DesignPropRelationEquation of a dozen constants each made the declarations quadratic, 2.9 ms per
+// relation at 4 544). The first entry of an ID or label wins, as the linear search did (a label given twice is reported
+// by checkDesignModel). Measured: 6 400 DesignPropRelationEquation of 12 constants each in one declarations()
+// block: 33.3 s before (5.2 ms per relation, almost all the block's rebuild), 0.34 s after (the rebuild 0.12 s).
 class EquationLookup
 {
 public:
@@ -278,7 +278,7 @@ std::vector<FieldValue> DesignRelations::evaluate(const VariableValues& values, 
         {
         case RelationForm::Linear:
         {
-            // DesignPropRelation1: field = C0 + Σ COEFi · DVIDi, summed in the written order.
+            // DesignPropRelationLinear: field = C0 + Σ COEFi · DVIDi, summed in the written order.
             double sum = relation.constant;
             for (const RelationTerm& term : relation.terms)
             {

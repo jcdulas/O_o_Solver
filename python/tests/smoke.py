@@ -136,7 +136,7 @@ Rod2;1;1;1;2
 RodProp;1;1;2.
 IsoMat;1;1000.;;0.3;1.
 IsoMatTemperature;1;4
-TableMaterial1;4;;;0.;1000.;100.;500.;EndTable
+TableMaterial;4;;;0.;1000.;100.;500.;EndTable
 DefaultTemperatureLoad;3;100.
 SinglePointConstrList;1;123456;1
 SinglePointConstrList;1;23456;2
@@ -166,8 +166,8 @@ SinglePointConstrList;1;123456;1
 SinglePointConstrList;1;23456;2
 PointForceLoad;2;2;;10.;1.;0.;0.
 DesignVar;1;AREA;2.;0.5;5.
-DesignPropRelation1;1;RodProp;1;area;;;;1;1.
-DesignResp1;10;TIP;Displacement;;;1;;2
+DesignPropRelationLinear;1;RodProp;1;area;;;;1;1.
+DesignRespStructural;10;TIP;Displacement;;;1;;2
 """, encoding="utf-8")
     deck = oo_model.read_model(bar)
     problem = oo_solver.optimization_from_reader(deck)
@@ -246,10 +246,10 @@ SinglePointConstrList;1;123456;1;3;4
 SinglePointConstrList;1;23456;2
 PointForceLoad;2;2;;1.;1.;0.;0.
 DesignVar;1;RHO;2.;0.;4.
-DesignMatRelation1;1;IsoMat;1;density;;;;1;1.
-DesignResp1;10;MASS;Weight
-DesignResp1;11;JYY;Weight;;;5;5
-DesignResp1;12;VOL;Volume
+DesignMatRelationLinear;1;IsoMat;1;density;;;;1;1.
+DesignRespStructural;10;MASS;Weight
+DesignRespStructural;11;JYY;Weight;;;5;5
+DesignRespStructural;12;VOL;Volume
 """, encoding="utf-8")
     deck = oo_model.read_model(tetra)
     for formulation in ("ClassicFormulation", "MixedHybridFormulation"):
@@ -338,11 +338,11 @@ pivoted = "\n".join([
     "TrimSelection;5", "DivergenceSelection;7", "[model]", "Node;1;;0.;0.;0.", "Node;2;;1.;0.;0.",
     "Node;3;;1.;2.;0.", "Node;4;;0.;2.;0.", "Node;10;;0.5;1.;0.", "RigidBodyStar;90;10;123456;1;2;3;4",
     "SinglePointConstrList;1;12346;10", "SpringDofInline;20;1000.;10;5", "AeroStaticParams;;;1.;2.;2.",
-    "AeroLiftingPanelProp1;10", "AeroLiftingPanel1;100;10;;4;4;;;1;0.;0.;0.;1.;0.;2.;0.;1.",
-    "IdListSet1;50;1;2;3;4", "AeroSurfaceSpline1;60;100;100;115;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10", "AeroLiftingPanel;100;10;;4;4;;;1;0.;0.;0.;1.;0.;2.;0.;1.",
+    "IdList;50;1;2;3;4", "AeroSurfaceSpline;60;100;100;115;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     "AeroTrim;5;0.3;100.;AngleOfAttack;0.05", "AeroDivergence;7;2;0.;0.3;0.6",
     # A monitor point on every box of the panel: the model library resolves its component for the solver.
-    "AeroComponent;PANEL;AeroPanels;100", "MonitorIntegratedLoad1;MPANEL;the panel;123456;PANEL;0;0.;0.;0.", ""])
+    "AeroComponent;PANEL;AeroPanels;100", "MonitorIntegratedLoad;MPANEL;the panel;123456;PANEL;0;0.;0.;0.", ""])
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "pivoted-wing.oos"
     path.write_text(pivoted)
@@ -504,8 +504,8 @@ plates += [f"SpringDofInline;{spring};1000.;{a};{c};{b};{c}" for spring, a, b, c
 plates += [f"SinglePointConstrList;1;123456;{plate_node(0, 0, j)}" for j in range(CELLS + 1)]
 plates += [f"PointForceLoad;2;{plate_node(PLATES - 1, CELLS, j)};;1.;0.;0.;1." for j in range(CELLS + 1)]
 plates += [f"PointForceLoad;3;{plate_node(PLATES - 1, CELLS, j)};;-2.;0.;0.;1." for j in range(1)]
-plates += ["DesignVar;1;THICK;0.1;0.02;1.", "DesignPropRelation1;1;ShellProp;2;thickness;;;;1;1.",
-           f"DesignResp1;10;TIP;Displacement;;;3;;{tip}", f"DesignResp1;11;INSIDE;Displacement;;;3;;{inside}"]
+plates += ["DesignVar;1;THICK;0.1;0.02;1.", "DesignPropRelationLinear;1;ShellProp;2;thickness;;;;1;1.",
+           f"DesignRespStructural;10;TIP;Displacement;;;3;;{tip}", f"DesignRespStructural;11;INSIDE;Displacement;;;3;;{inside}"]
 with tempfile.TemporaryDirectory() as temporary:
     directory = Path(temporary)
     (directory / "plates.oos").write_text("\n".join(plates) + "\n")
@@ -521,7 +521,7 @@ with tempfile.TemporaryDirectory() as temporary:
     check = model.check_support("statics")
     assert check["is_complete"] and check["refusals"] == []
     assert any(card.startswith("ShellQuad4") for card in check["supported"])
-    assert {d["card"] for d in check["ignored"]} >= {"DesignVar", "DesignResp1"}
+    assert {d["card"] for d in check["ignored"]} >= {"DesignVar", "DesignRespStructural"}
     assert "nodes" in model.table_names() and "connectedComponents" in model.table_names()
     assert len(model.surface_edges()["grid1"]) == 0
     mixed = oo_solver.model_from_reader(deck, formulation="MixedHybridFormulation", formulation_geometry={})
@@ -708,7 +708,7 @@ with tempfile.TemporaryDirectory() as temporary:
         np.testing.assert_array_equal(roots[0], other)
     del model
 
-# An aggregate of a deck (a DesignResp2 with the function KreisselmeierSteinhauser): the smooth maximum and the smooth
+# An aggregate of a deck (a DesignRespCombined with the function KreisselmeierSteinhauser): the smooth maximum and the smooth
 # minimum of the tip displacements u_i = P_i L / (E A_i) of four rods, with the gradient of their definition.
 with tempfile.TemporaryDirectory() as temporary:
     length, modulus, areas, loads = 3.0, 1000.0, [2.0, 2.5, 1.6, 2.2], [10.0, 14.0, 18.0, 12.0]
@@ -720,10 +720,10 @@ with tempfile.TemporaryDirectory() as temporary:
         lines += [f"Node;{fixed};;0.;{rod}.;0.", f"Node;{free};;{length};{rod}.;0.", f"Rod2;{rod};{rod};{fixed};{free}",
                   f"RodProp;{rod};1;{area}", f"SinglePointConstrList;1;123456;{fixed}",
                   f"SinglePointConstrList;1;23456;{free}", f"PointForceLoad;2;{free};;{load};1.;0.;0.",
-                  f"DesignVar;{rod};A{rod};{area};0.5;5.", f"DesignPropRelation1;{rod};RodProp;{rod};area;;;;{rod};1."]
-    lines += ["DesignResp1;10;TIPS;Displacement;;;1;;2;4;6;8",
-              f"DesignResp2;20;KSMAX;;KreisselmeierSteinhauser;;;{rho};{scale};;DesignResp1;1;10",
-              f"DesignResp2;21;KSMIN;;KreisselmeierSteinhauser;;Minimum;{rho};{scale};;DesignResp1;1;10", ""]
+                  f"DesignVar;{rod};A{rod};{area};0.5;5.", f"DesignPropRelationLinear;{rod};RodProp;{rod};area;;;;{rod};1."]
+    lines += ["DesignRespStructural;10;TIPS;Displacement;;;1;;2;4;6;8",
+              f"DesignRespCombined;20;KSMAX;;KreisselmeierSteinhauser;;;{rho};{scale};;DesignRespStructural;1;10",
+              f"DesignRespCombined;21;KSMIN;;KreisselmeierSteinhauser;;Minimum;{rho};{scale};;DesignRespStructural;1;10", ""]
     rods = Path(temporary) / "rods.oos"
     rods.write_text("\n".join(lines), encoding="utf-8")
     point = oo_solver.prepare_optimization(oo_model.read_model(rods)).evaluate(areas)

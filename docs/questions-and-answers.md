@@ -95,7 +95,7 @@ already has ([derivative coverage](derivatives.md#direct-and-adjoint-methods)):
 
 Thousands of stress or buckling constraints become one with an
 [aggregate](optimization.md#aggregated-constraints): a Kreisselmeier-Steinhauser function or a p-norm of every item
-of a response, a built-in function of the `DesignResp2` card, whose gradient is one chained adjoint solve per subcase.
+of a response, a built-in function of the `DesignRespCombined` card, whose gradient is one chained adjoint solve per subcase.
 
 `vjp` (a vector-Jacobian product, the reverse mode an external optimizer asks for) takes one adjoint solve per
 weighted sum of responses, `jvp` (a Jacobian-vector product) one direct solve per direction

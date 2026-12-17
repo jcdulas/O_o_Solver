@@ -88,7 +88,7 @@ public:
         refuseModeShapeResponses();
         initialiseItems();
         prepareSubcases();
-        lineariseDesignResp1();
+        lineariseDesignRespStructural();
         lineariseElementJobs();
         lineariseEigenItems();
         compressExplicitParts();
@@ -122,10 +122,10 @@ private:
     {
         for (const std::int32_t id : m_needed)
         {
-            const DesignResp1Response* response = m_in.responses->findDesignResp1(id);
+            const DesignRespStructuralResponse* response = m_in.responses->findDesignRespStructural(id);
             if (response == nullptr)
                 continue;
-            const DesignResp1Definition& definition = response->definition();
+            const DesignRespStructuralDefinition& definition = response->definition();
             const bool isBucklingShape = definition.type == ResponseType::BucklingDisplacement;
             if (!isBucklingShape && !definition.mode)
                 continue;
@@ -620,7 +620,7 @@ private:
                 {
                     const auto [rowEntry, columnEntry] = item.response->weightEntry();
                     sides[side] = MassProperties::elementRigidBodyMass(
-                        *snapshot, DesignResp1Response::weightReference(*snapshot), m_in.massFormulation, {},
+                        *snapshot, DesignRespStructuralResponse::weightReference(*snapshot), m_in.massFormulation, {},
                         static_cast<std::size_t>(rowEntry - 1), static_cast<std::size_t>(columnEntry - 1), m_budget);
                 }
                 else if (type == ResponseType::Volume)

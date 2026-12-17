@@ -197,8 +197,8 @@ function trimmedWing() {
       bulk.push(`SpringDofInline;${spring++};1.e4;${id(0, i, n)};${c};${id(1, i, 0)};${c}`);
   bulk.push(`SinglePointConstrList;1;123456;${Array.from({ length: n + 1 }, (_, i) => id(0, i, 0)).join(";")}`,
     "ShellProp;1;1;0.1;1;;1", "IsoMat;1;1.e6;;0.3;1.", "AeroStaticParams;0;0;1.;2.2;2.2",
-    "AeroLiftingPanelProp1;10", "AeroLiftingPanel1;100;10;0;2;2;0;0;1;0.;0.;0.;1.;0.;2.2;0.;1.",
-    `IdListSet1;50;${ids.join(";")}`, "AeroSurfaceSpline1;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
+    "AeroLiftingPanelProp;10", "AeroLiftingPanel;100;10;0;2;2;0;0;1;0.;0.;0.;1.;0.;2.2;0.;1.",
+    `IdList;50;${ids.join(";")}`, "AeroSurfaceSpline;60;100;100;103;50", "AeroRigidTrimVariable;70;AngleOfAttack",
     "AeroTrim;5;0.1;10.;AngleOfAttack;0.05", `PointForceLoad;9;${id(1, n, n)};;1.;0.;0.;1.`,
     `EnforcedMotionConstr;9;${id(0, 0, 0)};3;0.01`, "Parameter;AutoSingularityConstr;Yes");
   return deckOf(144, ["DisplacementOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1", "TrimSelection;5",
@@ -338,7 +338,7 @@ test("the volume of a bushing of one axis is its length over its stress coeffici
   const text = deckOf(101, ["ElemStrainEnergyOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1",
     "StaticLoadSelection;2"],
   ["Node;1;;0.;0.;0.", "Node;2;;10.;0.;0.", "Node;3;;0.;10.;0.", "Node;4;;10.;10.;0.", "Bushing1D;1;1;1;2",
-    "Bushing1D;2;2;3;4", "BushProp1D;1;1000.;;;0.5;4.", "BushProp1D;2;1000.;;;;4.",
+    "Bushing1D;2;2;3;4", "Bushing1DProp;1;1000.;;;0.5;4.", "Bushing1DProp;2;1000.;;;;4.",
     "SinglePointConstrList;1;123456;1;3", "SinglePointConstrList;1;23456;2;4", "PointForceLoad;2;2;;100.;1.;0.;0.",
     "PointForceLoad;2;4;;100.;1.;0.;0."]);
   withModel(text, (model) => {

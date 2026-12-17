@@ -56,9 +56,9 @@ struct ContactNodePair
 // never guessed.
 //
 // Which pairs a subcase glues: BCONTACT = n selects the contact table n of the Bulk Data: a ContactTable n, whose pairs
-// are those whose `table` is "ContactTable n", or a ContactTable1 n, which lists ContactPair entries, whose pairs only
-// contactTablesTable names; without that table, a BCONTACT that matches no ContactTable while the model has ContactPair
-// pairs is a ContractError naming contactTablesTable (selectedPairRows).
+// are those whose `table` is "ContactTable n", or a ContactPairList n, which lists ContactPair entries, whose pairs
+// only contactTablesTable names; without that table, a BCONTACT that matches no ContactTable while the model has
+// ContactPair pairs is a ContractError naming contactTablesTable (selectedPairRows).
 //
 // Thread-safety: immutable; concurrent reads are safe. Ownership: owns the imported tables (buffers borrowed).
 class ContactTable

@@ -13,8 +13,8 @@ namespace oos::input
 
 // One coordinate system, resolved to the basic system by O_o_Model (CORD1x, CORD2x and their RID chains): its kind,
 // its origin and its axes in the basic system. For a cylindrical (C) or spherical (S) system the axes are those of the
-// rectangular system the card defines (i, j, k from the points A, B, C of a CylindricalFrame2); the local directions at
-// a point (radial, tangential, axial) depend on the point.
+// rectangular system the card defines (i, j, k from the points A, B, C of a CylindricalFrameByPoints); the local
+// directions at a point (radial, tangential, axial) depend on the point.
 struct CoordinateFrame
 {
     enum class Kind : std::uint8_t

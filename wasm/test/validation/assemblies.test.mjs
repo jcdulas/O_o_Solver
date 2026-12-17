@@ -150,7 +150,7 @@ class Assembly {
   // xz plane.
   frame(id, kind, origin, onAxis, inPlane) {
     this.frames.set(id, { kind, origin, onAxis, inPlane });
-    this.add(kind === "cylindrical" ? "CylindricalFrame2" : "RectFrame2", id, 0, position(origin), position(onAxis),
+    this.add(kind === "cylindrical" ? "CylindricalFrameByPoints" : "RectFrameByPoints", id, 0, position(origin), position(onAxis),
       position(inPlane));
   }
 
@@ -828,7 +828,7 @@ function panelAssembly({ variant = {}, shape = "warped", refine = 1, analysis = 
     if (has("web")) model.add("ShellQuad4", element(104010), 1, ...turned(F, shiftOf(4)).map(grid));
     // F1: a bushing to the panel; F2: springs in translation; F3: the panel's grid point follows it rigidly in
     // translation; F4: a multipoint constraint on the three translations.
-    model.add("BushProp", 9, "Stiffness", q(1.0e6, -1), q(1.0e6, -1), q(1.0e6, -1), q(2.0e3, 1), q(2.0e3, 1),
+    model.add("BushingProp", 9, "Stiffness", q(1.0e6, -1), q(1.0e6, -1), q(1.0e6, -1), q(2.0e3, 1), q(2.0e3, 1),
       q(2.0e3, 1));
     model.add("Bushing", element(106001), 9, grid(F[0]), grid(attached[0]), "", "", "", "", 0);
     for (let c = 1; c <= 3; ++c)
@@ -1284,7 +1284,7 @@ function wingAssembly({ variant = {}, refine = 1, analysis = "statics", modes = 
       model.add("Bushing", element(106002), 47, grid(W(hinges[0], nc, nw)), grid(FP(0, 0)), "", "", "", "", 0);
       model.add("Bushing", element(106003), 47, grid(W(hinges[2], nc, nw)), grid(FP(fs, 0)), "", "", "", "", 0);
     }
-    model.add("BushProp", 47, "Stiffness", q(2.0e6, -1), q(2.0e6, -1), q(2.0e6, -1), q(5.0e2, 1), q(5.0e2, 1),
+    model.add("BushingProp", 47, "Stiffness", q(2.0e6, -1), q(2.0e6, -1), q(2.0e6, -1), q(5.0e2, 1), q(5.0e2, 1),
       q(5.0e2, 1));
     model.add("Bushing", element(106001), 47, grid(W(hinges[1], nc, nw)), grid(FP(fs / 2, 0)), "", "", "", "", 0);
   }

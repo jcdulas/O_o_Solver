@@ -59,7 +59,7 @@ BeamSpline::Interpolation BeamSpline::interpolate(std::span<const double> statio
     if (distinct.size() < 2)
         throw base::SolverError(
             base::concatenate({"a beam spline needs structural points at two stations along its axis at least, found ",
-                               std::to_string(distinct.size()), "; add points to its AeroBeamSpline2.nodeSetId"}));
+                               std::to_string(distinct.size()), "; add points to its AeroBeamSpline.nodeSetId"}));
     const bool hasSlopes = flexibility.dthx >= 0.0;
     const bool hasTwists = flexibility.dthy >= 0.0;
     Interpolation result{linalg::DenseMatrix(budget, targets.size(), STATION_UNKNOWNS * n, "beam spline plunge"),
@@ -95,8 +95,8 @@ BeamSpline::Interpolation BeamSpline::interpolate(std::span<const double> statio
     if (bendingFactor.isSingular())
         throw base::SolverError(
             "the bending system of a beam spline is singular (structural points at the same "
-            "station with no attachment flexibility); give AeroBeamSpline2.linearFlexibility > 0 (and "
-            "AeroBeamSpline2.rotationFlexibilityX > 0 with attached "
+            "station with no attachment flexibility); give AeroBeamSpline.linearFlexibility > 0 (and "
+            "AeroBeamSpline.rotationFlexibilityX > 0 with attached "
             "slopes) or remove the repeated points");
     const std::size_t attached = n + couples;
     linalg::DenseMatrix bendingCoefficients(budget, order, attached, "beam spline bending coefficients");
@@ -150,7 +150,7 @@ BeamSpline::Interpolation BeamSpline::interpolate(std::span<const double> statio
     if (torsionFactor.isSingular())
         throw base::SolverError(
             "the torsion system of a beam spline is singular (repeated stations with attached "
-            "twists and no flexibility); give AeroBeamSpline2.rotationFlexibilityY > 0 or remove the repeated "
+            "twists and no flexibility); give AeroBeamSpline.rotationFlexibilityY > 0 or remove the repeated "
             "points");
     linalg::DenseMatrix torsionCoefficients(budget, 1 + n, n, "beam spline torsion coefficients");
     for (std::size_t k = 0; k < n; ++k)

@@ -257,7 +257,7 @@ void DerivedProperties::addLaminate(const Laminate& laminate, input::ColumnOverl
                 base::concatenate({"the design point gives ply ", std::to_string(k + 1), " of ", laminate.card, " ",
                                    std::to_string(laminate.propId), " the thickness ", numberText(plies[k]),
                                    ", which is not positive; keep the ply thicknesses positive "
-                                   "(DesignPropRelation1.minValue of the relation, the bounds of the "
+                                   "(DesignPropRelationLinear.minValue of the relation, the bounds of the "
                                    "variable)"}));
     std::vector<double> thicknesses;
     thicknesses.reserve(laminate.plyOfStack.size());
@@ -359,7 +359,7 @@ void DerivedProperties::writeSection(input::ColumnOverlay& overlay, std::size_t 
              section.card == "BeamShapeProp" ? ", station " + std::to_string(station + 1) : std::string(),
              ") the dimensions ", text,
              ", for which the section library gives no section; keep the dimensions within the geometry of the "
-             "section (DesignPropRelation1.minValue and DesignPropRelation1.maxValue of the relations, "
+             "section (DesignPropRelationLinear.minValue and DesignPropRelationLinear.maxValue of the relations, "
              "the bounds of the variables)"}));
     }
     const std::int64_t row = section.stationRows[station];

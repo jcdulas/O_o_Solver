@@ -17,10 +17,10 @@ namespace oos::aero
 namespace
 {
 
-constexpr std::string_view BODY_CARD = "AeroBody2";
-constexpr const char* PROPERTY_CARD = "AeroBodyProp2";
+constexpr std::string_view BODY_CARD = "AeroBody";
+constexpr const char* PROPERTY_CARD = "AeroBodyProp";
 constexpr const char* LIST_CARD = "AeroFactorList";
-// The orientations of an AeroBodyProp2, as O_o_Model gives the enumerator: along z, along y, both.
+// The orientations of an AeroBodyProp, as O_o_Model gives the enumerator: along z, along y, both.
 constexpr std::uint8_t ORIENTATION_Y = 1;
 constexpr std::uint8_t ORIENTATION_ZY = 2;
 // A body needs two slender elements at least (the force of an element is a difference between its neighbours).
@@ -50,9 +50,9 @@ template <typename T>
 std::span<const T> bodyColumn(const base::ContractReader& panels, const char* column)
 {
     if (!panels.hasColumn(column))
-        throw base::SolverError(base::concatenate(
-            {"AeroBody2: expected the column ", column, " in aeroPanelsTable, found a table without it; take the "
-                                                        "snapshot with the aero tables of O_o_Model"}));
+        throw base::SolverError(base::concatenate({"AeroBody: expected the column ", column,
+                                                   " in aeroPanelsTable, found a table without it; take the "
+                                                   "snapshot with the aero tables of O_o_Model"}));
     return panels.values<T>(column, base::NullPolicy::Allow);
 }
 
@@ -72,7 +72,7 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
         const auto index = static_cast<std::size_t>(row);
         AeroBody body;
         body.id = elementIds[index];
-        const std::string name = base::concatenate({"AeroBody2 ", std::to_string(body.id)});
+        const std::string name = base::concatenate({"AeroBody ", std::to_string(body.id)});
         body.groupId = bodyColumn<std::int32_t>(panels, "interferenceGroupId")[index];
         const base::Vec3 noseInBasic{bodyColumn<double>(panels, "x1")[index], bodyColumn<double>(panels, "y1")[index],
                                      bodyColumn<double>(panels, "z1")[index]};
@@ -88,11 +88,12 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
                 fractions.push_back(static_cast<double>(k) / static_cast<double>(count));
         else
             fractions = listNumbers(snapshot, bodyColumn<std::int32_t>(panels, "chordDivisionListId")[index], name,
-                                    "the divisions of its slender elements (AeroBody2.slenderListId)");
+                                    "the divisions of its slender elements (AeroBody.slenderListId)");
         if (fractions.size() < SMALLEST_ELEMENT_COUNT + 1)
             throw base::SolverError(base::concatenate(
-                {name, ": expected two slender elements or more (AeroBody2.slenderElemCount, or the points of its "
-                       "list), found ",
+                {name,
+                 ": expected two slender elements or more (AeroBody.slenderElemCount, or the points of its "
+                 "list), found ",
                  std::to_string(fractions.empty() ? 0 : fractions.size() - 1), "; cut the body into more elements"}));
         for (const double fraction : fractions)
             body.stations.push_back(body.nose.x() + fraction * length);
@@ -108,7 +109,7 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
                 tubeFractions.push_back(static_cast<double>(k) / static_cast<double>(tubeCount));
         else if (hasTubeList)
             tubeFractions = listNumbers(snapshot, bodyColumn<std::int32_t>(panels, "spanDivisionListId")[index], name,
-                                        "the divisions of its interference elements (AeroBody2.interferenceListId)");
+                                        "the divisions of its interference elements (AeroBody.interferenceListId)");
         if (tubeFractions.size() >= 2)
             for (const double fraction : tubeFractions)
                 body.tubeStations.push_back(body.nose.x() + fraction * length);
@@ -121,7 +122,7 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
         const auto property = std::find(propertyIds.begin(), propertyIds.end(), propertyId);
         if (property == propertyIds.end())
             throw base::SolverError(base::concatenate(
-                {name, ": expected its AeroBodyProp2 ", std::to_string(propertyId),
+                {name, ": expected its AeroBodyProp ", std::to_string(propertyId),
                  " among the card tables of the model, found none; add the card, or take the snapshot with the aero "
                  "cards"}));
         const auto propertyRow = static_cast<std::size_t>(property - propertyIds.begin());
@@ -132,8 +133,9 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
         body.aspectRatio = fields.values<double>("aspectRatio")[propertyRow];
         if (!(body.aspectRatio > 0.0) || !std::isfinite(body.aspectRatio))
             throw base::SolverError(base::concatenate(
-                {name, ": expected a positive aspect ratio of its section (AeroBodyProp2.aspectRatio, the height "
-                       "over the width), found ",
+                {name,
+                 ": expected a positive aspect ratio of its section (AeroBodyProp.aspectRatio, the height "
+                 "over the width), found ",
                  std::to_string(body.aspectRatio), "; give 1 for a circle"}));
         const std::int32_t widthList = fields.values<std::int32_t>("slenderHalfWidthListId")[propertyRow];
         if (widthList == 0)
@@ -141,12 +143,12 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
         else
             body.halfWidths = listNumbers(snapshot, widthList, name,
                                           "the half-widths of its slender elements "
-                                          "(AeroBodyProp2.slenderHalfWidthListId)");
+                                          "(AeroBodyProp.slenderHalfWidthListId)");
         if (body.halfWidths.size() != body.stations.size())
             throw base::SolverError(base::concatenate(
                 {name, ": expected one half-width at each end of its ", std::to_string(body.elementCount()),
                  " slender elements (", std::to_string(body.stations.size()),
-                 " values in the AeroFactorList of AeroBodyProp2.slenderHalfWidthListId, from the nose to the tail), "
+                 " values in the AeroFactorList of AeroBodyProp.slenderHalfWidthListId, from the nose to the tail), "
                  "found ",
                  std::to_string(body.halfWidths.size()), "; give one value more than the elements"}));
 
@@ -159,15 +161,14 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
                 body.tubeRadii.assign(tubeElements, fields.values<double>("width")[propertyRow]);
             else
             {
-                const std::vector<double> ends =
-                    listNumbers(snapshot, radiusList, name,
-                                "the half-widths of its interference elements "
-                                "(AeroBodyProp2.interferenceHalfWidthListId)");
+                const std::vector<double> ends = listNumbers(snapshot, radiusList, name,
+                                                             "the half-widths of its interference elements "
+                                                             "(AeroBodyProp.interferenceHalfWidthListId)");
                 if (ends.size() != tubeElements + 1)
                     throw base::SolverError(base::concatenate(
                         {name, ": expected one half-width at each end of its ", std::to_string(tubeElements),
                          " interference elements, found ", std::to_string(ends.size()),
-                         " values in the AeroFactorList of AeroBodyProp2.interferenceHalfWidthListId; give one value "
+                         " values in the AeroFactorList of AeroBodyProp.interferenceHalfWidthListId; give one value "
                          "more than the elements"}));
                 for (std::size_t element = 0; element < tubeElements; ++element)
                     body.tubeRadii.push_back(0.5 * (ends[element] + ends[element + 1]));
@@ -181,7 +182,7 @@ AeroBodies::AeroBodies(const input::ModelSnapshot& snapshot, const AeroReference
                     continue;
                 const std::vector<double> degrees = listNumbers(snapshot, angleList, name,
                                                                 "the angles of its interference elements "
-                                                                "(AeroBodyProp2.angleListId1 or angleListId2)");
+                                                                "(AeroBodyProp.angleListId1 or angleListId2)");
                 const std::int32_t first = fields.values<std::int32_t>("angleList" + suffix + "FirstElem")[propertyRow];
                 const std::int32_t last = fields.values<std::int32_t>("angleList" + suffix + "LastElem")[propertyRow];
                 for (std::size_t element = 0; element < tubeElements; ++element)

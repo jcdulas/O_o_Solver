@@ -44,7 +44,7 @@ struct Range
 //   otherwise) and stays within [XLB, XUB]; a designed property moves by at most Δp = max(DELP·|p0|, DPMIN) and stays
 //   within [PMIN, PMAX] of its relation.
 // The property limits become, in the approximate problem, a cut of the bounds of the variable that drives a property
-// linearly and alone (DesignPropRelation1 of one variable), and constraints on the linearised property otherwise
+// linearly and alone (DesignPropRelationLinear of one variable), and constraints on the linearised property otherwise
 // (ApproximateProblem).
 //
 // Thread-safety: immutable.

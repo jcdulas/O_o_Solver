@@ -85,7 +85,7 @@ std::uint64_t budgetBytes(const AnalysisSettings& settings)
 namespace
 {
 
-constexpr const char* PROGRAM_VERSION = "0.9.1";
+constexpr const char* PROGRAM_VERSION = "0.10.0";
 
 // The external unit of the settings, its matrices in the budget of the run.
 std::shared_ptr<const reduction::ExternalUnit> externalUnitOf(const ExternalUnitSettings& settings,
@@ -479,7 +479,7 @@ AnalysisOutput runTrim(const input::ModelSnapshot& snapshot, const AnalysisSetti
     options.cornerResults = settings.cornerResults;
     options.links = aero::trimLinks(snapshot);
     options.links.insert(options.links.end(), settings.links.begin(), settings.links.end());
-    // The monitor points the model declares (MonitorIntegratedLoad1, MonitorNodeForceSum3, MonitorDisplacement,
+    // The monitor points the model declares (MonitorIntegratedLoad, MonitorNodeForceSum, MonitorDisplacement,
     // MonitorChordNormalCoeffs), resolved by O_o_Model.
     base::DiagnosticSink monitorSink;
     output::MonitorDefinitions monitors = output::monitorDefinitionsOf(snapshot, monitorSink);

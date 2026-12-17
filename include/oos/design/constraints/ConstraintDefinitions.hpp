@@ -19,7 +19,7 @@ namespace oos::design
 struct ConstraintDefinition
 {
     std::int32_t setId = 0;      // DCID
-    std::int32_t responseId = 0; // RID: a DesignResp1, DesignResp2 or DesignResp3 ID
+    std::int32_t responseId = 0; // RID: a DesignRespStructural, DesignRespCombined or DesignRespUserRoutine ID
     std::optional<double> lower;
     std::optional<double> upper;
     std::vector<std::int32_t> subcases;

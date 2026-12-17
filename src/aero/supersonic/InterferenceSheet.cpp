@@ -94,10 +94,10 @@ std::vector<InterferenceSheet::Line> InterferenceSheet::linesOf(const AeroBody& 
     const linalg::DenseLu factor(std::move(plane), budget);
     if (factor.isSingular())
         throw base::SolverError(base::concatenate(
-            {"AeroBody2 ", std::to_string(body.id), ": the plane flow about the section of its interference element ",
+            {"AeroBody ", std::to_string(body.id), ": the plane flow about the section of its interference element ",
              std::to_string(dof.element + 1),
              " cannot be solved at its angles (two of them at the same point of the section); give distinct angles "
-             "around the tube in AeroBodyProp2.angleListId1 or angleListId2"}));
+             "around the tube in AeroBodyProp.angleListId1 or angleListId2"}));
     factor.solve(densities.view());
     // Those of a unit doublet strength: of the crossflow 1 / sectionStrength.
     const double perStrength =

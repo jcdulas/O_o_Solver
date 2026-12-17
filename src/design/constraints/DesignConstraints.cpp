@@ -49,10 +49,11 @@ DesignConstraints::DesignConstraints(ConstraintParts parts, const DesignResponse
     {
         sets.insert(constraint.setId);
         if (!responses.hasResponse(constraint.responseId))
-            problems.push_back(
-                designProblem(design_code::MISSING_REFERENCE, "DesignConstr", constraint.setId, "responseId",
-                              base::concatenate({"expected a DesignResp1, DesignResp2 or DesignResp3 of ID ",
-                                                 std::to_string(constraint.responseId), ", found none"})));
+            problems.push_back(designProblem(
+                design_code::MISSING_REFERENCE, "DesignConstr", constraint.setId, "responseId",
+                base::concatenate(
+                    {"expected a DesignRespStructural, DesignRespCombined or DesignRespUserRoutine of ID ",
+                     std::to_string(constraint.responseId), ", found none"})));
         if (!constraint.lower && !constraint.upper)
         {
             // Both bounds blank: the defaults of the entry, not a refusal.
@@ -117,11 +118,11 @@ DesignConstraints::DesignConstraints(ConstraintParts parts, const DesignResponse
         checkSelected(subcase.dessub, "SubcaseDesignConstrSelection");
     checkSelected(m_parts.selection.desglb, "GlobalDesignConstrSelection");
     if (m_parts.selection.objective && !responses.hasResponse(*m_parts.selection.objective))
-        problems.push_back(
-            designProblem(design_code::MISSING_REFERENCE, "DesignObjectiveSelection", *m_parts.selection.objective,
-                          "DesignObjectiveSelection",
-                          base::concatenate({"expected a DesignResp1, DesignResp2 or DesignResp3 of ID ",
-                                             std::to_string(*m_parts.selection.objective), ", found none"})));
+        problems.push_back(designProblem(
+            design_code::MISSING_REFERENCE, "DesignObjectiveSelection", *m_parts.selection.objective,
+            "DesignObjectiveSelection",
+            base::concatenate({"expected a DesignRespStructural, DesignRespCombined or DesignRespUserRoutine of ID ",
+                               std::to_string(*m_parts.selection.objective), ", found none"})));
     // A deck without SUBCASE selects its objective in the global section, its one subcase: a response of a subcase is
     // then read in the subcase the analyses solve.
     if (m_parts.selection.objective && responses.hasResponse(*m_parts.selection.objective) &&

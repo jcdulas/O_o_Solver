@@ -27,7 +27,7 @@ using RowEntries = std::vector<std::pair<base::DofIndex, double>>;
 // kind (translations, rotations) in which their stiffness has a row (so a Bushing counts only its components with a
 // stiffness).
 constexpr std::array<std::string_view, 7> COMPONENTWISE_CARDS{
-    "SpringDofProperty", "SpringDofInline", "SpringScalarProperty", "SpringScalarInline", "Bushing", "Bushing1D", "Gap2"};
+    "SpringDof", "SpringDofInline", "SpringScalar", "SpringScalarInline", "Bushing", "Bushing1D", "Gap2"};
 
 base::Diagnostic zoneProblem(const ZoneDefinition& definition, base::Severity severity, std::string code,
                              std::string message, std::int64_t id = 0)
@@ -534,9 +534,10 @@ void ZoneContour::resolve(std::size_t d, std::span<const ZoneSubcaseConstraint> 
     else if (frame->kind != input::CoordinateFrame::Kind::Rectangular)
         refuse(zoneProblem(
             definition, base::Severity::Error, "zone-frame",
-            base::concatenate({"expected a rectangular CID (RectFrame1 or RectFrame2), found the cylindrical or "
-                               "spherical system ",
-                               std::to_string(definition.frameId), "; give the contour data in a rectangular system"}),
+            base::concatenate(
+                {"expected a rectangular CID (RectFrameByNodes or RectFrameByPoints), found the cylindrical or "
+                 "spherical system ",
+                 std::to_string(definition.frameId), "; give the contour data in a rectangular system"}),
             definition.frameId));
     else
     {
