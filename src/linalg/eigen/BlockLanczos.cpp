@@ -159,8 +159,9 @@ EigenSolution BlockLanczos::solve(ShiftedPencil& pencil, const EigenRequest& req
                 throw base::SolverError(base::concatenate(
                     {"eigenvalue analysis: ", std::to_string(sturm.countBelow(current)),
                      " eigenvalues lie below the shift ", std::to_string(current),
-                     "; the stiffness has unbounded negative roots: check the model for negative stiffness or a "
-                     "mass matrix that is not positive semi-definite"}));
+                     "; the stiffness has unbounded negative roots: check the model for a part without mass that is "
+                     "free to move (a material without density), for negative stiffness or a mass matrix that is not "
+                     "positive semi-definite"}));
             current = factoriseAt(strategy.descend(current), ShiftPurpose::LowestBound, false);
         }
     }

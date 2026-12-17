@@ -16,12 +16,21 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | `edge-layer-not-resolved` | warning | Mixed formulation: soft supports on elements too deep for their edge layer (see [supports](#supports-soft-and-hard-simple-supports)) |
 | `forces-read-along-edges` | information | Mixed formulation: forces at both grid points of outline edges were read as tractions |
 | `point-forces-on-shells` | information | Mixed formulation: forces left at grid points of shells are concentrated forces (see [loads](#loads-along-an-edge)) |
+| `forces-read-over-faces` | information | Mixed formulation: forces at every corner of faces of solids were read as tractions over them (see [loads](#loads-along-an-edge)) |
+| `point-forces-on-solids` | information | Mixed formulation: forces left at grid points of solids are concentrated forces |
+| `interpolation-on-solid-points` | warning | Mixed formulation: a `RigidInterpolation` holds grid points of solids without every corner of a face; they act as points, and the connection is softer than the faces |
 | `moments-read-along-edges` | information | Mixed formulation: moments at both grid points of outline edges were read as a bending moment along them |
 | `point-moments-on-shells` | information | Mixed formulation: moments left at grid points of shells are concentrated moments, whose rotation grows as the mesh is refined |
 | `automatic-support-loaded` | warning | The automatic constraint of singular components takes a force: the load on a component without stiffness is lost, or a component whose stiffness is small but real does not move (see [singular components](static-inputs.md#singular-components)) |
 | `weak-translation-held` | warning | The automatic constraint holds translations whose stiffness is small but not zero, as the deflection of a very slender bar |
+| `transverse-shear-negligible` | warning | A shell property whose transverse shear stiffness is under $10^{-7}$ of its in-plane one, but not zero: its shells carry no transverse load, and their bending modes may be missing |
+| `no-normal-mode` | warning, information | A subcase of normal modes without a mode: no element has a mass, or those that have one are held (warning); the range of its method holds no eigenvalue (information) |
 | `shell-warped` | warning | Quadrilateral shells whose corners are far from a plane (more than 30 degrees between the two triangles of a diagonal) |
 | `shells-coincident` | information | `ClassicFormulation`: shells on the corner grid points of another one; their stiffnesses and masses add up. `MixedHybridFormulation` refuses them |
+| `solid-numbering-reversed` | warning | Solids whose corners are numbered inside out; they are computed as the same solids in the right order |
+| `solid-faces-not-joined` | warning | Faces of solids that lie on a face of another solid and share some of its grid points only: meshes that do not match, joined at these points and open between them |
+| `shell-hinged-on-solids` | warning | `ClassicFormulation`: edges of shells on solids that no shell lies on there; the solids have no rotation, and the shells turn freely (see [shells on solids](#shells-on-solids)) |
+| `shell-clamped-on-solids` | information | `MixedHybridFormulation`: the same edges, where the solids hold the rotation of the shells |
 | `poisson-ratio-above-half` | warning | Isotropic materials of shells with a Poisson's ratio above 0.5 |
 | `section-beyond-bounds` | warning, information | Sections of `BarProp` or `BeamProp` that no shape has, often a value written one field too early or too late: $J > I_1 + I_2$ (warning), $J > 4(I_1 I_2 - I_{12}^2)/(I_1 + I_2)$, the largest torsion constant of any homogeneous section with these inertias (information: the polar moment is often given for it), or $A^2/2\pi > I_1 + I_2$ (information: an area is also made large on purpose, for a bar that does not stretch) |
 | `section-values-unlikely` | warning, information | Sections of `BarProp` or `BeamProp` whose values hardly go together, another trace of a value in the wrong field: a nonstructural mass under a millionth, or over a million times, that of the material, or a product of inertia without torsion constant (warning); a bending inertia above $10^4 A^2$ (information) |
@@ -224,12 +233,30 @@ point). The classic elements take these forces as the load vector of the pressur
 as a concentrated force: the plate dimples at every loaded grid point, and the displacement there grows as the mesh is
 refined instead of converging. The run says so once per load set with the information `point-forces-on-shells`, which
 counts the forces left at grid points of the shells. Give the load itself: `ShellPressureLoad` for a load per unit
-area, forces at both grid points of each loaded outline edge for a load along it. Solids have the same message,
-`point-forces-on-solids`: a force at a point of a solid moves that point without limit as the mesh is refined, so give
-`FacePressureLoad`, or spread the force with a rigid or an averaging element.
+area, forces at both grid points of each loaded outline edge for a load along it.
+
+On solids, forces at every corner of a face are read as the traction over the face whose consistent nodal forces they
+are, resultant force and moment unchanged (`forces-read-over-faces`), and so are the forces that a `RigidInterpolation`
+gives the faces it has whole. A force at a grid point alone stays a concentrated force (`point-forces-on-solids`): it
+moves that grid point without limit as the mesh is refined, so give `FacePressureLoad`, or spread the force with a
+rigid or an averaging element that has every corner of the faces it is attached to.
 
 Buckling loads given as forces along an edge are thus read as the edge compression they describe: the critical load of a
 simply supported plate (hard support) is exact with shear on 2 × 2 elements.
+
+## Shells on solids
+
+A plate that shares a line of grid points with a block is not the same structure in the two formulations:
+
+| | `ClassicFormulation` | `MixedHybridFormulation` |
+| --- | --- | --- |
+| Rotation of the shell along the line | Free: the solids have three translations per grid point, and the line is a hinge | Held: it follows the rotation of the skin of the solids over the thickness of the shell |
+| A plate held by nothing else | One more mode at zero frequency (`shell-hinged-on-solids`) | Clamped in the block (`shell-clamped-on-solids`) |
+
+The hinge is the usual behaviour of displacement elements, and a mechanism when nothing else holds the plate. To clamp
+it, continue the shells by one row on the faces of the solids, or join their edge to the solids by rigid elements over
+the thickness; a hinge that is meant is modelled in the mixed formulation with two grid points at the same place, joined
+in translation.
 
 ## Eigenvalues
 

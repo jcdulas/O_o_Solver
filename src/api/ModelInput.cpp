@@ -99,6 +99,11 @@ void ModelInput::setOffsetDefinition(const std::string& value)
     m_builder.setOffsetDefinitionValue(value);
 }
 
+void ModelInput::addModelParameterName(const std::string& name)
+{
+    m_builder.addModelParameterName(name);
+}
+
 void ModelInput::setElementFormulation(const std::string& card, const std::string& formulation)
 {
     // Only the neutral card types the element library computes, as elementFormulations() and the result tables name

@@ -245,7 +245,9 @@ described in the [specification](mixed-hybrid-formulation-spec.md) (sections 3.6
   the count. A force at a grid point alone, or inside the shells, stays a concentrated force: the grid point then
   moves more than the section around it, so read the displacement a few elements away. The information
   `point-forces-on-shells` counts these forces; a load per unit area is given as a `ShellPressureLoad`, never as a
-  force at each grid point.
+  force at each grid point. On solids, forces at every corner of a face are read as the traction over it
+  (`forces-read-over-faces`), and a `RigidInterpolation` that has every corner of the faces it is attached to holds
+  these faces, not their grid points.
 - **Soft supports.** A simple support that holds the deflection alone leaves the rotation about the normal of the
   edge free. A shell with transverse shear then has an edge layer a third of the thickness long, and the plate is
   softer than the thin-plate formulas say, by about the thickness over its size: these formulas are those of the

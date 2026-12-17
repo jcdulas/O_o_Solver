@@ -625,6 +625,28 @@ CHECK_CASE("bridge: modelFromDeck gives the statics of a rod made in memory")
               });
 }
 
+CHECK_CASE("bridge: modelFromDeck reads the parameters of the ModelParams cards")
+{
+    reporting(runner,
+              [&]
+              {
+                  const auto word = [](const char* text) { return Field{Field::Kind::Text, 0, 0., text}; };
+                  Cards cards = rodCards();
+                  const auto definitionOf = [&]
+                  { return oos::api::modelFromDeck(staticsDeck(cards))->offsetDefinition(); };
+                  runner.expect(definitionOf() == oos::input::OffsetDefinition::ElementOffsets, "the default");
+                  // Two parameters on one card, then a card that gives the second one again: the last counts.
+                  cards.push_back(card("ModelParams", {word("ShearPanelFormulation"), word("HarderShearPanel"),
+                                                       word("OffsetDefinition"), word("LoadRecoveryOffsets")}));
+                  runner.expect(definitionOf() == oos::input::OffsetDefinition::LargeRotationOffsets,
+                                "the second parameter of a card");
+                  cards.push_back(card("ModelParams", {word("OffsetDefinition"), word("ElemOffsetZ")}));
+                  runner.expect(definitionOf() == oos::input::OffsetDefinition::ElementZ, "the last card");
+                  runner.expect(oos::api::modelFromDeck(staticsDeck(cards))->modelParameterNames().size() == 3,
+                                "the names of the three parameters");
+              });
+}
+
 CHECK_CASE("bridge: a divergence analysis read from a deck gives the divergence pressure of a wing on a spring")
 {
     reporting(runner,

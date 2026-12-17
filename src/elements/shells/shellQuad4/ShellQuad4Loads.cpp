@@ -207,7 +207,7 @@ std::array<double, ShellQuad4::DOFS> ShellQuad4::thermalLoads(const Geometry& ge
     for (std::size_t dof = 0; dof < DOFS; ++dof)
         for (std::size_t q = 0; q < ENHANCED; ++q)
             loads[dof] -= enhanced.coupling(dof, q) * parameters(q, 0);
-    director_shell::addDilatationLoads(loads, stiffness(geometry, constitutive, thickness), geometry.position,
+    director_shell::addDilatationLoads(loads, stiffness(geometry, constitutive, thickness), geometry.dilatation,
                                        dilatationOf(thermal));
     return loads;
 }
@@ -227,7 +227,7 @@ ShellQuad4::PreloadForces<T> ShellQuad4::preloadForces(const Geometry& geometry,
     std::array<double, DOFS> mechanical = d;
     if (!thermal.isZero)
     {
-        const std::array<double, DOFS> homothety = director_shell::homothetyOf(geometry.position);
+        const std::array<double, DOFS> homothety = director_shell::homothetyOf(geometry.dilatation);
         for (std::size_t k = 0; k < DOFS; ++k)
             mechanical[k] -= dilatationOf(thermal) * homothety[k];
     }

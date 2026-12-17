@@ -92,10 +92,17 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
     }
     if (has("ModelParams"))
     {
+        // Both columns hold one list per card, the parameters of that card: their values follow each other, card after
+        // card, in the child columns. The last card that gives the offset definition counts.
         const auto parameters = oor::api::cardTable(*deck, "ModelParams", {"name", "text"});
-        for (std::int64_t row = 0; row < parameters->rowCount(); ++row)
-            if (parameters->column("name").textAt(row) == "OffsetDefinition")
-                builder.setOffsetDefinitionValue(parameters->column("text").textAt(row));
+        const auto& names = *parameters->column("name").child();
+        const auto& texts = *parameters->column("text").child();
+        for (std::size_t k = 0; k < static_cast<std::size_t>(names.length()); ++k)
+        {
+            builder.addModelParameterName(std::string(names.textAt(k)));
+            if (names.textAt(k) == "OffsetDefinition")
+                builder.setOffsetDefinitionValue(texts.textAt(k));
+        }
     }
     const auto optional = [&](const char* type, const char* role, const std::vector<std::string>& columns)
     {

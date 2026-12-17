@@ -46,6 +46,10 @@ struct ShellTria3Geometry
     base::Mat3 axes = base::Mat3::identity();  // columns x, y, z of the element frame, in basic
     base::Vec3 centre;                         // the centroid, in basic
     std::array<Vector3<double>, 3> position{}; // the nodes in the element frame, from the centroid (z = 0)
+    // x_i + Δ: the points whose homothety is the free dilatation of the element, its grid points. They are `position`
+    // unless the surface is offset from them along directors that differ (EdgeShearShellFamily): the rigid arms of the
+    // offset do not dilate, and a free element then keeps the homothety of its grid points.
+    std::array<Vector3<double>, 3> dilatation{};
     std::array<Vector3<double>, 3> normal{};   // the unit directors in the element frame (z when not shared)
     std::array<double, 3> dX{};                // ∂N_a/∂x, ∂N_a/∂y of the linear shapes (constant)
     std::array<double, 3> dY{};

@@ -11,6 +11,8 @@
 #include "oos/assembly/relief/RigidBodyModes.hpp"
 #include "oos/assembly/singularities/GridPointSingularities.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/OperationCancelledError.hpp"
+#include "oos/base/errors/SolverError.hpp"
 #include "oos/elements/bars_beams/BarTorsionalInertia.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
@@ -300,6 +302,73 @@ base::Diagnostic negativeEigenvaluesProblem(base::EntityId subcase, std::size_t 
              "elements"}));
 }
 
+// Whether an element of the model has a mass: the first one found ends the search.
+bool hasElementMass(const assembly::ElementSet& set)
+{
+    constexpr std::int64_t RANGE_ROWS = 256;
+    elements::ElementMatrixBlock block;
+    for (const assembly::AssemblyBatch& batch : set.batches())
+    {
+        if (!batch.family->facets().has(elements::Facet::Mass))
+            continue;
+        for (std::int64_t first = 0; first < batch.view.rowCount(); first += RANGE_ROWS)
+        {
+            block.clear();
+            batch.family->computeMass(batch.view, {first, std::min(first + RANGE_ROWS, batch.view.rowCount())},
+                                      elements::MassOptions{}, block);
+            for (std::size_t i = 0; i < block.size(); ++i)
+            {
+                const std::span<const double> mass = block.matrix(i);
+                if (std::any_of(mass.begin(), mass.end(), [](double value) { return value != 0.0; }))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The solution of a group of subcases, `solve` its solver. Without any mass the pencil K − σ M is K whatever the shift:
+// a structure that is free to move has no factor, and the failure of the solver would name its stiffness. The solution
+// is then empty, and noModeProblem says why. The mass is looked for after the failure only: the first element that has
+// one ends the search, but a model without any makes every element mass.
+template <typename Solve>
+auto solvedUnlessMassless(const assembly::ElementSet& set, const Solve& solve) -> decltype(solve())
+{
+    try
+    {
+        return solve();
+    }
+    catch (const base::OperationCancelledError&)
+    {
+        throw;
+    }
+    catch (const base::SolverError&)
+    {
+        if (hasElementMass(set))
+            throw;
+        decltype(solve()) empty{};
+        empty.solution.isComplete = true;
+        return empty;
+    }
+}
+
+// A solve without a mode gives an empty table, which must not pass for a result: a warning, or an information for a
+// range of a model that has a mass, where no eigenvalue is an answer like another.
+base::Diagnostic noModeProblem(base::EntityId subcase, const EigenMethod& method, const assembly::ElementSet& set)
+{
+    if (!hasElementMass(set))
+        return subcaseProblem(subcase, base::Severity::Warning, "no-normal-mode",
+                              "no mode was found: no element of the model has a mass. Give a density to the materials "
+                              "(a blank one is zero), a nonStructMass to the properties or point masses");
+    const bool isRange = method.lower.has_value() || method.upper.has_value();
+    return subcaseProblem(
+        subcase, isRange ? base::Severity::Information : base::Severity::Warning, "no-normal-mode",
+        base::concatenate(
+            {"no mode was found for ", method.card, " ", std::to_string(method.setId),
+             isRange ? ": its range holds no eigenvalue" : ": the components that have a mass are all held",
+             isRange ? "; widen it, or ask for a number of modes without a range" : ""}));
+}
+
 // The Bar2 with a torsional stiffness at a grid point that other Bar2 alone reach: their twist has no inertia there.
 // One information for the run.
 void reportBarsWithoutTorsionalInertia(const AnalysisModel& model, base::DiagnosticSink& sink)
@@ -471,6 +540,8 @@ void solveCondensedGroup(const CondensedGroupContext& context)
     results.largestAnalysisSetSize = std::max(results.largestAnalysisSetSize, solve.analysisSetSize);
     if (!solution.isComplete)
         sink.report(incompleteProblem(first.subcase.label, method, solution));
+    else if (solution.eigenvalues.empty())
+        sink.report(noModeProblem(first.subcase.label, method, context.model.elementSet()));
     CondensedStatics::ModeVectors vectors = condensed.recoverModes(solved, budget);
     solve.scales = scaleEigenvectorsOnSet(vectors.vectors, vectors.isAnalysisSet.span(), method, dofMap, sink);
     solve.eigenvalues = solution.eigenvalues;
@@ -1038,17 +1109,21 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
                 lanczos.blockSize = method.blockSize;
             lanczos.control.cancellation = cancellation;
             lanczos.control.progress = beginStage(m_options.monitor, "eigenvalues", request.modeCount);
-            FullPathEigen eigen =
-                isFromElements
-                    ? solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *elementSystem->pencil(),
-                                         elementSystem->productBytes(lanczos.blockSize),
-                                         linalg::SpectralTransform::Vibration, request, lanczos, factorOptions, kernels,
-                                         budget)
-                : isInBlocks ? solveFullPathModes(ordering.symbolic(), system.knn(), *mass, dofs, request, lanczos,
-                                                  factorOptions, kernels, budget)
-                             : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness, *scalarMass,
-                                                  linalg::SpectralTransform::Vibration, request, lanczos, factorOptions,
-                                                  kernels, budget);
+            FullPathEigen eigen = solvedUnlessMassless(
+                model.elementSet(),
+                [&]
+                {
+                    return isFromElements ? solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(),
+                                                               *elementSystem->pencil(),
+                                                               elementSystem->productBytes(lanczos.blockSize),
+                                                               linalg::SpectralTransform::Vibration, request, lanczos,
+                                                               factorOptions, kernels, budget)
+                           : isInBlocks ? solveFullPathModes(ordering.symbolic(), system.knn(), *mass, dofs, request,
+                                                             lanczos, factorOptions, kernels, budget)
+                                        : solveFullPathEigen(m_options.eigenSolver, ordering.symbolic(), *stiffness,
+                                                             *scalarMass, linalg::SpectralTransform::Vibration, request,
+                                                             lanczos, factorOptions, kernels, budget);
+                });
             if (isInBlocks)
             {
                 // The modal effective mass multiplies the mass of the analysis set: its scalar copy is made for it
@@ -1077,6 +1152,8 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
             solve.isComplete = solution.isComplete;
             if (!solution.isComplete)
                 sink.report(incompleteProblem(first.subcase.label, method, solution));
+            else if (solution.eigenvalues.empty())
+                sink.report(noModeProblem(first.subcase.label, method, model.elementSet()));
             if (!isFromElements && !solution.eigenvalues.empty() && solution.eigenvalues.front() < 0.0)
             {
                 const base::BudgetedBuffer<double> diagonal =

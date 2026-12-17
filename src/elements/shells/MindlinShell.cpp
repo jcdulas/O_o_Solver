@@ -333,6 +333,7 @@ MindlinShell<Shape>::MindlinShell(const std::array<base::Vec3, N>& position, con
                                   const ShellSection& section, const std::array<double, C>& thickness,
                                   double drillingFactor)
     : m_position(position),
+      m_dilatation(position),
       m_director(director),
       m_section(section),
       m_bendingShearModulus(section.materialShearTermOf(section.bendingMatrix)),
@@ -806,7 +807,7 @@ auto MindlinShell<Shape>::thermalLoads(const ShellTemperatureChange& temperature
         if (dilatation != 0.0)
         {
             const DilatationStrains free =
-                dilatationStrainsOf<N>(rows.membrane, rows.curvature, rows.shear, m_position, dilatation);
+                dilatationStrainsOf<N>(rows.membrane, rows.curvature, rows.shear, m_dilatation, dilatation);
             const std::array<double, 3> force = m_section.membraneMatrix * free.membrane;
             for (std::size_t c = 0; c < 3; ++c)
                 thermal.force[c] += t * force[c];
@@ -929,8 +930,8 @@ auto MindlinShell<Shape>::placeThermal(const PlaceOperators& operators, const Sh
                                                                 operators.thickness[place]);
         if (dilatation != 0.0)
         {
-            const DilatationStrains free = dilatationStrainsOf<N>(
-                operators.membrane[place], operators.curvature[place], operators.shear[place], m_position, dilatation);
+            const DilatationStrains free = dilatationStrainsOf<N>(operators.membrane[place], operators.curvature[place],
+                                                                  operators.shear[place], m_dilatation, dilatation);
             thermal.membraneOfDilatation[place] = free.membrane;
             thermal.curvatureOfDilatation[place] = free.curvature;
             thermal.shearOfDilatation[place] = free.shear;

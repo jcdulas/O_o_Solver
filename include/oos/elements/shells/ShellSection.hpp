@@ -201,19 +201,27 @@ template <std::size_t N>
 // naming ZOFFS.
 [[nodiscard]] std::optional<std::string> offsetSectionProblem(const ShellSection& section, double offset);
 
-// The problem of a shell offset by ZOFFS under the model's ModelParams OffsetDefinition, or nothing:
-// LoadRecoveryOffsets takes a shell's offset direction from the shell normals at its grid points (ModelParams
-// OffsetDefinition LoadRecoveryOffsets), which O_o_Solver does not compute (its offsets are along the element normal,
-// as ElemOffsetsOnly and ElemOffsetZ); refused, naming ElemOffsetZ (LoadRecoveryOffsets with the element z direction:
-// input::OffsetDefinition).
+// The problem of a ShellQuad4Drilling or a ShellTria3Drilling offset by ZOFFS under the model's ModelParams
+// OffsetDefinition, or nothing: LoadRecoveryOffsets takes the offset direction from the shell normals at the grid
+// points, which these two elements do not have (their offsets are along the element normal); refused, naming
+// ElemOffsetZ (input::OffsetDefinition). The shells with directors are offset along them and have no such problem.
 [[nodiscard]] std::optional<std::string> offsetDefinitionProblem(const input::ModelSnapshot& snapshot, double offset);
 
-// Reports what the laminate of `section` will not give although its card asks for it (nothing for a ShellProp): a
-// failureTheory whose indices cannot be written because a ply with an output has a material without strengths
-// (warning failure-index-not-written, on the property). `lastReported`: the property the last call reported, 0 before
-// the first; the consecutive elements of one property then report once, and the sink lists once a diagnostic that
-// other ranges or batches report again.
-void reportLaminateWarnings(const ShellSection& section, std::int32_t& lastReported, base::DiagnosticSink& sink);
+// The transverse shear stiffness of a section over its in-plane stiffness, below which the shell carries no transverse
+// load: no material nor sandwich comes near it (a foam between metal faces is above 1e-5). The stiffness of a grid
+// point along the normal of the shell is of this order against that along its plane: about PARAM PivotZeroThreshold
+// (1e-8 by default) the automatic constraint of singular components holds it, and the shell does not bend.
+inline constexpr double NEGLIGIBLE_TRANSVERSE_SHEAR = 1.0e-7;
+
+// Reports what the property of `section` will not give although its card asks for it, each as a warning on the
+// property:
+// - `transverse-shear-negligible`: a transverse shear stiffness that is not zero, but below NEGLIGIBLE_TRANSVERSE_SHEAR
+//   of the in-plane one (a zero or blank modulus is a rigid direction);
+// - `failure-index-not-written`: a failureTheory of a laminate whose indices cannot be written because a ply with an
+//   output has a material without strengths.
+// `lastReported`: the property the last call reported, 0 before the first; the consecutive elements of one property
+// then report once, and the sink lists once a diagnostic that other ranges or batches report again.
+void reportSectionWarnings(const ShellSection& section, std::int32_t& lastReported, base::DiagnosticSink& sink);
 
 // The transverse shear of one laminate property, along the material axes x and y of the element, as the model's
 // convention forms it (LaminateShearConvention):

@@ -361,6 +361,12 @@ std::map<std::size_t, bool> SurfaceReconstruction::candidatesAt(std::size_t a, s
                 entry = entry || smooth;
             }
         }
+        // The skin of solids says at which grids its boundary lines turn a corner (throughGrids): a boundary line does
+        // not go on into the next one there, whatever the count of quadrilaterals between them. It may still go on
+        // inside the skin (a re-entrant corner). Not in the reference, which reads the declared grids where the grid
+        // has a triangle only: the facets of a faceted skin kept curved edges.
+        if (m_input.throughGrids && es.size() == 1 && !m_input.throughGrids->contains(a))
+            std::erase_if(found, [&](const auto& entry) { return elementsOf(a, entry.first).size() == 1; });
         return found;
     }
     for (const std::size_t e : es)

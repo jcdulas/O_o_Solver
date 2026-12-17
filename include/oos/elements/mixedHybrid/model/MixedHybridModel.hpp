@@ -245,9 +245,14 @@ public:
     void gridPointStresses(EntityLayout::Kind kind, const NodalDisplacements& displacements,
                            const SolidSelection& takes, std::vector<GridPointStress>& stresses) const override;
     [[nodiscard]] std::optional<FormulationFace> faceOf(std::span<const std::int32_t> gridRows) const override;
-    // The forces at the grid points of the outline of the shells read as tractions (ShellPart::forcesAlongEdges).
+    // The forces at the grid points of the outline of the shells read as tractions (ShellPart::forcesAlongEdges), and
+    // those left at the grid points of the faces of the solids (readForcesOverFaces).
     [[nodiscard]] EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces,
                                                         GridLoadKind kind) const override;
+    // SolidPart::forcesOverFaces.
+    [[nodiscard]] FaceForceReading readForcesOverFaces(std::span<const std::int32_t> gridRows,
+                                                       std::span<const std::vector<base::Vec3>> cases,
+                                                       std::span<const base::Vec3> moves = {}) const override;
     // The reactions along the edges of the shells (ShellPart::spreadReaction) and over the triangular faces of the
     // skin of the solids (a linear traction).
     [[nodiscard]] std::vector<std::vector<FormulationRelationTerm>> spreadReactions(

@@ -177,6 +177,10 @@ public:
     // Whether the isoparametric map of the plane coordinates (x, y: the nodes projected on the element plane) has a
     // positive Jacobian at every point of both rules and at every node: the surface does not fold over that plane.
     [[nodiscard]] static bool isValidShape(const std::array<double, N>& x, const std::array<double, N>& y);
+
+    // The points whose homothety is the free dilatation of the shell: its nodes, unless given (the grid points of a
+    // surface offset from them).
+    void setDilatationPoints(const std::array<base::Vec3, N>& points) { m_dilatation = points; }
     // The director of each node: the unit normal of the isoparametric surface X0 = Σ N_a X_a at the node,
     // ν_a = (∂X0/∂ξ × ∂X0/∂η)/|∂X0/∂ξ × ∂X0/∂η| at (ξ_a, η_a). Precondition: isValidShape.
     [[nodiscard]] static std::array<base::Vec3, N> nodalDirectors(const std::array<base::Vec3, N>& position);
@@ -308,6 +312,7 @@ private:
     void addDrilling(base::MatN<DOFS>& k, double shearModulus) const;
 
     std::array<base::Vec3, N> m_position{};
+    std::array<base::Vec3, N> m_dilatation{};
     std::array<base::Vec3, N> m_director{};
     ShellSection m_section;
     double m_bendingShearModulus = 0.0; // G2_33 of the bending matrix in the material frame (the class comment)

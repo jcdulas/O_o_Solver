@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -464,29 +466,63 @@ std::optional<std::string> offsetDefinitionProblem(const input::ModelSnapshot& s
 {
     if (offset == 0.0 || snapshot.offsetDefinition() != input::OffsetDefinition::LargeRotationOffsets)
         return std::nullopt;
-    std::string message("expected a shell offset along its element normal, found ShellQuad4.offset = ");
+    std::string message("expected a shell offset along its element normal, found an offset = ");
     message.append(std::to_string(offset))
         .append(
             " under ModelParams OffsetDefinition LoadRecoveryOffsets, which offsets a shell along the shell normals at "
             "its grid points, "
-            "not computed by O_o_Solver; use ModelParams OffsetDefinition ElemOffsetZ (LoadRecoveryOffsets with the "
+            "which ShellQuad4Drilling and ShellTria3Drilling do not have; use ModelParams OffsetDefinition ElemOffsetZ "
+            "(LoadRecoveryOffsets with the "
             "element z direction: the mass "
             "on the offset) or ElemOffsetsOnly (the default: the mass at the grid points)");
     return message;
 }
 
-void reportLaminateWarnings(const ShellSection& section, std::int32_t& lastReported, base::DiagnosticSink& sink)
+namespace
 {
-    if (!section.isLaminate())
+
+void reportNegligibleShear(const ShellSection& section, base::DiagnosticSink& sink)
+{
+    const base::Mat3& plane = section.hasMembrane ? section.membraneMatrix : section.bendingMatrix;
+    const double inPlane = std::max(plane(0, 0), plane(1, 1));
+    double lowest = std::numeric_limits<double>::infinity();
+    for (const double shear : section.transverseShearStiffness)
+        if (shear > 0.0)
+            lowest = std::min(lowest, shear);
+    if (!(lowest < NEGLIGIBLE_TRANSVERSE_SHEAR * inPlane))
+        return;
+    char ratio[32];
+    std::snprintf(ratio, sizeof ratio, "%.1e", lowest / inPlane);
+    base::Diagnostic warning;
+    warning.severity = base::Severity::Warning;
+    warning.code = "transverse-shear-negligible";
+    warning.card = !section.isLaminate()                ? "ShellProp"
+                   : section.laminate->isCompPropGlobal ? "CompPropGlobal"
+                                                        : "CompProp";
+    warning.id = section.propId;
+    warning.message = base::concatenate(
+        {"the transverse shear stiffness of the property is ", ratio,
+         " of its in-plane stiffness, next to nothing: its shells carry no transverse load, and the automatic "
+         "constraint of singular components may hold their deflections, whose bending modes are then missing. Give "
+         "the transverse shear moduli of the material, or leave them blank for a section that does not shear"});
+    sink.report(std::move(warning));
+}
+
+} // namespace
+
+void reportSectionWarnings(const ShellSection& section, std::int32_t& lastReported, base::DiagnosticSink& sink)
+{
+    if (section.propId == lastReported)
+        return;
+    lastReported = section.propId;
+    reportNegligibleShear(section, sink);
+    if (!section.isLaminate() || section.laminate->failureTheory == FailureTheory::None)
         return;
     const Laminate& laminate = *section.laminate;
-    if (laminate.propId == lastReported || laminate.failureTheory == FailureTheory::None)
-        return;
     for (const LaminatePly& ply : laminate.plies)
     {
         if (!ply.hasOutput || ply.material.allowables.hasStrengths)
             continue;
-        lastReported = laminate.propId;
         const char* card = laminate.isCompPropGlobal ? "CompPropGlobal" : "CompProp";
         base::Diagnostic warning;
         warning.severity = base::Severity::Warning;

@@ -453,9 +453,13 @@ These are properties of the formulation; the port reproduces them and does not t
   mesh and 6 to 16 % more on coarse ones, a corner force on one solid several times more than the uniform traction
   of the same resultant. `ClassicFormulation` elements, whose grid point forces are the consistent loads of a
   traction, do not show it. Loads meant as tractions are given as pressures or line loads; a displacement wanted at
-  a load introduction is read a few elements away. One case is lifted here (section 7; not in the reference): forces
-  at both grid points of an edge of the outline of the shells are read as a traction along that edge. The limit
-  stays for a force at a grid point alone, at a grid point inside the shells and on solids.
+  a load introduction is read a few elements away. Three cases are lifted here (section 7; not in the reference):
+  forces at both grid points of an edge of the outline of the shells are read as a traction along that edge, forces
+  at every corner of a face of the solids as a traction over it, and so are the forces that a `RigidInterpolation`
+  gives the faces of solids whose corners are all in it. Before, the first elastic frequency of a free block with a
+  mass held by such an element on its end face was 30 to 70 % too low, by the type and the size of the elements.
+  The limit stays for a force at a grid point alone, at a grid point inside the shells, and for an interpolation
+  element on shells.
 - A soft support (the deflection held along an edge of the outline, the rotation about the normal of the edge in the
   surface free) of a shell with transverse shear has an edge layer: the twisting moment falls to zero at the edge
   over a length t / √(12 κ), a third of the thickness (Arnold and Falk, "Edge effects in the Reissner-Mindlin plate
@@ -541,6 +545,18 @@ default, the angle within which the `ClassicFormulation` shells share a normal a
   the choice is mutual (the reference's rule); a pair is smooth under the same test, and a shell without a smooth
   partner ends at the junction as at a sharp edge;
 - on the skin of the solids the same test, between the normals of the two faces of the edge.
+
+**Where the lines of the skin turn.** The sharp edges cut the skin of the solids into smooth parts. The boundary line
+of a part goes on through a grid point that has two sharp edges, and turns a corner where more meet: there a surface
+that folds meets the part, and the intersection of a fold with a surface it crosses has a corner. So the rim of a tube
+meshed in facets that turn by more than the fold angle is a polygon, on the facets and on the flat end alike. On a
+flat part, the mesh line that leaves such a corner is the trace of the fold in the solids, and the lines that cross it
+end at it: they are the polygons parallel to the rim. A surface that stays flat is the same whatever its inner lines
+do, but curved beside a straight rim they would cross it in thin layers and fold the elements. The skin of a faceted
+mesh is then the polyhedron of its grid points. The reference reads the boundary so at the grid points that have a
+triangle only: between quadrilaterals the rims were circles on one side and polygons on the other, the volume of a
+quarter of a tube was 0.09 % too large with facets of 22.5 degrees, and with three layers or facets of 45 degrees the
+elements were refused as folded unless every line was declared ended. A declared mesh line keeps its declaration.
 
 A curved surface meshed with elements that each turn by more than the fold angle is therefore read as facets, with a
 warning (`geometry-fold-by-angle`, section 10.5); a fold shallower than the angle is read smooth, and rounded.
@@ -943,6 +959,14 @@ which observer relations exist depends on the supports and relations of the set.
   element matrices names that DOF. The rule for the user relations is unchanged, so that models without the new
   formulation keep their pattern;
 - multipoint constraint forces (`computeMpcForces`) are not reported for formulation relations;
+- the rows of a `RigidInterpolation` name the unknowns of the faces of the solids it holds
+  (`RigidElementEquations::build`, `FormulationModel::readForcesOverFaces`; section 7): a row of the element is the
+  forces that a unit load of its reference grid point gives its grid points, read as those of a load set are. The
+  grid points of solids that are the corners of no face it has whole stay points, as do all of them when its equations
+  are solved for grid points (its dependent DOFs given), and a warning counts them (`interpolation-on-solid-points`). A
+  mass, a spring or a stiff element at the reference grid point then couples every unknown of these faces, about 50
+  per face at degree 4: such an element on hundreds of faces makes a dense block of the matrix that its grid points
+  alone did not. A `RigidBodyStar` has no such block;
 - a relation of the user that makes dependent a DOF the formulation already ties is refused (`dependent-twice`), as
   today.
 
@@ -1625,7 +1649,7 @@ computation changing (the default `FieldUse`).
 
 | Load | Treatment |
 |---|---|
-| PointForceLoad, PointForceLoad1, PointForceLoad2 | on the grid translations; along the edges of the outline of the shells whose two grid points carry a force, as a traction (below) |
+| PointForceLoad, PointForceLoad1, PointForceLoad2 | on the grid translations; along the edges of the outline of the shells whose two grid points carry a force, then over the faces of the solids whose corners all carry one, as a traction (below) |
 | PointMomentLoad, PointMomentLoad1, PointMomentLoad2 | along the edges of the outline of the shells whose two grid points carry a moment, as a couple per length (below); on Λ at grid points with lines; on the mean shell corner rotation elsewhere (observer relation, section 5.4); refused at a grid point with solids only (no rotation) |
 | ShellPressureLoad, FacePressureLoad on shells | pressure facet: along the normal of the element surface, corner values interpolated on the element; with a direction (CID, N1-N3), a traction |
 | FacePressureLoad on solids | pressure facet on the face named by `faceNodes` |
@@ -1684,6 +1708,36 @@ read along the edges, as the supports are (section 5.6):
   element has, an information `point-forces-on-shells` counts these forces for each load set and names the loads that
   spread them (`ShellPressureLoad`, forces at both grid points of an edge): a comparison that loads a surface by
   nodal forces otherwise reads the dimple at each loaded grid point as an error of the element.
+
+Forces over the faces of the solids (`SolidPart::forcesOverFaces`, `FormulationModel::readForcesOverFaces`; not in the
+reference). What an edge is to the shells a face is to the solids: the forces that a program writes at its grid points
+are the consistent forces of a load spread over it, and each alone is a concentrated force, under which a grid point
+sinks into elements of degree k. The forces of a load set that the edges of the shells leave, and the rows of a
+`RigidInterpolation`, whose weights are the forces it gives its grid points, are read over the faces:
+
+- a face of the skin that follows no shell is read when each of its corners carries a force of the set, or is a grid
+  point of the element. A force at a grid point none of whose faces is read stays a concentrated force, counted by the
+  information `point-forces-on-solids`;
+- the traction is q = Σ_j N_j q_j on the faces read, N_j the functions of the corners, with those of the mid-side grid
+  points that carry a force too (the serendipity functions, for any of the mid-sides);
+- its values are those whose consistent forces are the forces given, Σ_j ∫ N_i N_j dA q_j = f_i, with one value per
+  grid point. The consistent forces of a uniform or a linear traction, on linear or on quadratic faces, are read back
+  exactly. The system is solved as that of the edges;
+- where several sides of the solids carry forces (the faces on each side of the sharp edges of the skin), the force
+  of a grid point they share does not say its part on each. The uniform tractions of the sides that fit the forces
+  best are taken out first (least squares, of least ∫ |q|² among the fits), and the rest is read with one value per
+  grid point: a block pulled by forces at all its corners, one element long, is pulled on its two ends alone, and
+  every uniform state of stress is read back exactly;
+- on a curved face the traction acts on the surface and the forces at the grid points: the moment of the difference,
+  ∫ (x_c − x) × q, x_c = Σ_j N_j X_j the point of the grid points, is given back by the traction α × (x_c − its mean)
+  on the face, which has no resultant force. The resultant force and moment are those of the forces given, hence the
+  rigid motions of the solids are read exactly by an interpolation element;
+- the loads act on the translations of the corners and on the functions of the edges and of the faces. They are linear
+  in the forces. An information `forces-read-over-faces` gives the count of forces and of faces for each load set.
+
+With these rules a mass held by a `RigidInterpolation` on the end face of a free block of 40 × 20 × 20 gives a first
+elastic frequency within 3.1 % of that of 24 × 12 × 12 `SolidHexa` of the `ClassicFormulation`, from 2 × 1 × 1 elements of
+every shape on (both move by 2 % as the mesh is refined: the weights of the element are its grid points').
 
 A following pressure (load stiffness in buckling) is described in section 5.9.
 
@@ -1865,6 +1919,8 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | A held direction is read along an edge to within 1e-4 rad, and from the spans of what its two grid points hold when one states it by basic axes and the other by directions off them (section 5.6) | The reference has global axes and exact planes. With the round-off of the arithmetic as tolerance, the edges of a plane of symmetry whose grid points have coordinates of seven digits kept their rotation free (a hinge along the plane), and the edge between a clamped grid point and the first grid point of a turned plane of symmetry was held along nothing. |
 | Warnings for what is read without effect or under a limit: a rotation both grid points of an edge hold and the edge does not take (`support-note`), triangular shells on a quadrilateral face of solids (`shell-triangles-on-solid-face`), a mid-side node under a line alone (`mid-side-grid-ignored`), declarations that change nothing (`geometry-declaration-not-applied`); a declared mesh line goes to a part of the skin only by edges of that part (sections 3.6, 4.4, 5.6) | The reference states its supports and its raw edges on the edges themselves and has no model file to check; here a model file may say more than the reading takes, and it is told. |
 | Forces at both grid points of an edge of the outline of the shells are read as a traction along the edge, with the resultant force and moment of the forces (section 7) | The reference puts a force on the translations of its grid point and states tractions on the edges; a model file states the traction of an edge as forces at its grid points, concentrated forces on elements of degree 4 (a critical load 4.8 % low on 2 × 2 elements). The owner's decision of 26 November 2026. |
+| Forces at every corner of a face of the solids, and the rows of a `RigidInterpolation` that has them, are read as a traction over the face, with their resultant force and moment (section 7) | The reference puts a force on the translations of its grid point and has no interpolation element; a grid point of a solid alone sinks under its force, and a connection on such grid points is softer than the faces it holds, without bound as the mesh is refined. |
+| The boundary lines of the skin of the solids end where more than two sharp edges meet between quadrilaterals too, and the lines that cross the trace of a fold on a flat part end at it (section 4.4) | The reference reads the declared corners at the grid points that have a triangle only: the facets of a faceted skin in quadrilaterals kept curved rims, and thin layers folded. |
 | A warning counts the soft supports on elements too deep across the edge for their edge layer (`edge-layer-not-resolved`, sections 3.6 and 5.6) | The reference says nothing of it; a comparison with a thin-plate formula then reads the layer as an error of the element. The owner's decision of 26 November 2026. |
 | The normals of the triangles at a grid point whose mesh lines are bent by a triangle far from regular are those that best meet, by weighted least squares, the chord conditions (n_a + n_b) · (b − a) = 0 of the edges around and the tangents of the lines by their uncertainty; a normal is replaced where that moves it by more than 40 times the lower quartile of the moves of the normals within five edges (section 3.6) | The reference takes the normal from the tangents of the mesh lines alone: off by 0.6 degree around a triangle of 152 degrees on a cylinder, by 0.2 degree on its own coarse sphere in triangles. |
 | The normal of the surface at a corner of a shell is the one declared for its grid point when the model gives one, from the program or by a `ShellNormal` card, for every shell there or for the side of one shell at a fold; the edges are read in its tangent plane (section 4.4) | The reference reads every normal from the mesh. On irregular meshes of a torus and of a doubly sinusoidal surface the displacements are 10 to 50 times nearer to those of a fine mesh with the declared normals. |
@@ -1969,6 +2025,20 @@ In `wasm/test/validation/edge-forces.test.mjs`, the forces read along the outlin
 `wasm/test/cases/review-design.mjs` checks the shape gradient of a strip loaded by forces read along a side against
 differences of the analysis.
 
+In `wasm/test/validation/solid-boundaries.test.mjs`, the skin of faceted solids (section 4.4), the forces read over
+their faces (section 7) and their junction with shells, for every shape:
+
+- a quarter of a tube in facets of 22.5, 30 and 45 degrees, in one and three layers, has the mass of the polyhedron of
+  its grid points (1e-11), and that of the ring between two circles with a fold angle above its facets (1e-6);
+- the consistent forces of uniform stresses on the skin of a skewed block, of one element and of several, give the
+  uniform strain (displacements to 1e-9);
+- a mass held by a `RigidInterpolation` on the end face of a free block: the first elastic frequency of a fine mesh
+  (3.5 %) and six modes at zero;
+- such an element on half the bore of a thick tube: the reactions and the forces of the element balance the loads in
+  force and in moment (1e-9 of them), the displacement systems of the grid points change nothing, the condensed path
+  gives the full path's displacements, and the shape gradient is that of the analysis when its reference grid point or
+  one corner of a face moves.
+
 ### 13.5 Non-regression
 
 - Every existing test passes unchanged.
@@ -1996,7 +2066,7 @@ Each phase ends with the full test suite passing and its own checks of section 1
 | 5 | solids of every shape, mid-side nodes, skin reading, ties 1 to 4, solid loads and recovery, the grid point stress table | the same, for solids and mixed models |
 | 6 | the extensions the owner chose (section 15): point interpolation facet (fasteners, welds, glue), pin flags of lines alone, membrane-only and bending-only shells, the condensed path, components, superelements and the condensation cache, design derivatives | each with its own checks |
 | 7 | finishing: supports read along the edges inside the shells and along directions that are no basic axis, rigid elements and multipoint constraints read along the edges, rotations no edge reads tied to the mean rotation of the shells, rotations the lines do not stiffen following the shells, grid point force balance and force tables carried to the grid points, entity names in the messages of the factorisations, the pivot ratio test at entity DOFs, the geometry report as warnings, the validation suite of section 13.3 (`wasm/test/validation`) and the defects it found, the particular stresses of body forces in the solids (section 10.3), the formulation's refusals listed by the support check before a run (`api::checkSupport`), curved edges that follow a relation of the model (section 5.6), mesh transitions on straight boundaries and re-entrant corners beside triangles (section 4.4) | each with its own checks |
-| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), the pivot reference on the condensed path, the forces at the mid-side grid points of the outline read as tractions and the forces at the grid points of the skin of solids (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
+| later | not chosen yet: supports along a direction that turns along an edge (a cylindrical CD along a circle, section 5.6), the particular stresses of the inertia of an inertia relief, of a trim analysis and of the vectors of a kept load basis in the solids (section 10.3), the pivot reference on the condensed path, the forces at the mid-side grid points of the outline read as tractions and the rows of an interpolation element on shells read along their edges (section 7), a subdivision of the elements of a soft-supported or free edge by the solver itself (section 3.6: the mesh carries the row today) | |
 
 ## 15. Decisions of the owner (15 November 2026)
 

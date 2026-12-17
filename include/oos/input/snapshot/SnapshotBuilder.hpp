@@ -54,6 +54,8 @@ public:
     // The model's ModelParams OffsetDefinition as its value: one offsetDefinitionOf takes, or another one, kept for the
     // support report to refuse (ModelSnapshot::unsupportedOffsetDefinition) with the default definition.
     void setOffsetDefinitionValue(std::string_view value);
+    // The name of one parameter of the model's ModelParams cards (ModelSnapshot::modelParameterNames).
+    void addModelParameterName(std::string name) { m_modelParameterNames.push_back(std::move(name)); }
     // Marks the snapshot as one whose temperature-dependent materials are evaluated
     // (ModelSnapshot::hasMaterialsAtTemperature); not marked without this call.
     void setMaterialsAtTemperature(bool isEvaluated) { m_hasMaterialsAtTemperature = isEvaluated; }
@@ -121,6 +123,7 @@ private:
     std::vector<SourceCard> m_sourceCards;
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
+    std::vector<std::string> m_modelParameterNames; // bounded by the parameters of the model
     bool m_hasMaterialsAtTemperature = false;
     std::shared_ptr<const MaterialTemperatureField> m_materialTemperatureField;
     std::vector<ElementFormulationChoice> m_elementFormulations; // sorted by card

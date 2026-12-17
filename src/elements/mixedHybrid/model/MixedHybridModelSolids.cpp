@@ -554,8 +554,9 @@ void MixedHybridModel::buildSolidPart(const SnapshotIndex& index, base::ThreadPo
                 if (message.find("folds") != std::string::npos)
                     message +=
                         "; the skin of the solids is read as a smooth surface across every edge that the "
-                        "geometry declarations and the fold angle of the model leave smooth: declare sharp the "
-                        "edges where their surface folds (sharpEdges)";
+                        "geometry declarations and the fold angle of the model leave smooth, its mesh lines as "
+                        "curves through their grid points: declare sharp the edges where the surface folds "
+                        "(sharpEdges), and ended the mesh lines that turn a corner at a grid point (lineEnds)";
                 addElementProblem(
                     m_solids[s].card, m_solids[s].batchRow,
                     solidProblem(m_solids[s].card, m_solids[s].elementId, "invalid-geometry", "", std::move(message)));
@@ -700,6 +701,50 @@ void MixedHybridModel::appendSolidTerms(std::span<const SolidTerm> solidTerms, d
                 terms.push_back({ElementDof::grid(m_gridRows[term.unknown.index], 1 + static_cast<int>(s)),
                                  coefficient * frame(b, s)});
     }
+}
+
+FormulationModel::FaceForceReading MixedHybridModel::readForcesOverFaces(std::span<const std::int32_t> gridRows,
+                                                                         std::span<const std::vector<base::Vec3>> cases,
+                                                                         std::span<const base::Vec3> moves) const
+{
+    FaceForceReading reading;
+    reading.isTaken.assign(gridRows.size(), false);
+    reading.isOnSolid.assign(gridRows.size(), false);
+    reading.loads.resize(cases.size());
+    if (m_solidPart == nullptr)
+        return reading;
+    // the grid points of the solids, with their place in `gridRows`
+    std::vector<std::size_t> grids;
+    std::vector<std::size_t> places;
+    for (std::size_t i = 0; i < gridRows.size(); ++i)
+        if (const std::int32_t grid = gridIndexOfRow(gridRows[i]);
+            grid >= 0 && (m_solidGrids.count(grid) != 0 || m_solidMidSideGrids.count(grid) != 0))
+        {
+            grids.push_back(static_cast<std::size_t>(grid));
+            places.push_back(i);
+        }
+    const auto taken = [&](std::span<const base::Vec3> values)
+    {
+        std::vector<SolidPoint> out;
+        for (const std::size_t place : places)
+            out.push_back({values[place][0], values[place][1], values[place][2]});
+        return out;
+    };
+    std::vector<std::vector<SolidPoint>> partCases;
+    for (const std::vector<base::Vec3>& forces : cases)
+        partCases.push_back(taken(forces));
+    const std::vector<SolidPoint> partMoves = moves.empty() ? std::vector<SolidPoint>{} : taken(moves);
+    const SolidFaceForces read = m_solidPart->forcesOverFaces(grids, partCases, partMoves);
+    reading.faceCount = read.faceCount;
+    for (std::size_t i = 0; i < places.size(); ++i)
+    {
+        const auto grid = static_cast<std::int32_t>(grids[i]);
+        reading.isTaken[places[i]] = read.isTaken[i];
+        reading.isOnSolid[places[i]] = m_shellGrids.count(grid) == 0 && m_lineGrids.count(grid) == 0;
+    }
+    for (std::size_t k = 0; k < cases.size(); ++k)
+        appendSolidTerms(read.loads[k], 1.0, reading.loads[k]);
+    return reading;
 }
 
 void MixedHybridModel::solidDeterminedComponents(std::vector<HeldGridComponent>& components) const

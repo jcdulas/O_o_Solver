@@ -395,13 +395,15 @@ export class OosSolver {
           ["id", "stationScale", "listedStations", "stationCount", "station1", "stationSpacing"])));
       }
 
-      // The offset convention the model selects (ModelParams OffsetDefinition; the last one given).
+      // The offset convention the model selects (ModelParams OffsetDefinition; the last one given), and the names of
+      // every parameter of these cards, for the run to say which ones it does not read.
       if (counts.ModelParams > 0) {
         const parameters = reader.cardTable(deck, "ModelParams", ["name", "text"]);
         try {
           const names = parameters.column("name").values;
           const texts = parameters.column("text").values;
           names.forEach((name, k) => {
+            input.addModelParameterName(name);
             if (name === "OffsetDefinition") input.setOffsetDefinition(texts[k]);
           });
         } finally {

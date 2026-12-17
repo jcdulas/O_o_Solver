@@ -245,7 +245,8 @@ public:
         Force,
         Moment
     };
-    // The forces of one load set that the formulation reads along the edges of its shells (section 7): forces at
+    // The forces of one load set that the formulation reads along the edges of its shells, then over the faces of its
+    // solids (section 7): forces at
     // both grid points of an outline edge are the consistent forces of a traction along it, and act as that traction
     // (a force at a grid point is a concentrated force on the continuum of the formulation). `isTaken[i]` says
     // whether forces[i] is read so; `loads` are the loads that replace the forces taken, each a value on a DOF (the
@@ -264,6 +265,9 @@ public:
         std::vector<bool> isConcentratedOnSolid;
         std::vector<FormulationRelationTerm> loads;
         std::size_t edgeCount = 0;
+        // Of the forces taken, those read over the faces of the solids (readForcesOverFaces), and the count of faces.
+        std::vector<bool> isOverFace;
+        std::size_t faceCount = 0;
     };
     [[nodiscard]] virtual EdgeForceReading readForcesAlongEdges(std::span<const GridForce> forces,
                                                                 GridLoadKind kind = GridLoadKind::Force) const
@@ -273,6 +277,35 @@ public:
         reading.isTaken.assign(forces.size(), false);
         reading.isConcentrated.assign(forces.size(), false);
         reading.isConcentratedOnSolid.assign(forces.size(), false);
+        reading.isOverFace.assign(forces.size(), false);
+        return reading;
+    }
+
+    // Forces at the distinct grid points `gridRows` (node table rows) read over the faces of the solids of the
+    // formulation whose corners are all among them, as the tractions they are the consistent forces of (section 7):
+    // `isTaken[i]` says whether those of gridRows[i] are read so, `loads[k]` are the loads that replace them in
+    // cases[k] (one force per grid point, basic system), linear in the forces and with their resultant force and
+    // moment. `isOnSolid[i]`: a grid point of solids of the formulation that no shell nor line element has, where a
+    // force that is not taken is a concentrated one. Read so are the forces of a load set, and the weights of an
+    // interpolation element (the dual forces of the motion it reads: assembly::RigidElementEquations). `moves`:
+    // displacements of the grid points (basic, one per grid point), to difference the loads with the shape; empty for
+    // none. Nothing is taken by default.
+    struct FaceForceReading
+    {
+        std::vector<bool> isTaken;
+        std::vector<bool> isOnSolid;
+        std::vector<std::vector<FormulationRelationTerm>> loads;
+        std::size_t faceCount = 0;
+    };
+    [[nodiscard]] virtual FaceForceReading readForcesOverFaces(std::span<const std::int32_t> gridRows,
+                                                               std::span<const std::vector<base::Vec3>> cases,
+                                                               std::span<const base::Vec3> moves = {}) const
+    {
+        static_cast<void>(moves);
+        FaceForceReading reading;
+        reading.isTaken.assign(gridRows.size(), false);
+        reading.isOnSolid.assign(gridRows.size(), false);
+        reading.loads.resize(cases.size());
         return reading;
     }
 

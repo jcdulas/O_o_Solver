@@ -178,6 +178,9 @@ apart from the solver, whose eigenvalues section 8 gives.
 - **Mass:** with the full rule; the consistent mass of the translations and the rotary inertia of the fibres in the
   coupled mass; the lumped mass is the diagonal of the consistent mass of the translations scaled to the mass of the
   element (Hinton, Rock and Zienkiewicz), without rotary inertia.
+- **Offset:** as section 11 of the quadrilateral document, along the director of each node: the stiffness is that of the
+  surface of the nodes $\mathbf X_i+d\,\mathbf n_i$, the mass and the pressure by default those of the surface of the
+  grids.
 - **Pressure:** with the full rule, the corner pressures interpolated linearly, along the normal of the surface at
   each point or along a given direction.
 - **Thermal loads:** the resultants of the free thermal strain with the rule of the stiffness. As in the two

@@ -584,6 +584,8 @@ ModelSnapshot ColumnOverlay::applyTo(const ModelSnapshot& base, const std::share
         builder.setOffsetDefinition(base.offsetDefinition());
     else
         builder.setOffsetDefinitionValue(base.unsupportedOffsetDefinition());
+    for (const std::string& name : base.modelParameterNames())
+        builder.addModelParameterName(name);
     builder.setMaterialsAtTemperature(base.hasMaterialsAtTemperature() || m_marksMaterialsAtTemperature);
     builder.setMaterialTemperatureField(m_materialTemperatureField ? m_materialTemperatureField
                                                                    : base.materialTemperatureField());

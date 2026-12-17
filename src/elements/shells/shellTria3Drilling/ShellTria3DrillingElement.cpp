@@ -121,7 +121,7 @@ void ShellTria3DrillingElement::checkRows(const ElementBatchView& view, ElementR
         if (!resolution)
             sink.report(std::move(resolution.problem));
         else
-            reportLaminateWarnings(resolution.value->section, warnedProperty, sink);
+            reportSectionWarnings(resolution.value->section, warnedProperty, sink);
     }
 }
 

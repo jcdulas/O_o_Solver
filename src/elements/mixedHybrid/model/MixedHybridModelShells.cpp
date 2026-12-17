@@ -1290,40 +1290,67 @@ FormulationModel::EdgeForceReading MixedHybridModel::readForcesAlongEdges(std::s
     reading.isTaken.assign(forces.size(), false);
     reading.isConcentrated.assign(forces.size(), false);
     reading.isConcentratedOnSolid.assign(forces.size(), false);
-    for (std::size_t i = 0; i < forces.size(); ++i)
+    reading.isOverFace.assign(forces.size(), false);
+    if (m_shellPart != nullptr && m_shellPart->usable())
     {
-        const std::int32_t grid = gridIndexOfRow(forces[i].gridRow);
-        reading.isConcentratedOnSolid[i] =
-            grid >= 0 && m_solidGrids.count(grid) != 0 && m_shellGrids.count(grid) == 0 && m_lineGrids.count(grid) == 0;
+        // the forces at grid points of the formulation, with their place in `forces`
+        std::vector<ShellGridForce> partForces;
+        std::vector<std::size_t> places;
+        for (std::size_t i = 0; i < forces.size(); ++i)
+        {
+            const std::int32_t grid = gridIndexOfRow(forces[i].gridRow);
+            if (grid < 0)
+                continue;
+            const base::Vec3& force = forces[i].force;
+            partForces.push_back({static_cast<std::size_t>(grid), SpaceVector{force[0], force[1], force[2]}});
+            places.push_back(i);
+        }
+        const ShellEdgeForceReading read = m_shellPart->forcesAlongEdges(
+            partForces, kind == GridLoadKind::Moment ? ShellGridLoadKind::Moment : ShellGridLoadKind::Force);
+        for (std::size_t i = 0; i < places.size(); ++i)
+            reading.isTaken[places[i]] = read.isTaken[i];
+        appendPartTerms(read.loads, 1.0, reading.loads);
+        reading.edgeCount = read.edgeCount;
     }
-    if (m_shellPart == nullptr || !m_shellPart->usable())
-        return reading;
-    // the forces at grid points of the formulation, with their place in `forces`
-    std::vector<ShellGridForce> partForces;
-    std::vector<std::size_t> places;
-    for (std::size_t i = 0; i < forces.size(); ++i)
+    // Over the faces of the solids, what the edges of the shells leave (a solid has no rotation: no moment).
+    if (m_solidPart != nullptr && kind == GridLoadKind::Force)
     {
-        const std::int32_t grid = gridIndexOfRow(forces[i].gridRow);
-        if (grid < 0)
-            continue;
-        const base::Vec3& force = forces[i].force;
-        partForces.push_back({static_cast<std::size_t>(grid), SpaceVector{force[0], force[1], force[2]}});
-        places.push_back(i);
+        std::map<std::int32_t, base::Vec3> left; // by grid point: a set may name one several times
+        for (std::size_t i = 0; i < forces.size(); ++i)
+            if (!reading.isTaken[i])
+            {
+                base::Vec3& sum = left[forces[i].gridRow];
+                sum = sum + forces[i].force;
+            }
+        std::vector<std::int32_t> rows;
+        std::vector<std::vector<base::Vec3>> cases(1);
+        for (const auto& [row, force] : left)
+        {
+            rows.push_back(row);
+            cases.front().push_back(force);
+        }
+        const FaceForceReading read = readForcesOverFaces(rows, cases);
+        reading.loads.insert(reading.loads.end(), read.loads.front().begin(), read.loads.front().end());
+        reading.faceCount = read.faceCount;
+        for (std::size_t i = 0; i < forces.size(); ++i)
+        {
+            if (reading.isTaken[i])
+                continue;
+            const auto place =
+                static_cast<std::size_t>(std::lower_bound(rows.begin(), rows.end(), forces[i].gridRow) - rows.begin());
+            reading.isOverFace[i] = read.isTaken[place];
+            reading.isConcentratedOnSolid[i] = read.isOnSolid[place] && !read.isTaken[place];
+            reading.isTaken[i] = read.isTaken[place];
+        }
     }
-    const ShellEdgeForceReading read = m_shellPart->forcesAlongEdges(
-        partForces, kind == GridLoadKind::Moment ? ShellGridLoadKind::Moment : ShellGridLoadKind::Force);
-    for (std::size_t i = 0; i < places.size(); ++i)
-        reading.isTaken[places[i]] = read.isTaken[i];
-    appendPartTerms(read.loads, 1.0, reading.loads);
-    reading.edgeCount = read.edgeCount;
 
     // The forces left at the grid points of the shells: concentrated forces on their continuum. A grid point of a
     // line element is not counted (the line carries the force along its length).
-    for (std::size_t i = 0; i < places.size(); ++i)
+    for (std::size_t i = 0; i < forces.size(); ++i)
     {
-        const auto grid = static_cast<std::int32_t>(partForces[i].grid);
-        reading.isConcentrated[places[i]] =
-            !read.isTaken[i] && m_shellGrids.count(grid) != 0 && m_lineGrids.count(grid) == 0;
+        const std::int32_t grid = gridIndexOfRow(forces[i].gridRow);
+        reading.isConcentrated[i] =
+            grid >= 0 && !reading.isTaken[i] && m_shellGrids.count(grid) != 0 && m_lineGrids.count(grid) == 0;
     }
     return reading;
 }

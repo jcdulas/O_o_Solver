@@ -18,7 +18,7 @@ used are those of the open literature listed in section 15.
   $A\propto t$, $B\propto t^2$, $D\propto t^3$, $H\propto t$.
 - Material axis: an angle φ from the reference direction of section 2, or a given
   direction projected on the element plane.
-- Offset d of the reference surface from the grids, along the element normal, and whether the mass and the loads of
+- Offset d of the reference surface from the grids, along their directors, and whether the mass and the loads of
   the element are taken on the offset (data of the model, section 11).
 - Drilling factor $c_d$ (a datum of the model, section 13).
 - A director $\mathbf n_i$ at each grid: the normal of the element there, or the normal the grid shares with its
@@ -263,26 +263,48 @@ rotations.
 
 ## 11. Offset and global system
 
-Per grid, with the offset d along $\mathbf e_z$:
+The reference surface is at the offset d from the grids along their directors, and moves with them as a rigid arm:
 
 $$
-\mathbf u_{ref}=T\mathbf u_g+d\,(\theta_y,-\theta_x,0),\quad\boldsymbol\theta=T\boldsymbol\theta_g
-\ \Rightarrow\ T_6=\begin{bmatrix}T&d\begin{bmatrix}T_2\\-T_1\\0\end{bmatrix}\\0&T\end{bmatrix},
+\mathbf X_i^{ref}=\mathbf X_i+d\,\mathbf n_i,\qquad
+\mathbf u_i^{ref}=\mathbf u_i+\boldsymbol\theta_i\times d\,\mathbf n_i .
 $$
 
-$T_1, T_2$ = first and second rows of T. With $\mathsf T=\operatorname{diag}(T_6,T_6,T_6,T_6)$:
+Sections 2 to 10 are written on the $\mathbf X_i^{ref}$, with the directors $\mathbf n_i$ of the grids. In the element
+axes, with $\mathbf n_i=(n_x,n_y,n_z)$:
+
+$$
+T_{6,i}=\begin{bmatrix}T&d\,S_iT\\0&T\end{bmatrix},\qquad
+S_i=\begin{bmatrix}0&n_z&-n_y\\-n_z&0&n_x\\n_y&-n_x&0\end{bmatrix}.
+$$
+
+Where the directors are all $\mathbf e_z$ (a flat surface), the element keeps its shape and
+$\mathbf u^{ref}=T\mathbf u_g+d\,(\theta_y,-\theta_x,0)$.
+
+**Why along the directors.** On a curved surface the normals $\mathbf e_z$ of two elements that meet at a grid make an
+angle, of about $h/R$ for elements of size h. With an offset along $\mathbf e_z$, the rotation $\theta_n$ about the
+normal of the grid moves the offset nodes of the two elements along the surface in opposite directions, by
+$\pm d\,\theta_nh/2R$: a shear strain of the membrane of $d\,\theta_n/R$, which does not depend on h. The rotation
+$\theta_n$ has no stiffness of its own but the stabilisation of section 8, and takes the value that cancels the
+true shear of the membrane. The shell then loses stiffness, on any mesh: the first frequencies of clamped cylinders
+with $d=R/50$ were 9 to 24 % too low. The displacement $\boldsymbol\theta\times d\,\mathbf n$ of a director
+that the elements share does not depend on $\theta_n$. An element that keeps its own normals (a fold above the angle of
+the shared normals) still has that coupling, which is there the bending of the next shell.
+
+With $\mathsf T=\operatorname{diag}(T_{6,1},\dots,T_{6,4})$:
 $K_g=\mathsf T^{\mathsf T}K\mathsf T$.
 
 The mass and the loads of the element (pressure, initial resultants) take the offset only when the model asks for them
-on the offset. By default they are taken at the grids, through $\mathsf T_0$, the matrix $\mathsf T$ at d = 0 (the
-rotation alone):
+on the offset. By default the mass and the pressure are those of the surface of the grids $\mathbf X_i$, so that an
+offset changes neither the mass of a shell nor the force of a pressure, and all of them are taken at the grids, through
+$\mathsf T_0$, the matrix $\mathsf T$ at d = 0 (the rotation alone):
 
 $$
 M_g=\mathsf T_M^{\mathsf T}M\,\mathsf T_M,\qquad\mathbf f_g=\mathsf T_f^{\mathsf T}\mathbf f,\qquad
 \mathsf T_M,\ \mathsf T_f=\mathsf T_0\ \text{by default, }\mathsf T\text{ when the model puts the mass, the loads, on the offset.}
 $$
 
-With $\mathsf T_f=\mathsf T_0$ the loads leave out the moments $d\,\mathbf e_z\times\mathbf F_i$ of the forces
+With $\mathsf T_f=\mathsf T_0$ the loads leave out the moments $d\,\mathbf n_i\times\mathbf F_i$ of the forces
 $\mathbf F_i$ of the element at its grids, which the stiffness $\mathsf T^{\mathsf T}K\mathsf T$ has: the loads of an
 element with an offset are then not those of its stiffness (section 12).
 
@@ -290,7 +312,7 @@ element with an offset are then not those of its stiffness (section 12).
 
 - **Pressure** p along the element normal:
   $\mathbf f_i=\sum_pp\,N_i\,(\mathbf X_{,\xi}\times\mathbf X_{,\eta})$ on the translations of grid i
-  (global components, 2 × 2 points, surface of the grids).
+  (global components, 2 × 2 points, surface of the grids, or of the offset when the model puts the loads on it).
 - **Initial (thermal) resultants** $\mathbf S_0=(\mathbf N_0,\mathbf M_0)$ given in the material axes
   at each point, turned to the local frame by $T_\varphi^{\mathsf T}$:
 
@@ -301,11 +323,11 @@ $$
 
   $\mathsf T_f$ of section 11. The dilatation ε of the free strain (the mean of its two in-plane strains) is taken
   apart: $\mathbf S_0$ above is the rest, and the dilatation gives $\varepsilon\,K\mathbf d_h$, $\mathbf d_h$ the
-  homothety of the element (the positions $\mathbf x_i$ on the translations, no rotation). A free uniform temperature
-  rise is then that homothety, without stress, on a warped element and with shared directors. This holds for an
+  homothety of the element (the positions of the grids on the translations, no rotation; the rigid arm of an offset does
+  not dilate). A free uniform temperature rise is then that homothety, without stress, on a warped element and with shared directors. This holds for an
   element without offset, and for an element with an offset only when the model puts the loads on the offset
   ($\mathsf T_f=\mathsf T$). With $\mathsf T_f=\mathsf T_0$ a free element with an offset d bends under the moments
-  $d\,\mathbf e_z\times\mathbf F_i$ that its loads leave out: a free isotropic plate of thickness t under a uniform
+  $d\,\mathbf n_i\times\mathbf F_i$ that its loads leave out: a free isotropic plate of thickness t under a uniform
   rise ΔT takes the curvature $12\,\alpha\Delta T\,d/t^2$ in every direction.
   The temperature change of an element is the mean of those of its grid points. A model may ask that the element
   follow the change of each grid point instead (`Parameter;ShellTemperatureField;GridPoints`; `Mean` is the

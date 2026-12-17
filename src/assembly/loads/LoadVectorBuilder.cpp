@@ -324,6 +324,14 @@ std::shared_ptr<const LoadVectorBuilder::EdgeForces> LoadVectorBuilder::edgeForc
         for (const elements::FormulationRelationTerm& load : reading.loads)
             loads.emplace_back(m_dofMap->dofOf(load.dof), load.coefficient);
         (isMoment ? read->momentEdgeCount : read->edgeCount) = reading.edgeCount;
+        for (std::size_t i = 0; !isMoment && i < reading.isOverFace.size(); ++i)
+            if (reading.isOverFace[i])
+            {
+                if (read->onFaceCount == 0 || forceRows[i] < read->firstOnFaceRow)
+                    read->firstOnFaceRow = forceRows[i];
+                ++read->onFaceCount;
+            }
+        read->faceCount = isMoment ? read->faceCount : reading.faceCount;
     }
     m_edgeForces->bySet.emplace(setId, read);
     return read;
@@ -350,8 +358,9 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
     for (const input::LoadTerm& term : termsOf(loadSetId))
     {
         const base::EntityId setId = term.set;
-        // The forces the formulation reads as tractions along the edges of its shells: their rows give no force at
-        // their grid point, and the loads of the tractions come after the rows of the set.
+        // The forces the formulation reads as tractions along the edges of its shells or over the faces of its
+        // solids: their rows give no force at their grid point, and the loads of the tractions come after the rows of
+        // the set.
         const std::shared_ptr<const EdgeForces> edgeForces = edgeForcesOf(setId);
         for (const std::int64_t row : m_loadRows.rowsOf(setId))
         {
@@ -440,10 +449,11 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
                 "point-forces-on-solids", cards[edgeForces->firstOnSolidRow], setId,
                 base::concatenate(
                     {"load set ", std::to_string(setId), ": ", std::to_string(edgeForces->onSolidCount),
-                     " forces at grid points of the solids are concentrated forces (the formulation of the model takes "
-                     "a force at a point as it is, also when the forces of a face stand for a load spread over it: the "
-                     "loaded grid points move more than the section around them); read the displacements away from "
-                     "these grid points, or give the load of the face itself: FacePressureLoad"}));
+                     " forces at grid points of the solids stay concentrated forces (the formulation of the model "
+                     "takes a "
+                     "force at a point as it is, unless every corner of a face carries one: the loaded grid points "
+                     "move more than the section around them); read the displacements away from these grid points, or "
+                     "give the load of the face itself: FacePressureLoad, or forces at all its corners"}));
             note.severity = base::Severity::Information;
             sink.report(std::move(note));
         }
@@ -495,17 +505,31 @@ void LoadVectorBuilder::forEachConcentratedValue(base::EntityId loadSetId, base:
         // The loads of the tractions, named by the first row read (its card and its precision stand for them).
         for (const auto& [dof, value] : edgeForces->loads)
             visit(dof, value * term.factor, edgeForces->rows.front(), term);
-        base::Diagnostic note =
-            loadProblem("forces-read-along-edges", cards[edgeForces->rows.front()], setId,
-                        base::concatenate({"load set ", std::to_string(setId), ": ",
-                                           std::to_string(edgeForces->rows.size()),
-                                           " forces at grid points of the outline of the shells are read as "
-                                           "tractions along ",
-                                           std::to_string(edgeForces->edgeCount),
-                                           " edges (forces at both grid points of an edge are the consistent forces "
-                                           "of a traction along it; the resultant force and moment are unchanged)"}));
-        note.severity = base::Severity::Information;
-        sink.report(std::move(note));
+        if (edgeForces->edgeCount > 0)
+        {
+            base::Diagnostic note = loadProblem(
+                "forces-read-along-edges", cards[edgeForces->rows.front()], setId,
+                base::concatenate({"load set ", std::to_string(setId), ": ",
+                                   std::to_string(edgeForces->rows.size() - edgeForces->onFaceCount),
+                                   " forces at grid points of the outline of the shells are read as tractions along ",
+                                   std::to_string(edgeForces->edgeCount),
+                                   " edges (forces at both grid points of an edge are the consistent forces of a "
+                                   "traction along it; the resultant force and moment are unchanged)"}));
+            note.severity = base::Severity::Information;
+            sink.report(std::move(note));
+        }
+        if (edgeForces->onFaceCount > 0)
+        {
+            base::Diagnostic note = loadProblem(
+                "forces-read-over-faces", cards[edgeForces->firstOnFaceRow], setId,
+                base::concatenate({"load set ", std::to_string(setId), ": ", std::to_string(edgeForces->onFaceCount),
+                                   " forces at grid points of the solids are read as tractions over ",
+                                   std::to_string(edgeForces->faceCount),
+                                   " faces (forces at every corner of a face are the consistent forces of a traction "
+                                   "over it; the resultant force and moment are unchanged)"}));
+            note.severity = base::Severity::Information;
+            sink.report(std::move(note));
+        }
     }
 }
 

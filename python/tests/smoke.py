@@ -736,3 +736,41 @@ with tempfile.TemporaryDirectory() as temporary:
                                    rtol=1e-10)
         np.testing.assert_allclose(gradients[response][0], terms / terms.sum() * (-tips / np.asarray(areas)), rtol=1e-8)
     del point
+
+# The offset of a curved shell, and the parameter of the model that says where its mass is. A quarter of a cylinder of
+# radius 100 offset by -2 along the normals given has the frequencies of that of radius 98 when its mass is there too.
+def quarter(radius, offset=0.0, definition=None):
+    deck = oo_model.create_model()
+    deck.set_solution("NormalModes")
+    deck.set_case_control([{"name": "SinglePointConstrSelection", "fields": ["1"]},
+                           {"name": "SubcaseStart", "fields": ["1"]}, {"name": "EigenMethodSelection", "fields": ["6"]}])
+    angles = np.radians(np.arange(0, 91, 15))
+    for j in range(5):
+        for i, angle in enumerate(angles):
+            x, y = float(np.cos(angle)), float(np.sin(angle))
+            deck.add_card("Node", [1 + i + 7 * j, None, radius * x, radius * y, 15. * j])
+            deck.add_card("ShellNormal", [1 + i + 7 * j, 0, x, y, 0.])
+    for j in range(4):
+        for i in range(6):
+            node = 1 + i + 7 * j
+            deck.add_card("ShellQuad4", [1 + i + 6 * j, 1, node, node + 1, node + 8, node + 7, None, None, offset])
+    deck.add_card("ShellProp", [1, 1, 1., 1, None, 1])
+    deck.add_card("IsoMat", [1, 70000., None, 0.3, 2.7e-9])
+    deck.add_card("SinglePointConstrList", [1, 123456, *range(1, 8)])
+    deck.add_card("LanczosEigenMethod", [6, None, None, 3])
+    if definition:
+        deck.add_card("ModelParams", ["OffsetDefinition", definition])
+    deck.apply_defaults()
+    return oo_solver.model_from_reader(deck).run("modes")["eigenvalues"][0]["rows"]["eigenvalue"]
+
+
+there = quarter(98.)
+np.testing.assert_allclose(quarter(100., -2., "ElemOffsetZ"), there, rtol=1e-8)
+# The mass at the grid points, the default: 2 % more of it, moved by the translations of the grid points alone.
+assert np.all(np.abs(quarter(100., -2.) / there - 1.) < 0.08)
+try:
+    quarter(100., -2., "AnotherOne")
+except RuntimeError as error:
+    assert "OffsetDefinition" in str(error)
+else:
+    raise AssertionError("an unknown offset definition must be refused")

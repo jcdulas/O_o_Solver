@@ -1,3 +1,4 @@
+#include "oos/elements/mixedHybrid/core/ConjugateGradients.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/model/ShellPart.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellGeometry.hpp"
@@ -14,11 +15,6 @@ namespace oos::elements::mixedHybrid
 
 namespace
 {
-
-// The conjugate gradients stop at this share of the norm of the right-hand side, or after this many steps (the
-// matrix scaled by its diagonal has a condition number under 3 on a line of edges: about 30 steps).
-constexpr double SOLVE_TOLERANCE = 1e-15;
-constexpr std::size_t SOLVE_STEP_LIMIT = 500;
 
 // An edge of the outline that carries a traction.
 struct TractionEdge
@@ -51,61 +47,6 @@ void multiply(std::span<const TractionEdge> edges, std::span<const double> x, st
         y[a] += edge.mass00 * x[a] + edge.mass01 * x[b];
         y[b] += edge.mass01 * x[a] + edge.mass11 * x[b];
     }
-}
-
-// The solution of M q = f by conjugate gradients preconditioned by the diagonal of M (symmetric positive definite:
-// the mass matrix of the linear functions on the edges).
-std::vector<double> solve(std::span<const TractionEdge> edges, std::span<const double> diagonal,
-                          std::span<const double> rhs)
-{
-    const std::size_t n = rhs.size();
-    std::vector<double> q(n, 0.0);
-    std::vector<double> residual(rhs.begin(), rhs.end());
-    std::vector<double> scaled(n);
-    std::vector<double> direction(n);
-    std::vector<double> image(n);
-    double rhsNorm = 0.0;
-    for (const double value : rhs)
-        rhsNorm += value * value;
-    if (rhsNorm == 0.0)
-        return q;
-    double product = 0.0;
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        scaled[i] = residual[i] / diagonal[i];
-        direction[i] = scaled[i];
-        product += residual[i] * scaled[i];
-    }
-    for (std::size_t step = 0; step < SOLVE_STEP_LIMIT; ++step)
-    {
-        multiply(edges, direction, image);
-        double curvature = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
-            curvature += direction[i] * image[i];
-        if (!(curvature > 0.0))
-            break;
-        const double alpha = product / curvature;
-        double residualNorm = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            q[i] += alpha * direction[i];
-            residual[i] -= alpha * image[i];
-            residualNorm += residual[i] * residual[i];
-        }
-        if (residualNorm <= SOLVE_TOLERANCE * SOLVE_TOLERANCE * rhsNorm)
-            break;
-        double next = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            scaled[i] = residual[i] / diagonal[i];
-            next += residual[i] * scaled[i];
-        }
-        const double beta = next / product;
-        product = next;
-        for (std::size_t i = 0; i < n; ++i)
-            direction[i] = scaled[i] + beta * direction[i];
-    }
-    return q;
 }
 
 // The sine of the angle between two sides of a corner above which a moment is shared by its parts about them: below,
@@ -332,7 +273,8 @@ ShellEdgeForceReading ShellPart::forcesAlongEdges(std::span<const ShellGridForce
     }
     std::array<std::vector<double>, 3> traction;
     for (std::size_t c = 0; c < 3; ++c)
-        traction[c] = solve(edges, diagonal, rhs[c]);
+        traction[c] = solveMassSystem([&](std::span<const double> x, std::span<double> y) { multiply(edges, x, y); },
+                                      diagonal, rhs[c]);
 
     // the loads of the tractions, on the unknowns of the part
     std::map<std::size_t, double> loadOf;

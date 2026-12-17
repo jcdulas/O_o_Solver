@@ -44,7 +44,7 @@ CentreRecoveryOperator<T, ShellQuad4::DOFS> ShellQuad4::recovery(const Geometry&
     // taken as the strains of the homothety of the element, as in the thermal loads (ShellQuad4Loads.cpp).
     const std::array<T, 6> homothety = dilatationStrainsOf(geometry, rows);
     const double dilatation = thermal.isZero ? 0.0 : dilatationOf(thermal);
-    const std::array<double, DOFS> homothetyDofs = director_shell::homothetyOf(geometry.position);
+    const std::array<double, DOFS> homothetyDofs = director_shell::homothetyOf(geometry.dilatation);
     std::array<Affine<T>, 3> membrane{};
     std::array<Affine<T>, 3> curvature{};
     for (std::size_t r = 0; r < 3; ++r)

@@ -233,14 +233,15 @@ void appendElementMass(ElementMatrixBlock& block, std::int64_t row, const Higher
 {
     if (!hasAbsentNode(data))
     {
-        appendMatrix(
-            block, row, data.frames.dofs(),
-            data.frames.massMatrixToDisplacementSystems(data.shell().mass(formulation, added), isMassOnOffsets));
+        appendMatrix(block, row, data.frames.dofs(),
+                     data.frames.massMatrixToDisplacementSystems(
+                         data.shellOfLoads(isMassOnOffsets).mass(formulation, added), isMassOnOffsets));
         return;
     }
     const PresentNodes<Shape> present(data);
     const std::size_t size = present.dofCount();
-    std::vector<double> folded = foldedMatrix(data, present, data.shell().mass(MassFormulation::Coupled, added));
+    std::vector<double> folded =
+        foldedMatrix(data, present, data.shellOfLoads(isMassOnOffsets).mass(MassFormulation::Coupled, added));
     if (formulation == MassFormulation::Lumped)
     {
         // the translational mass of one direction: its terms sum to the element's mass, the partition of unity kept
@@ -371,6 +372,7 @@ Resolution<HigherOrderShellData<Shape>> resolveHigherOrderShell(const ElementBat
     data.isPresent = geometry.value->isPresent;
     data.isCurved = geometry.value->isCurved;
     data.position = geometry.value->position;
+    data.gridPosition = data.position;
     data.director = directorsOf<N>(view, columns, row, *geometry.value);
     data.drillingFactor = columns.directors->drillingFactor();
     Resolution<std::array<double, C>> thickness =
@@ -404,9 +406,6 @@ Resolution<HigherOrderShellData<Shape>> resolveHigherOrderShell(const ElementBat
     data.section = section.value->rotatedToElementFrame(data.materialAngle);
     if (std::optional<std::string> problem = offsetSectionProblem(data.section, columns.offset[r]))
         return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(*problem)));
-    if (std::optional<std::string> problem = offsetDefinitionProblem(view.snapshot(), columns.offset[r]))
-        return Result::failure(
-            elementProblem(view, row, problem_code::UNSUPPORTED_FIELD, "offset", std::move(*problem)));
     // ZOFFS along each node's director: n for all (ShellNodeFrames::build, the bits of a flat element), or ν_i, the
     // reference surface moving with it.
     const double offset = columns.offset[r];
@@ -438,7 +437,7 @@ void checkHigherOrderShells(const ElementBatchView& view, base::DiagnosticSink& 
         if (!data)
             sink.report(std::move(data.problem));
         else
-            reportLaminateWarnings(data.value->section, warnedProperty, sink);
+            reportSectionWarnings(data.value->section, warnedProperty, sink);
     }
 }
 
@@ -500,7 +499,8 @@ void appendHigherOrderShellPressures(const ElementBatchView& view, std::span<con
         for (std::size_t i = 0; i < Shape::CORNERS; ++i)
             corners[i] = pressure.cornerPressures[i];
         appendLocalLoads(block, pressure.elementRow, data,
-                         data.shell().pressureLoads(corners, direction.inElementFrame), view.areLoadsOnOffsets());
+                         data.shellOfLoads(view.areLoadsOnOffsets()).pressureLoads(corners, direction.inElementFrame),
+                         view.areLoadsOnOffsets());
     }
 }
 

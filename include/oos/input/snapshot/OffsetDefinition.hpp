@@ -9,9 +9,11 @@ namespace oos::input
 
 // How a model's element offsets behave (the OffsetDefinition parameter of the ModelParams card): the shell ZOFFS of
 // ShellQuad4, ShellQuad4Drilling, ShellTria3, ShellTria3Drilling, ShellQuad8, ShellTria6 and the WA, WB of Bar2 and
-// Beam2. The stiffness is the same in the three values O_o_Solver takes (a shell's ZOFFS along its element normal,
-// turning with it; a bar's or beam's offsets fixed); they differ by where the mass and the element loads of an offset
-// element act and by its differential stiffness:
+// Beam2. The stiffness is the same in the three values O_o_Solver takes: the ZOFFS of a ShellQuad4, ShellTria3,
+// ShellQuad8 or ShellTria6 is along the director of each grid point (the normal it shares with the neighbouring shells
+// on a smooth surface, the element normal on a flat one), that of a ShellQuad4Drilling or a ShellTria3Drilling, which
+// have no directors, along the element normal; a bar's or beam's offsets are fixed. They differ by where the mass and
+// the element loads of an offset element act and by its differential stiffness:
 //
 // - ElementOffsets (ElemOffsetsOnly, the default). The offsets act on the stiffness only: the element mass and the
 //   element loads (thermal; pressure: ShellPressureLoad, FacePressureLoad; and the distributed loads
@@ -23,10 +25,11 @@ namespace oos::input
 // - LargeRotationOffsets (LoadRecoveryOffsets): the mass, the loads and the differential stiffness go through the rigid
 //   offset, as the stiffness does (the differential stiffness of an offset shell is the element's carried through the
 //   offset, without a term for the offset itself; that of a bar or beam has the term of its offsets). The offset
-//   direction of a shell under this value would come from the shell normals at its grid points rather than from the
-//   element normal, which O_o_Solver does not form: it takes LoadRecoveryOffsets for the offsets of bars and beams only
-//   (whose WA and WB give the offset direction) and refuses it on a shell with a ZOFFS, naming ElemOffsetZ.
-// - ElementZ (ElemOffsetZ): as LoadRecoveryOffsets, with the element z direction as a shell's offset direction.
+//   direction of a shell under this value is its normal at the grid points, the direction of the shells with
+//   directors; it is refused on a ShellQuad4Drilling or a ShellTria3Drilling with a ZOFFS, naming ElemOffsetZ.
+// - ElementZ (ElemOffsetZ): as LoadRecoveryOffsets, for every shell. The element z direction it names is that of the
+//   directors where the surface is flat. On a curved one it would turn the elements that meet at a grid point by the
+//   rotation about its normal (docs/shell-quad4-formulation.md, section 11), and the directors are kept.
 //
 // The other OffsetDefinition values (NoOffsetDifference, NoThermalOffsets, NoTemperatureGradientOffsets, NoMassOffsets,
 // NoDampingOffsets) turn off parts of the differential stiffness, thermal loads or mass of LoadRecoveryOffsets that

@@ -196,7 +196,8 @@ $$
   $M=\sum_pw\,(I_0N_u^{\mathsf T}N_u+I_2N_\beta^{\mathsf T}N_\beta)$ for a homogeneous section ($I_0=\rho t$ plus
   the non-structural mass, $I_2=\rho t^3/12$). Lumped form: on the three translations of grid i,
   $m_i=\sum_pw\,I_0N_i$; nothing on the rotations.
-- **Offset and global system.** As section 11 of the quadrilateral document.
+- **Offset and global system.** As section 11 of the quadrilateral document: the triangle of sections 2 to 6 is that of
+  the points $\mathbf X_i+d\,\mathbf n_i$, with its own plane and axes.
 - **Pressure** p along the element normal: $\mathbf f_i=\sum p\,N_i\,j/6\ \mathbf e_z$ on the translations of grid i,
   at the three interior points $(\tfrac16,\tfrac16),(\tfrac16,\tfrac23),(\tfrac23,\tfrac16)$, p interpolated from the
   values at the grids.

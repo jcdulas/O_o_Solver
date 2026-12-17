@@ -380,6 +380,16 @@ struct SolidPartProblem
     std::string message;
 };
 
+// The forces at grids read as tractions over the faces of the skin (SolidPart::forcesOverFaces): for each grid given,
+// whether its forces are read so, the count of faces read, and for each case the loads that replace the forces of the
+// grids taken (on the grids and on the DOFs of the edges and faces), with their resultant force and moment.
+struct SolidFaceForces
+{
+    std::vector<bool> isTaken;
+    std::size_t faceCount = 0;
+    std::vector<std::vector<SolidTerm>> loads;
+};
+
 // The stresses of a solid at its centre and at its corners (in the order of the corners), basic axes.
 struct SolidPointStresses
 {
@@ -555,6 +565,22 @@ public:
     [[nodiscard]] Matrix followerPressureStiffness(const VolumeKernel& kernel, std::size_t localFace,
                                                    const VolumeKernel::PressureField& pressure) const;
 
+    // The forces at the distinct grids `grids` (corners and mid-side grids of solids; others are left alone) read as
+    // tractions: a force at a grid is a concentrated force on elements of degree k, under which the grid sinks in,
+    // while the forces of a program at the grids of a face are the consistent forces of a load spread over it. Each
+    // face of the skin that follows no shell and whose corners are all among `grids` carries the traction
+    // q = Σ_j N_j q_j, N_j the functions of its corners and of its mid-side grids that are given (linear, or
+    // quadratic along the edges that have one), whose consistent forces are the forces given:
+    // Σ_j ∫ N_i N_j dA q_j = f_i over the faces read, one value per grid, after the uniform tractions that fit the
+    // forces best on each side of the solids where several sides are loaded. `cases`: the forces of each case, one per
+    // grid. The loads are linear in the forces, and keep their resultant force and moment on a curved face too.
+    // `moves`: displacements of the grids given, to difference the loads with the shape; empty for none. The curves
+    // of the edges and faces stay as they are.
+    // Not in the reference, which takes a force at its grid.
+    [[nodiscard]] SolidFaceForces forcesOverFaces(std::span<const std::size_t> grids,
+                                                  std::span<const std::vector<SolidPoint>> cases,
+                                                  std::span<const SolidPoint> moves = {}) const;
+
     // ---- stresses
 
     // The stress coefficients for the local unknown values `local` (localUnknowns order; the interior fields of a
@@ -637,6 +663,9 @@ private:
     void readSkin(const EdgeProjection& projection);
     void followTies(const EdgeProjection& projection);
     void buildEntities();
+    // The side of the solids that each of `faces` (indices of faces of the skin) belongs to, numbered from 0: the
+    // faces joined across the edges where the skin is smooth.
+    [[nodiscard]] std::vector<std::size_t> sidesOf(std::span<const std::size_t> faces) const;
     // The rows of the ties of one edge (ties 1 and 3), one face (tie 2) and the rotation about one edge (tie 4).
     void addEdgeTies(std::size_t edge, const EdgeProjection& projection, SkinFaces& skin,
                      std::vector<PendingTie>& out) const;
@@ -712,6 +741,7 @@ private:
     std::map<EdgeKey, EdgeReading> m_skinStates; // readSkin
     std::map<std::vector<std::size_t>, std::size_t> m_faceIndex; // by sorted grids
     std::map<std::array<std::size_t, 3>, std::size_t> m_faceByThree;
+    std::map<std::size_t, std::vector<std::size_t>> m_skinFacesOfGrid; // the faces of the skin that follow no shell
     std::vector<std::vector<std::size_t>> m_solidEdges;
     std::vector<std::vector<std::size_t>> m_solidFaces;
     std::vector<SolidPartEntity> m_entities;

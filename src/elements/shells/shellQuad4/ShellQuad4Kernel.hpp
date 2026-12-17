@@ -317,7 +317,7 @@ template <typename T>
 [[nodiscard]] std::array<T, 6> dilatationStrainsOf(const ShellQuad4Geometry& geometry,
                                                    const ScalarMatrix<T, 6, DOFS>& rows)
 {
-    return director_shell::dilatationStrainsOf(geometry.position, rows);
+    return director_shell::dilatationStrainsOf(geometry.dilatation, rows);
 }
 
 // The mean in-plane strain of a free thermal strain: its dilatation.

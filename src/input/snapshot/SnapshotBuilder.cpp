@@ -108,7 +108,8 @@ void SnapshotBuilder::setOffsetDefinitionValue(std::string_view value)
         return;
     }
     m_offsetDefinition = OffsetDefinition::ElementOffsets;
-    m_unsupportedOffsetDefinition = std::string(value);
+    // A parameter given as a number has no text.
+    m_unsupportedOffsetDefinition = value.empty() ? "a number" : std::string(value);
 }
 
 void SnapshotBuilder::setElementFormulation(std::string_view card, std::string_view formulation)
@@ -382,6 +383,7 @@ ModelSnapshot SnapshotBuilder::takeAll()
     parts.sourceCards = std::move(m_sourceCards);
     parts.offsetDefinition = m_offsetDefinition;
     parts.unsupportedOffsetDefinition = m_unsupportedOffsetDefinition;
+    parts.modelParameterNames = std::move(m_modelParameterNames);
     parts.hasMaterialsAtTemperature = m_hasMaterialsAtTemperature;
     parts.materialTemperatureField = std::move(m_materialTemperatureField);
     parts.elementFormulations = std::move(m_elementFormulations);

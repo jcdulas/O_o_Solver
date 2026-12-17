@@ -20,7 +20,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   dependent. A selected set that no card defines is an error (`mpc-unknown-set`).
 - `constraints/RigidElementEquations`: the dependent DOFs of one rigid element as combinations of its other DOFs:
   RigidBodyMulti, RigidBodyStar, RigidBar by the rigid transfer from six independent DOFs, RigidRod by the extension equation, RigidInterpolation by the
-  weighted least-squares fit (rotational weights scaled by Lc², REFC or UM dependent). Other rigid cards are refused.
+  weighted least-squares fit (rotational weights scaled by Lc², REFC or UM dependent), its rows read over the faces of
+  the solids of an element formulation that has unknowns there (`FormulationModel::readForcesOverFaces`). Other rigid
+  cards are refused.
 - `constraints/FastenerConstraints`: the six rows of each Fastener or Weld GA or GB that is a grid point of the model,
   dependent on the grid points its side is tied to (those under the footprint of the fastener, or those of the
   element it pierces) by the interpolation of `elements/fasteners/PiercingInterpolation`, with the rotation of the

@@ -90,6 +90,10 @@ struct HigherOrderShellData
     // The nodes on the reference surface (moved by ZOFFS along their directors on a curved element), in the element
     // frame from its origin; z = 0 on a flat element.
     std::array<base::Vec3, N> position{};
+    // The nodes at their grid points: `position` without the offset. The mass and the pressure loads act there unless
+    // ModelParams OffsetDefinition puts them on the offset, and the free dilatation is their homothety (the rigid arms
+    // of the offset do not dilate).
+    std::array<base::Vec3, N> gridPosition{};
     std::array<base::Vec3, N> director{}; // unit, in the element frame; n on a flat element
     ShellSection section;                 // in the element frame
     std::array<double, C> thickness{};
@@ -101,7 +105,14 @@ struct HigherOrderShellData
 
     [[nodiscard]] MindlinShell<Shape> shell() const
     {
-        return MindlinShell<Shape>(position, director, section, thickness, drillingFactor);
+        MindlinShell<Shape> shell(position, director, section, thickness, drillingFactor);
+        shell.setDilatationPoints(gridPosition);
+        return shell;
+    }
+    // The shell of the mass and of the pressure loads (`isOnOffset`: taken on the offset).
+    [[nodiscard]] MindlinShell<Shape> shellOfLoads(bool isOnOffset) const
+    {
+        return MindlinShell<Shape>(isOnOffset ? position : gridPosition, director, section, thickness, drillingFactor);
     }
 };
 

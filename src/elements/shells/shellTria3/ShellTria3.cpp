@@ -390,6 +390,7 @@ ShellTria3GeometryResult buildShellTria3Geometry(const std::array<base::Vec3, 3>
     {
         const Vector3<double> fromCentre = difference(x[a], centre);
         geometry.position[a] = {dotOf(fromCentre, elementX), dotOf(fromCentre, elementY), 0.0};
+        geometry.dilatation[a] = geometry.position[a];
         geometry.normal[a] = {0.0, 0.0, 1.0};
     }
     // The reference direction: G1→G2.
@@ -605,9 +606,9 @@ CentreRecoveryOperator<T, ShellTria3::DOFS> ShellTria3::recovery(const Geometry&
     const PointSection<T> section = sectionAt(c, t, 0.0, frame.area);
 
     // The mechanical strains as affine rows: the thermal strain in the last column, subtracted.
-    const std::array<T, 6> homothety = director_shell::dilatationStrainsOf(geometry.position, rows);
+    const std::array<T, 6> homothety = director_shell::dilatationStrainsOf(geometry.dilatation, rows);
     const double dilatation = thermal.isZero ? 0.0 : dilatationOf(thermal);
-    const std::array<double, DOFS> homothetyDofs = director_shell::homothetyOf(geometry.position);
+    const std::array<double, DOFS> homothetyDofs = director_shell::homothetyOf(geometry.dilatation);
     std::array<Affine<T>, 3> membrane{};
     std::array<Affine<T>, 3> curvature{};
     for (std::size_t r = 0; r < 3; ++r)
@@ -772,7 +773,7 @@ std::array<double, ShellTria3::DOFS> ShellTria3::thermalLoads(const Geometry& ge
             loads[k] += weight * sum;
         }
     }
-    director_shell::addDilatationLoads(loads, stiffness(geometry, constitutive, thickness), geometry.position,
+    director_shell::addDilatationLoads(loads, stiffness(geometry, constitutive, thickness), geometry.dilatation,
                                        dilatation);
     return loads;
 }

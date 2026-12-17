@@ -108,9 +108,10 @@ public:
     void checkLoads(base::EntityId loadSetId, const linalg::BlockSparseMatrix* mass, base::MemoryBudget& budget,
                     base::DiagnosticSink& sink) const;
 
-    // Whether forces at grid points of the set are read as tractions along the edges of the shells of the element
-    // formulation (docs/mixed-hybrid-formulation-spec.md section 7): its concentrated loads then change with the
-    // positions of the grid points of these edges, which a force at a grid point does not.
+    // Whether forces at grid points of the set are read as tractions along the edges of the shells or over the faces
+    // of the solids of the element formulation (docs/mixed-hybrid-formulation-spec.md section 7): its concentrated
+    // loads then change with the positions of the grid points of these edges and faces, which a force at a grid point
+    // does not.
     [[nodiscard]] bool readsForcesAlongEdges(base::EntityId loadSetId) const;
     // Whether the set holds loads of a family (Concentrated, Distributed, Inertial).
     [[nodiscard]] bool hasFamilyLoads(base::EntityId loadSetId, LoadFamily family) const;
@@ -246,12 +247,13 @@ private:
     template <typename Visit>
     void forEachConcentratedValue(base::EntityId loadSetId, base::DiagnosticSink& sink, Visit&& visit) const;
     // The forces at grid points of the own rows of a load set that the formulation reads as tractions along the edges
-    // of its shells (elements::FormulationModel::readForcesAlongEdges; docs/mixed-hybrid-formulation-spec.md section
-    // 7): the rows of loadsTable whose force is read so, increasing, the loads that replace these forces (with the
-    // factor 1) and the count of edges read. The forces of a set are read together, whatever combination brings the
-    // set: the reading is kept for the builder's life. Beside them, the forces the formulation leaves as concentrated
-    // forces on its shells (FormulationModel::EdgeForceReading::isConcentrated): their count and the first of their
-    // rows (−1 without one), for the information given to the user.
+    // of its shells or over the faces of its solids (elements::FormulationModel::readForcesAlongEdges;
+    // docs/mixed-hybrid-formulation-spec.md section 7): the rows of loadsTable whose force is read so, increasing, the
+    // loads that replace these forces (with the factor 1) and the count of edges read. The forces of a set are read
+    // together, whatever combination brings the set: the reading is kept for the builder's life. Beside them, the
+    // forces the formulation leaves as concentrated forces on its shells
+    // (FormulationModel::EdgeForceReading::isConcentrated): their count and the first of their rows (−1 without one),
+    // for the information given to the user.
     struct EdgeForces
     {
         std::vector<std::int64_t> rows;
@@ -265,7 +267,11 @@ private:
         std::int64_t firstConcentratedMomentRow = -1;
         std::size_t concentratedCount = 0;
         std::int64_t firstConcentratedRow = -1;
-        // The forces at grid points of the solids.
+        // Of `rows`, those read over the faces of the solids: their count, the first one and the count of faces.
+        std::size_t onFaceCount = 0;
+        std::int64_t firstOnFaceRow = -1;
+        std::size_t faceCount = 0;
+        // The forces left at grid points of the solids.
         std::size_t onSolidCount = 0;
         std::int64_t firstOnSolidRow = -1;
     };

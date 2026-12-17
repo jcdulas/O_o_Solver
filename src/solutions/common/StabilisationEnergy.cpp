@@ -101,10 +101,11 @@ void reportStabilisationEnergy(const StabilisationEnergy& energy, double strainE
          percentOf(energy.total / strainEnergy), " % of the strain energy (the most in ", named,
          "): a moment about the normal of a shell reaches a single grid point there (a bar or a beam attached to the "
          "shell at one grid point, a rigid element with its rotations on one grid point, a moment load, a support of "
-         "that rotation), where the shells have only that stabilisation to hold it; the result depends there on "
+         "that rotation, or shells with an offset that meet at an angle above ShellNormalAngle), where the shells have "
+         "only that stabilisation to hold it; the result depends there on "
          "ShellDrillingStiffness and on the size of the elements. Spread the moment over the neighbouring grid points "
          "(a rigid or an interpolation element on several grid points, a line element continued along an edge of "
-         "the shell)"});
+         "the shell); refine a curved surface whose facets turn by more than ShellNormalAngle"});
     sink.report(std::move(diagnostic));
 }
 

@@ -192,12 +192,13 @@ bool EdgeShearShellFamily<Shell>::massFieldDerivative(const ElementBatchView& vi
         return false;
     const double added =
         options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-    const ScalarMatrix<Complex, DOFS> m =
-        Shell::mass(data.geometry, complexStepped(data.values.density, direction->section.density),
-                    Complex(data.values.nonStructuralMass + added, 0.0),
-                    steppedThickness(data.thickness, direction->thickness), options.formulation);
+    const ScalarMatrix<Complex, DOFS> m = Shell::mass(
+        data.geometryOfLoads(view.isMassOnOffsets()), complexStepped(data.values.density, direction->section.density),
+        Complex(data.values.nonStructuralMass + added, 0.0), steppedThickness(data.thickness, direction->thickness),
+        options.formulation);
     appendMatrix(block, row, data.frames.dofs(),
-                 data.frames.massToDisplacementSystems(matrixOf(complexStepDerivativeOf(m)), view.isMassOnOffsets()));
+                 data.framesOfLoads(view.isMassOnOffsets())
+                     .massToDisplacementSystems(matrixOf(complexStepDerivativeOf(m)), view.isMassOnOffsets()));
     return true;
 }
 
@@ -340,10 +341,12 @@ bool EdgeShearShellFamily<Shell>::massFieldSecondDerivative(const ElementBatchVi
         return false;
     const double added =
         options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-    const auto second = secondDerivativeOf(Shell::mass(
-        data.geometry, SecondOrderScalar(data.values.density), SecondOrderScalar(data.values.nonStructuralMass + added),
-        secondOrderThickness(data.thickness, direction->thickness), options.formulation));
-    appendMatrix(block, row, data.frames.dofs(), data.frames.massToDisplacementSystems(second, view.isMassOnOffsets()));
+    const auto second = secondDerivativeOf(
+        Shell::mass(data.geometryOfLoads(view.isMassOnOffsets()), SecondOrderScalar(data.values.density),
+                    SecondOrderScalar(data.values.nonStructuralMass + added),
+                    secondOrderThickness(data.thickness, direction->thickness), options.formulation));
+    appendMatrix(block, row, data.frames.dofs(),
+                 data.framesOfLoads(view.isMassOnOffsets()).massToDisplacementSystems(second, view.isMassOnOffsets()));
     return true;
 }
 

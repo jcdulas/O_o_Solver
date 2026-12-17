@@ -4,14 +4,16 @@
 
 #pragma once
 
+#include "oos/elements/shells/EdgeShearShellFamily.hpp"
+
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementReferences.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
-#include "oos/elements/shells/EdgeShearShellFamily.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/elements/shells/ShellPressure.hpp"
 #include "oos/elements/shells/ShellTemperature.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -153,6 +155,63 @@ EdgeShearShellFamily<Shell>::Columns::Columns(const ElementBatchView& view)
 {
 }
 
+// Document section 11: the nodes of the reference surface are X_i + d n_i, and u_reference = u_i + θ_i × d n_i. The
+// element is built again on them, so that its axes, its widths and its area are those of that surface; the directors,
+// the same vectors, and the reference direction are written in its axes. An element whose directors are all its normal
+// only moves along it: its geometry is the same and the offset is d e_z at every grid point.
+template <typename Shell>
+std::string EdgeShearShellFamily<Shell>::moveToOffset(Data& data, const ShellCorners<NODES>& corners, double offset)
+{
+    const typename Shell::Geometry onGrids = data.geometry;
+    const bool isFlat = std::all_of(onGrids.normal.begin(), onGrids.normal.end(), [](const Vector3<double>& n)
+                                    { return std::hypot(n[0], n[1]) <= SAME_SHELL_NORMAL_SINE; });
+    if (offset == 0.0 || isFlat)
+    {
+        data.frames = ShellNodeFrames<NODES>::build(corners.rows, corners.cdFrames, onGrids.axes, offset);
+        return {};
+    }
+
+    std::array<base::Vec3, NODES> director{}; // in basic
+    std::array<base::Vec3, NODES> position{};
+    for (std::size_t i = 0; i < NODES; ++i)
+    {
+        const Vector3<double>& n = onGrids.normal[i];
+        director[i] = onGrids.axes * base::Vec3{n[0], n[1], n[2]};
+        position[i] = corners.positions[i] + offset * director[i];
+    }
+    auto built = Shell::buildGeometry(position);
+    const auto normalOf = [](const base::Mat3& axes) { return base::Vec3{axes(0, 2), axes(1, 2), axes(2, 2)}; };
+    if (!built.problem.empty() || base::dot(normalOf(built.geometry.axes), normalOf(onGrids.axes)) <= 0.0)
+        return base::concatenate(
+            {"expected an offset smaller than the radius of curvature of the surface, found an offset = ",
+             std::to_string(offset),
+             ", at which the normals of the grid points cross and the element folds over; correct "
+             "the offset, or the normals of the surface there"});
+
+    const base::Mat3 toElement = built.geometry.axes.transposed();
+    const auto inElement = [&](const base::Vec3& v)
+    {
+        const base::Vec3 local = toElement * v;
+        return Vector3<double>{local[0], local[1], local[2]};
+    };
+    // The reference direction stays that of the side of the grid points, from which the card gives the material angle.
+    const base::Vec3 reference =
+        toElement * (onGrids.axes * base::Vec3{std::cos(onGrids.userAngle), std::sin(onGrids.userAngle), 0.0});
+    built.geometry.userAngle = std::atan2(reference[1], reference[0]);
+    std::array<base::Vec3, NODES> arm{};
+    for (std::size_t i = 0; i < NODES; ++i)
+    {
+        built.geometry.normal[i] = inElement(director[i]);
+        built.geometry.dilatation[i] = inElement(corners.positions[i] + (-1.0) * built.geometry.centre);
+        arm[i] = toElement * (offset * director[i]);
+    }
+    data.onGridPoints = typename Data::OnGridPoints{
+        onGrids, ShellNodeFrames<NODES>::build(corners.rows, corners.cdFrames, onGrids.axes, 0.0)};
+    data.geometry = built.geometry;
+    data.frames = ShellNodeFrames<NODES>::buildWithNodeOffsets(corners.rows, corners.cdFrames, data.geometry.axes, arm);
+    return {};
+}
+
 template <typename Shell>
 Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shell>::resolve(
     const ElementBatchView& view, const Columns& columns, std::int64_t row) const
@@ -183,6 +242,10 @@ Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shel
                     axes(0, k) * (*shared)[0] + axes(1, k) * (*shared)[1] + axes(2, k) * (*shared)[2];
         }
     data.section = *section.value;
+    if (std::optional<std::string> problem = offsetSectionProblem(data.section, columns.offset[r]))
+        return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(*problem)));
+    if (std::string problem = moveToOffset(data, *corners.value, columns.offset[r]); !problem.empty())
+        return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(problem)));
     data.gridIds = corners.value->ids;
     Resolution<std::array<double, NODES>> thickness = resolveCornerThicknesses<NODES>(
         view, row, data.section, columns.thicknessFlag[r], columns.cornerThickness[row]);
@@ -224,13 +287,6 @@ Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shel
     if (std::optional<std::string> problem = Shell::integrationProblem(data.geometry, data.thickness))
         return Result::failure(
             elementProblem(view, row, problem_code::DEGENERATE_GEOMETRY, "node1", std::move(*problem)));
-    if (std::optional<std::string> problem = offsetSectionProblem(data.section, columns.offset[r]))
-        return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(*problem)));
-    if (std::optional<std::string> problem = offsetDefinitionProblem(view.snapshot(), columns.offset[r]))
-        return Result::failure(
-            elementProblem(view, row, problem_code::UNSUPPORTED_FIELD, "offset", std::move(*problem)));
-    data.frames = ShellNodeFrames<NODES>::build(corners.value->rows, corners.value->cdFrames, data.geometry.axes,
-                                                columns.offset[r]);
     return Result::success(std::move(data));
 }
 
@@ -260,7 +316,7 @@ void EdgeShearShellFamily<Shell>::checkRows(const ElementBatchView& view, Elemen
         if (!resolution)
             sink.report(std::move(resolution.problem));
         else
-            reportLaminateWarnings(resolution.value->section, warnedProperty, sink);
+            reportSectionWarnings(resolution.value->section, warnedProperty, sink);
     }
 }
 
@@ -320,11 +376,11 @@ void EdgeShearShellFamily<Shell>::computeMass(const ElementBatchView& view, Elem
         const std::span<const double> addedMass = options.addedNonStructuralMass;
         const double added = addedMass.empty() ? 0.0 : addedMass[static_cast<std::size_t>(row)];
         const ScalarMatrix<double, DOFS> m =
-            Shell::mass(data.geometry, data.values.density, data.values.nonStructuralMass + added, data.thickness,
-                        options.formulation);
-        appendMatrix(
-            block, row, data.frames.dofs(),
-            data.frames.massMatrixToDisplacementSystems(edge_shear_detail::matrixOf(m), view.isMassOnOffsets()));
+            Shell::mass(data.geometryOfLoads(view.isMassOnOffsets()), data.values.density,
+                        data.values.nonStructuralMass + added, data.thickness, options.formulation);
+        appendMatrix(block, row, data.frames.dofs(),
+                     data.framesOfLoads(view.isMassOnOffsets())
+                         .massMatrixToDisplacementSystems(edge_shear_detail::matrixOf(m), view.isMassOnOffsets()));
     }
 }
 
@@ -347,16 +403,18 @@ void EdgeShearShellFamily<Shell>::computePressureLoads(const ElementBatchView& v
     for (const ElementPressure& pressure : pressures)
     {
         const Data data = resolve(view, columns, pressure.elementRow).required();
-        const PressureDirection direction = pressureDirectionOf(view, pressure, data.geometry.axes);
+        const typename Shell::Geometry& geometry = data.geometryOfLoads(view.areLoadsOnOffsets());
+        const PressureDirection direction = pressureDirectionOf(view, pressure, geometry.axes);
         if (!direction.problem.empty())
             throw std::invalid_argument(base::concatenate(
                 {std::string(card()), " ", std::to_string(view.elementId(pressure.elementRow)), ": ", direction.problem,
                  " (the loads facet was called on a pressure checkPressureLoads() refuses: a bug "
                  "of O_o_Solver, report it)"}));
         const std::array<double, DOFS> loads =
-            Shell::pressureLoads(data.geometry, pressure.cornerPressures, direction.inElementFrame);
-        block.append(pressure.elementRow, data.frames.dofs(),
-                     data.frames.loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));
+            Shell::pressureLoads(geometry, pressure.cornerPressures, direction.inElementFrame);
+        block.append(
+            pressure.elementRow, data.frames.dofs(),
+            data.framesOfLoads(view.areLoadsOnOffsets()).loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));
     }
 }
 

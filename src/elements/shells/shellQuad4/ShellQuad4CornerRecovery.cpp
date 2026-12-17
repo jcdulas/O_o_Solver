@@ -287,7 +287,7 @@ std::array<CentreRecoveryOperator<double, ShellQuad4::DOFS>, ShellQuad4::NODES> 
 {
     const std::array<PlanePoint<double>, POINT_COUNT> points = planePointsOf(geometry, constitutive, thickness);
     const EnhancedParameters parameters = enhancedParametersOf(constitutive, points, thermal);
-    const std::array<double, DOFS> homothety = director_shell::homothetyOf(geometry.position);
+    const std::array<double, DOFS> homothety = director_shell::homothetyOf(geometry.dilatation);
     const double dilatation = thermal.isZero ? 0.0 : dilatationOf(thermal);
     ModifiedShears shears;
     if (constitutive.hasBending)

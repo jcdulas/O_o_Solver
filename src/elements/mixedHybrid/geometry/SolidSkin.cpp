@@ -106,6 +106,111 @@ std::map<std::pair<std::size_t, std::size_t>, std::set<std::size_t>> linesOfPart
     return out;
 }
 
+// The normals of the faces of a flat part of the skin are within this angle (radians) of each other: coordinates
+// written with seven significant digits turn a face by less.
+constexpr double FLAT_PART_ANGLE = 1e-4;
+
+// The unit normal of a face: the cross product of two sides of a triangle, of the diagonals of a quadrilateral.
+Vector3 faceNormal(const MeshReadingInput& mesh, const ShellCorners& face)
+{
+    const Vector3& x0 = mesh.grids[face.grids[0]];
+    const Vector3& x1 = mesh.grids[face.grids[1]];
+    const Vector3& x2 = mesh.grids[face.grids[2]];
+    if (face.count == 3)
+        return unit3(cross3(sub3(x1, x0), sub3(x2, x0)));
+    return unit3(cross3(sub3(x2, x0), sub3(mesh.grids[face.grids[3]], x1)));
+}
+
+// The folds of the skin carried across its flat parts. Where a fold of the skin meets the outline of a flat part (the
+// edge between two facets of a faceted tube, at the end of the tube), the outline turns a corner; the mesh line that
+// leaves this corner inside the part is the trace of the same fold in the solids, and the lines that cross it turn a
+// corner too, as the outline does: each is ended there. Curved beside a straight outline, the lines of thin layers
+// would cross it and fold the elements. On a flat part the surface is the same whatever its inner lines do; a curved
+// part keeps its lines, which say its curvature. A line the model declares keeps its declaration.
+// `parts` gives the part of each face.
+void endLinesAtFolds(MeshReadingInput& mesh, const std::vector<std::size_t>& parts)
+{
+    std::map<std::size_t, Vector3> normals; // of the first face of each part
+    std::set<std::size_t> curvedParts;
+    std::map<EdgeKey, std::vector<std::size_t>> facesOfEdge;
+    std::map<std::size_t, std::vector<std::size_t>> facesOfGrid;
+    for (std::size_t i = 0; i < mesh.shells.size(); ++i)
+    {
+        const ShellCorners& face = mesh.shells[i];
+        const Vector3 normal = faceNormal(mesh, face);
+        const Vector3& first = normals.try_emplace(parts[i], normal).first->second;
+        if (!(norm3(cross3(first, normal)) <= FLAT_PART_ANGLE && dot3(first, normal) > 0.0))
+            curvedParts.insert(parts[i]);
+        for (std::size_t k = 0; k < face.count; ++k)
+        {
+            facesOfEdge[EdgeKey::of(face.at(k), face.at(k + 1))].push_back(i);
+            facesOfGrid[face.grids[k]].push_back(i);
+        }
+    }
+    // the other ends of the edges at a grid, and whether its faces are all quadrilaterals
+    const auto neighboursOf = [&](std::size_t grid)
+    {
+        std::set<std::size_t> out;
+        for (const std::size_t i : facesOfGrid.at(grid))
+        {
+            const ShellCorners& face = mesh.shells[i];
+            for (std::size_t k = 0; k < face.count; ++k)
+            {
+                if (face.at(k) == grid)
+                    out.insert(face.at(k + 1));
+                if (face.at(k + 1) == grid)
+                    out.insert(face.at(k));
+            }
+        }
+        return out;
+    };
+    const auto hasQuadrilateralsOnly = [&](std::size_t grid)
+    {
+        const std::vector<std::size_t>& around = facesOfGrid.at(grid);
+        return std::all_of(around.begin(), around.end(), [&](std::size_t i) { return mesh.shells[i].count == 4; });
+    };
+    const auto isInside = [&](std::size_t a, std::size_t b) { return facesOfEdge.at(EdgeKey::of(a, b)).size() == 2; };
+    const auto shareFace = [&](std::size_t grid, std::size_t a, std::size_t b)
+    {
+        const std::vector<std::size_t>& first = facesOfEdge.at(EdgeKey::of(grid, a));
+        const std::vector<std::size_t>& second = facesOfEdge.at(EdgeKey::of(grid, b));
+        return std::any_of(first.begin(), first.end(),
+                           [&](std::size_t i) { return std::find(second.begin(), second.end(), i) != second.end(); });
+    };
+    for (const auto& [corner, around] : facesOfGrid)
+    {
+        if (mesh.throughGrids->contains(corner) || curvedParts.contains(parts[around.front()]) || around.size() != 2 ||
+            !hasQuadrilateralsOnly(corner))
+            continue;
+        const std::set<std::size_t> ends = neighboursOf(corner);
+        const auto inner =
+            std::find_if(ends.begin(), ends.end(), [&](std::size_t grid) { return isInside(corner, grid); });
+        if (inner == ends.end())
+            continue;
+        // along the line, across the grids of four quadrilaterals
+        std::size_t previous = corner;
+        std::size_t grid = *inner;
+        for (std::size_t step = 0; step < mesh.grids.size(); ++step)
+        {
+            const std::set<std::size_t> sides = neighboursOf(grid);
+            if (facesOfGrid.at(grid).size() != 4 || sides.size() != 4 || !hasQuadrilateralsOnly(grid) ||
+                !std::all_of(sides.begin(), sides.end(), [&](std::size_t side) { return isInside(grid, side); }))
+                break;
+            std::size_t next = previous;
+            for (const std::size_t side : sides)
+                if (side != previous && !shareFace(grid, previous, side))
+                    next = side;
+            if (next == previous)
+                break;
+            for (const std::size_t side : sides)
+                if (side != previous && side != next)
+                    mesh.declaredLines.try_emplace({grid, side});
+            previous = grid;
+            grid = next;
+        }
+    }
+}
+
 // The sum of the readings of the conic of one edge of the skin.
 struct ConicSum
 {
@@ -237,6 +342,10 @@ SkinReading readSolidSkin(std::span<const Vector3> grids, std::span<const SkinFa
         for (const std::size_t face : list)
             partEdges.emplace(findPart(part, face), edge);
     reading.mesh.declaredLines = linesOfParts(declarations, index, partEdges);
+    std::vector<std::size_t> partOfFace;
+    for (std::size_t it = 0; it < faces.size(); ++it)
+        partOfFace.push_back(findPart(part, it));
+    endLinesAtFolds(reading.mesh, partOfFace);
     reading.topology = Topology::fromMesh(reading.mesh);
     // the conic of each edge: the mean of its readings (two on a sharp edge)
     std::map<EdgeKey, ConicSum> sums;

@@ -95,7 +95,9 @@ remove the parameter to take the default.
 
 A `Parameter` that no analysis of this solver reads changes nothing, and the run says so once with the information
 `parameter-not-read`, which names it; a selection of a subcase that the analysis does not read is named the same way by
-`selection-not-read`. Neither stops the run: check that the results do not count on one of them.
+`selection-not-read`. So is a parameter of a `ModelParams` card other than `OffsetDefinition`, the only one that the
+solver reads, and whose value is refused (`unsupported-parameter`) when it is not `ElemOffsetsOnly`, `ElemOffsetZ` or
+`LoadRecoveryOffsets`. Neither stops the run: check that the results do not count on one of them.
 
 ## Materials that are no stiffness
 

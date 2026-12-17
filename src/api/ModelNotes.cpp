@@ -1,5 +1,6 @@
 #include "ModelNotes.hpp"
 
+#include "SolidNotes.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/math/Vec3.hpp"
 #include "oos/elements/core/ElementRegistry.hpp"
@@ -434,8 +435,10 @@ void addModelNotes(const input::ModelSnapshot& snapshot, std::vector<base::Diagn
 {
     ShellCensus census = censusOf(snapshot);
     addWarpNote(census, diagnostics);
-    if (!elements::ElementRegistry::forModel(snapshot).isMixedHybrid())
+    const bool isMixedHybrid = elements::ElementRegistry::forModel(snapshot).isMixedHybrid();
+    if (!isMixedHybrid)
         addCoincidentNote(census, diagnostics);
+    addSolidNotes(snapshot, isMixedHybrid, diagnostics);
     addPoissonNote(snapshot, diagnostics);
     addSectionNote(snapshot, diagnostics);
 }

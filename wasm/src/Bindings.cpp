@@ -254,6 +254,11 @@ void setOffsetDefinition(api::ModelInput& input, const std::string& value)
     guarded([&] { input.setOffsetDefinition(value); });
 }
 
+void addModelParameterName(api::ModelInput& input, const std::string& name)
+{
+    guarded([&] { input.addModelParameterName(name); });
+}
+
 void setElementFormulation(api::ModelInput& input, const std::string& card, const std::string& formulation)
 {
     guarded([&] { input.setElementFormulation(card, formulation); });
@@ -1356,6 +1361,7 @@ EMSCRIPTEN_BINDINGS(oos_solver)
         .function("addAeroCardTable", &addAeroCardTable)
         .function("setDisplacementRotations", &setDisplacementRotations)
         .function("setOffsetDefinition", &setOffsetDefinition)
+        .function("addModelParameterName", &addModelParameterName)
         .function("setElementFormulation", &setElementFormulation)
         .function("setModelFormulation", &setModelFormulation)
         .function("setFormulationGeometry", &setFormulationGeometry)

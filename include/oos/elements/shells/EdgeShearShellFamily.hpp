@@ -12,7 +12,7 @@
 //   TFLAG), the material axis (THETA from the reference direction G1→G2, or the projection of MCID's x axis), the
 //   offset ZOFFS;
 // - the passage between the element frame and the displacement systems of the grid points, with the offset
-//   (ShellNodeFrames: u_reference = u + θ × (ZOFFS n); section 11 of the ShellQuad4 document);
+//   (ShellNodeFrames: u_reference = u + θ × (ZOFFS n_i); section 11 of the ShellQuad4 document);
 // - the output rows (ShellRecovery's tables), in the reference frame (x along G1→G2): those of the centre, and for
 //   an output asked with its corners (RecoveryOutput::hasCorners: the CornerResults describer of a request) those of
 //   the four grid points of a ShellQuad4 after them (section 12 of its document: the values of the 2 × 2 points read
@@ -40,6 +40,9 @@
 // - the differential stiffness (SOL 105): the membrane forces recovered by the element (ShellCentreRecovery, the
 //   thermal force removed) act on the in-plane gradients of u, v, w (ShellDifferential),
 //   ∫ (Nx w,x² + 2 Nxy w,x w,y + Ny w,y²) dA and the same terms on u and v;
+// - the offset: along the director n_i of each grid point, with which the reference surface moves, as in the ShellQuad8
+//   and the ShellTria6. Along the element normal instead, the elements that meet at a grid point of a curved surface
+//   turn it by the rotation about its normal, which shears their membranes by ZOFFS θ_n / R whatever the mesh;
 // - the normals of the grid points: the directors of the elements are the normals their grid points share with
 //   the neighbouring ShellQuad4, ShellTria3, ShellQuad8 and ShellTria6 within PARAM ShellNormalAngle (20 degrees by
 //   default), in place of each element's own (ShellDirectors.hpp); a flat mesh, a fold and a junction keep the
@@ -191,6 +194,7 @@ public:
     // Everything the facets need about one element.
     struct Data
     {
+        // The element on its reference surface: at the grid points, or at the offset from them.
         typename Shell::Geometry geometry;
         ShellSection section;                   // in its material frame (not rotated)
         PlateSectionValues<double> values;      // the section as the kernel reads it (material frame)
@@ -198,6 +202,26 @@ public:
         std::array<double, NODES> thickness{};
         std::array<std::int32_t, NODES> gridIds{};
         ShellNodeFrames<NODES> frames;
+
+        // The element on its grid points, kept when an offset along directors that differ gives it another reference
+        // surface: the mass and the pressure loads act there unless OffsetDefinition puts them on the offset.
+        struct OnGridPoints
+        {
+            typename Shell::Geometry geometry;
+            ShellNodeFrames<NODES> frames;
+        };
+        std::optional<OnGridPoints> onGridPoints;
+
+        // The geometry and the frames of the mass and of the pressure loads (`isOnOffset`: taken on the offset).
+        [[nodiscard]] const typename Shell::Geometry& geometryOfLoads(bool isOnOffset) const noexcept
+        {
+            return onGridPoints && !isOnOffset ? onGridPoints->geometry : geometry;
+        }
+        [[nodiscard]] const ShellNodeFrames<NODES>& framesOfLoads(bool isOnOffset) const noexcept
+        {
+            return onGridPoints && !isOnOffset ? onGridPoints->frames : frames;
+        }
+
         double materialAngle = 0.0;    // the material x axis from the element x axis, radians
         bool followsThickness = false; // every corner thickness proportional to the ShellProp T
         // The temperature change the thermal loads take: the mean of the element, or that of each grid point.
@@ -229,6 +253,9 @@ private:
 
     [[nodiscard]] Resolution<Data> resolve(const ElementBatchView& view, const Columns& columns,
                                            std::int64_t row) const;
+    // Moves the element of `data`, built on its grid points, to the reference surface at `offset` along its directors.
+    // Returns why it cannot be, or an empty text.
+    [[nodiscard]] static std::string moveToOffset(Data& data, const ShellCorners<NODES>& corners, double offset);
     [[nodiscard]] Data resolved(const ElementBatchView& view, std::int64_t row) const;
     // The direction of a designed field with a closed form for this element, or nothing.
     [[nodiscard]] std::optional<Direction> directionOf(const Data& data, const DesignedField& field) const;

@@ -148,7 +148,10 @@ Fields of the element cards that matter for a laminate:
 
 - `materialAngle` (degrees from the side G1→G2) or `matFrameId` (the x axis of that frame projected on the element)
   sets the material axis from which the ply angles are measured;
-- `offset` moves the reference surface off the grid points, as for any shell;
+- `offset` moves the reference surface off the grid points, as for any shell, along the normals of the surface there. On a
+  flat plate it is the same as a `bottomOffset` moved by that much. On a curved one the shell is computed on the
+  surface where it is, when a `bottomOffset` keeps the reference surface and couples its membrane and its bending: the
+  two differ by terms of the order of the offset over the radius;
 - the corner thicknesses are not used: the plies give the thickness.
 
 ## Ply materials

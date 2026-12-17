@@ -19,7 +19,9 @@ namespace oos::elements::mixedHybrid
 // (Topology): every edge follows its mesh line, the faces are rational patches fitted on the normals. Across a sharp
 // edge the skin is not smooth: each smooth part is read on its own, the sharp edge being a boundary line of the parts
 // it separates, and its conic is the mean of their readings. The boundary of a smooth part goes on through a grid
-// that has two sharp edges and turns a corner where more meet (MeshReadingInput::throughGrids).
+// that has two sharp edges and turns a corner where more meet (MeshReadingInput::throughGrids). On a flat part the
+// mesh lines that cross the trace of a fold, the line that leaves such a corner inside the part, end at it too: a
+// faceted skin is read as the polyhedron of its grids (not in the reference).
 //
 // An edge of two faces is sharp when it is declared so, or, where nothing declares it, when the normals of its two
 // faces differ at one of its grids by more than the fold angle (SkinDeclarations, the criterion of the shells:

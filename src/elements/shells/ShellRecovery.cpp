@@ -680,7 +680,7 @@ namespace
 {
 
 // Whether a laminate writes failure indices: a failureTheory, and the allowables of every ply written (the check of
-// the elements warns of a laminate that has the theory without them: reportLaminateWarnings).
+// the elements warns of a laminate that has the theory without them: reportSectionWarnings).
 [[nodiscard]] bool writesFailureIndices(const Laminate& laminate)
 {
     if (laminate.failureTheory == FailureTheory::None)

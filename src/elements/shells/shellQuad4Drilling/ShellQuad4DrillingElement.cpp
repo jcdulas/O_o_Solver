@@ -151,7 +151,7 @@ void ShellQuad4DrillingElement::checkRows(const ElementBatchView& view, ElementR
             sink.report(std::move(resolution.problem));
             continue;
         }
-        reportLaminateWarnings(resolution.value->section, warnedProperty, sink);
+        reportSectionWarnings(resolution.value->section, warnedProperty, sink);
         const double warp = resolution.value->geometry.warpRatio;
         if (warp > QUAD_WARP_REPORT_RATIO)
         {

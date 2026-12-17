@@ -135,8 +135,39 @@ constexpr std::string_view FORMULATION_SUFFIX = "Formulation";
 // The names of the unread parameters a message lists.
 constexpr std::size_t MAX_LISTED_PARAMETERS = 20;
 
-// One information that names the parameters of the model no analysis reads: most ask for tables or for the steps of
-// other analyses, but one the user counts on must not be dropped without a word.
+// One information that names the parameters of the cards `card` no analysis reads.
+void reportUnread(const std::vector<std::string>& unread, const char* card, std::vector<base::Diagnostic>& ignored)
+{
+    if (unread.empty())
+        return;
+    std::string list;
+    for (std::size_t k = 0; k < unread.size() && k < MAX_LISTED_PARAMETERS; ++k)
+        list.append(k == 0 ? "" : ", ").append(unread[k]);
+    if (unread.size() > MAX_LISTED_PARAMETERS)
+        list.append(", ...");
+    base::Diagnostic diagnostic;
+    diagnostic.severity = base::Severity::Information;
+    diagnostic.code = "parameter-not-read";
+    diagnostic.card = card;
+    diagnostic.message = base::concatenate({"no analysis reads these parameters of the model, which change nothing (",
+                                            std::to_string(unread.size()), "): ", list,
+                                            "; check that the results do not count on one of them"});
+    ignored.push_back(std::move(diagnostic));
+}
+
+// The parameters of the ModelParams cards the solver does not read (it reads OffsetDefinition alone).
+void reportUnreadModelParameters(const input::ModelSnapshot& snapshot, std::vector<base::Diagnostic>& ignored)
+{
+    constexpr std::string_view READ_NAME = "OffsetDefinition";
+    std::vector<std::string> unread; // bounded by the parameters of the model
+    for (const std::string& name : snapshot.modelParameterNames())
+        if (name != READ_NAME && std::find(unread.begin(), unread.end(), name) == unread.end())
+            unread.push_back(name);
+    reportUnread(unread, "ModelParams", ignored);
+}
+
+// The parameters of the Parameter cards no analysis reads: most ask for tables or for the steps of other analyses, but
+// one the user counts on must not be dropped without a word.
 void reportUnreadParameters(const base::DictionaryView& names, std::vector<base::Diagnostic>& ignored)
 {
     std::vector<std::string> unread; // bounded by the parameters of the model
@@ -150,21 +181,7 @@ void reportUnreadParameters(const base::DictionaryView& names, std::vector<base:
         if (!isRead && std::find(unread.begin(), unread.end(), name) == unread.end())
             unread.emplace_back(name);
     }
-    if (unread.empty())
-        return;
-    std::string list;
-    for (std::size_t k = 0; k < unread.size() && k < MAX_LISTED_PARAMETERS; ++k)
-        list.append(k == 0 ? "" : ", ").append(unread[k]);
-    if (unread.size() > MAX_LISTED_PARAMETERS)
-        list.append(", ...");
-    base::Diagnostic diagnostic;
-    diagnostic.severity = base::Severity::Information;
-    diagnostic.code = "parameter-not-read";
-    diagnostic.card = "Parameter";
-    diagnostic.message = base::concatenate({"no analysis reads these parameters of the model, which change nothing (",
-                                            std::to_string(unread.size()), "): ", list,
-                                            "; check that the results do not count on one of them"});
-    ignored.push_back(std::move(diagnostic));
+    reportUnread(unread, "Parameter", ignored);
 }
 
 // A selection of subcasesTable that only some analyses read.
@@ -593,6 +610,7 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         }
     }
     reportIgnoredParameters(snapshot, report.ignored);
+    reportUnreadModelParameters(snapshot, report.ignored);
     return report;
 }
 

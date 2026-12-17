@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -136,6 +137,23 @@ double invertInPlace(std::vector<double>& a, std::size_t n)
     return smallestPivot;
 }
 
+// The step that differences the reading of forces over faces with the shape, over the size of the element: the error
+// of the central difference (its square) and the round-off (1e-16 over it) are then under 1e-10.
+constexpr double SHAPE_STEP = 1.0e-5;
+// A term of a row read over faces under this share of its largest is the round-off of a change of axes.
+constexpr double NEGLIGIBLE_TERM = 1.0e-13;
+
+// The grid points of the DOFs, each once, increasing.
+std::vector<std::int32_t> gridRowsOf(const std::vector<ElementDofRef>& dofs)
+{
+    std::vector<std::int32_t> rows;
+    for (const ElementDofRef& dof : dofs)
+        rows.push_back(dof.gridRow);
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    return rows;
+}
+
 std::string pointText(base::EntityId nodeId, int component)
 {
     return base::concatenate({"component ", std::to_string(component), " of grid point ", std::to_string(nodeId)});
@@ -169,6 +187,15 @@ private:
     {
         return m_dofMap.gridDof(dof.gridRow, dof.component);
     }
+    // The rows `rows` of the interpolation on the DOFs `columns` (grid points of the element), `rates` their
+    // derivatives along `velocity` (both empty without one), read over the faces of the solids of the element
+    // formulation, added to m_rows for the DOFs `dependents` (see buildRigidInterpolation).
+    void addInterpolationRows(const std::vector<ElementDofRef>& dependents, const std::vector<ElementDofRef>& columns,
+                              const std::vector<std::vector<double>>& rows,
+                              const std::vector<std::vector<double>>& rates,
+                              const RigidElementEquations::GridVelocity* velocity);
+    // Warns that `count` of the `total` grid points of an interpolation element act on solids as points.
+    void reportPointsOnSolids(std::size_t count, std::size_t total, bool isSolvedForPoints);
     [[nodiscard]] base::EntityId idOf(std::int32_t gridRow) const { return m_dofMap.gridId(gridRow); }
     // The DOFs of the rows of one role, in the order of the table and of the components.
     [[nodiscard]] std::vector<ElementDofRef> dofsOf(bool isIndependent) const;
@@ -358,6 +385,133 @@ bool ElementBuilder::buildRigidRod()
             terms[next++] = {term.dof, -term.coefficient / dependentCoefficient};
     m_rows.addRow(dependentDof, terms);
     return true;
+}
+
+// The motion that an interpolation element reads at its grid points and the forces it gives them are dual: the row
+// G_c is the forces on them of a unit load of component c of the reference point. On the solids of a formulation that
+// takes a force at a grid point as a concentrated one, these forces are read over the faces whose corners are all in
+// the element, as those of a load set are (FormulationModel::readForcesOverFaces): the row is then the motion of the
+// faces, weighed by the traction of these forces. The resultants are kept, hence the rigid motions are still read
+// exactly. With grid points alone the element hung on their dimples, softer and the more so as the mesh is refined.
+void ElementBuilder::addInterpolationRows(const std::vector<ElementDofRef>& dependents,
+                                          const std::vector<ElementDofRef>& columns,
+                                          const std::vector<std::vector<double>>& rows,
+                                          const std::vector<std::vector<double>>& rates,
+                                          const RigidElementEquations::GridVelocity* velocity)
+{
+    const std::vector<std::vector<double>>& written = velocity ? rates : rows;
+    const elements::FormulationModel* formulation = m_dofMap.formulation();
+    const std::vector<std::int32_t> points = gridRowsOf(columns);
+    // The forces of each row at the grid points, in the basic system.
+    const auto forcesOf = [&](const std::vector<std::vector<double>>& values)
+    {
+        std::vector<std::vector<base::Vec3>> forces(values.size(), std::vector<base::Vec3>(points.size()));
+        for (std::size_t col = 0; col < columns.size(); ++col)
+        {
+            if (columns[col].component > 3)
+                continue;
+            const auto place = static_cast<std::size_t>(
+                std::lower_bound(points.begin(), points.end(), columns[col].gridRow) - points.begin());
+            const base::Mat3 rotation = m_dofMap.cdToBasic(columns[col].gridRow);
+            const auto k = static_cast<std::size_t>(columns[col].component - 1);
+            for (std::size_t r = 0; r < values.size(); ++r)
+                for (std::size_t b = 0; b < 3; ++b)
+                    forces[r][place][b] += rotation(b, k) * values[r][col];
+        }
+        return forces;
+    };
+    elements::FormulationModel::FaceForceReading reading;
+    if (formulation != nullptr)
+        reading = formulation->readForcesOverFaces(points, forcesOf(written));
+    const bool isRead = reading.faceCount > 0;
+    if (isRead && velocity)
+    {
+        // d(T·G) = T·dG + dT·G, T the reading of the forces over the faces: dT·G by central differences on the
+        // positions of the grid points, of which it is a smooth function.
+        double size = 0.0;
+        double fastest = 0.0;
+        std::vector<base::Vec3> moves;
+        const base::Vec3 first = m_dofMap.positionInBasic(points.front());
+        for (const std::int32_t point : points)
+        {
+            moves.push_back((*velocity)(idOf(point)));
+            size = std::max(size, base::norm(m_dofMap.positionInBasic(point) - first));
+            fastest = std::max(fastest, base::norm(moves.back()));
+        }
+        if (fastest > 0.0 && size > 0.0)
+        {
+            const double step = SHAPE_STEP * size / fastest;
+            const std::vector<std::vector<base::Vec3>> forces = forcesOf(rows);
+            for (const double side : {step, -step})
+            {
+                std::vector<base::Vec3> moved;
+                for (const base::Vec3& move : moves)
+                    moved.push_back(side * move);
+                const elements::FormulationModel::FaceForceReading there =
+                    formulation->readForcesOverFaces(points, forces, moved);
+                for (std::size_t r = 0; r < rows.size(); ++r)
+                    for (const elements::FormulationRelationTerm& load : there.loads[r])
+                        reading.loads[r].push_back({load.dof, load.coefficient / (2.0 * side)});
+            }
+        }
+    }
+    const auto isTaken = [&](const ElementDofRef& dof)
+    {
+        return isRead && dof.component <= 3 &&
+               reading.isTaken[static_cast<std::size_t>(std::lower_bound(points.begin(), points.end(), dof.gridRow) -
+                                                        points.begin())];
+    };
+    std::vector<ConstraintTerm> terms;
+    for (std::size_t r = 0; r < dependents.size(); ++r)
+    {
+        terms.clear();
+        for (std::size_t col = 0; col < columns.size(); ++col)
+            if (!isTaken(columns[col]))
+                terms.push_back({dofOf(columns[col]), written[r][col]});
+        if (isRead)
+        {
+            std::map<base::DofIndex, double> sums;
+            for (const elements::FormulationRelationTerm& load : reading.loads[r])
+                sums[m_dofMap.dofOf(load.dof)] += load.coefficient;
+            double largest = 0.0;
+            for (const auto& [dof, value] : sums)
+                largest = std::max(largest, std::abs(value));
+            // A component that no force has is not brought in by the round-off of the axes.
+            for (const auto& [dof, value] : sums)
+                if (std::abs(value) > NEGLIGIBLE_TERM * largest)
+                    terms.push_back({dof, value});
+        }
+        m_rows.addRow(dofOf(dependents[r]), terms);
+    }
+    if (!velocity)
+    {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < reading.isOnSolid.size(); ++i)
+            count += reading.isOnSolid[i] && !reading.isTaken[i] ? 1 : 0;
+        reportPointsOnSolids(count, points.size(), false);
+    }
+}
+
+void ElementBuilder::reportPointsOnSolids(std::size_t count, std::size_t total, bool isSolvedForPoints)
+{
+    if (count == 0)
+        return;
+    base::Diagnostic warning = rigidDiagnostic(
+        "interpolation-on-solid-points", m_card, m_elementId, "",
+        base::concatenate(
+            {std::to_string(count), " of the ", std::to_string(total),
+             " grid points that the RigidInterpolation reads act on the solids as points",
+             isSolvedForPoints ? " (its equations are solved for grid points after "
+                                 "RigidInterpolation.dependentMarker)"
+                               : " (they are the corners of no face that the element has whole)",
+             ": the formulation of the model takes the force at a point as concentrated, the grid point moves more "
+             "than the section around it, and the connection is softer than the faces it stands for, the more so as "
+             "the mesh is refined; ",
+             isSolvedForPoints ? "let the reference grid point be dependent"
+                               : "give the element every corner of the faces it is attached to",
+             ", or use a RigidBodyStar"}));
+    warning.severity = base::Severity::Warning;
+    m_sink.report(std::move(warning));
 }
 
 bool ElementBuilder::buildRigidInterpolation(const RigidElementEquations::GridVelocity* velocity)
@@ -621,14 +775,15 @@ bool ElementBuilder::buildRigidInterpolation(const RigidElementEquations::GridVe
     if (dependents.size() == 1)
     {
         // Default: the REFC DOFs are dependent, u_ref,c = G_c·u_ind.
-        for (std::size_t r = 0; r < equationCount; ++r)
-        {
-            terms.clear();
-            for (std::size_t col = 0; col < columns.size(); ++col)
-                terms.push_back({dofOf(columns[col]), velocity ? dg[r][col] : g[r][col]});
-            m_rows.addRow(dofOf(referenceDofs[r]), terms);
-        }
+        addInterpolationRows(referenceDofs, columns, g, dg, velocity);
         return true;
+    }
+    if (const elements::FormulationModel* formulation = m_dofMap.formulation(); formulation != nullptr && !velocity)
+    {
+        const std::vector<std::int32_t> points = gridRowsOf(columns);
+        const std::vector<bool> isOnSolid = formulation->readForcesOverFaces(points, {}).isOnSolid;
+        reportPointsOnSolids(static_cast<std::size_t>(std::count(isOnSolid.begin(), isOnSolid.end(), true)),
+                             points.size(), true);
     }
     // UM: the equations u_ref,c − G_c·u_ind = 0 over the element DOFs [REFC..., independent...], solved for the UM
     // DOFs instead.

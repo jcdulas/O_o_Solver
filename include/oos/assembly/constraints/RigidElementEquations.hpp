@@ -86,7 +86,10 @@ struct LocalConstraintRows
 //   space of Sᵀ·W·S must not touch them). The equations u_ref,c − G_c·u_ind = 0 are solved for the REFC DOFs, or, with
 //   the UM option, for the DOFs listed after "UM" (as many as REFC, each a DOF of the element).
 //   The load distribution follows: the forces on the independent DOFs are Gᵀ·F_ref (f_i =
-//   W_i·S_i·(Sᵀ·W·S)⁻¹·F), which keep the force and moment of F_ref.
+//   W_i·S_i·(Sᵀ·W·S)⁻¹·F), which keep the force and moment of F_ref. On the solids of an element formulation that
+//   takes a force at a grid point as a concentrated one, G_c is the row of forces read over the faces that the element
+//   has whole (elements::FormulationModel::readForcesOverFaces): it then names the unknowns of these faces too. With
+//   the UM option the grid points stay points.
 //
 // RigidBar1, RigidJoint, RigidSpline, RigidTriaPlate, RigidTriaPlate1, RigidShellSolidConnection are refused
 // ("unsupported-rigid-element"): the supported rigid elements are RigidBodyMulti, RigidBodyStar, RigidInterpolation,

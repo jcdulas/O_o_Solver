@@ -187,6 +187,8 @@ public:
     {
         return m_unsupportedOffsetDefinition;
     }
+    // The names of the parameters of the model's ModelParams cards, for the run to name those no analysis reads.
+    [[nodiscard]] const std::vector<std::string>& modelParameterNames() const noexcept { return m_modelParameterNames; }
     // True for a snapshot whose temperature-dependent materials (IsoMatTemperature) have been evaluated at the material
     // temperature of its subcases (solutions::MaterialTemperatures): its materials table and its IsoMat cards hold the
     // values at that temperature, or the values of their cards when no subcase selects one. The support check takes
@@ -319,6 +321,7 @@ private:
         std::vector<SourceCard> sourceCards;
         OffsetDefinition offsetDefinition = OffsetDefinition::ElementOffsets;
         std::string unsupportedOffsetDefinition;
+        std::vector<std::string> modelParameterNames;
         bool hasMaterialsAtTemperature = false;
         std::shared_ptr<const MaterialTemperatureField> materialTemperatureField;
         std::vector<ElementFormulationChoice> elementFormulations;
@@ -368,6 +371,7 @@ private:
     std::vector<SourceCard> m_sourceCards;
     OffsetDefinition m_offsetDefinition = OffsetDefinition::ElementOffsets;
     std::string m_unsupportedOffsetDefinition;
+    std::vector<std::string> m_modelParameterNames;
     bool m_hasMaterialsAtTemperature = false;
     std::shared_ptr<const MaterialTemperatureField> m_materialTemperatureField;
     std::vector<ElementFormulationChoice> m_elementFormulations;

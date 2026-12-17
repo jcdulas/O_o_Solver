@@ -75,6 +75,9 @@ public:
     // value is reported by the support check.
     void setOffsetDefinition(const std::string& value);
 
+    // The name of one parameter of the model's ModelParams cards: a run names those it does not read.
+    void addModelParameterName(const std::string& name);
+
     // The formulation of every element of one card type ("ShellQuad4", "ClassicFormulation"; elementFormulations()
     // lists them), before the model's <Card>Formulation parameter; a second call for the same card replaces the first.
     // The card is the neutral card type exactly as elementFormulations() names it: a deck keyword ("ShellQuad4") is

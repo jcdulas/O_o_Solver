@@ -66,7 +66,15 @@ namespace oos::elements
 // - 14: the stiffness of the 10-node SolidTetra with the eight-point rule of positive weights (another matrix with
 //   curved edges); the differential stiffness of the bars and beams with the moments, the shear forces, the torque
 //   and the Wagner effect of the preload and with their offsets, and that of the solids and of the quadrilateral and
-//   six-node shells with the stresses of their integration points in place of those of their centre.
-inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 14;
+//   six-node shells with the stresses of their integration points in place of those of their centre;
+// - 15: the offset of a ShellQuad4 or a ShellTria3 along the directors of its grid points, its reference surface moved
+//   with it (along the element normal before, the surface left at the grid points: a curved shell then sheared its
+//   membranes by the rotations about its normals); the mass and the pressure loads of an offset ShellQuad8 or
+//   ShellTria6 on the surface of its grid points under ElemOffsetsOnly (on the offset surface before, whose area is
+//   another one); the free dilatation of the four shells about their grid points; the skin of the solids of the
+//   MixedHybridFormulation whose faces are quadrilaterals, its mesh lines ended at the folds they cross (smooth
+//   across them before, between quadrilaterals only), and the rows of a RigidInterpolation on these solids, read over
+//   their faces (at their grid points before).
+inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 15;
 
 } // namespace oos::elements

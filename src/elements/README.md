@@ -230,7 +230,9 @@ register it in `ElementRegistry::standard()` after the card's default.
   element (`TemperatureField`, `PlateConstitutive.hpp`; a triangle of constant thickness is loaded the same).
   The thermal loads take the dilatation of the free strain as K q, q the homothety of the element: a warped mesh,
   or one whose normals are shared, expands freely under a uniform temperature rise (Sanders 1959: a uniform
-  dilatation bends nothing). An element with an offset (ZOFFS) does so only when ModelParams `OffsetDefinition` puts
+  dilatation bends nothing). The offset (ZOFFS) is along the director of each grid point, and the reference surface
+  moves with it (`EdgeShearShellFamily::moveToOffset`; section 11 of the ShellQuad4 document says why not along the
+  element normal). An element with an offset expands freely only when ModelParams `OffsetDefinition` puts
   the loads on the offsets (`LoadRecoveryOffsets`, `ElemOffsetZ`): under `ElemOffsetsOnly`, the default, the thermal
   loads of every family (the six shells, the bars and the beams) are taken at the grid points, without the moments
   offset × force the stiffness has, and a free offset element bends under a temperature rise (a free plate by the

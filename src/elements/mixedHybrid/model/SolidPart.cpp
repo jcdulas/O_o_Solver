@@ -467,6 +467,10 @@ void SolidPart::buildEntities()
             {SolidPartEntity::Kind::Face, f, COMPONENTS * face.geometry.size(), meanOf(x, face.view())});
     }
     m_staticEntityCount = m_entities.size();
+    for (std::size_t f = 0; f < m_faces.size(); ++f)
+        if (m_faces[f].onSkin() && !m_faces[f].follows)
+            for (const std::size_t grid : m_faces[f].view())
+                m_skinFacesOfGrid[grid].push_back(f);
     // the interior fields of a modal analysis: the kernel has them for a solid of positive density only
     const std::size_t fields = m_input.options.interiorFieldCount;
     for (const std::size_t is : m_byElementId)

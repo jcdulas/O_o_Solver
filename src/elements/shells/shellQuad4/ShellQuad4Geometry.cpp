@@ -152,6 +152,7 @@ ShellQuad4GeometryResult buildShellQuad4Geometry(const std::array<base::Vec3, 4>
     { return Vector3<double>{dotOf(v, axes[0]), dotOf(v, axes[1]), dotOf(v, axes[2])}; };
     for (std::size_t a = 0; a < 4; ++a)
         geometry.position[a] = toElement(difference(x[a], centre));
+    geometry.dilatation = geometry.position;
 
     // The directors, in the element frame.
     for (std::size_t a = 0; a < 4; ++a)
