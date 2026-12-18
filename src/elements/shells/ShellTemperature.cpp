@@ -15,6 +15,27 @@ Resolution<ShellTemperatureChange> resolveShellTemperature(const ElementBatchVie
                                                            const ShellSection& section)
 {
     using Result = Resolution<ShellTemperatureChange>;
+    if (temperatures.isCombination())
+    {
+        // The change of a combination of subcases: the sum of those of its terms, at the corners too (a term
+        // without corner values has its mean change there).
+        const std::size_t corners = cornerRows.size();
+        Result combined = combinedChangeOf(
+            temperatures, ShellTemperatureChange{},
+            [&](const ElementTemperatures& term)
+            { return resolveShellTemperature(view, row, term, cornerRows, section); },
+            [corners](ShellTemperatureChange& sum, const ShellTemperatureChange& part, double factor)
+            {
+                sum.deltaT += factor * part.deltaT;
+                sum.gradient += factor * part.gradient;
+                sum.hasCornerValues = sum.hasCornerValues || part.hasCornerValues;
+                for (std::size_t k = 0; k < corners; ++k)
+                    sum.atCorners[k] += factor * (part.hasCornerValues ? part.atCorners[k] : part.deltaT);
+            });
+        if (combined && !combined.value->hasCornerValues)
+            combined.value->atCorners = {};
+        return combined;
+    }
     const std::int32_t elementId = view.elementId(row);
     ShellTemperatureChange change;
     // A subcase with element deformations and no temperature load: no thermal strain (DEFORM loads no shell).

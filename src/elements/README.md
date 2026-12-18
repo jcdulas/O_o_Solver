@@ -232,11 +232,11 @@ register it in `ElementRegistry::standard()` after the card's default.
   or one whose normals are shared, expands freely under a uniform temperature rise (Sanders 1959: a uniform
   dilatation bends nothing). The offset (ZOFFS) is along the director of each grid point, and the reference surface
   moves with it (`EdgeShearShellFamily::moveToOffset`; section 11 of the ShellQuad4 document says why not along the
-  element normal). An element with an offset expands freely only when ModelParams `OffsetDefinition` puts
-  the loads on the offsets (`LoadRecoveryOffsets`, `ElemOffsetZ`): under `ElemOffsetsOnly`, the default, the thermal
-  loads of every family (the six shells, the bars and the beams) are taken at the grid points, without the moments
-  offset × force the stiffness has, and a free offset element bends under a temperature rise (a free plate by the
-  curvature 12 α ΔT ZOFFS / t²).
+  element normal). An element with an offset expands freely under every ModelParams `OffsetDefinition`: the thermal
+  loads of every family (the six shells, the bars and the beams) are K d of the free deformation, carried through
+  the offset as the stiffness is (`input::THERMAL_LOADS_ON_OFFSETS`). The definition places the loads applied to
+  the element (pressure, line loads) and its mass, not these: taken at the grid points, without the moments
+  offset × force the stiffness has, they would bend a free plate by the curvature 12 α ΔT ZOFFS / t².
   A section without `MID3`, or a laminate none of whose plies gives a transverse shear modulus in a direction, has
   no transverse shear flexibility there: the kernels take a shear stiffness 10⁴ times the bending one (section 4 of
   the ShellQuad4 document). A ply with a blank G1Z or G2Z is rigid in transverse shear along that axis and adds

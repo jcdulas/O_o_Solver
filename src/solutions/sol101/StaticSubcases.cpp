@@ -104,8 +104,74 @@ std::unique_ptr<assembly::TemperatureField> initialStrainsOf(const input::ModelS
                                                              const StaticSubcase& subcase, base::MemoryBudget& budget,
                                                              base::DiagnosticSink& sink)
 {
-    return initialStrainsOf(snapshot, points, initialStrainKeyOf(subcase), budget, sink);
+    if (subcase.combinedStrains.empty())
+        return initialStrainsOf(snapshot, points, initialStrainKeyOf(subcase), budget, sink);
+    std::vector<assembly::TemperatureField::Term> terms; // bounded by the subcases of the deck
+    for (const CombinedInitialStrains& term : subcase.combinedStrains)
+        terms.push_back({term.factor, initialStrainsOf(snapshot, points, term.key, budget, sink)});
+    return std::make_unique<assembly::TemperatureField>(std::move(terms));
 }
+
+namespace
+{
+
+// The initial strains of a SUBCOM from the subcases it combines: one term per key, with the sum of the coefficients
+// of the subcases that have it (a term whose coefficients cancel is left out).
+std::vector<CombinedInitialStrains> combinedStrainsOf(const StaticSubcase& combination,
+                                                      const std::vector<StaticSubcase>& all)
+{
+    std::vector<CombinedInitialStrains> terms; // bounded by the subcases of the deck
+    for (std::size_t t = 0; t < combination.combined.size(); ++t)
+        for (const StaticSubcase& subcase : all)
+        {
+            if (subcase.label != combination.combined[t] || subcase.isCombination)
+                continue;
+            const InitialStrainKey key = initialStrainKeyOf(subcase);
+            if (key.isEmpty())
+                continue;
+            const auto found = std::find_if(terms.begin(), terms.end(),
+                                            [&](const CombinedInitialStrains& term) { return term.key == key; });
+            if (found == terms.end())
+                terms.push_back({combination.coefficients[t], key});
+            else
+                found->factor += combination.coefficients[t];
+        }
+    std::erase_if(terms, [](const CombinedInitialStrains& term) { return term.factor == 0.0; });
+    return terms;
+}
+
+// The warning of a SUBCOM that selects a temperature or a deformation set itself, when the strains of that set are
+// not those of the subcases it combines: its own selection is not read.
+base::Diagnostic ownSelectionNotRead(const StaticSubcase& combination)
+{
+    std::string strains;
+    for (const CombinedInitialStrains& term : combination.combinedStrains)
+    {
+        strains.append(strains.empty() ? "" : ", ").append(std::to_string(term.factor)).append(" times those of ");
+        if (term.key.temperatureLoad)
+            strains.append("the temperature set ").append(std::to_string(*term.key.temperatureLoad));
+        if (term.key.temperatureLoad && term.key.deformation)
+            strains.append(" and ");
+        if (term.key.deformation)
+            strains.append("the deformation set ").append(std::to_string(*term.key.deformation));
+    }
+    base::Diagnostic diagnostic = subcaseProblem(
+        combination.label, "combination-own-initial-strains",
+        base::concatenate(
+            {"SubcaseCombination ", std::to_string(combination.label),
+             " selects a temperature or an element deformation set (TemperatureSelection(LOAD), "
+             "DeformationLoadSelection), itself or from the selections above the subcases: that selection is not "
+             "read. The element results of a combination subtract the initial strains of the subcases it combines, "
+             "each times its coefficient, so that they are the combination of the results of these subcases",
+             strains.empty() ? " (here none: no subcase it combines has a thermal or deformation load)"
+                             : base::concatenate({" (here ", strains, ")"}),
+             "; to combine a thermal load, give it to a subcase and combine that subcase"}));
+    diagnostic.card = "SubcaseCombination";
+    diagnostic.severity = base::Severity::Warning;
+    return diagnostic;
+}
+
+} // namespace
 
 std::vector<StaticSubcase> staticSubcasesOf(const input::ModelSnapshot& snapshot,
                                             const std::vector<base::EntityId>& asked, base::DiagnosticSink& sink)
@@ -189,6 +255,23 @@ std::vector<StaticSubcase> staticSubcasesOf(const input::ModelSnapshot& snapshot
                                                               "the SubcaseCombinationFactors or the subcase "
                                                               "order"})));
         }
+    // A SUBCOM has the initial strains of the subcases it combines, each times its coefficient, as it has their
+    // displacements: its stresses are Σ c σ_i only when the strain they subtract is Σ c ε0_i. The sets it selects
+    // itself would subtract strains its displacements do not hold (or, combined by another coefficient than 1, not
+    // by that much): they are dropped, with a warning unless they amount to the same strains.
+    for (std::size_t s = 0; s < all.size(); ++s)
+    {
+        if (!all[s].isCombination)
+            continue;
+        std::vector<CombinedInitialStrains> strains = combinedStrainsOf(all[s], all);
+        const InitialStrainKey own = initialStrainKeyOf(all[s]);
+        all[s].combinedStrains = std::move(strains);
+        const std::vector<CombinedInitialStrains>& combined = all[s].combinedStrains;
+        const bool isTheSame = combined.size() == 1 && combined.front().key == own && combined.front().factor == 1.0;
+        if (!own.isEmpty() && !isTheSame)
+            sink.report(ownSelectionNotRead(all[s]));
+        all[s].dropInitialStrains();
+    }
     if (asked.empty())
         return all;
     std::vector<base::EntityId> wanted; // bounded by the subcases of the deck

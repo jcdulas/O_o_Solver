@@ -22,9 +22,10 @@ using Affine = AffineRow<T, DOFS>;
 //   tables are −M_d (M = −∫σ z dz);
 // - transverse shear forces: Q = S H S γ with S = diag(√s_x0, √s_y0), the forces conjugate to the shears γ of the
 //   centre in the energy γ'ᵀ H γ' of the modified shears (the part odd across the element vanishes at the centre);
-// - stresses at the fibre Z (ζ = 2 Z / t): σ = (G1 − 6 ζ G4)(e0 − ε_th) + (G2 − 6 ζ G4) Z (κ_d − κ_th), the stress
-//   whose resultants over the thickness are N and M_d above (G2 without 12I/T³: the fibre stress M z / I of a plate
-//   of bending material G2).
+// - stresses at the fibre Z (ζ = 2 Z / t): σ = N/t + 12 Z M_d/t³, the stress linear through the thickness whose
+//   resultants are N and M_d above. With A = t G1, D = t³/12 G2 and B = −t² G4 (the sign of the coupling in these
+//   rows): σ = (G1 − 6 ζ G4)(e0 − ε_th) + (Z G2 − t G4)(κ_d − κ_th) (G2 without 12I/T³: the fibre stress M z / I of
+//   a plate of bending material G2).
 template <typename T>
 CentreRecoveryOperator<T, ShellQuad4::DOFS> ShellQuad4::recovery(const Geometry& geometry,
                                                                  const PlateConstitutive<T>& constitutive,
@@ -78,14 +79,14 @@ CentreRecoveryOperator<T, ShellQuad4::DOFS> ShellQuad4::recovery(const Geometry&
                 if (c.hasMembrane)
                     onMembrane += c.membrane(i, j);
                 if (c.hasBending)
-                    onCurvature += c.bending(i, j);
+                    onCurvature += fibres[f] * c.bending(i, j);
                 if (c.hasCoupling && c.hasMembrane && c.hasBending)
                 {
                     onMembrane -= 6.0 * zeta * c.coupling(i, j);
-                    onCurvature -= 6.0 * zeta * c.coupling(i, j);
+                    onCurvature -= t * c.coupling(i, j);
                 }
                 addScaled(stress[f], membrane[j], onMembrane);
-                addScaled(stress[f], curvature[j], onCurvature * fibres[f]);
+                addScaled(stress[f], curvature[j], onCurvature);
             }
         }
         setRow(recovery, centre_row::MEMBRANE_FORCE + i, force);

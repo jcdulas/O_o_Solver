@@ -158,7 +158,7 @@ Fields of the element cards that matter for a laminate:
 
 | Card | What the solver reads |
 | --- | --- |
-| `OrthoMat2D` | `youngsModulus1`, `youngsModulus2`, `poissonRatio12`, `shearModulus12`; the transverse shear moduli `shearModulus1Z`, `shearModulus2Z` (blank: rigid in that direction); `density`; `thermalExpansion1`, `thermalExpansion2`; the strengths `tensionStrength1`, `compressionStrength1`, `tensionStrength2`, `compressionStrength2` (positive values; a blank compression strength takes the tension one), `shearStrength`; `interactionTerm12`, the coefficient F12 of the Tsai-Wu criterion (blank: 0); `strainAllowables` (1: the strengths are strains, for `StrainTheory`) |
+| `OrthoMat2D` | `youngsModulus1`, `youngsModulus2`, `poissonRatio12`, `shearModulus12`; the transverse shear moduli `shearModulus1Z`, `shearModulus2Z` (blank: rigid in that direction); `density`; `thermalExpansion1`, `thermalExpansion2`; the strengths `tensionStrength1`, `compressionStrength1`, `tensionStrength2`, `compressionStrength2` (a compression strength is a magnitude: its sign is not read, and a blank one takes the tension strength), `shearStrength`; `interactionTerm12`, the coefficient F12 of the Tsai-Wu criterion (blank: 0); `strainAllowables` (1: the strengths are strains, for `StrainTheory`) |
 | `AnisoMat2D` | the plane-stress matrix, `density`, the three expansion coefficients; no strengths, no transverse shear moduli (see [the section](#section-of-the-laminate)) |
 | `IsoMat` | Young's modulus, Poisson's ratio, shear modulus (also the transverse shear modulus), `density`, expansion; no strengths |
 
@@ -184,7 +184,10 @@ the stress at a height z is the first moment, about the neutral axis, of the ply
 bending stiffness `D − B²/A`. The shear stiffness H follows from the shear energy, `1/H = ∫ τ²/G dz`; for one material
 it is `5/6 G t`. The modulus of a ply at the angle θ is `G1Z cos²θ + G2Z sin²θ` along x and `G1Z sin²θ + G2Z cos²θ`
 along y. A blank `shearModulus1Z` or `shearModulus2Z` makes a ply rigid along that axis: it adds no flexibility, and a
-sandwich whose faces leave them blank shears in its core. The laminate is rigid in transverse shear along an axis only
+sandwich whose faces leave them blank shears in its core. A blank modulus is an infinite one in the formula above: a
+ply that leaves one of the two blank is rigid along x and along y at every angle but 0° and 90°, where one of its axes
+has no share in the direction, and its stiffness there does not vary continuously with the angle (rigid at 89.999°,
+`shearModulus2Z` times the thickness times 5/6 at 90°). Give both moduli to a ply laid at an angle. The laminate is rigid in transverse shear along an axis only
 when every ply is; the element then uses its own stiff shear term.
 
 This stiffness depends on the stacking sequence. Written as `H = κ Σ Gk tk`, with `Gk` the shear modulus of ply k
@@ -226,7 +229,9 @@ moduli.
 
 **Temperature.** A temperature change `ΔT + z T′` through the thickness (T′ the gradient of a `PlateTemperatureLoad`)
 gives the thermal forces and moments of each ply from its expansion coefficients (Jones, §4.5). The ply stresses
-subtract the thermal strain of each ply.
+subtract the thermal strain of each ply. Under `MembraneOnly` the stack keeps the membrane force of the gradient, whose
+plies are not at the same temperature, and has no thermal moment; under `BendingOnly` it keeps the moments and has no
+thermal force. A plate free to expand has ply stresses without resultant in both formulations.
 
 **Mass.** The mass per unit area is the sum of ply density times ply thickness, plus `nonStructMass`.
 
@@ -260,7 +265,9 @@ point 0); its layer is the ply number, 1 at the bottom.
 - The element's own `forces` table (`ElemForceOutput`) gives the force and moment resultants of the laminate.
 - The model parameter `NoCompositeStress` chooses what a laminated element writes under `StressOutput` and
   `StrainOutput`: 1 (the default) the ply tables only; 0 the ply tables and the stresses and strains of the equivalent
-  homogeneous shell; −1 the equivalent homogeneous shell only, with no ply table.
+  homogeneous shell; −1 the equivalent homogeneous shell only, with no ply table. The stress of the equivalent shell
+  at the fibre z is `N/t + 12 z M/t³`, with N and M the forces and moments of the force table: it has their
+  resultants, with or without coupling, and is not the stress of any ply.
 
 **Failure indices.** With σ1, σ2, τ12 the ply stresses and Xt, Xc, Yt, Yc, S the strengths of its material:
 
@@ -288,7 +295,8 @@ Tsai-Wu index below zero counts by its size), is on the last row of the element;
 The strength ratio of a ply is the factor λ that would bring it to failure, F(λσ) = 1: `1/√F` for `Hill`, `1/F` for
 `StrainTheory`, and for `Hoffman` and `TsaiWu` the positive root of `a λ² + b λ = 1`, a and b the quadratic and linear
 parts of the criterion at the ply stresses. The bond ratio is the inverse of the bond index. An unloaded ply or bond
-has the ratio 1.0E20. The element ratio, the smallest ply or bond ratio, is on the last row of the element. A ratio
+has the ratio 1.0E20, and so has one whose ratio would be 1.0E10 or more: stresses that small are the rounding of a
+ply or a bond without load (the bonds of a laminate in pure membrane). The element ratio, the smallest ply or bond ratio, is on the last row of the element. A ratio
 below 1 means failure, as an index above 1 does.
 
 ## Design and derivatives

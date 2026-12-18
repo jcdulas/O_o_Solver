@@ -204,10 +204,12 @@ public:
     // The DOFs of the local unknowns of a solid in an analysis of the given kind (SolidPart::localUnknowns: the grid
     // translations in the basic system, the entity DOFs, the interior fields of a modal analysis).
     [[nodiscard]] LocalDofs solidDofs(const MixedSolid& solid, EntityLayout::Kind kind) const;
-    // Corner temperature changes, followed by edge values when any mid-side grid has thermal data.
-    // Missing edge data then inherit the corresponding corner field.
+    // Corner temperature changes, followed by edge values when any mid-side grid has thermal data or when
+    // `atMidNodesToo`. Missing edge data then inherit the corresponding corner field. Of a combination of
+    // subcases, the sum of the changes of its terms times their factors.
     [[nodiscard]] std::vector<double> solidNodalChanges(const MixedSolid& solid,
-                                                         const ElementTemperatures* temperatures) const;
+                                                         const ElementTemperatures* temperatures,
+                                                         bool atMidNodesToo = false) const;
     // Whether a solid takes a thermal strain from its nodal changes (an expansion and a change that is not zero).
     [[nodiscard]] static bool takesThermalStrain(const MixedSolid& solid, std::span<const double> changes);
     // The pressure over a face of a solid given at the grids of the face (`faceGrids`, grid indices, with

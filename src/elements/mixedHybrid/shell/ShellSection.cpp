@@ -216,6 +216,7 @@ Section Section::laminate(std::span<const LaminateLayer> layers)
             }
             s.thermalA[i] += qa[i] * m0;
             s.thermalB[i] += qa[i] * m1;
+            s.thermalBm[i] += qa[i] * m1;
             s.thermalD[i] += qa[i] * m2;
         }
         // the transverse shear moduli [[g13, 0], [0, g23]] turned by the ply angle
@@ -332,6 +333,7 @@ SectionPoint Section::at(double thickness, double angle) const
     point.mass = {r * (i0 - nonStructuralMass) + nonStructuralMass, r * r * i1, r * r * r * i2};
     point.thermalA = rotateResultant(scaled(thermalA, r), angle);
     point.thermalB = rotateResultant(scaled(thermalB, r * r), angle);
+    point.thermalBm = rotateResultant(scaled(thermalBm, r * r), angle);
     point.thermalD = rotateResultant(scaled(thermalD, r * r * r), angle);
     point.thickness = thickness;
     return point;

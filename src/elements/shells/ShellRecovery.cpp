@@ -154,6 +154,17 @@ bool writesStrengthRatios(const input::ModelSnapshot& snapshot)
     return value && value->kind == input::ParamValue::Kind::Text && value->text == "Yes";
 }
 
+namespace
+{
+
+// A ratio that large is that of the rounding of a ply or of a bond without load: the ratio of no load.
+[[nodiscard]] double boundedStrengthRatio(double ratio) noexcept
+{
+    return ratio < LARGEST_STRENGTH_RATIO ? ratio : UNLOADED_STRENGTH_RATIO;
+}
+
+} // namespace
+
 double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material, const std::array<double, 3>& stress,
                         double failureIndex) noexcept
 {
@@ -161,9 +172,9 @@ double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material, con
     switch (theory)
     {
     case FailureTheory::Hill:
-        return failureIndex > 0.0 ? 1.0 / std::sqrt(failureIndex) : UNLOADED_STRENGTH_RATIO;
+        return failureIndex > 0.0 ? boundedStrengthRatio(1.0 / std::sqrt(failureIndex)) : UNLOADED_STRENGTH_RATIO;
     case FailureTheory::MaxStrain:
-        return failureIndex > 0.0 ? 1.0 / failureIndex : UNLOADED_STRENGTH_RATIO;
+        return failureIndex > 0.0 ? boundedStrengthRatio(1.0 / failureIndex) : UNLOADED_STRENGTH_RATIO;
     case FailureTheory::Hoffman:
     case FailureTheory::TsaiWu:
     {
@@ -180,8 +191,8 @@ double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material, con
         double quadratic = s1 * s1 / (xt * xc) + s2 * s2 / (yt * yc) + t12 * t12 / (s * s);
         quadratic += theory == FailureTheory::Hoffman ? -s1 * s2 / (xt * xc) : 2.0 * allowables.f12 * s1 * s2;
         if (quadratic <= 0.0)
-            return linear > 0.0 ? 1.0 / linear : UNLOADED_STRENGTH_RATIO;
-        return (-linear + std::sqrt(linear * linear + 4.0 * quadratic)) / (2.0 * quadratic);
+            return linear > 0.0 ? boundedStrengthRatio(1.0 / linear) : UNLOADED_STRENGTH_RATIO;
+        return boundedStrengthRatio((-linear + std::sqrt(linear * linear + 4.0 * quadratic)) / (2.0 * quadratic));
     }
     case FailureTheory::None:
         break;
@@ -191,7 +202,7 @@ double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material, con
 
 double bondStrengthRatio(double bondFailureIndex) noexcept
 {
-    return bondFailureIndex > 0.0 ? 1.0 / bondFailureIndex : UNLOADED_STRENGTH_RATIO;
+    return bondFailureIndex > 0.0 ? boundedStrengthRatio(1.0 / bondFailureIndex) : UNLOADED_STRENGTH_RATIO;
 }
 
 std::vector<std::string> shellOutputColumns(ElementOutput output)

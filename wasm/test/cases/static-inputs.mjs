@@ -525,3 +525,146 @@ test("the model's ModelParams OffsetDefinition says where the mass of an offset 
     assert.throws(() => solver.run(model, "statics"), /OffsetDefinition/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A combination of subcases with thermal loads.
+//
+// The element results of a combination are those of its subcases, each times its coefficient, as its displacements
+// are: σ = Σ c σ_i. With a thermal subcase this holds only when the strain the recovery subtracts is Σ c ε0_i, the
+// initial strains of the subcases with the same coefficients. The model holds rods, bars, shells and a solid between
+// supports, so that a temperature stresses them: a force at the middle of each (set 2), a temperature set with grid
+// point, shell and bar temperatures and their gradients (set 7) and a uniform one (set 8).
+const HELD_PARTS = `Node;1;;0.;0.;0.
+Node;2;;3.;0.;0.
+Node;3;;6.;0.;0.
+Rod2;1;1;1;2
+Rod2;2;1;2;3
+RodProp;1;1;2.
+Node;11;;0.;5.;0.
+Node;12;;3.;5.;0.
+Node;13;;6.;5.;0.
+Bar2;11;2;11;12;0.;;1.;0.
+Bar2;12;2;12;13;0.;;1.;0.
+BarProp;2;1;2.;0.1;0.2;0.05
+Node;21;;0.;10.;0.
+Node;22;;3.;10.;0.
+Node;23;;6.;10.;0.
+Node;24;;0.;12.;0.
+Node;25;;3.;12.;0.
+Node;26;;6.;12.;0.
+ShellQuad4;21;3;21;22;25;24
+ShellQuad4;22;3;22;23;26;25
+ShellProp;3;1;0.1;1;;1
+Node;31;;0.;20.;0.
+Node;32;;1.;20.;0.
+Node;33;;1.;21.;0.
+Node;34;;0.;21.;0.
+Node;35;;0.;20.;1.
+Node;36;;1.;20.;1.
+Node;37;;1.;21.;1.
+Node;38;;0.;21.;1.
+SolidHexa;31;4;31;32;33;34;35;36;37;38
+SolidProp;4;1
+IsoMat;1;1000.;;0.3;1.;1.e-4;20.
+SinglePointConstrList;1;123456;1;3;11;13;21;23;24;26
+SinglePointConstrList;1;23456;2
+SinglePointConstrList;1;123456;31;32;33;34
+SinglePointConstrList;1;3456;35;36;37;38
+PointForceLoad;2;2;;5.;1.;0.;0.
+PointForceLoad;2;12;;1.;0.;2.;1.
+PointForceLoad;2;22;;0.3;0.;0.;1.
+PointForceLoad;2;25;;0.3;0.;0.;1.
+PointForceLoad;2;35;;1.;1.;0.;0.
+PointForceLoad;2;37;;1.;0.;1.;0.
+DefaultTemperatureLoad;7;80.
+NodeTemperatureLoad;7;2;120.
+NodeTemperatureLoad;7;36;150.
+PlateTemperatureLoad;7;22;60.;15.
+LineElemTemperatureLoad;7;12;100.;140.;2.;3.;-1.;0.5
+DefaultTemperatureLoad;8;-40.
+`;
+const COMBINED_FACTORS = [2, -1.5, 0.5];
+// The control of three subcases (the forces, the temperatures of set 7, the forces with those of set 8) and of
+// combination 10 of the three; `own` are the selections the combination makes itself.
+function combinedControl(own = "", factors = COMBINED_FACTORS) {
+  return `SinglePointConstrSelection;1
+DisplacementOutput;All
+StressOutput;All
+ElemForceOutput;All
+SubcaseStart;1
+StaticLoadSelection;2
+SubcaseStart;2
+TemperatureSelection;7;TemperatureLoadPart
+SubcaseStart;3
+StaticLoadSelection;2
+TemperatureSelection;8;TemperatureLoadPart
+SubcaseCombination;10
+${own}SubcaseCombinationFactors;${factors.join(",")}
+`;
+}
+// The components of an element table that are linear in the displacements and the initial strains.
+const LINEAR_COMPONENTS = new Set(["oxx", "oyy", "ozz", "txy", "tyz", "tzx", "nx", "ny", "nxy", "mx", "my", "mxy",
+  "qx", "qy", "axial", "torque", "shear1", "shear2", "bendingMomentA1", "bendingMomentA2", "bendingMomentB1",
+  "bendingMomentB2", "axialStress", "axialForce"]);
+
+// Checks that the element tables of combination 10 are those of subcases 1, 2 and 3 times `factors`; returns how
+// many values it compared, by element type.
+function assertCombinedTables(run, factors = COMBINED_FACTORS) {
+  const compared = {};
+  for (const table of run.elementTables.filter((t) => t.subcase === 10 && ["stress", "forces"].includes(t.kind))) {
+    const terms = [1, 2, 3].map((subcase) => run.elementTables.find((t) => t.subcase === subcase &&
+      t.kind === table.kind && t.elementType === table.elementType));
+    assert.ok(terms.every(Boolean), `${table.elementType} ${table.kind} in every subcase`);
+    const width = table.components.length;
+    // The scale of a table: its largest value in the subcases (a component that is zero there is rounding).
+    const scale = Math.max(...terms.map((term) => term.values.reduce((most, value, k) =>
+      LINEAR_COMPONENTS.has(term.components[k % width]) ? Math.max(most, Math.abs(value)) : most, 0)));
+    assert.ok(scale > 0, `${table.elementType} ${table.kind} has values`);
+    table.components.forEach((name, column) => {
+      if (!LINEAR_COMPONENTS.has(name)) return;
+      for (let row = 0; row < table.ids.length; ++row) {
+        const parts = terms.map((term) => term.values[row * width + column]);
+        const expected = parts.reduce((sum, part, t) => sum + factors[t] * part, 0);
+        assert.ok(Math.abs(table.values[row * width + column] - expected) <= 1e-9 * scale,
+          `${table.elementType} ${table.ids[row]} ${table.kind} ${name}: ${table.values[row * width + column]}, ` +
+          `expected ${expected} from ${parts.join(", ")}`);
+        compared[table.elementType] = (compared[table.elementType] ?? 0) + 1;
+      }
+    });
+  }
+  return compared;
+}
+
+test("the element results of a combination are those of its subcases with their thermal strains", () => {
+  withModel(combinedControl(), HELD_PARTS, (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(!run.diagnostics.some((d) => d.severity === "error"), JSON.stringify(run.diagnostics));
+    const compared = assertCombinedTables(run);
+    for (const type of ["Rod2", "Bar2", "ShellQuad4", "SolidHexa"])
+      assert.ok(compared[type] > 0, `${type} was compared: ${JSON.stringify(compared)}`);
+    // The temperatures do stress the parts: the rod held between its supports has −E A α ΔT in subcase 2.
+    const rods = run.elementTables.find((t) => t.subcase === 2 && t.elementType === "Rod2" && t.kind === "forces");
+    assert.ok(Math.abs(rods.values[rods.components.indexOf("axial")]) > 1, JSON.stringify(Array.from(rods.values)));
+    assert.deepEqual(run.diagnostics.filter((d) => d.code === "combination-own-initial-strains"), []);
+  });
+});
+
+test("a combination does not read the temperature set it selects itself, and says so", () => {
+  // Its own selection of set 7 would subtract the strains of that set once, whatever the coefficients.
+  withModel(combinedControl("TemperatureSelection;7;TemperatureLoadPart\n"), HELD_PARTS, (model) => {
+    const run = solver.run(model, "statics");
+    assert.ok(Object.keys(assertCombinedTables(run)).length >= 4);
+    const told = run.diagnostics.filter((d) => d.code === "combination-own-initial-strains");
+    assert.equal(told.length, 1, JSON.stringify(run.diagnostics));
+    assert.equal(told[0].severity, "warning");
+    assert.equal(told[0].id, 10);
+    assert.match(told[0].message, /-1\.5\d* times those of the temperature set 7/);
+    assert.match(told[0].message, /0\.5\d* times those of the temperature set 8/);
+  });
+  // The same set with the coefficient one is what the combination has already: nothing to tell.
+  withModel(combinedControl("TemperatureSelection;7;TemperatureLoadPart\n", [0, 1, 0]), HELD_PARTS, (model) => {
+    const run = solver.run(model, "statics");
+    assertCombinedTables(run, [0, 1, 0]);
+    assert.deepEqual(run.diagnostics.filter((d) => d.code === "combination-own-initial-strains"), []);
+  });
+});

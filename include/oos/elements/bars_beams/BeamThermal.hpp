@@ -10,10 +10,12 @@
 namespace oos::elements
 {
 
-// Whether the material reference temperature supplies the initial temperature of this element. An explicitly
-// supplied initial temperature takes precedence, including a zero value.
-[[nodiscard]] bool beamUsesReferenceTemperature(const ElementBatchView& view, std::int64_t row,
-                                              const BeamData& beam, const ElementTemperatures& temperatures);
+// The share of the material reference temperature in the initial temperature of this element, −∂ΔT/∂TREF: 1 when it
+// supplies that temperature, 0 when the initial set does (an explicitly supplied initial temperature takes
+// precedence, including a zero value); for a combination of subcases, the sum of the shares of its terms times their
+// factors.
+[[nodiscard]] double beamReferenceTemperatureShare(const ElementBatchView& view, std::int64_t row, const BeamData& beam,
+                                                   const ElementTemperatures& temperatures);
 
 // The thermal load of a bar or beam in linear statics (TEMPERATURE(LOAD), LineElemTemperatureLoad): the mean
 // temperature change of the element, ΔT = T̄ − T̄0, gives the free axial strain ε_T = α·ΔT, and the thermal load is the
@@ -154,10 +156,9 @@ template <typename Scalar, typename NeutralAxisAt>
 // K·d_T over the end DOFs (pin flags not condensed): the equivalent end loads of the free deformation.
 [[nodiscard]] std::array<double, 12> beamThermalEndLoads(const BeamData& beam, const BeamFreeStrains& freeStrains);
 // The thermal load over the grid DOFs [GA 1-6, GB 1-6] (pin flags condensed, CD systems applied), through the offsets
-// when `areLoadsOnOffsets` (ModelParams OffsetDefinition LoadRecoveryOffsets, ElemOffsetZ), at the grid points by the
-// rotations alone otherwise (ElemOffsetsOnly: the thermal loads leave the offsets out).
-[[nodiscard]] std::array<double, 12> beamGridThermalLoads(const BeamData& beam, const BeamFreeStrains& freeStrains,
-                                                          bool areLoadsOnOffsets);
+// under every ModelParams OffsetDefinition (input::THERMAL_LOADS_ON_OFFSETS: f_grid = Tᵀ K d of the stiffness
+// Tᵀ K T, so that a bar or beam free to expand has no force).
+[[nodiscard]] std::array<double, 12> beamGridThermalLoads(const BeamData& beam, const BeamFreeStrains& freeStrains);
 
 // The batch loops of the two families; `resolve(row)` returns the Resolution<BeamData> of a row.
 template <typename Resolve>
@@ -192,7 +193,7 @@ void appendBeamThermalLoads(const ElementBatchView& view, ElementRange range, co
         const BeamFreeStrains freeStrains{strain, beamFreeCurvatures(view, row, beam, temperatures)};
         if (freeStrains.isZero())
             continue;
-        const std::array<double, 12> values = beamGridThermalLoads(beam, freeStrains, view.areLoadsOnOffsets());
+        const std::array<double, 12> values = beamGridThermalLoads(beam, freeStrains);
         const std::array<ElementDof, 12> dofs = beam.geometry.dofs();
         block.append(row, dofs, values);
     }

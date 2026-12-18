@@ -66,9 +66,9 @@ public:
     {
         return input::carriesMassOnOffsets(snapshot().offsetDefinition());
     }
-    // Whether the element loads of an offset element (thermal, pressure, BeamDistributedLoad) act through its offset
+    // Whether the element loads of an offset element (pressure, BeamDistributedLoad) act through its offset
     // (LoadRecoveryOffsets, ElemOffsetZ) rather than at its grid points (ElemOffsetsOnly, the default):
-    // input::OffsetDefinition.
+    // input::OffsetDefinition. The thermal loads always do (input::THERMAL_LOADS_ON_OFFSETS).
     [[nodiscard]] bool areLoadsOnOffsets() const noexcept
     {
         return input::carriesLoadsOnOffsets(snapshot().offsetDefinition());

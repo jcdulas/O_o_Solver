@@ -75,7 +75,10 @@ std::optional<base::Diagnostic> missingCornerTemperature(const ElementBatchView&
                                                          const MixedSolid& solid,
                                                          const ElementTemperatures& temperatures)
 {
-    if (temperatures.hasTemperatureLoad)
+    for (const WeightedTemperatures& term : temperatures.terms)
+        if (auto problem = missingCornerTemperature(view, row, solid, *term.temperatures))
+            return problem;
+    if (!temperatures.isCombination() && temperatures.hasTemperatureLoad)
         for (const auto node : solid.cornerRows)
             if (!temperatures.load.atGridRow(node))
                 return elementProblem(

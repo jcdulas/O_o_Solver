@@ -8,8 +8,10 @@
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/input/tables/PointIndex.hpp"
 
+#include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace oos::assembly
 {
@@ -37,10 +39,20 @@ namespace oos::assembly
 // nothing; a snapshot without temperatureTable is not checked), an element a DEFORM set names twice
 // ("load-duplicate": which D applies would be ambiguous).
 //
+// The field of a combination of subcases (SUBCOM) holds those of the subcases it combines with their coefficients:
+// its initial strains are theirs, each times its coefficient (ElementTemperatures::terms).
+//
 // Thread-safety: immutable once built. Ownership: owns its buffers (budgeted, one value per grid point).
 class TemperatureField
 {
 public:
+    // One term of the field of a combination of subcases.
+    struct Term
+    {
+        double factor = 1.0;
+        std::unique_ptr<TemperatureField> field;
+    };
+
     // `loadSet` the set of TEMPERATURE(LOAD); `initialSet` the set of TEMPERATURE(INITIAL), if any.
     TemperatureField(const input::ModelSnapshot& snapshot, const input::PointIndex& points, base::EntityId loadSet,
                      std::optional<base::EntityId> initialSet, base::MemoryBudget& budget, base::DiagnosticSink& sink);
@@ -51,6 +63,9 @@ public:
                      std::optional<base::EntityId> loadSet, std::optional<base::EntityId> initialSet,
                      std::optional<base::EntityId> deformationSet, base::MemoryBudget& budget,
                      base::DiagnosticSink& sink);
+    // The initial strains of a combination of subcases: those of each term times its factor. Throws
+    // std::invalid_argument without terms, or for a term without a field.
+    explicit TemperatureField(std::vector<Term> terms);
 
     // The view the element facets read; valid as long as the field lives.
     [[nodiscard]] const elements::ElementTemperatures& temperatures() const noexcept { return m_view; }
@@ -74,6 +89,8 @@ private:
     Set m_load;
     Set m_initial;
     base::BudgetedBuffer<elements::ElementDeformation> m_deformations; // sorted by element ID, one per element
+    std::vector<Term> m_terms;                                         // of a combination: bounded by its subcases
+    std::vector<elements::WeightedTemperatures> m_termViews;           // what the view of a combination borrows
     elements::ElementTemperatures m_view;
 };
 

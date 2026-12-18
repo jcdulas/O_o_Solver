@@ -173,6 +173,16 @@ Resolution<double> resolveRodTemperatureChange(const ElementBatchView& view, std
                                                const ElementTemperatures& temperatures)
 {
     using Result = Resolution<double>;
+    if (temperatures.isCombination())
+        return combinedChangeOf(
+            temperatures, 0.0,
+            [&](const ElementTemperatures& term)
+            {
+                // A term of element deformations alone has no temperature.
+                return term.hasTemperatureLoad ? resolveRodTemperatureChange(view, row, rod, term)
+                                               : Result::success(0.0);
+            },
+            [](double& sum, double part, double factor) { sum += factor * part; });
     const std::array<std::int32_t, 2> ends{rod.geometry.rowA, rod.geometry.rowB};
     double load = 0.0;
     double initial = 0.0;

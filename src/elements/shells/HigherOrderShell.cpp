@@ -531,7 +531,7 @@ void appendHigherOrderShellThermalLoads(const ElementBatchView& view, ElementRan
         const ShellTemperatureChange change = temperatureChangeOf(view, row, temperatures, data).required();
         if (change.isZero())
             continue;
-        appendLocalLoads(block, row, data, data.shell().thermalLoads(change), view.areLoadsOnOffsets());
+        appendLocalLoads(block, row, data, data.shell().thermalLoads(change), input::THERMAL_LOADS_ON_OFFSETS);
     }
 }
 

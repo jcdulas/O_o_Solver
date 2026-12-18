@@ -443,11 +443,11 @@ void EdgeShearShellFamily<Shell>::checkThermalLoads(const ElementBatchView& view
     }
 }
 
-// The kernel's thermal loads of the element's mean temperature change and gradient, without the offset unless
-// ModelParams OffsetDefinition puts the loads on it, as the pressure loads above and as every other family. Under
-// ElemOffsetsOnly, the default, the moments ZOFFS·n × F of the thermal forces F at the grid points are left out: a
-// free element with an offset is then not free of stress under a temperature rise. Under ElemOffsetZ the loads are
-// Tᵀ f, those of the stiffness Tᵀ K T, and it is.
+// The kernel's thermal loads of the element's mean temperature change and gradient, through the offset under every
+// ModelParams OffsetDefinition. They are not loads applied to the element, which that parameter places, but K d of
+// its free thermal deformation d: with the stiffness Tᵀ K T of the offset element they are Tᵀ f, and a free element
+// with an offset has no stress under a temperature rise. Without the moments ZOFFS·n × F of the thermal forces F it
+// would bend (a free plate by the curvature 12 α ΔT ZOFFS / t²).
 template <typename Shell>
 void EdgeShearShellFamily<Shell>::computeThermalLoads(const ElementBatchView& view, ElementRange range,
                                                       const ElementTemperatures& temperatures,
@@ -464,7 +464,8 @@ void EdgeShearShellFamily<Shell>::computeThermalLoads(const ElementBatchView& vi
         const PlateThermalStrain thermal = edge_shear_detail::loadedThermalStrainOf(data, change);
         const std::array<double, DOFS> loads =
             Shell::thermalLoads(data.geometry, data.constitutive, data.thickness, thermal);
-        block.append(row, data.frames.dofs(), data.frames.loadsToDisplacementSystems(loads, view.areLoadsOnOffsets()));
+        block.append(row, data.frames.dofs(),
+                     data.frames.loadsToDisplacementSystems(loads, input::THERMAL_LOADS_ON_OFFSETS));
     }
 }
 

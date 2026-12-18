@@ -50,9 +50,9 @@ FreeStrains thermalStrainOf(const BeamData& beam, const ElementBatchView& view, 
     if (!temperatures->hasTemperatureLoad)
         return strain;
     const double change = resolveBeamTemperatureChange(view, row, beam, *temperatures).required();
-    const bool usesReference = beamUsesReferenceTemperature(view, row, beam, *temperatures);
-    const MixedScalar delta{change, usesReference ? -directions.first.material.referenceTemperature : 0.0,
-                                    usesReference ? -directions.other.material.referenceTemperature : 0.0};
+    const double share = beamReferenceTemperatureShare(view, row, beam, *temperatures);
+    const MixedScalar delta{change, -share * directions.first.material.referenceTemperature,
+                            -share * directions.other.material.referenceTemperature};
     const MixedScalar expansion{beam.material.expansion, directions.first.material.expansion,
                                                         directions.other.material.expansion};
     FreeStrains freeStrains(strain + expansion * delta);

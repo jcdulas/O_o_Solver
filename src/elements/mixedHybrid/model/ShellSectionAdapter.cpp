@@ -116,17 +116,22 @@ std::variant<Section, std::string> mixedSectionOf(const elements::ShellSection& 
     const ThermalResultants perDegree = section.thermalResultants(1.0, 0.0, t);
     const ThermalResultants perGradient = section.thermalResultants(0.0, 1.0, t);
     result.thermalA = toVoigt3(perDegree.force);
-    result.thermalB = toVoigt3(perDegree.moment);
+    result.thermalB = toVoigt3(perGradient.force);
+    result.thermalBm = toVoigt3(perDegree.moment);
     result.thermalD = toVoigt3(perGradient.moment);
-    // A part the section lacks has no thermal resultant (the membrane alone: the force of a rise; the bending alone:
-    // the moments).
+    // A part the section lacks has no thermal resultant: the membrane alone has the forces of a rise and of a
+    // gradient (its plies are not at the same temperature) and no moment; the bending alone has the moments and no
+    // force. The ply stresses subtract the same thermal strains, so that a free plate has no resultant.
     if (result.parts == SectionParts::MembraneOnly)
     {
-        result.thermalB = {};
+        result.thermalBm = {};
         result.thermalD = {};
     }
     else if (result.parts == SectionParts::BendingOnly)
+    {
         result.thermalA = {};
+        result.thermalB = {};
+    }
     return result;
 }
 

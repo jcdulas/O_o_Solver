@@ -84,6 +84,27 @@ design, a shape that changes the arms of a `RigidInterpolation` that expands and
 
 The checks are in `wasm/test/cases/review-assembly.mjs` and `wasm/test/cases/rigid-expansion.mjs`.
 
+## Combinations of subcases
+
+A `SubcaseCombination` combines subcases that are solved, each times its coefficient (`SubcaseCombinationFactors`).
+Its displacements, its forces of constraint and its element results are those of its subcases with these coefficients:
+a stress of the combination is $\sum c_i\,\sigma_i$. The failure indices, the principal and the equivalent stresses,
+which are not linear, are computed from the combined stresses.
+
+This holds with thermal loads and element deformations too. A subcase with a temperature has stresses
+$C(\varepsilon - \alpha\,\Delta T)$: the combination subtracts the thermal strains of its subcases, each times its
+coefficient, from the strains of its combined displacements. A plate that is free to expand, combined from a
+mechanical subcase and a thermal one, has the membrane forces of the mechanical subcase alone.
+
+The combination does not read a `TemperatureSelection` (`TemperatureLoadPart`) or a `DeformationLoadSelection` of its
+own, whether written in it or above the subcases: it would subtract the strains of that set once, whatever the
+coefficients, and strains its displacements may not hold. When such a selection is not what the combination already
+has (the same set, in one subcase of coefficient 1), the run says so with the warning
+`combination-own-initial-strains`, which gives the sets and the coefficients it takes. To combine a thermal load, give
+it to a subcase and combine that subcase.
+
+The checks are in `wasm/test/cases/static-inputs.mjs`.
+
 ## Parameters with an invalid value
 
 A `Parameter` whose value is not what it expects stops the run with the error `bad-param`, which names the
@@ -98,6 +119,12 @@ A `Parameter` that no analysis of this solver reads changes nothing, and the run
 `selection-not-read`. So is a parameter of a `ModelParams` card other than `OffsetDefinition`, the only one that the
 solver reads, and whose value is refused (`unsupported-parameter`) when it is not `ElemOffsetsOnly`, `ElemOffsetZ` or
 `LoadRecoveryOffsets`. Neither stops the run: check that the results do not count on one of them.
+
+`OffsetDefinition` says where the mass of an element with an offset is and where the loads applied to it act
+(pressures, line loads): at the grid points under `ElemOffsetsOnly`, the default, on the offset under the two other
+values. The thermal loads are not among them: they are the forces that hold the free expansion of the element, and
+go through the offset as its stiffness does, under every value. A shell, a bar or a beam with an offset that is free
+to expand has no stress under a temperature rise, in `ClassicFormulation` as in `MixedHybridFormulation`.
 
 ## Materials that are no stiffness
 
@@ -127,7 +154,11 @@ The factorisation of the stiffness tests each pivot, and lists every degree of f
 scalar point and component:
 
 - a pivot that lost almost all of its stiffness to the degrees of freedom coupled with it: the matrix diagonal over
-  the factor diagonal is above `Parameter;MaxDiagonalRatio` (1e7 by default), a mechanism or nearly one;
+  the factor diagonal is above `Parameter;MaxDiagonalRatio` (1e7 by default), a mechanism or nearly one. In
+  `MixedHybridFormulation` the unknowns of the edges and of the interiors of the shells may reach ten times that
+  limit: their ratio also grows as the mesh is refined, and a structure that is held fails the test when its elements
+  are much smaller than its thickness (a strip of 200 elements a quarter of its thickness long). The results would
+  then lose their digits: the message says so, and a coarser mesh or a lower `MixedHybridDegree` is the answer;
 - a negative pivot, whatever the sign of its matrix diagonal: the stiffness is not positive definite. A spring of
   negative stiffness that nothing else stiffens is found this way, as is a structure loaded beyond a negative term of
   its stiffness.

@@ -1,5 +1,5 @@
 // Cases of the review of the classic element kernels, each against a value stated by hand:
-// - the thermal loads of an offset shell follow ModelParams OffsetDefinition, as those of every other family;
+// - an offset shell free to expand does not bend under a temperature rise, under every ModelParams OffsetDefinition;
 // - a laminate is rigid in transverse shear only where every ply is: a sandwich whose faces leave G1Z and G2Z blank
 //   shears in its core;
 // - a ShellQuad8 without shear material takes the shear modulus of its bending material in the material axes;
@@ -44,10 +44,11 @@ function assertRatio(actual, expected, tolerance, what) {
 //
 // A free square plate of side 2 (2 × 2 cells, grid points 1 to 9 row by row, the middle one 5 at the origin), its
 // section at ZOFFS = d above the grid points, under a uniform temperature rise. The thermal forces of the elements
-// act in the plane of the section. Taken at the grid points (ElemOffsetsOnly, the default) they act d under it and
-// bend the plate with the moment N_T d on its edges, N_T = E t α ΔT / (1 − ν): with D = E t³ / (12 (1 − ν²)) the
-// curvature is N_T d / (D (1 + ν)) = 12 α ΔT d / t² in every direction, towards the side of the offset. Taken on the
-// offset (ElemOffsetZ) they are the loads of the stiffness, and the plate expands without bending.
+// act in the plane of the section. They are not loads applied to the plate, which ModelParams OffsetDefinition would
+// place, but K d of its free expansion: carried through the offset, as the stiffness is, they leave the plate flat
+// and without stress under every definition. Taken at the grid points they would act d under the section and bend
+// the plate with the moment N_T d on its edges, N_T = E t α ΔT / (1 − ν): with D = E t³ / (12 (1 − ν²)) the
+// curvature would be N_T d / (D (1 + ν)) = 12 α ΔT d / t² in every direction, the scale of the check.
 const HOT_PLATE = { thickness: 0.05, offset: 0.02, young: 1000, poisson: 0.3, expansion: 1.0e-3, rise: 10 };
 
 // The plate of `shape` (ShellQuad4, or ShellTria3: each cell cut in two) under ModelParams OffsetDefinition
@@ -73,24 +74,30 @@ function hotOffsetPlate(shape, definition) {
     `IsoMat;1;${real(young)};;${real(poisson)};0.;${real(expansion)};0.`,
     "SinglePointConstrList;1;123;5", "SinglePointConstrList;1;23;6", "SinglePointConstrList;1;3;8",
     `DefaultTemperatureLoad;7;${real(rise)}`);
-  return deck({ model, thermal: true });
+  return deck({ model, thermal: true, outputs: ["StressOutput;All"] });
 }
 
 for (const shape of ["ShellQuad4", "ShellTria3"])
-  test(`the thermal loads of an offset ${shape} follow ModelParams OffsetDefinition`, () => {
-    const { thickness, offset, expansion, rise } = HOT_PLATE;
+  test(`an offset ${shape} free to expand stays flat and without stress under every OffsetDefinition`, () => {
+    const { thickness, offset, young, expansion, rise } = HOT_PLATE;
     const curvature = (12 * expansion * rise * offset) / thickness ** 2;
-    // With the deflection held at 0 at (0, 0), (1, 0) and (0, 1), w = κ (x² + y² − x − y) / 2: κ at the grid points
-    // 4 (−1, 0) and 2 (0, −1).
-    const deflections = (definition) => {
+    const held = young * expansion * rise; // the stress of a bar whose expansion is held
+    for (const definition of [null, "ElemOffsetsOnly", "ElemOffsetZ"]) {
       const run = solve(hotOffsetPlate(shape, definition));
-      return [displacement(run, 4, ALONG_Z), displacement(run, 2, ALONG_Z)];
-    };
-    for (const definition of [null, "ElemOffsetsOnly"])
-      for (const [k, w] of deflections(definition).entries())
-        assertRatio(w, curvature, 1e-6, `deflection ${k} with the loads at the grid points (${definition})`);
-    for (const [k, w] of deflections("ElemOffsetZ").entries())
-      assert.ok(Math.abs(w) <= 1e-7 * curvature, `deflection ${k} with the loads on the offset: ${w}`);
+      // With the deflection held at 0 at (0, 0), (1, 0) and (0, 1), a plate bent by κ would have w = κ at the grid
+      // points 4 (−1, 0) and 2 (0, −1).
+      for (const node of [4, 2]) {
+        const w = displacement(run, node, ALONG_Z);
+        assert.ok(Math.abs(w) <= 1e-7 * curvature, `deflection of ${node} under ${definition}: ${w}`);
+      }
+      // It expands by α ΔT from the grid point held: 6 is at x = 1.
+      assertRatio(displacement(run, 6, 0), expansion * rise, 1e-9, `expansion under ${definition}`);
+      const stresses = run.elementTables.find((table) => table.kind === "stress" && table.elementType === shape);
+      const width = stresses.components.length, column = stresses.components.indexOf("vonMises");
+      assert.ok(stresses.values.length > 0 && column >= 0);
+      for (let k = column; k < stresses.values.length; k += width)
+        assert.ok(Math.abs(stresses.values[k]) <= 1e-7 * held, `stress under ${definition}: ${stresses.values[k]}`);
+    }
   });
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -153,11 +153,15 @@ SectionPoint sectionAt(const ShellSection& section, double offset, double xi, do
             sp.b[i][jj] = b[i][jj] + z0 * a[i][jj];
             sp.d[i][jj] = d[i][jj] + 2.0 * z0 * b[i][jj] + z0 * z0 * a[i][jj];
         }
+        // About the surface of the grid points: the temperature there is T0 and that of the reference surface
+        // T0 + z0 T1, and a force N adds the moment z0 N.
         const double ta = sp.thermalA[i];
         const double tb = sp.thermalB[i];
+        const double tm = sp.thermalBm[i];
         const double td = sp.thermalD[i];
         sp.thermalB[i] = tb + z0 * ta;
-        sp.thermalD[i] = td + 2.0 * z0 * tb + z0 * z0 * ta;
+        sp.thermalBm[i] = tm + z0 * ta;
+        sp.thermalD[i] = td + z0 * (tb + tm) + z0 * z0 * ta;
     }
     const std::array<double, 3> m = sp.mass;
     sp.mass = {m[0], m[1] + z0 * m[0], m[2] + 2.0 * z0 * m[1] + z0 * z0 * m[0]};
@@ -177,6 +181,7 @@ SectionPoint sectionAtGeometry(const ShellSection& section, double offset, doubl
     sp.d = offsetCongruence(sp.d, p, mu0);
     sp.thermalA = offsetResultant(sp.thermalA, p, mu0);
     sp.thermalB = offsetResultant(sp.thermalB, p, mu0);
+    sp.thermalBm = offsetResultant(sp.thermalBm, p, mu0);
     sp.thermalD = offsetResultant(sp.thermalD, p, mu0);
     for (double& m : sp.mass)
         m *= mu0;
@@ -281,7 +286,7 @@ std::pair<Voigt3, Voigt3> freeStrains(const SectionPoint& point, const Matrix22&
     for (std::size_t i = 0; i < 3; ++i)
     {
         r[i] = point.thermalA[i] * temperatures[0] + point.thermalB[i] * temperatures[1];
-        r[3 + i] = point.thermalB[i] * temperatures[0] + point.thermalD[i] * temperatures[1];
+        r[3 + i] = point.thermalBm[i] * temperatures[0] + point.thermalD[i] * temperatures[1];
     }
     const Vector f = membraneBendingCompliance(point) * r;
     // the free strain as a tensor, times the curvature: the part of the free expansion on a curved surface

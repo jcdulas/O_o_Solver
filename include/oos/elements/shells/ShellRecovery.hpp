@@ -102,8 +102,12 @@ enum class CompositeOutput : std::uint8_t
 //   - Hoffman and TsaiWu (a·λ² + b·λ = 1): λ = (−b + √(b² + 4a)) / (2a), the positive root;
 //   - StrainTheory (maximum strain, linear): λ = 1/F(σ).
 // `stress` the ply stresses (σ1, σ2, τ12), `failureIndex` their index (which gives F for Hill and StrainTheory). A ply
-// whose criterion is 0 (no load) gets UNLOADED_STRENGTH_RATIO, the "no bound" magnitude of the format.
+// whose criterion is 0 (no load) gets UNLOADED_STRENGTH_RATIO, the "no bound" magnitude of the format. So does a
+// ply or a bond whose ratio would be LARGEST_STRENGTH_RATIO or more: stresses that small beside the strengths are the
+// rounding of a ply or of a bond without load (a bond of a laminate in pure membrane has shears of some 1e-13), and
+// their ratio would change from one run to the next.
 inline constexpr double UNLOADED_STRENGTH_RATIO = 1.0e20;
+inline constexpr double LARGEST_STRENGTH_RATIO = 1.0e10;
 [[nodiscard]] double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material,
                                       const std::array<double, 3>& stress, double failureIndex) noexcept;
 // The strength ratio of a bond from its failure index: the allowable over the larger transverse shear, 1/index.

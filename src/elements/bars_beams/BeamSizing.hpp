@@ -106,7 +106,8 @@ public:
     [[nodiscard]] Matrix<12> stiffness() const;
     [[nodiscard]] Matrix<12> differential(std::span<const double> grid, const FreeStrains& freeStrains = {}) const;
     [[nodiscard]] std::array<MixedScalar, 12> loads(const FreeStrains& freeStrains,
-                                                  std::span<const BeamLineLoad> lineLoads, bool onOffsets) const;
+                                                  std::span<const BeamLineLoad> lineLoads,
+                                                  bool lineLoadsOnOffsets) const;
     [[nodiscard]] std::vector<RecoveredRow> recover(const ElementBatchView& view, ElementOutput output,
                                                     std::span<const double> grid,
                                                     const FreeStrains& freeStrains = {},

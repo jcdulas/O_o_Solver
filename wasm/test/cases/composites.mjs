@@ -481,3 +481,151 @@ test("a run tells the laminates whose transverse shear stiffness is not 5/6 of t
   assert.deepEqual(notes(solve(crossPlyStrip({ angles: [0, 0, 0, 0] }))), []);
   assert.deepEqual(notes(solve(crossPlyStrip({ parameters: FIVE_SIXTHS_PARAMETER }))), []);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The laminate under membrane forces and temperatures.
+//
+// A free square plate of 2 × 2 cells of side 10 (grid points 1 to 9 row by row), held at its six rigid motions alone:
+// the three translations of grid point 1, the translations along Y and Z of 3 (at x = 20) and along Z of 7 (at
+// y = 20). Its edges carry the membrane forces Nx along X and Ny along Y, shared between the grid points of each
+// side. A ply expands by α1 along its fibres and α2 across them from the temperature 20.
+const FREE_PLATE = { side: 10, forces: [100, -40] };
+const EXPANDING_PLY = "OrthoMat2D;10;140000.;10000.;0.3;5000.;5000.;3500.;1.6e-9;-0.5e-6;30.e-6;20.;" +
+  "1500.;1200.;50.;200.;70.";
+
+function freePlate({ card = "ShellQuad4", section, loaded = true, control = [], bulk = [] }) {
+  const { side, forces: [nx, ny] } = FREE_PLATE;
+  const node = (i, j) => 1 + i + 3 * j;
+  const records = [];
+  for (let j = 0; j < 3; ++j)
+    for (let i = 0; i < 3; ++i) records.push(`Node;${node(i, j)};;${real(side * i)};${real(side * j)};0.`);
+  let element = 0;
+  for (let j = 0; j < 2; ++j)
+    for (let i = 0; i < 2; ++i) {
+      const [a, b, c, d] = [node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)];
+      if (card === "ShellQuad4") records.push(`ShellQuad4;${++element};1;${a};${b};${c};${d}`);
+      else records.push(`ShellTria3;${++element};1;${a};${b};${c}`, `ShellTria3;${++element};1;${a};${c};${d}`);
+    }
+  // The forces of a side on its grid points: half a cell each from the two cells of the side.
+  const loads = new Map();
+  const add = (id, fx, fy) => loads.set(id, [(loads.get(id)?.[0] ?? 0) + fx, (loads.get(id)?.[1] ?? 0) + fy]);
+  for (let k = 0; k < 2; ++k)
+    for (const [at, sign] of [[0, -1], [2, 1]]) {
+      for (const id of [node(at, k), node(at, k + 1)]) add(id, (sign * nx * side) / 2, 0);
+      for (const id of [node(k, at), node(k + 1, at)]) add(id, 0, (sign * ny * side) / 2);
+    }
+  if (loaded)
+    for (const [id, [fx, fy]] of loads) records.push(`PointForceLoad;2;${id};;1.;${real(fx)};${real(fy)};0.`);
+  return ["[executive]", "SolutionSequence;101", "[case]", ...control, "SubcaseStart;1",
+    "SinglePointConstrSelection;1", ...(loaded ? ["StaticLoadSelection;2"] : []), "StressOutput;All",
+    "ElemForceOutput;All", "[model]", ...records, ...section, ...bulk, "SinglePointConstrList;1;123;1",
+    "SinglePointConstrList;1;23;3", "SinglePointConstrList;1;3;7", ""].join("\n");
+}
+
+// The rows of the table `kind` of the elements `card` themselves (not of their plies): one array of objects per
+// element, in the order of the table.
+function shellRows(run, card, kind) {
+  const table = run.elementTables.find((t) => t.kind === kind && t.elementType === card);
+  assert.ok(table, `the ${kind} table of the ${card}; the run has ${run.elementTables.map((t) =>
+    `${t.elementType}/${t.kind}`).join(", ")}`);
+  const width = table.components.length, rows = new Map();
+  Array.from(table.ids).forEach((id, row) => {
+    const values = {};
+    table.components.forEach((name, column) => { values[name] = table.values[row * width + column]; });
+    rows.set(id, [...(rows.get(id) ?? []), values]);
+  });
+  return rows;
+}
+
+// A stack that couples membrane and bending: a ply at 0 degrees under a thicker one at 45.
+const COUPLED = ["CompProp;1;;;;;;;;10;0.25;0.;Yes;10;0.5;45.;Yes", EXPANDING_PLY];
+const COUPLED_THICKNESS = 0.75;
+
+// The stress of the equivalent homogeneous shell at the fibre z is N/t + 12 z M/t³: the mean of its two fibres times
+// the thickness is the membrane force of the force table, whatever the curvature the coupling gives the plate.
+for (const card of ["ShellQuad4", "ShellTria3"])
+  test(`the stresses of the homogeneous shell of a coupled laminate have its membrane forces as resultant (${card})`,
+    () => {
+      const run = solve(freePlate({ card, section: COUPLED, bulk: ["Parameter;NoCompositeStress;0"] }));
+      const forces = shellRows(run, card, "forces"), stresses = shellRows(run, card, "stress");
+      const [nx, ny] = FREE_PLATE.forces;
+      assert.ok(forces.size > 0 && stresses.size === forces.size);
+      for (const [id, [force]] of forces) {
+        const [bottom, top] = stresses.get(id);
+        assert.ok(bottom.fiberDistance < 0 && top.fiberDistance > 0, "the two fibres of the centre");
+        for (const [stress, resultant] of [["oxx", "nx"], ["oyy", "ny"], ["txy", "nxy"]]) {
+          const mean = COUPLED_THICKNESS * 0.5 * (bottom[stress] + top[stress]);
+          assert.ok(Math.abs(mean - force[resultant]) <= 1e-9 * nx,
+            `element ${id}: ${stress} gives ${mean}, the force table ${force[resultant]}`);
+        }
+        // The quadrilaterals carry the uniform forces of the edges exactly.
+        if (card === "ShellQuad4")
+          for (const [name, expected] of [["nx", nx], ["ny", ny], ["nxy", 0]])
+            assert.ok(Math.abs(force[name] - expected) <= 1e-9 * nx, `element ${id}: ${name} = ${force[name]}`);
+      }
+    });
+
+test("the stresses of the homogeneous shell of a coupled laminate have its moments as first moment", () => {
+  // The strip under its tip force: no membrane force, the moment P (L − x) / b at the centre.
+  const run = solve(strip({ section: COUPLED, parameters: ["Parameter;NoCompositeStress;0"],
+    outputs: ["StressOutput;All", "ElemForceOutput;All"] }));
+  const [force] = shellRows(run, "ShellQuad4", "forces").get(1);
+  const [bottom, top] = shellRows(run, "ShellQuad4", "stress").get(1);
+  const t = COUPLED_THICKNESS, moment = (STRIP.force * STRIP.length) / (2 * STRIP.width);
+  assertRatio(Math.abs(force.mx), moment, 1e-9, "the moment of the force table");
+  // σ(z) = N/t + 12 z M/t³ over the fibres ±t/2: their difference is 12 M/t², their mean N/t.
+  assertRatio(Math.abs(top.oxx - bottom.oxx) * t * t / 12, moment, 1e-9, "the first moment of the fibre stresses");
+  assert.ok(Math.abs(0.5 * (top.oxx + bottom.oxx) * t - force.nx) <= 1e-9 * moment / t,
+    `the mean stress ${0.5 * (top.oxx + bottom.oxx) * t} for the membrane force ${force.nx}`);
+});
+
+test("a compression strength written with a minus sign is the same strength", () => {
+  // Compression along the fibres of the outer plies: the Hoffman index reads Xc and Yc.
+  const section = (xc, yc) => ["CompProp;1;;;;Hoffman;;;;10;0.25;0.;Yes;10;0.25;90.;Yes;10;0.25;90.;Yes;10;0.25;0.;Yes",
+    `OrthoMat2D;10;140000.;10000.;0.3;5000.;5000.;3500.;1.6e-9;;;;1500.;${xc};50.;${yc};70.`];
+  const indices = (xc, yc) => plyRows(solve(freePlate({ section: section(xc, yc) })), "failureIndices")
+    .map((row) => row.failureIndex);
+  const positive = indices("1200.", "200."), negative = indices("-1200.", "-200."), blank = indices("", "");
+  assert.equal(positive.length, 16);
+  positive.forEach((index, row) => assert.equal(negative[row], index, `row ${row}`));
+  // A blank strength takes the tension one, another index.
+  assert.ok(positive.some((index, row) => Math.abs(blank[row] - index) > 1e-3 * Math.abs(index)));
+});
+
+// A stack of a ply at 0 degrees and one at 90 under a temperature gradient through its thickness: its plies are not
+// at the same temperature, and the membrane alone (MembraneOnly) still has the force of that gradient, which the ply
+// stresses balance on a plate free to expand: their resultant is zero in both formulations.
+for (const formulation of ["ClassicFormulation", "MixedHybridFormulation"])
+  for (const option of ["", "MembraneOnly"])
+    test(`the ply stresses of a free ${option || "full"} laminate under a gradient have no resultant (${formulation})`,
+      () => {
+        const ply = 0.25, gradient = 40;
+        const text = freePlate({ loaded: false, control: ["TemperatureSelection;7;TemperatureLoadPart"],
+          section: [`CompProp;1;;;;;;;${option};10;${ply};0.;Yes;10;${ply};90.;Yes`, EXPANDING_PLY],
+          bulk: [...[1, 2, 3, 4].map((id) => `PlateTemperatureLoad;7;${id};20.;${real(gradient)}`),
+            ...(formulation === "ClassicFormulation" ? []
+              : [`Parameter;ElementFormulation;${formulation}`, "Parameter;GeometryDeclarations;Given"])] });
+        const rows = plyRows(solve(text), "stress");
+        // The scale: the stress of a ply held against the expansion across its fibres, at the top of the stack.
+        const held = 10000 * 30e-6 * gradient * ply;
+        for (const element of [1, 2, 3, 4]) {
+          const [bottom, top] = rows.filter((row) => row.element === element);
+          // Ply 1 has its fibres along X, ply 2 along Y.
+          const nx = ply * (bottom.o11 + top.o22), ny = ply * (bottom.o22 + top.o11);
+          assert.ok(Math.abs(nx) <= 1e-8 * held && Math.abs(ny) <= 1e-8 * held,
+            `element ${element}: the plies give Nx = ${nx} and Ny = ${ny} (scale ${held})`);
+          assert.ok(Math.abs(top.o22) > 0.1 * held, "the plies are stressed by the gradient");
+        }
+      });
+
+test("a bond or a ply without load has the strength ratio of no load, not that of its rounding", () => {
+  // The plate in pure membrane: no transverse shear, and bonds whose shear is zero or the rounding of the solution.
+  const section = ["CompProp;1;;;60.;Hoffman;;;;10;0.25;0.;Yes;10;0.25;45.;Yes;10;0.25;-45.;Yes;10;0.25;0.;Yes",
+    EXPANDING_PLY, "Parameter;StrengthRatioCompositeStress;Yes"];
+  const rows = plyRows(solve(freePlate({ section })), "strengthRatios");
+  assert.equal(rows.length, 16);
+  for (const row of rows) {
+    if (!Number.isNaN(row.bondStrengthRatio)) assert.equal(row.bondStrengthRatio, 1e20, `ply ${row.ply}`);
+    assert.ok(row.strengthRatio > 0 && row.strengthRatio < 1e3, `ply ${row.ply}: ${row.strengthRatio}`);
+  }
+});

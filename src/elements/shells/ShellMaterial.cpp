@@ -180,11 +180,12 @@ constexpr double READER_BLANK_TRANSVERSE_SHEAR = 1.0e8;
     allowables.xt = xt.value_or(0.0);
     allowables.yt = yt.value_or(0.0);
     allowables.s = s.value_or(0.0);
-    // OrthoMat2D: Xc defaults to Xt, Yc to Yt (O_o_Model gives a blank as null or 0).
+    // OrthoMat2D: Xc defaults to Xt, Yc to Yt (O_o_Model gives a blank as null or 0). A compression strength is a
+    // magnitude: written with the sign of the stress it bounds (-1200.), it is read as 1200., not as a blank.
     const std::optional<double> xc = realIfGiven(card, "compressionStrength1", row);
     const std::optional<double> yc = realIfGiven(card, "compressionStrength2", row);
-    allowables.xc = xc && *xc > 0.0 ? *xc : allowables.xt;
-    allowables.yc = yc && *yc > 0.0 ? *yc : allowables.yt;
+    allowables.xc = xc && *xc != 0.0 ? std::abs(*xc) : allowables.xt;
+    allowables.yc = yc && *yc != 0.0 ? std::abs(*yc) : allowables.yt;
     allowables.f12 = realOrZero(card, "interactionTerm12", row);
     allowables.areStrainAllowables = realOrZero(card, "strainAllowables", row) == 1.0;
     return Result::success(material);

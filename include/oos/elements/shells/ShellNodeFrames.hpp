@@ -138,9 +138,10 @@ struct ShellNodeFrames
     }
 
     // An element load vector (pressure, thermal) given on the local DOFs, carried to the grid points: through the
-    // offset when `areLoadsOnOffsets` (ModelParams OffsetDefinition LoadRecoveryOffsets, ElemOffsetZ), f_CD,i =
-    // T_iᵀ·f_local,i (the work f·q is the same in both); by the rotations alone otherwise (ElemOffsetsOnly, the
-    // default: the offset does not enter the thermal, pressure and gravity loads).
+    // offset when `areLoadsOnOffsets` (ModelParams OffsetDefinition LoadRecoveryOffsets, ElemOffsetZ, and the
+    // thermal loads under every definition: input::THERMAL_LOADS_ON_OFFSETS), f_CD,i = T_iᵀ·f_local,i (the work
+    // f·q is the same in both); by the rotations alone otherwise (ElemOffsetsOnly, the default: the offset does not
+    // enter the pressure and gravity loads).
     [[nodiscard]] std::array<double, 6 * N> loadsToDisplacementSystems(const std::array<double, 6 * N>& local,
                                                                        bool areLoadsOnOffsets) const
     {

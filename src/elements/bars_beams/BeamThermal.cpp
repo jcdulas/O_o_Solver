@@ -33,17 +33,35 @@ std::optional<double> meanTemperature(const ElementBatchView& view, std::int64_t
 
 } // namespace
 
-bool beamUsesReferenceTemperature(const ElementBatchView& view, std::int64_t row,
-                                 const BeamData& beam, const ElementTemperatures& temperatures)
+double beamReferenceTemperatureShare(const ElementBatchView& view, std::int64_t row, const BeamData& beam,
+                                     const ElementTemperatures& temperatures)
 {
-    return temperatures.hasTemperatureLoad &&
-           !meanTemperature(view, row, beam.geometry, temperatures.initial).has_value();
+    if (temperatures.isCombination())
+    {
+        double share = 0.0;
+        for (const WeightedTemperatures& term : temperatures.terms)
+            share += term.factor * beamReferenceTemperatureShare(view, row, beam, *term.temperatures);
+        return share;
+    }
+    const bool usesReference =
+        temperatures.hasTemperatureLoad && !meanTemperature(view, row, beam.geometry, temperatures.initial).has_value();
+    return usesReference ? 1.0 : 0.0;
 }
 
 Resolution<double> resolveBeamTemperatureChange(const ElementBatchView& view, std::int64_t row, const BeamData& beam,
                                                 const ElementTemperatures& temperatures)
 {
     using Result = Resolution<double>;
+    if (temperatures.isCombination())
+        return combinedChangeOf(
+            temperatures, 0.0,
+            [&](const ElementTemperatures& term)
+            {
+                // A term of element deformations alone has no temperature.
+                return term.hasTemperatureLoad ? resolveBeamTemperatureChange(view, row, beam, term)
+                                               : Result::success(0.0);
+            },
+            [](double& sum, double part, double factor) { sum += factor * part; });
     const std::optional<double> load = meanTemperature(view, row, beam.geometry, temperatures.load);
     if (!load)
     {
@@ -88,6 +106,16 @@ std::array<double, 4> beamGradientChange(const ElementBatchView& view, std::int6
                                          const ElementTemperatures& temperatures)
 {
     std::array<double, 4> change{};
+    if (temperatures.isCombination())
+    {
+        for (const WeightedTemperatures& term : temperatures.terms)
+        {
+            const std::array<double, 4> part = beamGradientChange(view, row, *term.temperatures);
+            for (std::size_t k = 0; k < change.size(); ++k)
+                change[k] += term.factor * part[k];
+        }
+        return change;
+    }
     if (!temperatures.hasTemperatureLoad)
         return change;
     const std::int32_t elementId = view.elementId(row);
@@ -139,8 +167,7 @@ std::array<double, 12> beamThermalEndLoads(const BeamData& beam, const BeamFreeS
     return flexibility.stiffness() * expansion;
 }
 
-std::array<double, 12> beamGridThermalLoads(const BeamData& beam, const BeamFreeStrains& freeStrains,
-                                            bool areLoadsOnOffsets)
+std::array<double, 12> beamGridThermalLoads(const BeamData& beam, const BeamFreeStrains& freeStrains)
 {
     std::array<double, 12> endLoads = beamThermalEndLoads(beam, freeStrains);
     if (beam.geometry.hasPinFlags())
@@ -153,10 +180,8 @@ std::array<double, 12> beamGridThermalLoads(const BeamData& beam, const BeamFree
                 "report it)");
         endLoads = release->condenseLoads(endLoads);
     }
-    // f_grid = Tᵀ·f_end (T without the offsets under ElemOffsetsOnly).
-    const base::MatN<12> transform =
-        areLoadsOnOffsets ? beam.geometry.endTransform() : beam.geometry.rotationTransform();
-    return transform.transposed() * endLoads;
+    // f_grid = Tᵀ·f_end, T with the offsets as in the stiffness Tᵀ K T (input::THERMAL_LOADS_ON_OFFSETS).
+    return beam.geometry.endTransform().transposed() * endLoads;
 }
 
 } // namespace oos::elements

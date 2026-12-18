@@ -589,7 +589,8 @@ template ScalarMatrix<SecondOrderScalar, ShellTria3::DOFS> ShellTria3::mass(cons
 //   of the element (DirectorShellKinematics.hpp); the moments of the tables are −M_d (M = −∫σ z dz);
 // - transverse shear forces: Q = S H S γ with S = diag(√s_x0, √s_y0) and γ the mean shear, the forces conjugate to γ
 //   in the energy of the modified shears;
-// - stresses at the fibre Z (ζ = 2 Z / t): σ = (G1 − 6 ζ G4)(e0 − ε_th) + (G2 − 6 ζ G4) Z (κ_d − κ_th).
+// - stresses at the fibre Z (ζ = 2 Z / t): σ = N/t + 12 Z M_d/t³, linear through the thickness with the resultants
+//   N and M_d above: (G1 − 6 ζ G4)(e0 − ε_th) + (Z G2 − t G4)(κ_d − κ_th), as in ShellQuad4Recovery.cpp.
 // The section is taken at the mean thickness of the three nodes.
 template <typename T>
 CentreRecoveryOperator<T, ShellTria3::DOFS> ShellTria3::recovery(const Geometry& geometry,
@@ -642,14 +643,14 @@ CentreRecoveryOperator<T, ShellTria3::DOFS> ShellTria3::recovery(const Geometry&
                 if (c.hasMembrane)
                     onMembrane += c.membrane(i, j);
                 if (c.hasBending)
-                    onCurvature += c.bending(i, j);
+                    onCurvature += fibres[f] * c.bending(i, j);
                 if (c.hasCoupling && c.hasMembrane && c.hasBending)
                 {
                     onMembrane -= 6.0 * zeta * c.coupling(i, j);
-                    onCurvature -= 6.0 * zeta * c.coupling(i, j);
+                    onCurvature -= t * c.coupling(i, j);
                 }
                 addScaled(stress[f], membrane[j], onMembrane);
-                addScaled(stress[f], curvature[j], onCurvature * fibres[f]);
+                addScaled(stress[f], curvature[j], onCurvature);
             }
         }
         setRow(recovery, centre_row::MEMBRANE_FORCE + i, force);

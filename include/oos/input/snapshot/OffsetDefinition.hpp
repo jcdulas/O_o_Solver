@@ -16,7 +16,7 @@ namespace oos::input
 // the element loads of an offset element act and by its differential stiffness:
 //
 // - ElementOffsets (ElemOffsetsOnly, the default). The offsets act on the stiffness only: the element mass and the
-//   element loads (thermal; pressure: ShellPressureLoad, FacePressureLoad; and the distributed loads
+//   element loads (pressure: ShellPressureLoad, FacePressureLoad; and the distributed loads
 //   BeamDistributedLoad of a bar or beam, applied at the grid points' positions) are computed as on the offset (a
 //   bar's between its offset ends, a shell's on its reference plane) and carried to the grid points by the rotation of
 //   the frames alone, without the rigid offset. The differential stiffness of an offset bar or beam goes through its
@@ -48,7 +48,7 @@ enum class OffsetDefinition : std::uint8_t
     return definition != OffsetDefinition::ElementOffsets;
 }
 
-// Whether the element loads of an offset element (thermal, pressure: ShellPressureLoad, FacePressureLoad;
+// Whether the element loads of an offset element (pressure: ShellPressureLoad, FacePressureLoad;
 // BeamDistributedLoad on a bar or beam) act through its offset (LoadRecoveryOffsets, ElemOffsetZ) rather than at its
 // grid points (ElemOffsetsOnly), and whether the differential stiffness of an offset shell is formed (under
 // ElemOffsetsOnly it is refused).
@@ -56,6 +56,12 @@ enum class OffsetDefinition : std::uint8_t
 {
     return definition != OffsetDefinition::ElementOffsets;
 }
+
+// The thermal loads and those of the element deformations go through the offset under every definition. They are
+// not loads applied to the element, which the definition places, but K d of its free deformation d: with the
+// stiffness Tᵀ K T of the offset element they are Tᵀ K d, and an element free to expand has no stress. Carried by
+// the rotations alone they would bend it (a free plate under a rise ΔT by the curvature 12 α ΔT ZOFFS / t²).
+inline constexpr bool THERMAL_LOADS_ON_OFFSETS = true;
 
 // The ModelParams OffsetDefinition value of a definition ("ElemOffsetsOnly", "LoadRecoveryOffsets", "ElemOffsetZ").
 [[nodiscard]] std::string_view offsetDefinitionName(OffsetDefinition definition) noexcept;

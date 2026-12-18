@@ -215,6 +215,20 @@ std::size_t basisProductGroup(std::size_t gSize, std::size_t basisSize, bool has
         fits, 1, std::min<std::uint64_t>(BASIS_PRODUCT_GROUP_MAX, std::max<std::size_t>(basisSize, 1))));
 }
 
+// What a failed ratio test at an unknown of an edge or of an interior of the mixed hybrid formulation may be other
+// than a mechanism (FsetSolver.hpp: the ratio of these unknowns grows as the mesh is refined); empty when no DOF of
+// the error is one of them.
+std::string refinementHintOf(const base::SingularityError& error)
+{
+    const auto isEntityDof = [](const base::GridComponent& dof) { return !dof.name.empty(); };
+    if (std::none_of(error.dofs().begin(), error.dofs().end(), isEntityDof))
+        return {};
+    return "\nsome of these DOFs are unknowns of an edge or of an interior of MixedHybridFormulation: their ratio also "
+           "grows as the elements get smaller than the thickness of the shell, where the results lose their digits "
+           "without any mechanism; when the structure is held, a coarser mesh or a lower degree of the formulation "
+           "(Parameter MixedHybridDegree) is the answer";
+}
+
 // The l-set factorisation; a stiffness that cannot be factorised (a mechanism, a free body: a failed ratio test or a
 // zero pivot) stops the run with its SingularityError carrying the zero-energy shapes:
 // MechanismShapes factorises the slightly shifted stiffness with the failed pivots kept (SingularityBailOut −1) and
@@ -234,6 +248,7 @@ std::unique_ptr<FsetSolver> factoriseWithShapes(const linalg::BlockSparseMatrix&
     {
         if (error.dofs().empty() || !error.mechanisms().empty())
             throw;
+        const std::string hint = refinementHintOf(error);
         std::vector<base::MechanismShape> shapes;
         try
         {
@@ -252,13 +267,17 @@ std::unique_ptr<FsetSolver> factoriseWithShapes(const linalg::BlockSparseMatrix&
         }
         catch (const base::SolverError&)
         {
-            throw error;
+            shapes.clear();
         }
         if (shapes.empty())
-            throw;
+        {
+            if (hint.empty())
+                throw;
+            throw base::SingularityError(base::concatenate({error.what(), hint}), error.dofs());
+        }
         // The message first: the shapes are moved into the error.
         std::string message = base::concatenate(
-            {error.what(), "\n", std::to_string(shapes.size()),
+            {error.what(), hint, "\n", std::to_string(shapes.size()),
              shapes.size() == 1 ? " zero-energy shape (mechanism) is" : " zero-energy shapes (mechanisms) are",
              " attached to this error: the motions to constrain"});
         throw base::SingularityError(message, error.dofs(), std::move(shapes));
@@ -1177,35 +1196,27 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             // initial strain as a temperature is).
             for (const StaticSubcase& subcase : subcases)
             {
-                bool isThermal = subcase.hasInitialStrains();
+                bool isThermal = subcase.hasInitialStrains() || !subcase.combinedStrains.empty();
                 for (const base::EntityId term : subcase.combined)
                     isThermal =
                         isThermal || std::find(excludedCases.begin(), excludedCases.end(), term) != excludedCases.end();
                 // With thermal units a solved subcase keeps its thermal and deformation loads (its
-                // thermal part is the unit of its key of temperature and deformation sets); a SUBCOM that has a
-                // thermal or deformation load or combines a thermal subcase is not the combination of its subcases'
-                // element results (its initial strains are those of its own TEMPERATURE(LOAD) and DEFORM), so it is
-                // still refused.
+                // thermal part is the unit of its key of temperature and deformation sets). A SUBCOM that combines
+                // a thermal subcase has the initial strains of its subcases, each times its coefficient
+                // (StaticSubcase::combinedStrains), which the recovery from the basis does not form: it is still
+                // refused.
                 if (m_options.keepsThermalUnits)
                 {
                     if (!subcase.isCombination)
                         continue;
-                    bool combinesThermal = subcase.hasInitialStrains();
-                    for (std::size_t t = 0; t < subcase.combined.size(); ++t)
-                        for (const StaticSubcase& other : subcases)
-                            combinesThermal =
-                                combinesThermal || (other.label == subcase.combined[t] && other.hasInitialStrains() &&
-                                                    subcase.coefficients[t] != 0.0);
-                    if (combinesThermal)
+                    if (!subcase.combinedStrains.empty())
                         caseSink.report(subcaseProblem(
                             subcase.label, base::Severity::Error, "load-basis-thermal",
-                            "expected a SubcaseCombination without a thermal or deformation load and "
-                            "combining no thermal subcase "
-                            "in the load basis with thermal units: its element results take the initial strains of "
-                            "its own TemperatureSelection(LOAD) and DeformationLoadSelection, not "
-                            "those of its subcases; "
-                            "remove the SubcaseCombination from the basis's subcases or leave the thermal "
-                            "subcases out"));
+                            "expected a SubcaseCombination that combines no subcase with a thermal or deformation "
+                            "load in the load basis with thermal units: its element results subtract the initial "
+                            "strains of its subcases, each times its coefficient, which the recovery from the basis "
+                            "does not form; remove the SubcaseCombination from the basis's subcases or leave the "
+                            "thermal subcases out"));
                     continue;
                 }
                 if (!isThermal)

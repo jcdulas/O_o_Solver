@@ -269,4 +269,20 @@ TemperatureField::TemperatureField(const input::ModelSnapshot& snapshot, const i
     }
 }
 
+TemperatureField::TemperatureField(std::vector<Term> terms) : m_terms(std::move(terms))
+{
+    if (m_terms.empty())
+        throw std::invalid_argument("TemperatureField: expected the terms of a combination of subcases, found none");
+    m_view.hasTemperatureLoad = false;
+    for (const Term& term : m_terms)
+    {
+        if (!term.field)
+            throw std::invalid_argument("TemperatureField: expected a field for each term of a combination");
+        const elements::ElementTemperatures& view = term.field->temperatures();
+        m_termViews.push_back({term.factor, &view});
+        m_view.hasTemperatureLoad = m_view.hasTemperatureLoad || view.hasTemperatureLoad;
+    }
+    m_view.terms = m_termViews;
+}
+
 } // namespace oos::assembly

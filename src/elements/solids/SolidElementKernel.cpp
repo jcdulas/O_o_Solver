@@ -283,6 +283,15 @@ using NodeTemperatureChanges = std::array<double, MAX_SOLID_NODES>;
 {
     using Result = Resolution<NodeTemperatureChanges>;
     NodeTemperatureChanges changes{};
+    if (temperatures.isCombination())
+        return combinedChangeOf(
+            temperatures, changes,
+            [&](const ElementTemperatures& term) { return resolveTemperatureChanges(view, row, data, term); },
+            [](NodeTemperatureChanges& sum, const NodeTemperatureChanges& part, double factor)
+            {
+                for (std::size_t a = 0; a < sum.size(); ++a)
+                    sum[a] += factor * part[a];
+            });
     // A subcase with element deformations and no temperature load: no thermal strain (DEFORM loads no solid).
     if (!temperatures.hasTemperatureLoad)
         return Result::success(changes);

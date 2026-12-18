@@ -17,7 +17,7 @@ namespace oos::elements::mixedHybrid
 //   the mixed shell's layer strain is e + z κ), H = κ G T along the material axes (the inverse of the transverse
 //   shear compliance; empty for a section without transverse shear flexibility: the Kirchhoff section),
 //   I0 = ρ T + NSM, I1 = Σ ρ_k (z_k² − z_{k−1}²) / 2, I2 = Σ ρ_k (z_k³ − z_{k−1}³) / 3 (ρ T³ / 12 for a ShellProp),
-//   the thermal resultants per unit ΔT (N_T = thermalA ΔT + thermalB T', M_T = thermalB ΔT + thermalD T').
+//   the thermal resultants per unit ΔT (N_T = thermalA ΔT + thermalB T', M_T = thermalBm ΔT + thermalD T').
 // The reference thickness is T (the laminate's thickness for a laminate); the element interpolates its corner
 // thicknesses.
 //

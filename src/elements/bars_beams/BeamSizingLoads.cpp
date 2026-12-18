@@ -50,27 +50,31 @@ std::array<MixedScalar, 12> Kernel::lineEndLoads(std::span<const BeamLineLoad> l
 }
 
 std::array<MixedScalar, 12> Kernel::loads(const FreeStrains& freeStrains,
-                                        std::span<const BeamLineLoad> lineLoads, bool onOffsets) const
+                                        std::span<const BeamLineLoad> lineLoads, bool lineLoadsOnOffsets) const
 {
     const auto raw = lineEndLoads(lineLoads);
     const auto bending = curvatureDisplacements(freeStrains);
-    std::array<MixedScalar, 12> end{};
-    for (std::size_t i = 0; i < end.size(); ++i)
+    std::array<MixedScalar, 12> applied{};
+    std::array<MixedScalar, 12> thermal{};
+    for (std::size_t i = 0; i < applied.size(); ++i)
     {
         // C^T condenses applied loads with the same differentiated release map as elastic stiffness.
-        for (std::size_t j = 0; j < end.size(); ++j)
-            end[i] += m_completion(j, i) * raw[j];
-        end[i] += m_end(i, 6) * freeStrains.axial * m_beam.geometry.length;
+        for (std::size_t j = 0; j < applied.size(); ++j)
+            applied[i] += m_completion(j, i) * raw[j];
+        thermal[i] += m_end(i, 6) * freeStrains.axial * m_beam.geometry.length;
         // K_condensed d of the end displacements d of the free curvatures (BeamThermal).
         if (freeStrains.hasCurvatures)
-            for (std::size_t j = 0; j < end.size(); ++j)
-                end[i] += m_end(i, j) * bending[j];
+            for (std::size_t j = 0; j < thermal.size(); ++j)
+                thermal[i] += m_end(i, j) * bending[j];
     }
-    const auto transform = onOffsets ? m_beam.geometry.endTransform() : m_beam.geometry.rotationTransform();
+    // The line loads where ModelParams OffsetDefinition places them; the thermal loads through the offsets under
+    // every definition, as the stiffness (input::THERMAL_LOADS_ON_OFFSETS).
+    const auto withOffsets = m_beam.geometry.endTransform();
+    const auto ofLineLoads = lineLoadsOnOffsets ? withOffsets : m_beam.geometry.rotationTransform();
     std::array<MixedScalar, 12> result{};
     for (std::size_t i = 0; i < result.size(); ++i)
         for (std::size_t j = 0; j < result.size(); ++j)
-            result[i] += transform(j, i) * end[j];
+            result[i] += ofLineLoads(j, i) * applied[j] + withOffsets(j, i) * thermal[j];
     return result;
 }
 

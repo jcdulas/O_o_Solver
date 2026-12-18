@@ -161,7 +161,7 @@ struct PointStrains
 
 // The forces, moments, fibre stresses and strains of a point from its strains (the rows of ShellQuad4::recovery,
 // with the section at the thickness t of the point): N = A e + B κ_d, the moments of the tables −(B e + D κ_d), the
-// stress at the fibre Z (ζ = 2 Z / t) (G1 − 6 ζ G4) e + (G2 − 6 ζ G4) Z κ_d, the curvature of the tables −κ_d.
+// stress at the fibre Z (ζ = 2 Z / t) (G1 − 6 ζ G4) e + (Z G2 − t G4) κ_d, the curvature of the tables −κ_d.
 void setPlaneRows(PointOperator& recovery, const PointStrains& strains, const PlateConstitutive<double>& c,
                   const PointSection<double>& section, double t, const std::array<double, 2>& fibres)
 {
@@ -179,15 +179,19 @@ void setPlaneRows(PointOperator& recovery, const PointStrains& strains, const Pl
             for (std::size_t f = 0; f < 2; ++f)
             {
                 const double zeta = 2.0 * fibres[f] / t;
-                double onMembrane = c.hasMembrane ? c.membrane(i, j) : 0.0;
-                double onCurvature = c.hasBending ? c.bending(i, j) : 0.0;
+                double onMembrane{};
+                double onCurvature{};
+                if (c.hasMembrane)
+                    onMembrane += c.membrane(i, j);
+                if (c.hasBending)
+                    onCurvature += fibres[f] * c.bending(i, j);
                 if (c.hasCoupling && c.hasMembrane && c.hasBending)
                 {
                     onMembrane -= 6.0 * zeta * c.coupling(i, j);
-                    onCurvature -= 6.0 * zeta * c.coupling(i, j);
+                    onCurvature -= t * c.coupling(i, j);
                 }
                 addScaled(stress[f], strains.membrane[j], onMembrane);
-                addScaled(stress[f], strains.curvature[j], onCurvature * fibres[f]);
+                addScaled(stress[f], strains.curvature[j], onCurvature);
             }
         }
         Affine tableCurvature{};

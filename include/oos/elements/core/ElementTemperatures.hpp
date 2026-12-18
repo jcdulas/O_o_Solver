@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace oos::elements
 {
@@ -86,7 +87,22 @@ static_assert(std::is_sorted(DEFORMABLE_LINE_CARDS.begin(), DEFORMABLE_LINE_CARD
 //   per element: the free axial strain D/L of a rod, bar or beam, added to its thermal strain α ΔT (the equivalent
 //   loads are those of the free elongation, the recovery subtracts it: the axial force is EA (ε − α ΔT − D/L)).
 //
+// The initial strains of a combination of subcases (SUBCOM) are those of the subcases it combines, each times its
+// coefficient, as its displacements are: `terms` then holds them and the sets above are empty. An initial strain is
+// linear in the temperatures and the elongations of a term, but the temperature a term starts from is its own
+// (its TEMPERATURE(INITIAL) set, or the TREF of each material), so the terms are not summed into one set: each
+// element sums its changes (combinedChangeOf).
+//
 // Thread-safety: a view (spans); immutable. Ownership: borrows the buffers of its builder (assembly::TemperatureField).
+struct ElementTemperatures;
+
+// One term of the initial strains of a combination of subcases: those of `temperatures` times `factor`.
+struct WeightedTemperatures
+{
+    double factor = 1.0;
+    const ElementTemperatures* temperatures = nullptr;
+};
+
 struct ElementTemperatures
 {
     TemperatureSet load;
@@ -94,15 +110,44 @@ struct ElementTemperatures
     bool hasTemperatureLoad = true;
     std::span<const ElementDeformation> deformations{};
     std::int32_t deformationSet = 0; // the DEFORM set ID, for the messages (0: none)
+    std::span<const WeightedTemperatures> terms{}; // a combination of subcases: its terms (the sets above are empty)
 
-    // The enforced elongation D of an element, 0 when the DEFORM set gives it none.
+    [[nodiscard]] bool isCombination() const noexcept { return !terms.empty(); }
+
+    // The enforced elongation D of an element, 0 when the DEFORM set gives it none; of a combination, the sum of
+    // those of its terms times their factors.
     [[nodiscard]] double elongationOf(std::int32_t elementId) const
     {
+        if (isCombination())
+        {
+            double sum = 0.0;
+            for (const WeightedTemperatures& term : terms)
+                sum += term.factor * term.temperatures->elongationOf(elementId);
+            return sum;
+        }
         const auto found =
             std::lower_bound(deformations.begin(), deformations.end(), elementId,
                              [](const ElementDeformation& d, std::int32_t id) { return d.elementId < id; });
         return found != deformations.end() && found->elementId == elementId ? found->elongation : 0.0;
     }
 };
+
+// The change of a combination of subcases: the sum over its terms of `add(sum, change of the term, factor)`, where
+// `resolve(temperatures of the term)` gives the change of one term (a Resolution, or any type with the same `value`
+// and `problem`, tested as a bool). The first term that cannot be resolved gives its problem.
+template <typename Change, typename Resolve, typename Add>
+[[nodiscard]] auto combinedChangeOf(const ElementTemperatures& temperatures, Change sum, Resolve&& resolve, Add&& add)
+    -> decltype(resolve(temperatures))
+{
+    using Result = decltype(resolve(temperatures));
+    for (const WeightedTemperatures& term : temperatures.terms)
+    {
+        Result part = resolve(*term.temperatures);
+        if (!part)
+            return part;
+        add(sum, *part.value, term.factor);
+    }
+    return Result::success(std::move(sum));
+}
 
 } // namespace oos::elements

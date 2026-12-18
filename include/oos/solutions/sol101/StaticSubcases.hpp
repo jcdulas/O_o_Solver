@@ -32,6 +32,26 @@ struct AppliedCaseLoads
     std::span<const Entry> entries;
 };
 
+// What makes the initial strains of a subcase: its TEMPERATURE(LOAD), TEMPERATURE(INITIAL) and DEFORM sets.
+// Two subcases of the same key have the same initial strains (their thermal and deformation loads, the strains their
+// recovery subtracts).
+struct InitialStrainKey
+{
+    std::optional<base::EntityId> temperatureLoad;
+    std::optional<base::EntityId> temperatureInitial;
+    std::optional<base::EntityId> deformation;
+
+    [[nodiscard]] bool isEmpty() const noexcept { return !temperatureLoad && !deformation; }
+    auto operator<=>(const InitialStrainKey&) const = default;
+};
+
+// One term of the initial strains of a SUBCOM: those of a key, times the coefficient of the subcases that have it.
+struct CombinedInitialStrains
+{
+    double factor = 1.0;
+    InitialStrainKey key;
+};
+
 // One subcase of a static analysis (Case Control SUBCASE, SUBCOM): the ID its results carry, the row of
 // subcasesTable its selections come from (0 for the global section of a deck without SUBCASE), its selections, and
 // for a SUBCOM the subcases it combines with their coefficients (SUBSEQ).
@@ -59,6 +79,10 @@ struct StaticSubcase
     bool isCombination = false;
     std::vector<base::EntityId> combined; // bounded by the subcases of the deck
     std::vector<double> coefficients;
+    // The initial strains of a SUBCOM: those of the subcases it combines, each times its coefficient, one term per
+    // key (staticSubcasesOf). Its element results subtract them, so that they are the combination of those of its
+    // subcases, as its displacements are; the temperature and deformation sets it selects itself are not read.
+    std::vector<CombinedInitialStrains> combinedStrains; // bounded by the subcases of the deck
 
     // Whether the subcase has initial strains: a thermal load (TEMPERATURE(LOAD)) or element deformations (DEFORM).
     [[nodiscard]] bool hasInitialStrains() const noexcept
@@ -74,18 +98,6 @@ struct StaticSubcase
     }
 };
 
-// What makes the initial strains of a subcase: its TEMPERATURE(LOAD), TEMPERATURE(INITIAL) and DEFORM sets.
-// Two subcases of the same key have the same initial strains (their thermal and deformation loads, the strains their
-// recovery subtracts).
-struct InitialStrainKey
-{
-    std::optional<base::EntityId> temperatureLoad;
-    std::optional<base::EntityId> temperatureInitial;
-    std::optional<base::EntityId> deformation;
-
-    [[nodiscard]] bool isEmpty() const noexcept { return !temperatureLoad && !deformation; }
-    auto operator<=>(const InitialStrainKey&) const = default;
-};
 [[nodiscard]] InitialStrainKey initialStrainKeyOf(const StaticSubcase& subcase);
 
 // Whether rigid elements of the model grow under the temperatures of the subcase: its displacements are then not those
@@ -99,7 +111,8 @@ struct InitialStrainKey
                                                                            const InitialStrainKey& key,
                                                                            base::MemoryBudget& budget,
                                                                            base::DiagnosticSink& sink);
-// The initial strains of a subcase (initialStrainsOf its key), or null without.
+// The initial strains of a subcase (initialStrainsOf its key; of a SUBCOM, those of its combinedStrains, each times
+// its factor), or null without.
 [[nodiscard]] std::unique_ptr<assembly::TemperatureField> initialStrainsOf(const input::ModelSnapshot& snapshot,
                                                                            const input::PointIndex& points,
                                                                            const StaticSubcase& subcase,

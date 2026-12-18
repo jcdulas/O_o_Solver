@@ -161,6 +161,16 @@ Resolution<std::vector<double>> resolvePlaneTemperatures(const ElementBatchView&
 {
     using Result = Resolution<std::vector<double>>;
     std::vector<double> changes(gridRows.size(), 0.0);
+    if (temperatures.isCombination())
+        return combinedChangeOf(
+            temperatures, std::move(changes),
+            [&](const ElementTemperatures& term)
+            { return resolvePlaneTemperatures(view, row, gridRows, gridIds, referenceTemperature, term); },
+            [](std::vector<double>& sum, const std::vector<double>& part, double factor)
+            {
+                for (std::size_t i = 0; i < sum.size(); ++i)
+                    sum[i] += factor * part[i];
+            });
     if (!temperatures.hasTemperatureLoad)
         return Result::success(std::move(changes));
     for (std::size_t i = 0; i < gridRows.size(); ++i)

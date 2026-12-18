@@ -939,11 +939,32 @@ void MixedHybridModel::spreadSolidReactions(std::span<const ShellPointSupport> s
 }
 
 std::vector<double> MixedHybridModel::solidNodalChanges(const MixedSolid& solid,
-                                                         const ElementTemperatures* temperatures) const
+                                                         const ElementTemperatures* temperatures,
+                                                         bool atMidNodesToo) const
 {
     std::vector<double> changes(solid.cornerRows.size(), 0.0);
-    if (temperatures == nullptr || !temperatures->hasTemperatureLoad)
+    if (temperatures != nullptr && temperatures->isCombination())
+    {
+        // A combination of subcases: the sum of the changes of its terms. When one term has temperatures at the
+        // mid-side nodes, every term gives its changes there, so that the same nodes are summed.
+        bool hasMidNodes = atMidNodesToo;
+        for (const WeightedTemperatures& term : temperatures->terms)
+            hasMidNodes = hasMidNodes || solidNodalChanges(solid, term.temperatures).size() > changes.size();
+        for (const WeightedTemperatures& term : temperatures->terms)
+        {
+            const std::vector<double> part = solidNodalChanges(solid, term.temperatures, hasMidNodes);
+            changes.resize(std::max(changes.size(), part.size()), 0.0);
+            for (std::size_t a = 0; a < part.size(); ++a)
+                changes[a] += term.factor * part[a];
+        }
         return changes;
+    }
+    if (temperatures == nullptr || !temperatures->hasTemperatureLoad)
+    {
+        if (atMidNodesToo)
+            changes.resize(solid.cornerRows.size() + solid.midRows.size(), 0.0);
+        return changes;
+    }
     const double reference = solid.classicSection.referenceTemperature;
     std::vector<double> cornerLoad, cornerInitial;
     for (std::size_t a = 0; a < solid.cornerRows.size(); ++a)
@@ -957,7 +978,7 @@ std::vector<double> MixedHybridModel::solidNodalChanges(const MixedSolid& solid,
     {
         return row >= 0 && (temperatures->load.atGridRow(row) || temperatures->initial.atGridRow(row));
     };
-    if (!std::any_of(solid.midRows.begin(), solid.midRows.end(), hasMidTemperature))
+    if (!atMidNodesToo && !std::any_of(solid.midRows.begin(), solid.midRows.end(), hasMidTemperature))
         return changes;
     const auto shape = linearShapeOf(solid);
     const auto edges = solidEdges(shape);

@@ -19,7 +19,9 @@ namespace oos::elements::mixedHybrid
 // - strains [e11, e22, γ12, κ11, κ22, 2 κ12] with engineering shear, transverse shear strains [γ1, γ2];
 // - forces N = A (e − e_0) + B (κ − κ_0), M = Bᵀ (e − e_0) + D (κ − κ_0), Q = H γ;
 // - thermal resultants per unit temperature rise T0 and per unit through-thickness gradient T1:
-//   N_T = thermalA T0 + thermalB T1, M_T = thermalB T0 + thermalD T1;
+//   N_T = thermalA T0 + thermalB T1, M_T = thermalBm T0 + thermalD T1. thermalBm is thermalB (both ∫ Q α z dz) but
+//   for a section that keeps one part: a membrane alone has the force of a gradient, whose plies are not at the
+//   same temperature, and no moment; a bending alone has the moment of a rise and no force;
 // - inertia (I0, I1, I2) = ∫ ρ (1, z, z²) dz about the reference surface of the section.
 // The laminate is classical lamination theory (R. M. Jones, Mechanics of Composite Materials, 2nd ed., Taylor &
 // Francis, 1999, chapter 4). Its transverse shear stiffness is that of the equilibrium distribution of the shear
@@ -56,9 +58,10 @@ struct SectionPoint
     Matrix22 h{};
     // I0, I1, I2 about the reference surface.
     std::array<double, 3> mass{};
-    // Thermal resultants: N_T = thermalA T0 + thermalB T1, M_T = thermalB T0 + thermalD T1 (Reference: ta, tb, td).
+    // Thermal resultants: N_T = thermalA T0 + thermalB T1, M_T = thermalBm T0 + thermalD T1.
     Voigt3 thermalA{};
     Voigt3 thermalB{};
+    Voigt3 thermalBm{};
     Voigt3 thermalD{};
     double thickness = 0.0;
 };
@@ -141,6 +144,7 @@ struct Section
     double nonStructuralMass = 0.0;
     Voigt3 thermalA{};
     Voigt3 thermalB{};
+    Voigt3 thermalBm{};
     Voigt3 thermalD{};
     // Distance from the surface of the grid points to the reference surface of the section, along the normal.
     double offset = 0.0;

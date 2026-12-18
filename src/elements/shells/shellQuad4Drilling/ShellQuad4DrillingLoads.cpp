@@ -76,7 +76,8 @@ void ShellQuad4DrillingElement::computeThermalLoads(const ElementBatchView& view
             continue;
         const ShellQuad4DrillingPlate plate(data.geometry, data.section, data.thickness);
         block.append(row, data.frames.dofs(),
-                     data.frames.loadsToDisplacementSystems(plate.thermalLoads(change), view.areLoadsOnOffsets()));
+                     data.frames.loadsToDisplacementSystems(plate.thermalLoads(change),
+                                                            input::THERMAL_LOADS_ON_OFFSETS));
     }
 }
 
