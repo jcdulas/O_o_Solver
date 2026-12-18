@@ -7,9 +7,9 @@ Run static, modal, buckling and aeroelastic analyses through the O_o_Solver API 
 
 | Interface | Install |
 | --- | --- |
-| JavaScript / WebAssembly | Extract the [Model ZIP](https://github.com/jcdulas/O_o_Model/releases/download/v0.7.0/O_o_Model-wasm.zip) and [Solver ZIP](https://github.com/jcdulas/O_o_Solver/releases/download/v0.10.0/O_o_Solver-wasm.zip) into `model/` and `solver/`, respectively, next to your script. Use Node.js 24+ or a browser with Memory64 support. |
-| Python | Run `python -m pip install oo-solver==0.10.0` to get the Solver and its `oo-model` dependency. |
-| C++20 | Build version 0.10.0 [from the sources](../README.md#c-from-the-sources) and link `oos::api`. The [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has version 0.2.3, with a [CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod). |
+| JavaScript / WebAssembly | Extract the [Model ZIP](https://github.com/jcdulas/O_o_Model/releases/download/v0.7.1/O_o_Model-wasm.zip) and [Solver ZIP](https://github.com/jcdulas/O_o_Solver/releases/download/v0.10.1/O_o_Solver-wasm.zip) into `model/` and `solver/`, respectively, next to your script. Use Node.js 24+ or a browser with Memory64 support. |
+| Python | Run `python -m pip install oo-solver==0.10.1` to get the Solver and its `oo-model` dependency. |
+| C++20 | Build version 0.10.1 [from the sources](../README.md#c-from-the-sources) and link `oos::api`. The [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has version 0.2.3, with a [CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod). |
 
 ## Run linear statics
 
