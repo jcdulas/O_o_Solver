@@ -27,7 +27,9 @@ The axes are those of the corners: $\mathbf e_z$ along the cross product of the 
 normal of the plane of the three corners of the triangle), $\mathbf e_x$ along the side 1-2 projected on the plane
 normal to $\mathbf e_z$, $\mathbf e_y=\mathbf e_z\times\mathbf e_x$; the origin is the mean of the corners. The
 material angle is measured from $\mathbf e_x$, and the results of a place are given along the projection of
-$\mathbf e_x$ on the tangent plane of the surface there, as for the four-node and three-node elements.
+$\mathbf e_x$ on the tangent plane of the surface there. (The four-node element lays its axes on the tangent plane by
+the smallest rotation, section 3 of its document: the two frames differ by the second order of the lean of the
+normal.)
 
 An element whose grids are all within $10^{-8}$ of its size of the plane of its corners is flat: its grids are
 projected on that plane. An element whose surface normal turns by more than 45° from $\mathbf e_z$ is refused.
@@ -195,7 +197,13 @@ apart from the solver, whose eigenvalues section 8 gives.
   default its loads are taken at the grids, without the moments of its forces about them, and it bends (section 12
   of that document).
 - **Differential stiffness:** that of the membrane forces of the preload on the gradients of the translations, both
-  at the points of the rule of the stiffness.
+  at the points of the rule of the stiffness. The forces of a point are those of the strains of the element there
+  (the tied strains of the triangle), in the tangent frame of that point; none is carried from another place. The
+  tangent frames of two places of a curved element are the projections of $\mathbf e_x$ on two planes, which no
+  single rotation about a common normal relates: forces carried from the corners by their components depend on
+  $\mathbf e_x$, that is on the side given first (measured on a quarter cylinder of triangles of 30° under
+  pressure: a load factor that moved by $5\cdot10^{-3}$ with the first side, and by more than $10^{-1}$ on a
+  twisted mesh; $10^{-12}$ with the forces of each point). The two ways give the same matrix on a flat element.
 - **Resultants:** at the centre and at the corners, in the local frame of the place. For the triangle, from its tied
   strains at the place. For the quadrilateral, from the strains at the four points of its 2 × 2 rule, where the
   strains of a reduced integration are the most accurate (Barlow), carried to the place by the bilinear functions
@@ -278,7 +286,9 @@ Other checks, for both elements, flat and curved: a rigid motion gives no force;
 six zero eigenvalues and that of the quadrilateral eight; the loads of a uniform temperature rise are the forces
 $K\,\mathbf q_h$ of its homothety, and the element in that homothety has no force, moment nor shear force at any
 place; a state of uniform membrane strains and curvatures is recovered at every place of a triangle of straight
-sides and of a parallelogram, and its membrane strains at every place of any quadrilateral of straight sides.
+sides and of a parallelogram, and its membrane strains at every place of any quadrilateral of straight sides; the
+differential stiffness of a preload that strains the element unevenly is the same matrix whatever $\mathbf e_x$:
+that of the element turned about $\mathbf e_z$ with its preload is the matrix of the element, turned.
 
 ## 9. Literature
 

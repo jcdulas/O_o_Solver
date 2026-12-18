@@ -152,17 +152,21 @@ test("the shape of a ring whose pressure follows it", () => {
     }
   const text = ["[executive]", "SolutionSequence;105", "[case]", "SinglePointConstrSelection;1", "SubcaseStart;1",
     "StaticLoadSelection;2", "SubcaseStart;2", "EigenMethodSelection;7", "[model]", ...records, ""].join("\n");
-  // In statics first: the shells around a grid point that moves turn their shared normals with it.
+  // In statics first: the shells around a grid point that moves turn their shared normals with it. The thin ring is
+  // ill-conditioned: its responses move by 2e-11 with the rounding of the element matrices, and the gradients by
+  // differences, whose step is small, by 2e-5 to 4e-5 of the scale of this check (central differences with a step of
+  // 1e-2 agree with the gradients to 4e-8). Hence the tolerance.
+  const NOISE = 1e-4;
   withProblem(text.replace("[model]", `[model]\nPointForceLoad;2;1;;1.;1.;0.;0.`),
     { responses: [{ id: 30, type: "Displacement", attributeA: 1, targets: [1], subcases: [1] }] },
-    { analyses: { statics: [1] } }, (problem) => checkGradients(problem, 2e-5, [1.1, 0.8]));
+    { analyses: { statics: [1] } }, (problem) => checkGradients(problem, NOISE, [1.1, 0.8]));
   withProblem(text, { responses: [factors[0]] }, { analyses: { buckling: [2] } }, (problem) => {
     const unit = (2.1e5 / 12) / radius ** 3;
     const point = problem.evaluate([1, 0]);
     const value = point.values().responses[0].values[0];
     point.delete();
     assert.ok(Math.abs(value - 3 * unit) < 0.04 * 3 * unit, `${value} for ${3 * unit}`);
-    const [factor] = checkGradients(problem, 2e-5, [1.1, 0.8]);
+    const [factor] = checkGradients(problem, NOISE, [1.1, 0.8]);
     assert.ok(Math.abs(factor.values[1]) > 1e-6, "the shape moves the factor");
   });
 });

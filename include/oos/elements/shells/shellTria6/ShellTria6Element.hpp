@@ -10,8 +10,8 @@
 // Covered by the patch, rigid-body and convergence tests.
 //
 // Facets: stiffness, mass, loads (pressure, thermal), recovery (centre and corner grid points; the plies of a
-// laminate at the centre), differential stiffness (the membrane resultants of the preload at the centre,
-// shells/ShellDifferential). Not written yet: strain energy, derivatives.
+// laminate at the centre), differential stiffness (the membrane resultants of the preload at the points of the rule
+// of the stiffness, shells/ShellDifferential). Not written yet: strain energy, derivatives.
 
 #include "oos/elements/core/ElementFamily.hpp"
 #include "oos/elements/shells/HigherOrderShapes.hpp"

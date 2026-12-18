@@ -165,6 +165,11 @@ public:
     static constexpr std::size_t N = Shape::NODES;
     static constexpr std::size_t C = Shape::CORNERS;
     static constexpr std::size_t DOFS = 6 * N;
+    // The points of the rule of the stiffness (Shape::rule()).
+    static constexpr std::size_t RULE_POINTS = std::tuple_size<decltype(Shape::rule())>::value;
+    // The membrane resultants (Nx, Ny, Nxy) at the points of the rule of the stiffness, each in the tangent frame of
+    // its point.
+    using RuleForces = std::array<std::array<double, 3>, RULE_POINTS>;
 
     // `position` the nodes in the element frame (relative to its origin; all z = 0 on a flat element), `director` the
     // unit director of each node in the element frame (nodalDirectors), `section` in the element frame, `thickness`
@@ -189,12 +194,24 @@ public:
     [[nodiscard]] static double smallestNormalCosine(const std::array<base::Vec3, N>& position);
 
     [[nodiscard]] base::MatN<DOFS> stiffness() const;
-    // The differential stiffness of the membrane resultants (Nx, Ny, Nxy) of the preload at the centre and the corners
-    // (`states`, as placeStates gives them, or their rates), with the rule of the shape: at each point the values of
-    // the corners interpolated by the corner functions, in the tangent frame of the point (ShellDifferential). The
-    // corner values are those of the 2 × 2 points of the ShellQuad8 carried to the corners by the same functions, and
-    // the linear tied strains of the ShellTria6: the interpolation gives both back.
-    [[nodiscard]] base::MatN<DOFS> differentialStiffness(const std::array<ShellPlaceState, C + 1>& states) const;
+    // The membrane resultants of the local displacements `q` at the points of the rule of the stiffness, from the
+    // strains of the element there (those of the displacements for the ShellQuad8, the tied ones for the ShellTria6),
+    // the thermal resultant subtracted as in placeStates. Each is the tensor of its own point in the tangent frame of
+    // that point: none is carried from another place. The tangent frames of two places of a curved element are the
+    // projections of the element x axis on two planes, which no single rotation about a common normal relates: a sum
+    // of the components of the tensors of several places depends on the x axis, that is on the side of the element
+    // given first (the load factor of a curved ShellTria6 moved by 5e-3 with it when its forces came from its
+    // corners).
+    [[nodiscard]] RuleForces ruleMembraneForces(const std::array<double, DOFS>& q,
+                                                const ShellTemperatureChange& temperature = {}) const;
+    // The rates of ruleMembraneForces(q) along a rate of the section at fixed q, geometry and thickness:
+    // dN = t dG1 ε + s d[B] κ (placeStateSectionRates at the points of the rule).
+    [[nodiscard]] RuleForces ruleMembraneForceSectionRates(const std::array<double, DOFS>& q,
+                                                           const ShellSectionRate& rate) const;
+    // The differential stiffness of the membrane resultants of the preload at the points of the rule of the
+    // stiffness (`forces`, as ruleMembraneForces gives them, or their rates), on the gradients of the translations
+    // along the tangent axes of each point (ShellDifferential).
+    [[nodiscard]] base::MatN<DOFS> differentialStiffness(const RuleForces& forces) const;
     [[nodiscard]] base::MatN<DOFS> mass(MassFormulation formulation, double areaMass) const;
     // The loads of the corner pressures along the normal of the surface at each point, or along `direction` (element
     // frame, unit) when given.
@@ -295,6 +312,17 @@ private:
     // The strain rows of the point: those of the displacements, the membrane strains and the transverse shears
     // replaced by the tied ones for a shape with tied strains.
     [[nodiscard]] StrainRows rowsAt(const SurfacePoint& p, const TiedStrains& tied) const;
+    // The membrane strains and the curvatures of the local displacements `q` at the points of the rule of the
+    // stiffness, less those of the free dilatation `dilatation` of the element (placeThermal), and the thickness
+    // there.
+    struct RuleStrains
+    {
+        std::array<std::array<double, 3>, RULE_POINTS> membrane{};
+        std::array<std::array<double, 3>, RULE_POINTS> curvature{};
+        std::array<ShapeValues<N>, RULE_POINTS> shape;
+        std::array<double, RULE_POINTS> thickness{};
+    };
+    [[nodiscard]] RuleStrains ruleStrains(const std::array<double, DOFS>& q, double dilatation) const;
     // The drilling row of the point: r = ω − θ_n (the class comment).
     [[nodiscard]] std::array<double, DOFS> drillingRowAt(const SurfacePoint& p) const;
     [[nodiscard]] bool hasDrilling() const noexcept

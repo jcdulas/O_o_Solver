@@ -1088,22 +1088,92 @@ auto MindlinShell<Shape>::placeStateSectionRates(const std::array<ShellPlaceStat
 }
 
 template <typename Shape>
-auto MindlinShell<Shape>::differentialStiffness(const std::array<ShellPlaceState, C + 1>& states) const
-    -> base::MatN<DOFS>
+auto MindlinShell<Shape>::ruleStrains(const std::array<double, DOFS>& q, double dilatation) const -> RuleStrains
+{
+    RuleStrains strains;
+    const TiedStrains tied = tiedStrains();
+    const auto rule = Shape::rule();
+    for (std::size_t g = 0; g < RULE_POINTS; ++g)
+    {
+        const SurfacePoint p = pointAt(rule[g].xi, rule[g].eta);
+        const StrainRows rows = rowsAt(p, tied);
+        strains.shape[g] = p.shape;
+        strains.thickness[g] = thicknessAt(p.shape);
+        strains.membrane[g] = rows.membrane * q;
+        strains.curvature[g] = rows.curvature * q;
+        if (dilatation != 0.0)
+        {
+            // as placeThermal: what the strains of the free dilatation are off those of a flat element
+            const DilatationStrains free =
+                dilatationStrainsOf<N>(rows.membrane, rows.curvature, rows.shear, m_dilatation, dilatation);
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                strains.membrane[g][c] -= free.membrane[c];
+                strains.curvature[g][c] -= free.curvature[c];
+            }
+        }
+    }
+    return strains;
+}
+
+template <typename Shape>
+auto MindlinShell<Shape>::ruleMembraneForces(const std::array<double, DOFS>& q,
+                                             const ShellTemperatureChange& temperature) const -> RuleForces
+{
+    RuleForces forces{};
+    if (!m_section.hasMembrane)
+        return forces;
+    const bool isCoupled = m_section.hasCoupling && m_section.hasBending;
+    const RuleStrains strains = ruleStrains(q, dilatationOf(temperature));
+    for (std::size_t g = 0; g < RULE_POINTS; ++g)
+    {
+        // N = t G1 ε + s [B] κ − N_T, as placeStates at a place
+        const double t = strains.thickness[g];
+        const ThermalResultants thermal =
+            m_section.thermalResultants(deltaTAt(temperature, strains.shape[g]), temperature.gradient, t);
+        const std::array<double, 3> force = m_section.membraneMatrix * strains.membrane[g];
+        const std::array<double, 3> coupled =
+            (isCoupled ? m_section.couplingStiffness(t) : base::Mat3{}) * strains.curvature[g];
+        for (std::size_t c = 0; c < 3; ++c)
+            forces[g][c] = t * force[c] + SHELL_COUPLING_SIGN * coupled[c] - thermal.force[c];
+    }
+    return forces;
+}
+
+template <typename Shape>
+auto MindlinShell<Shape>::ruleMembraneForceSectionRates(const std::array<double, DOFS>& q,
+                                                        const ShellSectionRate& rate) const -> RuleForces
+{
+    RuleForces rates{};
+    if (!m_section.hasMembrane)
+        return rates;
+    // A coupling zero at the point moved by the rate counts: N is linear in [B].
+    const bool isCoupled = (m_section.hasCoupling || rate.movesCoupling) && m_section.hasBending;
+    const RuleStrains strains = ruleStrains(q, 0.0);
+    for (std::size_t g = 0; g < RULE_POINTS; ++g)
+    {
+        const double t = strains.thickness[g];
+        const std::array<double, 3> force = rate.membraneMatrix * strains.membrane[g];
+        const std::array<double, 3> coupled =
+            (isCoupled ? (t * t) * rate.couplingMatrix : base::Mat3{}) * strains.curvature[g];
+        for (std::size_t c = 0; c < 3; ++c)
+            rates[g][c] = t * force[c] + SHELL_COUPLING_SIGN * coupled[c];
+    }
+    return rates;
+}
+
+template <typename Shape>
+auto MindlinShell<Shape>::differentialStiffness(const RuleForces& forces) const -> base::MatN<DOFS>
 {
     // ShellDifferential on the derivatives along the tangent axes of each point: u_k,s_i·u_k,s_j summed over the three
     // translations of the element frame is the same in any Cartesian frame, so the matrix is that of a flat element
     // laid on the tangent plane, the resultants taken in each point's tangent frame.
     base::MatN<DOFS> k;
-    for (const QuadraturePoint& point : Shape::rule())
+    const auto rule = Shape::rule();
+    for (std::size_t g = 0; g < RULE_POINTS; ++g)
     {
-        const SurfacePoint p = pointAt(point.xi, point.eta);
-        const std::array<double, C> corners = Shape::cornerFunctions(point.xi, point.eta);
-        std::array<double, 3> membraneForce{};
-        for (std::size_t c = 0; c < C; ++c)
-            for (std::size_t i = 0; i < 3; ++i)
-                membraneForce[i] += corners[c] * states[1 + c].membraneForce[i];
-        addMembraneDifferentialStiffness<N, 6>(k, p.dX, p.dY, point.weight * p.determinant, membraneForce);
+        const SurfacePoint p = pointAt(rule[g].xi, rule[g].eta);
+        addMembraneDifferentialStiffness<N, 6>(k, p.dX, p.dY, rule[g].weight * p.determinant, forces[g]);
     }
     return k;
 }

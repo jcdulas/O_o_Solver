@@ -39,8 +39,16 @@ struct Shape
     return scaledBy(v, 1.0 / std::sqrt(dotOf(v, v)));
 }
 
-// The local frame of a point of the reference surface (document section 3): e3 the normal, e1 = e_y × e3 made
-// unit, e2 = e3 × e1 (rows of E), and j = ‖g1 × g2‖ at ζ = 0.
+// The local frame of a point of the reference surface (document section 3): e3 the normal, e1 and e2 the element
+// axes e_x and e_y turned by the smallest rotation that carries e_z on e3 (rows of E), and j = ‖g1 × g2‖ at ζ = 0.
+// That rotation is R v = v − (e3·v) / (1 + e3·e_z) (e_z + e3) for v normal to e_z. It depends on e_z and e3 alone:
+// when the element axes turn about e_z (an element written from another corner turns them by quarter turns), the
+// frame of every point turns by the same angle about its normal. The element puts together components taken in the
+// frames of several points (the enhanced strains of the centre with the strains of a point, the shear of a point
+// with that of its mirror point), which gives the same element only if these frames turn together. A frame made
+// from one axis alone (e1 along e_y × e3) turns by another angle where the normal leans on both axes: the
+// eigenvalues of a warped ShellQuad4 then moved by 2e-3 with its first corner. On a flat element e3 = e_z and the
+// frame is the element axes.
 struct Frame
 {
     std::array<Vector3<double>, 3> axis{};
@@ -62,8 +70,12 @@ template <std::size_t N>
     Frame frame;
     frame.area = std::sqrt(dotOf(normal, normal));
     frame.axis[2] = scaledBy(normal, 1.0 / frame.area);
-    frame.axis[0] = unitOf(crossOf(Vector3<double>{0.0, 1.0, 0.0}, frame.axis[2]));
-    frame.axis[1] = crossOf(frame.axis[2], frame.axis[0]);
+    // e_x = (1, 0, 0), e_y = (0, 1, 0) and e_z = (0, 0, 1) in the element axes; 1 + e3·e_z > 1: the normal of an
+    // element whose Jacobian is positive leans by less than a right angle.
+    const Vector3<double>& n = frame.axis[2];
+    const double shared = 1.0 / (1.0 + n[2]);
+    frame.axis[0] = Vector3<double>{1.0 - shared * n[0] * n[0], -shared * n[0] * n[1], -n[0]};
+    frame.axis[1] = Vector3<double>{-shared * n[0] * n[1], 1.0 - shared * n[1] * n[1], -n[1]};
     return frame;
 }
 

@@ -86,10 +86,24 @@ Local frame at $(\xi,\eta)$, from the vectors at ζ = 0:
 
 $$
 \mathbf e_3=\widehat{\mathbf g_1\times\mathbf g_2},\qquad
-\mathbf e_1=\widehat{\mathbf e_y\times\mathbf e_3},\qquad \mathbf e_2=\mathbf e_3\times\mathbf e_1 ,
+\mathbf e_1=\mathsf R\,\mathbf e_x,\qquad \mathbf e_2=\mathsf R\,\mathbf e_y,\qquad
+\mathsf R\,\mathbf v=\mathbf v-\frac{\mathbf e_3\cdot\mathbf v}{1+\mathbf e_3\cdot\mathbf e_z}\,(\mathbf e_z+\mathbf e_3)
+\quad(\mathbf v\perp\mathbf e_z),
 $$
 
 E = matrix of rows $\mathbf e_1,\mathbf e_2,\mathbf e_3$; $j=\|\mathbf g_1\times\mathbf g_2\|$ at ζ = 0.
+
+$\mathsf R$ is the smallest rotation that carries $\mathbf e_z$ on $\mathbf e_3$, about
+$\mathbf e_z\times\mathbf e_3$: the element axes are laid on the tangent plane without turning about the normal. It
+depends on $\mathbf e_z$ and $\mathbf e_3$ alone, so when the element axes turn about $\mathbf e_z$ the frame of
+every point turns by the same angle about its normal. An element written from another corner is such a case: its
+axes of section 2 turn by quarter turns. Sections 6 and 7 put together components taken in the frames of several
+points (the enhanced strains, given in the frame of the centre, with the strains of a point; the shear of a point
+with that of its mirror point), and they give the same element whatever its first corner only if these frames turn
+together. A frame made from one of the two axes, such as $\mathbf e_1$ along $\mathbf e_y\times\mathbf e_3$, does
+not: where the normal leans on both axes, it turns by another angle than the quarter turn, and the eigenvalues of
+the warped element of section 14 moved by up to $2\cdot10^{-3}$ with its first corner. On a flat element
+$\mathbf e_3=\mathbf e_z$ and the frame is the element axes; $1+\mathbf e_3\cdot\mathbf e_z>1$ on a convex element.
 
 Displacement gradient in the local frame, $L_{ab}=\partial u_b/\partial x_a$, at $(\xi,\eta,\zeta)$:
 
@@ -390,7 +404,8 @@ $$
 ## 14. Checks of an implementation
 
 1. Six zero-energy modes and no other, on flat, tapered, skewed and warped elements;
-   $K\boldsymbol\Phi=0$ for the six rigid motions to round-off.
+   $K\boldsymbol\Phi=0$ for the six rigid motions to round-off. The eigenvalues of the stiffness of a warped
+   element are the same whichever of its corners is given first.
 2. Constant membrane, bending and coupled states are reproduced exactly on any mesh of
    flat elements (patch test), for any section.
 3. A cantilever strip with ν = 0 under a tip force has the tip deflection
@@ -407,7 +422,7 @@ $$
 | Grids | Eigenvalues of K | trace M |
 |---|---|---|
 | (0, 0, 0), (1.2, 0, 0), (1.0, 0.9, 0), (−0.1, 0.8, 0) | 2.099463·10⁻⁴, 6.305329·10⁻⁴, 6.315727·10⁻⁴, 2.485962·10⁻³, 4.669159·10⁻³, 5.546885·10⁻³, 6.624600·10⁻³, 7.210094·10⁻³, 1.706078·10⁻², 1.015927·10⁻¹, 2.908098·10⁻¹, 3.286997·10⁻¹, 2.864322, 11.95446, 22.46793, 33.57019, 40.52063, 82.02336 | 6.567579·10⁻² |
-| (0, 0, 0), (1.2, 0, 0), (1.0, 0.9, 0.1), (−0.1, 0.8, 0) | 2.107253·10⁻⁴, 6.341382·10⁻⁴, 6.352187·10⁻⁴, 2.500274·10⁻³, 4.684838·10⁻³, 5.421407·10⁻³, 7.279753·10⁻³, 8.967955·10⁻³, 1.706005·10⁻², 1.017682·10⁻¹, 2.899826·10⁻¹, 3.303452·10⁻¹, 2.877774, 12.00676, 22.45304, 33.60344, 40.46907, 81.86705 | 6.592780·10⁻² |
+| (0, 0, 0), (1.2, 0, 0), (1.0, 0.9, 0.1), (−0.1, 0.8, 0) | 2.107253·10⁻⁴, 6.341381·10⁻⁴, 6.352187·10⁻⁴, 2.497716·10⁻³, 4.687390·10⁻³, 5.421409·10⁻³, 7.279762·10⁻³, 8.967976·10⁻³, 1.706008·10⁻², 1.017664·10⁻¹, 2.899897·10⁻¹, 3.303940·10⁻¹, 2.877280, 11.99449, 22.46535, 33.60335, 40.46917, 81.86718 | 6.592780·10⁻² |
 
 ## 15. Literature
 

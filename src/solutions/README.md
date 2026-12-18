@@ -13,7 +13,7 @@ Folders: `common/`, `sol101/`, `sol103/`, `sol105/`, `sol144/`, `superelements/`
   comment lists the steps; `src/assembly/README.md` ("How a static solve uses them") the assembly pieces it calls.
   Subcases are grouped by constraint set (same MultiPointConstr set and same constrained DOFs, EnforcedMotionConstr included): one assembly and one
   factorisation per group, all the subcases of a group solved at once. A deck without SUBCASE is solved as subcase 1
-  (O_o_Model gives its selections as the global section, subcase 0). A subcase with TEMPERATURE(LoadCombination) or AxialDeformationLoad
+  (O_o_Model gives its selections as the global section, subcase 0). A subcase with TEMPERATURE(LOAD) or AxialDeformationLoad
   gathers its initial strains (`assembly::TemperatureField`, with TEMPERATURE(INITIAL) when given and the element
   deformations of its AxialDeformationLoad; `sol101/StaticSubcases`: `initialStrainsOf`, one field per `InitialStrainKey`), adds the
   elements' thermal and deformation loads to Pg (so that the SinglePointConstr forces balance them) and hands them to the recovery
@@ -157,7 +157,7 @@ for full statics, for the mass of a real eigenvalue analysis and for the preload
   `staticSubcaseSelection` of subcasesTable when O_o_Model gives it; else the first static subcase of the deck (the
   first subcase without a method that is not a combination, wherever the buckling subcase stands and whatever it
   selects itself); in a deck without a static subcase, the subcase itself when it has a LoadCombination or
-  TEMPERATURE(LoadCombination). A method range of a buckling analysis may lie wholly below 0 (the load factors are of
+  TEMPERATURE(LOAD). A method range of a buckling analysis may lie wholly below 0 (the load factors are of
   either sign: `common/EigenMethod`).
 
 `sol101/EigenPreloads` is what the two share: the static subcases an eigenvalue subcase names (`preloadSelectionOf`:

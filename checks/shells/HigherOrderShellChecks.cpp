@@ -1,5 +1,6 @@
 // The checks of the ShellQuad8 and ShellTria6 kernel (MindlinShell): the numerical values of the tied triangle, the
-// zero-energy modes, the consistency of the thermal loads and of the recovery with the stiffness.
+// zero-energy modes, the consistency of the thermal loads and of the recovery with the stiffness, and the differential
+// stiffness of an element whatever its x axis.
 
 #include "CheckRunner.hpp"
 #include "ShellChecks.hpp"
@@ -296,8 +297,164 @@ void expectSectionRate(oos::checks::CheckRunner& runner, const Nodes<Shape::NODE
             largest = std::fmax(largest, std::fabs(closed(i, j)));
             difference = std::fmax(difference, std::fabs(closed(i, j) - (above(i, j) - below(i, j)) / (2.0 * STEP)));
         }
-    runner.expect(difference < 1.0e-9 * largest, what + ": the section rate is off the derivative by " +
-                                                     std::to_string(difference / largest));
+    runner.expect(difference < 1.0e-9 * largest,
+                  what + ": the section rate is off the derivative by " + std::to_string(difference / largest));
+}
+
+// The element turned by `angle` about the z axis of its frame: the same element in space, described with another x
+// axis (the one a card that starts at another side gives).
+template <std::size_t N>
+Nodes<N> turnedAboutZ(const Nodes<N>& nodes, double angle)
+{
+    const double c = std::cos(angle);
+    const double s = std::sin(angle);
+    const auto turn = [&](const Vec3& v) { return Vec3{c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]}; };
+    Nodes<N> turned;
+    for (std::size_t a = 0; a < N; ++a)
+    {
+        turned.position[a] = turn(nodes.position[a]);
+        turned.director[a] = turn(nodes.director[a]);
+    }
+    return turned;
+}
+
+// The local DOFs `q` turned with the element: the translations and the rotations of each node are vectors.
+template <std::size_t DOFS>
+std::array<double, DOFS> turnedAboutZ(const std::array<double, DOFS>& q, double angle)
+{
+    const double c = std::cos(angle);
+    const double s = std::sin(angle);
+    std::array<double, DOFS> turned = q;
+    for (std::size_t i = 0; i + 2 < DOFS; i += 3)
+    {
+        turned[i] = c * q[i] - s * q[i + 1];
+        turned[i + 1] = s * q[i] + c * q[i + 1];
+    }
+    return turned;
+}
+
+// A preload that strains and bends the element unevenly: translations and rotations quadratic in the position.
+template <std::size_t N>
+std::array<double, 6 * N> unevenPreload(const Nodes<N>& nodes)
+{
+    std::array<double, 6 * N> q{};
+    for (std::size_t a = 0; a < N; ++a)
+    {
+        const double x = nodes.position[a][0];
+        const double y = nodes.position[a][1];
+        q[6 * a + 0] = 1.0e-3 * (x - 0.4 * y + 0.7 * x * y + 0.3 * y * y);
+        q[6 * a + 1] = 1.0e-3 * (0.5 * x + 0.8 * y - 0.6 * x * x + 0.2 * x * y);
+        q[6 * a + 2] = 1.0e-3 * (0.3 * x - 0.2 * y + 0.9 * x * x - 0.5 * y * y);
+        q[6 * a + 3] = 1.0e-3 * (0.4 * y - 0.3 * x * y);
+        q[6 * a + 4] = 1.0e-3 * (-0.6 * x + 0.2 * y * y);
+        q[6 * a + 5] = 1.0e-3 * (0.1 * x - 0.2 * y);
+    }
+    return q;
+}
+
+// The differential stiffness of a preload is the same matrix whatever the x axis of the element: that of the element
+// turned about its z axis, on the preload turned with it, is the matrix of the element turned, K'(q') = T K(q) Tᵀ
+// (T q the DOFs turned), so K'(q') (T v) = T (K(q) v) for any v. The membrane resultants of each point of the rule
+// are those of that point in its own tangent frame; resultants carried from other places of a curved element by
+// their components would fail this, the tangent frames of two places not being turned from one another by one
+// angle.
+template <typename Shape>
+void expectDifferentialOfAnyAxes(oos::checks::CheckRunner& runner, const Nodes<Shape::NODES>& nodes,
+                                 const std::string& what)
+{
+    constexpr std::size_t DOFS = 6 * Shape::NODES;
+    constexpr double ANGLE = 0.9; // radians: no multiple of a right angle
+    const std::array<double, DOFS> q = unevenPreload(nodes);
+    const MindlinShell<Shape> shell = shellOf<Shape>(nodes, isotropic());
+    const MindlinShell<Shape> turnedShell = shellOf<Shape>(turnedAboutZ(nodes, ANGLE), isotropic());
+    const oos::base::MatN<DOFS> k = shell.differentialStiffness(shell.ruleMembraneForces(q));
+    const oos::base::MatN<DOFS> turned =
+        turnedShell.differentialStiffness(turnedShell.ruleMembraneForces(turnedAboutZ(q, ANGLE)));
+    double largest = 0.0;
+    double difference = 0.0;
+    for (std::size_t column = 0; column < DOFS; ++column)
+    {
+        std::array<double, DOFS> unit{};
+        unit[column] = 1.0;
+        const std::array<double, DOFS> expected = turnedAboutZ(k * unit, ANGLE);
+        const std::array<double, DOFS> found = turned * turnedAboutZ(unit, ANGLE);
+        for (std::size_t i = 0; i < DOFS; ++i)
+        {
+            largest = std::fmax(largest, std::fabs(expected[i]));
+            difference = std::fmax(difference, std::fabs(found[i] - expected[i]));
+        }
+    }
+    runner.expect(largest > 0.0, what + ": the preload gives no differential stiffness");
+    runner.expect(difference < 1.0e-11 * largest, what + ": the differential stiffness changes with the x axis by " +
+                                                      std::to_string(difference / largest));
+}
+
+// The membrane resultants at the points of the rule are those of the places for a uniform state, and none is left
+// in a free thermal expansion.
+template <typename Shape>
+void expectRuleForces(oos::checks::CheckRunner& runner, const std::string& what, const Nodes<Shape::NODES>& flat,
+                      const Nodes<Shape::NODES>& curved)
+{
+    constexpr std::size_t DOFS = 6 * Shape::NODES;
+    const std::array<double, 3> strain{1.0e-3, -0.4e-3, 0.6e-3};
+    const MindlinShell<Shape> shell = shellOf<Shape>(flat, isotropic());
+    const std::array<double, DOFS> q = uniformStates(flat, strain, {});
+    std::array<std::int32_t, Shape::NODES> ids{};
+    const std::array<double, 3> centre = shell.placeStates(q, ids)[0].membraneForce;
+    for (const std::array<double, 3>& force : shell.ruleMembraneForces(q))
+        for (std::size_t c = 0; c < 3; ++c)
+            runner.expectNear(force[c] / largestOf(centre), centre[c] / largestOf(centre), 1.0e-10,
+                              what + ": membrane force of a uniform strain");
+    constexpr double RISE = 80.0;
+    ShellTemperatureChange temperature;
+    temperature.deltaT = RISE;
+    std::array<double, DOFS> homothety{};
+    for (std::size_t a = 0; a < Shape::NODES; ++a)
+        for (std::size_t k = 0; k < 3; ++k)
+            homothety[6 * a + k] = EXPANSION * RISE * curved.position[a][k];
+    const double held = YOUNG * THICKNESS * EXPANSION * RISE; // the force of the expansion held
+    for (const std::array<double, 3>& force :
+         shellOf<Shape>(curved, isotropic()).ruleMembraneForces(homothety, temperature))
+        runner.expect(largestOf(force) < 1.0e-10 * held, what + ": a membrane force is left in a free expansion");
+}
+
+// The rate of the membrane resultants at the points of the rule along a rate of the section is their derivative:
+// they are linear in the membrane matrix.
+template <typename Shape>
+void expectRuleForceRate(oos::checks::CheckRunner& runner, const Nodes<Shape::NODES>& nodes, const std::string& what)
+{
+    constexpr std::size_t DOFS = 6 * Shape::NODES;
+    constexpr double STEP = 1.0e-3;
+    const ShellSection section = isotropic();
+    ShellSectionRate rate;
+    rate.movesMembrane = true;
+    const std::array<double, 6> membrane{310.0, 40.0, -15.0, 220.0, 25.0, 130.0}; // 11, 12, 13, 22, 23, 33
+    constexpr std::array<std::array<std::size_t, 2>, 6> TERMS{{{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 2}, {2, 2}}};
+    for (std::size_t k = 0; k < 6; ++k)
+        rate.membraneMatrix(TERMS[k][0], TERMS[k][1]) = rate.membraneMatrix(TERMS[k][1], TERMS[k][0]) = membrane[k];
+    const std::array<double, DOFS> q = unevenPreload(nodes);
+    const auto forcesAt = [&](double step)
+    {
+        ShellSection moved = section;
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                moved.membraneMatrix(i, j) += step * rate.membraneMatrix(i, j);
+        return shellOf<Shape>(nodes, moved).ruleMembraneForces(q);
+    };
+    const auto above = forcesAt(STEP);
+    const auto below = forcesAt(-STEP);
+    const auto closed = shellOf<Shape>(nodes, section).ruleMembraneForceSectionRates(q, rate);
+    double largest = 0.0;
+    double difference = 0.0;
+    for (std::size_t g = 0; g < closed.size(); ++g)
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            largest = std::fmax(largest, std::fabs(closed[g][c]));
+            difference = std::fmax(difference, std::fabs(closed[g][c] - (above[g][c] - below[g][c]) / (2.0 * STEP)));
+        }
+    runner.expect(largest > 0.0 && difference < 1.0e-9 * largest,
+                  what + ": the section rate of the membrane forces is off their derivative by " +
+                      std::to_string(largest > 0.0 ? difference / largest : 0.0));
 }
 
 } // namespace
@@ -313,9 +470,9 @@ CHECK_CASE("shellTria6: the eigenvalues of the stiffness are those of the formul
             shellOf<QuadraticTriangleShape>(nodesOf<6>(TRIANGLE, isCurved), isotropic());
         const std::vector<double> values = eigenvaluesOf<DOFS>(shell.stiffness());
         for (std::size_t k = 0; k < 6; ++k)
-            runner.expect(std::fabs(values[k]) < 1.0e-10 * values.back(),
-                          "zero-energy mode " + std::to_string(k + 1) + " has the eigenvalue " +
-                              std::to_string(values[k]));
+            runner.expect(
+                std::fabs(values[k]) < 1.0e-10 * values.back(),
+                "zero-energy mode " + std::to_string(k + 1) + " has the eigenvalue " + std::to_string(values[k]));
         for (std::size_t k = 0; k < expected.size(); ++k)
             runner.expect(std::fabs(values[6 + k] / expected[k] - 1.0) < PRINTED,
                           "eigenvalue " + std::to_string(k + 1) + " is " + std::to_string(values[6 + k]) +
@@ -331,8 +488,7 @@ CHECK_CASE("shellTria6 and shellQuad8: the rigid motions are the zero-energy mod
     {
         const std::string shape = isCurved ? "curved" : "flat";
         expectRigidMotions<QuadraticTriangleShape>(runner, nodesOf<6>(TRIANGLE, isCurved), 6, shape + " ShellTria6");
-        expectRigidMotions<SerendipityQuadShape>(runner, nodesOf<8>(QUADRILATERAL, isCurved), 8,
-                                                 shape + " ShellQuad8");
+        expectRigidMotions<SerendipityQuadShape>(runner, nodesOf<8>(QUADRILATERAL, isCurved), 8, shape + " ShellQuad8");
     }
 }
 
@@ -369,4 +525,26 @@ CHECK_CASE("shellTria6 and shellQuad8: the section rate of the stiffness is its 
         expectSectionRate<SerendipityQuadShape>(runner, nodesOf<8>(QUADRILATERAL, true), hasShearFlexibility,
                                                 "ShellQuad8" + shear + " shear flexibility");
     }
+}
+
+CHECK_CASE("shellTria6 and shellQuad8: the differential stiffness does not depend on the x axis of the element")
+{
+    for (const bool isCurved : {false, true})
+    {
+        const std::string shape = isCurved ? "curved" : "flat";
+        expectDifferentialOfAnyAxes<QuadraticTriangleShape>(runner, nodesOf<6>(TRIANGLE, isCurved),
+                                                            shape + " ShellTria6");
+        expectDifferentialOfAnyAxes<SerendipityQuadShape>(runner, nodesOf<8>(QUADRILATERAL, isCurved),
+                                                          shape + " ShellQuad8");
+    }
+}
+
+CHECK_CASE("shellTria6 and shellQuad8: the membrane forces at the points of the rule are those of the element")
+{
+    expectRuleForces<QuadraticTriangleShape>(runner, "ShellTria6", nodesOf<6>(TRIANGLE, false),
+                                             nodesOf<6>(TRIANGLE, true));
+    expectRuleForces<SerendipityQuadShape>(runner, "ShellQuad8", nodesOf<8>(QUADRILATERAL, false),
+                                           nodesOf<8>(QUADRILATERAL, true));
+    expectRuleForceRate<QuadraticTriangleShape>(runner, nodesOf<6>(TRIANGLE, true), "ShellTria6");
+    expectRuleForceRate<SerendipityQuadShape>(runner, nodesOf<8>(QUADRILATERAL, true), "ShellQuad8");
 }

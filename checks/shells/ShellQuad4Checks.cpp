@@ -21,12 +21,16 @@ namespace
 
 constexpr std::size_t DOFS = ShellQuad4::DOFS;
 
-// The quadrilateral of the document: flat, or with its third grid point lifted by `warp`.
-ShellQuad4::Geometry quadrilateral(double warp)
+// The quadrilateral of the document: flat, or with its third grid point lifted by `warp`, written from its corner
+// `first` (0: as the document gives it).
+ShellQuad4::Geometry quadrilateral(double warp, std::size_t first = 0)
 {
-    const std::array<oos::base::Vec3, 4> positions{
+    const std::array<oos::base::Vec3, 4> corners{
         oos::base::Vec3{0.0, 0.0, 0.0}, oos::base::Vec3{1.2, 0.0, 0.0}, oos::base::Vec3{1.0, 0.9, warp},
         oos::base::Vec3{-0.1, 0.8, 0.0}};
+    std::array<oos::base::Vec3, 4> positions{};
+    for (std::size_t i = 0; i < 4; ++i)
+        positions[i] = corners[(i + first) % 4];
     return ShellQuad4::buildGeometry(positions).geometry;
 }
 
@@ -46,8 +50,8 @@ const std::array<DocumentValues, 2> DOCUMENT{{
       1.706078e-2, 1.015927e-1, 2.908098e-1, 3.286997e-1, 2.864322, 11.95446, 22.46793, 33.57019, 40.52063, 82.02336},
      6.567579e-2},
     {0.1,
-     {2.107253e-4, 6.341382e-4, 6.352187e-4, 2.500274e-3, 4.684838e-3, 5.421407e-3, 7.279753e-3, 8.967955e-3,
-      1.706005e-2, 1.017682e-1, 2.899826e-1, 3.303452e-1, 2.877774, 12.00676, 22.45304, 33.60344, 40.46907, 81.86705},
+     {2.107253e-4, 6.341381e-4, 6.352187e-4, 2.497716e-3, 4.687390e-3, 5.421409e-3, 7.279762e-3, 8.967976e-3,
+      1.706008e-2, 1.017664e-1, 2.899897e-1, 3.303940e-1, 2.877280, 11.99449, 22.46535, 33.60335, 40.46917, 81.86718},
      6.592780e-2},
 }};
 
@@ -79,6 +83,30 @@ CHECK_CASE("shellQuad4: the eigenvalues of the stiffness and the trace of the ma
         runner.expect(std::fabs(trace / expected.massTrace - 1.0) < PRINTED,
                       "trace of the mass " + std::to_string(trace) + ", expected " +
                           std::to_string(expected.massTrace));
+    }
+}
+
+CHECK_CASE("shellQuad4: the stiffness and the mass of a warped element do not depend on its first corner")
+{
+    // The element written from another corner is the same element: its axes turn by quarter turns about its normal,
+    // and the local frame of each of its points with them (document section 3), so the strains that the element
+    // puts together from several points (sections 6 and 7) are the same.
+    for (const bool hasShearFlexibility : {true, false})
+    {
+        const auto valuesFrom = [&](std::size_t first)
+        {
+            return sortedEigenvalues<DOFS>(
+                ShellQuad4::stiffness(quadrilateral(0.1, first), isotropicSection(hasShearFlexibility), UNIFORM));
+        };
+        const std::vector<double> expected = valuesFrom(0);
+        for (std::size_t first = 1; first < 4; ++first)
+        {
+            const std::vector<double> values = valuesFrom(first);
+            for (std::size_t k = 6; k < DOFS; ++k)
+                runner.expect(std::fabs(values[k] / expected[k] - 1.0) < 1.0e-10,
+                              "eigenvalue " + std::to_string(k - 5) + " from the corner " + std::to_string(first + 1) +
+                                  " is off by " + std::to_string(values[k] / expected[k] - 1.0));
+        }
     }
 }
 

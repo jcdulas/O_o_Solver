@@ -33,10 +33,10 @@ For each batch the caller (the assemblers of `assembly`):
    of `pressureTable` of a load set, with the batch rows of their elements), and `checkLineLoads` then
    `computeLineLoads` on a list of `ElementLineLoad` (the rows of `lineLoadsTable`: BeamDistributedLoad on bars and beams), which
    fill an `ElementVectorBlock` (per load its DOFs and the equivalent nodal loads);
-6. for a subcase with TEMPERATURE(LoadCombination) or AxialDeformationLoad, `checkThermalLoads` then `computeThermalLoads` on the initial
+6. for a subcase with TEMPERATURE(LOAD) or AxialDeformationLoad, `checkThermalLoads` then `computeThermalLoads` on the initial
    strains of the subcase (`ElementTemperatures`: the grid point and element temperatures of the load set and of the
    initial set, and the element deformations of its AxialDeformationLoad, the free strain D/L the rods, bars and beams add to their
-   α ΔT; without TEMPERATURE(LoadCombination) no family takes a thermal strain);
+   α ΔT; without TEMPERATURE(LOAD) no family takes a thermal strain);
    the families without thermal expansion (springs, bushes, fasteners, masses, shear panels: `isThermallyInert`) take
    none, a family with expansion that does not override the facet is refused; the recovery reads the same temperatures
    from `NodalDisplacements::temperatures` and subtracts the thermal strains;

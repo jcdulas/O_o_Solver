@@ -21,15 +21,18 @@ const RADIUS = 100, LENGTH = 60, THICKNESS = 1, OFFSET = -2;
 const YOUNG = 70000, NU = 0.3, DENSITY = 2.7e-9, EXPANSION = 2e-5, RISE = 50;
 const AROUND = 24, ALONG = 3; // cells: 15 degrees each (30 for the quadratic shells), which share their normals
 
-// A quarter of a cylinder of `radius` along Z, clamped at z = 0: one quadrilateral or two triangles per cell.
-function cylinder(card, { radius, offset = 0, held = true, laminate = false, normals = true, extra = [] }) {
+// A quarter of a cylinder of `radius` along Z, clamped at z = 0: one quadrilateral or two triangles per cell, each
+// written from its corner `start` (0: the first corner of the cell). `twist` turns the section at the far end by
+// that angle about Z: the cells then lie along helices, and a quadrilateral of four grid points is warped.
+function cylinder(card, { radius, offset = 0, held = true, laminate = false, normals = true, start = 0, twist = 0,
+  extra = [] }) {
   const isQuad = card.startsWith("ShellQuad"), isQuadratic = /[86]$/.test(card), step = isQuadratic ? 2 : 1;
   const around = (isQuadratic ? AROUND / 2 : AROUND) / 4, along = isQuadratic ? 2 : ALONG;
   const ids = new Map(), records = [...extra];
   const node = (i, j) => {
     const key = `${i},${j}`;
     if (!ids.has(key)) {
-      const angle = (Math.PI / 2) * (i / (around * step));
+      const angle = (Math.PI / 2) * (i / (around * step)) + twist * (j / (along * step));
       ids.set(key, ids.size + 1);
       records.push(`Node;${ids.size};;${[radius * Math.cos(angle), radius * Math.sin(angle),
         (LENGTH * j) / (along * step)].map(real).join(";")}`);
@@ -49,7 +52,8 @@ function cylinder(card, { radius, offset = 0, held = true, laminate = false, nor
     for (let i = 0; i < around; ++i) {
       const [a, b, c, d] = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => [(i + x) * step, (j + y) * step]);
       const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-      for (const corners of isQuad ? [[a, b, c, d]] : [[a, b, c], [a, c, d]]) {
+      for (const cell of isQuad ? [[a, b, c, d]] : [[a, b, c], [a, c, d]]) {
+        const corners = cell.map((_, k) => cell[(k + start) % cell.length]);
         const sides = isQuadratic ? corners.map((p, k) => mid(p, corners[(k + 1) % corners.length])) : [];
         add([...corners, ...sides].map(([x, y]) => node(x, y)));
       }
@@ -145,8 +149,6 @@ for (const card of SHELLS)
       assert.ok(Math.abs(stresses.values[k]) < 1e-7 * held, `stress ${stresses.values[k]}`);
   });
 
-// The load factor of curved ShellTria6 moves by some 1e-3 on this mesh with the directions of their axes, which follow a
-// diagonal of the cells.
 for (const card of SHELLS)
   test(`buckling of a cylinder of ${card} with an offset under pressure: that of the cylinder there`, () => {
     const factor = (radius, offset, extra) => {
@@ -156,7 +158,40 @@ for (const card of SHELLS)
         [HELD, "SubcaseStart;1", "StaticLoadSelection;2", "SubcaseStart;2", "EigenMethodSelection;6"]);
       return eigenvalues(result);
     };
-    assertSame(factor(RADIUS, OFFSET, [definition("ElemOffsetZ")]), factor(RADIUS + OFFSET, 0, []), card === "ShellTria6" ? 1e-3 : 1e-6, card);
+    assertSame(factor(RADIUS, OFFSET, [definition("ElemOffsetZ")]), factor(RADIUS + OFFSET, 0, []), 1e-6, card);
+  });
+
+// The x axis of an element follows its first side, and the results of an isotropic shell do not depend on it. The
+// membrane forces of the preload are tensors in the tangent plane of their place: those of two places of a curved
+// element are not compared by their components, and the differential stiffness takes them at each of its points.
+// The curved ShellTria6 took them from its corners, and its load factor moved by 5e-3 here with its first side.
+for (const card of SHELLS)
+  test(`buckling of a cylinder of ${card} under pressure does not depend on the first side of its elements`, () => {
+    const factor = (start) => {
+      const { records } = cylinder(card, { radius: RADIUS, start, extra: ["Parameter;FollowerStiffness;No"] });
+      const count = records.filter((r) => r.startsWith(`${card};`)).length;
+      const result = run("buckling", [...records, `ShellPressureLoad;2;-1.;1;Through;${count}`, "LanczosEigenMethod;6;;;2"],
+        [HELD, "SubcaseStart;1", "StaticLoadSelection;2", "SubcaseStart;2", "EigenMethodSelection;6"]);
+      return eigenvalues(result);
+    };
+    const expected = factor(0);
+    assert.equal(expected.length, 2);
+    for (let start = 1; start < (card.startsWith("ShellQuad") ? 4 : 3); ++start)
+      assertSame(factor(start), expected, 1e-9, `${card} from its corner ${start + 1}`);
+  });
+
+// The same on a twisted cylinder, whose ShellQuad4 are warped: the local frame of each of their points turns with the
+// element axes (the smallest rotation that lays them on the tangent plane), so the strains the element puts together
+// from several points are those of the same element whatever its first corner. With a frame made from the y axis
+// alone the eigenvalues of these ShellQuad4 moved by 8e-4 when the cards started one corner further.
+for (const card of SHELLS)
+  test(`modes of a twisted cylinder of ${card} do not depend on the first side of its elements`, () => {
+    const at = (start) => eigenvalues(run("modes",
+      [...cylinder(card, { radius: RADIUS, start, twist: 0.4 }).records, METHOD], MODES));
+    const expected = at(0);
+    assert.equal(expected.length, 5);
+    for (let start = 1; start < (card.startsWith("ShellQuad") ? 4 : 3); ++start)
+      assertSame(at(start), expected, 1e-9, `${card} from its corner ${start + 1}`);
   });
 
 test("a flat plate with an offset is the laminate moved by its bottomOffset", () => {

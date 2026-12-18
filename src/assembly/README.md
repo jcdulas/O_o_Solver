@@ -127,7 +127,7 @@ folders in that order, which is the order in which the pieces depend on one anot
   docs/mixed-hybrid-formulation-spec.md section 7): their rows give no force at their grid point, and the loads of
   the traction, on the grid points and on the DOFs of the edges, take their place with the same resultant.
   `checkThermalLoads` and `addThermalLoads` add the thermal loads of every family under the temperatures of a subcase.
-- `loads/TemperatureField`: the temperatures of a TEMPERATURE(LoadCombination) set and of the TEMPERATURE(INITIAL) set from
+- `loads/TemperatureField`: the temperatures of a TEMPERATURE(LOAD) set and of the TEMPERATURE(INITIAL) set from
   temperatureTable (NodeTemperatureLoad per grid point, the DefaultTemperatureLoad default, PlateTemperatureLoad and LineElemTemperatureLoad per element), and the element
   deformations of a AxialDeformationLoad set from the deform table (the initial strains of a subcase, a AxialDeformationLoad with or without
   temperatures), as the element facets read them (`elements::ElementTemperatures`); `LoadVectorBuilder::
