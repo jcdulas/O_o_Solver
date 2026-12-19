@@ -241,3 +241,49 @@ test("a buckling analysis warns of mixed shells of a coupled laminate on cells s
   assert.equal(couplingWarnings(2, 1, 1).length, 0, "cells larger than the thickness");
   assert.equal(couplingWarnings(8, 4, 0.1).length, 0, "a thin laminate");
 });
+
+// A shape that bends a straight line of the mesh (bug 9 of the report of 19 December 2026). A clamped plate 2 × 1 of
+// [30/-45/10], loaded at its free end; the design moves one grid point of its free edge y = 0 across the edge. The
+// control point of an edge sat over the middle of the chord on a straight edge and at a ratio of the two end slopes
+// as soon as the edge bent by any amount: the edges took another parametrisation at once, and the gradient along the
+// shape was 55 times the derivative on 4 × 2 elements, 485 times on 8 × 4. The ratio now fades below a turn of the
+// edge of 0.02 rad (SurfaceReconstruction::endSlopeBulge): the gradient is that of the central differences.
+function bentEdgePlate(n) {
+  const [nx, ny] = [2 * n, n], node = (i, j) => 1 + i + j * (nx + 1), records = [];
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i) records.push(`Node;${node(i, j)};;${real((2 * i) / nx)};${real(j / ny)};0.`);
+  for (let j = 0; j < ny; ++j)
+    for (let i = 0; i < nx; ++i)
+      records.push(`ShellQuad4;${1 + i + j * nx};1;${[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)]
+        .join(";")};0.`);
+  const plies = [[0.1, 30], [0.2, -45], [0.15, 10]].map(([t, a]) => `1;${real(t)};${real(a)};Yes`);
+  records.push("OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9", `CompProp;1;;;;;0.;;;${plies.join(";")}`,
+    `SinglePointConstrList;1;123456;${[...Array(ny + 1).keys()].map((j) => node(0, j)).join(";")}`,
+    "DesignVar;11;S;0.;-1.;1.", `DesignNodeMove;11;${node(nx / 2, 0)};0;1.;0.;1.;0.`);
+  for (let j = 0; j <= ny; ++j) records.push(`PointForceLoad;2;${node(nx, j)};;1.;3.;1.;2.`);
+  return { tip: node(nx, ny / 2), text: ["[executive]", "SolutionSequence;101", "[case]", "SubcaseStart;1",
+    "SinglePointConstrSelection;1", "StaticLoadSelection;2", "[model]", ...records, ""].join("\n") };
+}
+
+for (const n of [2, 4])
+  test(`the gradient along a shape that bends a straight edge of mixed shells is the derivative, ${2 * n} x ${n}`,
+    () => {
+      const plate = bentEdgePlate(n);
+      oor.writeFile("/work/review-mixed-shape.oos", plate.text);
+      const deck = oor.readModel("/work/review-mixed-shape.oos", { strict: true });
+      try {
+        const problem = solver.optimizationFromReader(oor, deck,
+          { responses: [{ id: 10, type: "Displacement", attributeA: 3, targets: [plate.tip] }] }, {}, MIXED);
+        try {
+          const valueAt = (x) => {
+            const point = problem.evaluate([x]);
+            try { return point.values().responses[0].values[0]; } finally { point.delete(); }
+          };
+          const point = problem.evaluate([0]);
+          let gradient;
+          try { gradient = point.gradients().responses[0].values[0]; } finally { point.delete(); }
+          const h = 1e-4;
+          within(gradient, (valueAt(h) - valueAt(-h)) / (2 * h), 5e-4, "gradient along the shape");
+        } finally { problem.delete(); }
+      } finally { deck.delete(); }
+    });

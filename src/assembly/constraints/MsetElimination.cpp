@@ -93,6 +93,19 @@ public:
             value;
     }
 
+    // The values of the block of nodes (a, b), a ≥ b (column-major, nodeDofCount(a) rows), for terms to be added:
+    // the run of a row's terms on one node against the run of another's, the block looked up once.
+    [[nodiscard]] double* blockValues(std::span<double> values, std::int32_t a, std::int32_t b) const
+    {
+        const std::int64_t block = m_pattern->findBlock(a, b);
+        if (block < 0)
+            throw std::invalid_argument(base::concatenate(
+                {"MsetElimination: a term of nodes ", std::to_string(a), " and ", std::to_string(b),
+                 " of Knn is outside the pattern of the stiffness; build the node graph with MsetCouplings"}));
+        requireChanged(block);
+        return values.data() + m_pattern->blockValueOffset(block);
+    }
+
 private:
     // Refuses a term written in a block that was not flagged as one the elimination changes: the blocks saved from
     // the flags would not give the matrix before the elimination back.
@@ -276,25 +289,51 @@ void MsetElimination::reduce(linalg::BlockSparseMatrix& matrix, const linalg::No
                 }
                 continue;
             }
-            // K̄nm·Gm and its transpose: i independent.
-            for (const ConstraintTerm& term : rowD)
-            {
-                const double value = kid * term.coefficient;
-                access.add(out, i, term.dof, value);
-                access.add(out, term.dof, i, value);
-            }
+            // K̄nm·Gm and its transpose: i independent. The terms (i, j) first, then (j, i): the cached add looks a
+            // block up once for each node of the row (each term goes to its own value, so the order of the two passes
+            // leaves the sums as they were).
+            const linalg::NodeDof nodeI = dofMap.nodeDofOf(i);
+            for (std::size_t t = 0; t < rowD.size(); ++t)
+                access.add(out, nodeI, nodesD[t], kid * rowD[t].coefficient);
+            for (std::size_t t = 0; t < rowD.size(); ++t)
+                access.add(out, nodesD[t], nodeI, kid * rowD[t].coefficient);
         }
         if (reached.empty())
             continue;
-        // the second step, K(j, k) += c_j·y_k
+        // the second step, K(j, k) += c_j·y_k, node by node: the terms of the row and the reached DOFs come by
+        // increasing DOF, so by node, and each pair of nodes (a ≥ b: the lower triangle the blocks store) is one
+        // block, looked up once for the outer product of the two runs (a relation of the element formulation reaches
+        // hundreds of DOFs: looked up term by term, the blocks took most of the time of the elimination)
         std::sort(reached.begin(), reached.end());
         reachedNodes.clear();
         for (const base::DofIndex dof : reached)
             reachedNodes.push_back(dofMap.nodeDofOf(dof));
-        for (std::size_t j = 0; j < rowD.size(); ++j)
-            for (std::size_t m = 0; m < reached.size(); ++m)
-                access.add(out, nodesD[j], reachedNodes[m],
-                           rowD[j].coefficient * sums[static_cast<std::size_t>(reached[m])]);
+        for (std::size_t j0 = 0; j0 < rowD.size();)
+        {
+            std::size_t j1 = j0;
+            while (j1 < rowD.size() && nodesD[j1].node == nodesD[j0].node)
+                ++j1;
+            const std::int32_t rowNode = nodesD[j0].node;
+            const auto rowCount = static_cast<std::size_t>(matrix.pattern().nodeDofCount(rowNode));
+            for (std::size_t m0 = 0; m0 < reached.size();)
+            {
+                std::size_t m1 = m0;
+                while (m1 < reached.size() && reachedNodes[m1].node == reachedNodes[m0].node)
+                    ++m1;
+                const std::int32_t columnNode = reachedNodes[m0].node;
+                if (rowNode >= columnNode)
+                {
+                    double* const block = access.blockValues(out, rowNode, columnNode);
+                    for (std::size_t j = j0; j < j1; ++j)
+                        for (std::size_t m = m0; m < m1; ++m)
+                            block[static_cast<std::size_t>(nodesD[j].component) +
+                                  rowCount * static_cast<std::size_t>(reachedNodes[m].component)] +=
+                                rowD[j].coefficient * sums[static_cast<std::size_t>(reached[m])];
+                }
+                m0 = m1;
+            }
+            j0 = j1;
+        }
         for (const base::DofIndex dof : reached)
         {
             sums[static_cast<std::size_t>(dof)] = 0.0;

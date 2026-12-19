@@ -571,6 +571,15 @@ void MixedHybridModel::buildGridsAndEdges(const SnapshotIndex& index)
     }
     // The edges of the shells: a line on one of them takes its kinematics from the shells (the ShellPart).
     std::set<std::pair<std::int32_t, std::int32_t>> shellEdges;
+    for (std::size_t s = 0; s < m_shells.size(); ++s)
+    {
+        const MixedShell& shell = m_shells[s];
+        std::array<std::int32_t, 4> corners{-1, -1, -1, -1};
+        for (std::size_t k = 0; k < shell.cornerCount; ++k)
+            corners[k] = m_gridIndexOfRow.at(shell.gridRows[k]);
+        std::sort(corners.begin(), corners.end());
+        m_shellOfCorners.emplace(corners, s);
+    }
     for (const MixedShell& shell : m_shells)
         for (std::size_t k = 0; k < shell.cornerCount; ++k)
         {
@@ -963,28 +972,25 @@ std::optional<FormulationModel::FormulationFace> MixedHybridModel::faceOf(std::s
     base::Vec3 centre{};
     for (std::size_t k = 0; k < grids.size(); ++k)
         centre = centre + at(k) / static_cast<double>(grids.size());
-    std::vector<std::size_t> sorted = grids;
-    std::sort(sorted.begin(), sorted.end());
 
     // A shell whose corners are those grid points: the pressure along its normal (the right-hand rule of its corners),
     // of the sign of the two normals.
-    if (m_shellPart != nullptr && m_shellPart->usable())
-        for (const MixedShell& shell : m_shells)
-        {
-            if (shell.cornerCount != grids.size())
-                continue;
-            std::vector<std::size_t> corners;
-            for (std::size_t k = 0; k < shell.cornerCount; ++k)
-                corners.push_back(static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[k])));
-            std::vector<std::size_t> sortedCorners = corners;
-            std::sort(sortedCorners.begin(), sortedCorners.end());
-            if (sortedCorners != sorted)
-                continue;
-            const auto corner = [&](std::size_t k) { return m_gridPositions[corners[k % corners.size()]]; };
-            const base::Vec3 normal = corners.size() == 3 ? base::cross(corner(1) - corner(0), corner(2) - corner(0))
-                                                          : base::cross(corner(2) - corner(0), corner(3) - corner(1));
-            return FormulationFace{shell.card, shell.batchRow, base::dot(normal, area) >= 0.0 ? 1.0 : -1.0};
-        }
+    std::array<std::int32_t, 4> key{-1, -1, -1, -1};
+    for (std::size_t k = 0; k < grids.size(); ++k)
+        key[k] = static_cast<std::int32_t>(grids[k]);
+    std::sort(key.begin(), key.end());
+    const auto foundShell = m_shellOfCorners.find(key);
+    if (m_shellPart != nullptr && m_shellPart->usable() && foundShell != m_shellOfCorners.end())
+    {
+        const MixedShell& shell = m_shells[foundShell->second];
+        std::vector<std::size_t> corners;
+        for (std::size_t k = 0; k < shell.cornerCount; ++k)
+            corners.push_back(static_cast<std::size_t>(m_gridIndexOfRow.at(shell.gridRows[k])));
+        const auto corner = [&](std::size_t k) { return m_gridPositions[corners[k % corners.size()]]; };
+        const base::Vec3 normal = corners.size() == 3 ? base::cross(corner(1) - corner(0), corner(2) - corner(0))
+                                                      : base::cross(corner(2) - corner(0), corner(3) - corner(1));
+        return FormulationFace{shell.card, shell.batchRow, base::dot(normal, area) >= 0.0 ? 1.0 : -1.0};
+    }
     // A face of a solid: the pressure of the solid acts inward, the force P × area: p_in = −P (n · n_out), the outward
     // normal pointing from the centre of the solid to that of the face.
     if (m_solidPart != nullptr)

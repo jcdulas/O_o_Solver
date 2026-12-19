@@ -400,6 +400,11 @@ These are properties of the formulation; the port reproduces them and does not t
   - the section law of a curved shell reads the curvature of its elements (section 3.7), and that of a distorted
     mesh: the thick twisted beam (t = 0.32) under a force across the plane of its tip loses 0.4 % on 12 × 2 elements
     distorted by 0.2 (0.9940 of the beam value, which is itself 0.2 to 0.3 % above the converged shells);
+  - a shell glued to another is tied over every DOF of the element it lies on at the points of its edges and faces
+    (section 5.10): its relations have hundreds of terms, their elimination and the fill they make cost most of the
+    analysis (two plates of 20 × 16 cells glued: 20 s for their modes, 0.8 s for one plate; more than 8 minutes before
+    the elimination took the blocks of the matrix once per pair of nodes and the faces were found by their grid points
+    through an index);
   - an inertia, a spring or a moment at a grid point of shells acts on their mean rotation there: the answer to a
     concentrated moment is 1 to 2.5 % softer or stiffer than a fine `ClassicFormulation` model, whose own answer
     depends on its mesh;
@@ -1543,9 +1548,17 @@ computation changing (the default `FieldUse`).
 - The reactions of the determinate supports along the edges (section 5.6) follow the loads and the positions: for a
   field that leaves the geometry they are those of the derivative of the loads, for a shape their differences on the
   perturbation's sides (`SensitivityComputation::addReactionLoadRate`, `addReactionLoadDifference`).
-- Where a shape bends a straight boundary of the shells, the reading of the surface changes branch
-  (`SurfaceReconstruction`'s straight boundary): the matrices of the elements are not smooth there, and a shape
-  gradient taken on the flat configuration is about 1e-4 off.
+- Where a shape bends a straight line of the mesh (a grid point of a straight edge moved across it), the reading of
+  the surface changed branch: the control point of the conic of an edge sits over the middle of a straight chord,
+  and at a ratio of the two end slopes as soon as the edge bends by any amount, however small. The edges took another
+  parametrisation at once, and the gradient along such a shape was 55 to 14 600 times the derivative of the analysis
+  (a plate of 4 × 2 to 16 × 8 cells, one grid point of its free edge moved, statics and frequencies). That ratio
+  fades below a turn of the edge of 0.02 rad (`endSlopeBulge`: the smooth step of the turn, 1 from 0.02 rad on, so
+  that the reading of a curved edge is unchanged), and the gradient is that of the differences to 1e-4 on the
+  plate in statics, 3e-3 for the frequency on 16 × 8. The weights of the normal of the mesh lines and of the local
+  fit at a grid point (`fit`), both exact on a regular mesh, still change at once along a shape that bends a regular
+  curved mesh: on a panel of radius 10 meshed 4 × 2, the gradient of the deflection along the normal move of an inner
+  grid point is 4 % off its differences.
 - The derivative of a buckling factor through its preload needs φᵀ K_d(e_k) φ for every DOF k of an element. The
   shells and solids of the formulation give it in one pass per element and mode
   (`ElementFamily::differentialStiffnessPreloadGradient`): K_d is linear in the stresses of the preload, which are

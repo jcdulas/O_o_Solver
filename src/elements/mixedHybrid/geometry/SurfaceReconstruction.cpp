@@ -1838,17 +1838,37 @@ Vector3 SurfaceReconstruction::bulge(std::size_t a, std::size_t b)
 // that is straight but for the noise of the coordinates), their difference means nothing and the control point stays
 // over the middle of the chord: ρ is shrunk by s² / (s² + 200 var), s = |sa| + |sb|, the estimate of a quantity
 // expected of the order of 0.1 and measured with the variance 2 var / s².
+//
+// ρ is a function of the ratio of the slopes alone: it does not tend to 0 as the edge straightens, and the control
+// point of a straight edge (over the middle of the chord) is not the limit of that of the same edge bent by any amount,
+// however small. A shape that bends a straight line of the mesh (a grid point of a straight free edge moved across
+// it) moved the control points of its edges by up to a quarter of the chord at once: the same edge read with another
+// parametrisation, and a derivative of the matrices along the shape wrong by orders of magnitude at the straight line.
+// Below a turn of the edge of STRAIGHT_EDGE_TURN, ρ is multiplied by the smooth step ψ(s / STRAIGHT_EDGE_TURN),
+// ψ(x) = e^(−1/x) / (e^(−1/x) + e^(−1/(1−x))) on (0, 1), which vanishes with all its derivatives at s = 0 and is 1,
+// with all its derivatives 0, from STRAIGHT_EDGE_TURN on: the reading is smooth through the straight edge along every
+// shape, and an edge that turns by more than 0.02 rad keeps its reading.
 Vector3 endSlopeBulge(const Vector3& u, double length, const Vector3& direction, double sa, double sb, double variance)
 {
     // the shrinkage of ρ: 2 var / s² against (0.1)², and a guard of a vanishing s
     constexpr double SHRINK = 200.0;
     constexpr double GUARD = 1e-18;
+    // the turn s = |sa| + |sb| of an edge below which the asymmetry of its control point fades (1.1 degrees)
+    constexpr double STRAIGHT_EDGE_TURN = 0.02;
     const double s = std::abs(sa) + std::abs(sb);
     double rho = (std::abs(sb) - std::abs(sa)) * s / (s * s + SHRINK * variance + GUARD);
     // A conic tangent to its chord at one end is the chord: when one slope vanishes the control point would come on
     // the other grid and the curve would stop there. It is kept within the middle half of the chord (ρ within ±1/2);
     // equal slopes, and slopes that differ little, are unchanged to the second order.
     rho = rho / (1.0 + rho * rho);
+    const double x = s / STRAIGHT_EDGE_TURN;
+    if (x <= 0.0)
+        rho = 0.0;
+    else if (x < 1.0)
+    {
+        const double rise = std::exp(-1.0 / x);
+        rho *= rise / (rise + std::exp(-1.0 / (1.0 - x)));
+    }
     const double xc = 0.5 * length * (1.0 + rho);
     const double height = (sa + sb) * xc * (length - xc) / length;
     return add3(scl3(u, 0.5 * (xc - 0.5 * length)), scl3(direction, 0.5 * height));

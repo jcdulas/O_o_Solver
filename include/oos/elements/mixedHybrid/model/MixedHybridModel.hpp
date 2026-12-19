@@ -472,6 +472,9 @@ private:
     std::vector<MixedShell> m_shells; // by increasing element ID (their index in the ShellPart)
     std::map<std::string, std::vector<std::int32_t>, std::less<>> m_shellOfRow; // per shell card: per batch row, or −1
     std::map<std::int32_t, std::size_t> m_shellOfId; // the shell of each element ID (the first of an ID given twice)
+    // The shell of each set of corner grid indices, sorted (−1 first for a triangle; the first shell of a set given
+    // twice): the faces of the shells found by their grid points (faceOf) without a walk over the shells.
+    std::map<std::array<std::int32_t, 4>, std::size_t> m_shellOfCorners;
     std::unique_ptr<ShellPart> m_shellPart;
     std::vector<std::int32_t> m_shellEntityRow; // the layout row of each entity of the ShellPart
     // The mid-side grids of the shells that only their edge carries: grid index → (shell, reference point).

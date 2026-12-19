@@ -92,6 +92,10 @@ struct ShellElementData
 // Reference: tdnns/analysis.rs::rotation_rows_of
 [[nodiscard]] Matrix rotationRowsOf(const ShellReferenceElement& re, const ShellElementDefinition& def, double xi,
                                     double eta);
+// The same from the geometry g at (ξ, η) and the jets of the displacement functions there (h1At), for a caller that
+// has them already.
+[[nodiscard]] Matrix rotationRowsOf(const ShellReferenceElement& re, const PointGeometry& g,
+                                    std::span<const ReferenceJet> jets, double xi, double eta);
 
 // θ = rotationRowsOf · x at (ξ, η).
 // Reference: tdnns/analysis.rs::Analysis::rotation (its element part)

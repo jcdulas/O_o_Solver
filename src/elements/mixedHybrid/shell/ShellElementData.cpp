@@ -76,15 +76,20 @@ Vector ShellElementData::local(std::span<const double> u) const
 
 Matrix rotationRowsOf(const ShellReferenceElement& re, const ShellElementDefinition& def, double xi, double eta)
 {
+    const std::vector<ReferenceJet> jets = h1At(re, def, xi, eta);
+    return rotationRowsOf(re, geometryFromJets(def, jets), jets, xi, eta);
+}
+
+Matrix rotationRowsOf(const ShellReferenceElement& re, const PointGeometry& g, std::span<const ReferenceJet> jets,
+                      double xi, double eta)
+{
     const std::size_t nx = shellUnknownCount(re);
-    const PointGeometry g = geometryAt(re, def, xi, eta);
     // e_I = (e_I · a^α) a_α: the derivative along e_I is ∂_I u = (e_I · a^α) ∂_α u
     const auto onContravariant = [&](const SpaceVector& d)
     { return std::array<double, 2>{dot3(d, g.ac[0]), dot3(d, g.ac[1])}; };
     const std::array<double, 2> c0 = onContravariant(g.e[0]);
     const std::array<double, 2> c1 = onContravariant(g.e[1]);
     Matrix out(3, nx);
-    const std::vector<ReferenceJet> jets = h1At(re, def, xi, eta);
     for (std::size_t i = 0; i < jets.size(); ++i)
     {
         const ReferenceJet& j = jets[i];

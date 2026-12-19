@@ -101,6 +101,8 @@ struct ElementJets
 // Reference: tdnns/element.rs::geo_at
 [[nodiscard]] PointGeometry geometryAt(const ShellReferenceElement& re, const ShellElementDefinition& def, double xi,
                                        double eta);
+// The same from the jets of the displacement functions there (h1At), for a caller that reads them too.
+[[nodiscard]] PointGeometry geometryFromJets(const ShellElementDefinition& def, std::span<const ReferenceJet> jets);
 
 // The geometry at surface point q.
 // Reference: tdnns/element.rs::geo_q

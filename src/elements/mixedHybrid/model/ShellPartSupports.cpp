@@ -905,9 +905,11 @@ ShellPart::PointRows ShellPart::pointRows(std::size_t shell, double xi, double e
     const ShellElementData& el = m_shells[shell];
     const ShellReferenceElement& re = referenceElement(el);
     const ShellElementDefinition def = el.definition();
+    // PERFORMANCE: the jets of the functions read once for the position and the rotation (a glued shell reads the
+    // primary shells at tens of thousands of points), and the rows gathered in vectors, then sorted by unknown and
+    // their terms on one unknown summed (as a map of the unknowns would).
     const std::vector<ReferenceJet> h = h1At(re, def, xi, eta);
-    const Matrix rotation = rotationRowsOf(re, def, xi, eta);
-    std::array<std::map<std::size_t, double>, 6> rows;
+    const Matrix rotation = rotationRowsOf(re, geometryFromJets(def, h), h, xi, eta);
     PointRows out;
     out.point = el.mapOrigin;
     for (std::size_t i = 0; i < re.h1Count; ++i)
@@ -918,16 +920,26 @@ ShellPart::PointRows ShellPart::pointRows(std::size_t shell, double xi, double e
         if (v == 0.0)
             continue;
         for (std::size_t c = 0; c < 3; ++c)
-            rows[c][el.dofs[3 * i + c]] += el.signs[3 * i + c] * v;
+            out.rows[c].push_back({el.dofs[3 * i + c], el.signs[3 * i + c] * v});
     }
     for (std::size_t r = 0; r < 3; ++r)
         for (std::size_t i = 0; i < rotation.columns(); ++i)
             if (rotation(r, i) != 0.0)
-                rows[3 + r][el.dofs[i]] += el.signs[i] * rotation(r, i);
-    for (std::size_t r = 0; r < 6; ++r)
-        for (const auto& [unknown, coefficient] : rows[r])
-            if (coefficient != 0.0)
-                out.rows[r].push_back({unknown, coefficient});
+                out.rows[3 + r].push_back({el.dofs[i], el.signs[i] * rotation(r, i)});
+    for (std::vector<ShellPartTerm>& row : out.rows)
+    {
+        std::sort(row.begin(), row.end(), [](const auto& a, const auto& b) { return a.unknown < b.unknown; });
+        std::size_t kept = 0;
+        for (std::size_t t = 0; t < row.size(); ++t)
+        {
+            if (kept > 0 && row[kept - 1].unknown == row[t].unknown)
+                row[kept - 1].coefficient += row[t].coefficient;
+            else
+                row[kept++] = row[t];
+        }
+        row.resize(kept);
+        std::erase_if(row, [](const ShellPartTerm& term) { return term.coefficient == 0.0; });
+    }
     return out;
 }
 

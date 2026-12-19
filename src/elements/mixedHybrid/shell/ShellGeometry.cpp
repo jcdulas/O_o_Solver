@@ -170,7 +170,11 @@ std::vector<ReferenceJet> h1At(const ShellReferenceElement& re, const ShellEleme
 
 PointGeometry geometryAt(const ShellReferenceElement& re, const ShellElementDefinition& def, double xi, double eta)
 {
-    const std::vector<ReferenceJet> jets = h1At(re, def, xi, eta);
+    return geometryFromJets(def, h1At(re, def, xi, eta));
+}
+
+PointGeometry geometryFromJets(const ShellElementDefinition& def, std::span<const ReferenceJet> jets)
+{
     return geometryWith(
         def.mapCoefficients, [&](std::size_t i) -> const ReferenceJet& { return jets[i]; }, def.axes, true, def.mapOrigin);
 }
