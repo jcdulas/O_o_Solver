@@ -7,6 +7,7 @@
 #include "oos/api/ModelInput.hpp"
 #include "oos/api/Optimization.hpp"
 #include "oos/api/RunEstimate.hpp"
+#include "oos/base/arrow/ContractReader.hpp"
 #include "oos/input/snapshot/SnapshotBuilder.hpp"
 #include "oos/output/sections/ZoneDefinition.hpp"
 
@@ -738,6 +739,18 @@ PYBIND11_MODULE(_native, m)
                  }
              })
         .def("offset", &input::SnapshotBuilder::setOffsetDefinitionValue)
+        // The names of the parameters of the ModelParams cards (their `name` column, a list per card): the analyses
+        // name those they do not read, as the C++ and JavaScript inputs give them (parameter-not-read).
+        .def("model_parameters",
+             [](input::SnapshotBuilder& b, const py::object& t)
+             {
+                 const base::ContractReader reader(
+                     importTable(t), base::TableContract{"ModelParams", {base::ColumnContract{"name", "list<utf8>"}}});
+                 const base::TextListView names = reader.textLists("name", base::NullPolicy::Allow);
+                 for (std::int64_t row = 0; row < names.size(); ++row)
+                     for (std::int64_t item = 0; item < names.count(row); ++item)
+                         b.addModelParameterName(std::string(names.at(row, item)));
+             })
         .def("versions", &input::SnapshotBuilder::setVersions)
         .def("cards",
              [](input::SnapshotBuilder& b, const std::map<std::string, std::int64_t>& counts)

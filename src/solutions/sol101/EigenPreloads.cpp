@@ -84,6 +84,7 @@ SolvedPreload::SolvedPreload(const input::ModelSnapshot& snapshot, const Analysi
     if (kept == solved.keptDisplacements.end())
         throw std::logic_error("SolvedPreload: the static solution did not keep the displacements of the preload");
     m_displacements = kept->values.span();
+    m_constraintForces = kept->constraintForces.span();
 }
 
 std::vector<std::int64_t> condensedUnitsOf(const reduction::CondensationPlan& plan)

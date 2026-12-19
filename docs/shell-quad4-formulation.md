@@ -18,8 +18,8 @@ used are those of the open literature listed in section 15.
   $A\propto t$, $B\propto t^2$, $D\propto t^3$, $H\propto t$.
 - Material axis: an angle φ from the reference direction of section 2, or a given
   direction projected on the element plane.
-- Offset d of the reference surface from the grids, along their directors, and whether the mass and the loads of
-  the element are taken on the offset (data of the model, section 11).
+- Offset d of the reference surface from the grids, along their directors, and whether the loads applied to the
+  element are taken on the offset (data of the model, section 11).
 - Drilling factor $c_d$ (a datum of the model, section 13).
 - A director $\mathbf n_i$ at each grid: the normal of the element there, or the normal the grid shares with its
   neighbours (section 3).
@@ -308,19 +308,21 @@ the shared normals) still has that coupling, which is there the bending of the n
 With $\mathsf T=\operatorname{diag}(T_{6,1},\dots,T_{6,4})$:
 $K_g=\mathsf T^{\mathsf T}K\mathsf T$.
 
-The mass and the loads of the element (pressure, initial resultants) take the offset only when the model asks for them
-on the offset. By default the mass and the pressure are those of the surface of the grids $\mathbf X_i$, so that an
-offset changes neither the mass of a shell nor the force of a pressure, and all of them are taken at the grids, through
-$\mathsf T_0$, the matrix $\mathsf T$ at d = 0 (the rotation alone):
+The mass of the element is that of its reference surface, the offset one, carried by $\mathsf T$ as the stiffness
+is, under every OffsetDefinition: it is the inertia of the material, which is where the offset puts it. The loads
+applied to the element (pressure) take the offset only when the model asks for them on the offset (OffsetDefinition
+LoadRecoveryOffsets or ElemOffsetZ); by default the pressure is that of the surface of the grids $\mathbf X_i$, taken
+at the grids through $\mathsf T_0$, the matrix $\mathsf T$ at d = 0 (the rotation alone):
 
 $$
-M_g=\mathsf T_M^{\mathsf T}M\,\mathsf T_M,\qquad\mathbf f_g=\mathsf T_f^{\mathsf T}\mathbf f,\qquad
-\mathsf T_M,\ \mathsf T_f=\mathsf T_0\ \text{by default, }\mathsf T\text{ when the model puts the mass, the loads, on the offset.}
+M_g=\mathsf T^{\mathsf T}M\,\mathsf T,\qquad\mathbf f_g=\mathsf T_f^{\mathsf T}\mathbf f,\qquad
+\mathsf T_f=\mathsf T_0\ \text{by default, }\mathsf T\text{ when the model puts the loads on the offset.}
 $$
 
-With $\mathsf T_f=\mathsf T_0$ the loads leave out the moments $d\,\mathbf n_i\times\mathbf F_i$ of the forces
-$\mathbf F_i$ of the element at its grids, which the stiffness $\mathsf T^{\mathsf T}K\mathsf T$ has: the loads of an
-element with an offset are then not those of its stiffness (section 12).
+With $\mathsf T_f=\mathsf T_0$ a pressure leaves out the moments $d\,\mathbf n_i\times\mathbf F_i$ of the forces
+$\mathbf F_i$ of the element at its grids, which the stiffness $\mathsf T^{\mathsf T}K\mathsf T$ has. Carried by
+$\mathsf T_0$, the mass lost the products of the mass by the offset: the frequencies of a free plate offset by twice
+its thickness fell by up to 56 %, and a cylinder offset outward weighed what the cylinder of its grids weighs.
 
 ## 12. Loads, resultants, differential stiffness
 
@@ -337,12 +339,16 @@ $$
 
   $\mathsf T_f$ of section 11. The dilatation ε of the free strain (the mean of its two in-plane strains) is taken
   apart: $\mathbf S_0$ above is the rest, and the dilatation gives $\varepsilon\,K\mathbf d_h$, $\mathbf d_h$ the
-  homothety of the element (the positions of the grids on the translations, no rotation; the rigid arm of an offset does
-  not dilate). A free uniform temperature rise is then that homothety, without stress, on a warped element and with shared directors. This holds for an
-  element without offset, and for an element with an offset only when the model puts the loads on the offset
-  ($\mathsf T_f=\mathsf T$). With $\mathsf T_f=\mathsf T_0$ a free element with an offset d bends under the moments
-  $d\,\mathbf n_i\times\mathbf F_i$ that its loads leave out: a free isotropic plate of thickness t under a uniform
-  rise ΔT takes the curvature $12\,\alpha\Delta T\,d/t^2$ in every direction.
+  homothety of the middle surface of the section: the positions $\mathbf X_i^{ref}+z_m\mathbf n_i$ on the
+  translations, no rotation, $z_m$ the distance from the reference surface to the middle of the section (that of a
+  laminate whose bottomOffset puts it off its reference surface, 0 otherwise); the rigid arms of an offset and of
+  $z_m$ are carried with the surface. A free uniform temperature rise is then that homothety, without stress, on a
+  warped element, with shared directors and with an offset. The thermal loads go through the offset under every
+  OffsetDefinition ($\mathsf T_f=\mathsf T$ for them): they are $\mathsf T^{\mathsf T}K\mathbf d$ of the free
+  deformation $\mathbf d$, not loads applied to the element. With the homothety of the reference surface instead of
+  the middle one, a curved laminate whose middle is e from its reference surface, on a radius R, took the strain
+  $(e/R)\,\varepsilon$ that no stiffness relieves; a ring of fibres along it (its dilatation 30 times its free strain
+  along the fibres) expanded by 29 % too much for e/R = 1 %.
   The temperature change of an element is the mean of those of its grid points. A model may ask that the element
   follow the change of each grid point instead (`Parameter;ShellTemperatureField;GridPoints`; `Mean` is the
   default): the mean is still loaded as above, and the departure $\delta T_i$ of each grid point from it adds, at
@@ -380,15 +386,34 @@ $$
   element: the moment of a grid differs from the moment of the centre only by what the
   enhanced strains and the variation across that direction give, the linear part of the moment
   under a shear force being carried by the factors of section 7.
-- **Differential stiffness** of the membrane forces $\mathbf N=(N_{11},N_{22},N_{12})$ of the preload, taken at each
-  integration point p (an element in bending in its plane has no force at its centre, and its whole preload in
-  their variation): with
+- **Differential stiffness** of the membrane forces $\mathbf S=(S_{11},S_{22},S_{12})$ that the reference surface
+  carries in the preload, taken at each integration point p (an element in bending in its plane has no force at its
+  centre, and its whole preload in their variation): with
   $G_a$ (3 × 24) the local gradient $\partial\mathbf U/\partial x_a$ of the translations of the
   reference surface (the part of L at ζ = 0 that multiplies the $\mathbf u_i$),
 
 $$
-K_\sigma=\mathsf T^{\mathsf T}\Big[\sum_pj_p\big(N_{11}^pG_1^{\mathsf T}G_1+N_{22}^pG_2^{\mathsf T}G_2+N_{12}^p(G_1^{\mathsf T}G_2+G_2^{\mathsf T}G_1)\big)\Big]\mathsf T .
+K_\sigma=\mathsf T^{\mathsf T}\Big[\sum_pj_p\big(S_{11}^pG_1^{\mathsf T}G_1+S_{22}^pG_2^{\mathsf T}G_2+S_{12}^p(G_1^{\mathsf T}G_2+G_2^{\mathsf T}G_1)\big)\Big]\mathsf T .
 $$
+
+  $\mathbf S$ is the force conjugate to the in-plane gradient $L_0$ of the translations at ζ = 0, as the resultants
+  $(\mathbf N,\mathbf M)$ of the preload (the thermal resultants removed) do their work through the strains of
+  section 5, taken at the faces. The translations enter the face strains through the metric of the faces:
+  $\boldsymbol\varepsilon^\pm=\operatorname{sym}(Q^\pm L_0)$ for the translations, with
+  $Q^\pm_{\alpha c}=\sum_{k=\xi,\eta}(\mathbf e_\alpha\cdot\mathbf g^k(\pm1))(\mathbf g_k(0)\cdot\mathbf e_c)$. The work
+  $\mathbf N\!:\!\delta\mathbf e_0+\mathbf M\!:\!\delta\boldsymbol\kappa=\sum_\pm\mathbf F^\pm\!:\!\delta\boldsymbol\varepsilon^\pm$,
+  $\mathbf F^\pm=\mathbf N/2\pm\mathbf M/(2h)$ (tensors, h of section 5), gives
+
+$$
+\mathbf S=\operatorname{sym}\Big(\sum_\pm Q^{\pm\mathsf T}\mathbf F^\pm\Big).
+$$
+
+  Where the directors are the normal of a flat element, $Q^\pm=\mathbf I$ and $\mathbf S=\mathbf N$. Where they are
+  shared on a curved surface, the faces are curved while the element stays flat: along a surface of radius R,
+  $Q^\pm\approx1/(1\pm h/R)$ and $S=N-M/R$, the axial force of the element, in equilibrium with its nodal forces. An
+  arc in bending carries a moment M with $M/R$ of the order of its axial force; with $\mathbf N$ in its place, the
+  buckling factor of a strip bent over 1.5 rad was 6.7 times too high, and its prestressed modes did not fall
+  (`wasm/test/cases/review-shells.mjs`).
 
 ## 13. Constants
 

@@ -1966,6 +1966,11 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             kept.subcase = subcase.label;
             kept.values = base::BudgetedBuffer<double>(budget, gSize, "kept displacements");
             std::copy(state.displacements.begin(), state.displacements.end(), kept.values.data());
+            if (state.mpcForces.size() == gSize)
+            {
+                kept.constraintForces = base::BudgetedBuffer<double>(budget, gSize, "kept relation forces");
+                std::copy(state.mpcForces.begin(), state.mpcForces.end(), kept.constraintForces.data());
+            }
             results.keptDisplacements.push_back(std::move(kept));
         }
         if (isCombined[s] != 0)

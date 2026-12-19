@@ -24,6 +24,9 @@ struct GlueFace
     std::array<std::int32_t, MAX_GLUE_FACE_POINTS> gridIds{};
     std::array<base::Vec3, MAX_GLUE_FACE_POINTS> positions{};
     std::int32_t pointCount = 0; // 3, 4, 6 or 8
+    // Half the thickness of the shell whose face it is (0 for the face of a solid): its surface is that far from the
+    // reference surface the grid points describe.
+    double halfThickness = 0.0;
 
     [[nodiscard]] std::span<const std::int32_t> grids() const noexcept
     {
@@ -39,6 +42,10 @@ struct GlueTolerances
 {
     double position = 0.0; // the largest orthogonal distance from the point to the face
     double inPlane = 0.0;  // the largest distance, parallel to the face, of the projection outside the face
+    // Half the thickness of the shell of the secondary point (0 for a point of a solid). The orthogonal distance
+    // measured against `position` is that between the surfaces: from the point to the face, less this and the half
+    // thickness of the face (GlueFace::halfThickness), as the contact search of the model measures it.
+    double pointHalfThickness = 0.0;
 };
 
 // Where a secondary grid point is tied: the face, the local coordinates of the tied point on it and the values of the
@@ -61,7 +68,9 @@ struct GlueProjection
 
 // The node-to-surface search of the tie of the open-source solver CalculiX (G. Dhondt, CalculiX CrunchiX User's Manual,
 // version 2.21, 2023, section 7.132 *TIE, "tied contact"): a secondary (slave) grid point is tied to a face of the
-// primary (master) surface when its orthogonal distance to the face is at most the position tolerance and its
+// primary (master) surface when its orthogonal distance to the face, less the half thicknesses of the shells on either
+// side (two sheets laid on one another touch with their mid-surfaces that far apart), is at most the position
+// tolerance and its
 // projection lies within the face or, measured parallel to the face, no farther from it than the default tolerance
 // (2.5 % of the typical element size). Of the faces that qualify, the one whose nearest point is nearest the grid point
 // is taken (the lowest face index between equal distances: the result does not depend on the order of the cells).

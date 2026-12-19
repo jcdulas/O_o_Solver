@@ -428,7 +428,11 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
             addOnce(evaluation.preloadSubcases, subcase);
             for (const solutions::KeptDisplacements& kept : evaluation.results.keptDisplacements)
                 if (kept.subcase == subcase)
+                {
                     modesOptions.givenPreloads.emplace(subcase, kept.values.span());
+                    if (kept.constraintForces.size() == kept.values.size())
+                        modesOptions.givenPreloadForces.emplace(subcase, kept.constraintForces.span());
+                }
         }
         condensedOptions(modesOptions);
         for (const auto& definition : m_responses.parts().designRespStructural)
@@ -481,6 +485,34 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
                                               evaluation.buckling->diagnostics.end());
     evaluation.results.diagnostics.insert(evaluation.results.diagnostics.end(), prepared.distortions.begin(),
                                           prepared.distortions.end());
+    // A unit that a design variable drives, condensed on its first fixed-interface modes (Craig-Bampton with a mode
+    // count or a cut-off), gives the eigenvalues of the reduced model; their gradients take the modes of the unit as
+    // fixed, so that they are not the rates of those eigenvalues (docs/condensation.md, "a design on the condensed
+    // path"). Said once a point, naming the first such unit.
+    if (isCondensed && (analyses.modes || analyses.buckling))
+    {
+        const std::vector<std::int64_t> driven = drivenUnits();
+        std::int64_t count = 0;
+        std::int64_t first = 0;
+        for (const reduction::UnitPlan& unit : options.condensation->units())
+            if (unit.decision == reduction::UnitDecision::Condensed &&
+                unit.reduction == reduction::ReductionKind::CraigBampton &&
+                std::find(driven.begin(), driven.end(), unit.unitId) != driven.end() && count++ == 0)
+                first = unit.unitId;
+        if (count > 0)
+        {
+            base::Diagnostic warning;
+            warning.severity = base::Severity::Warning;
+            warning.code = "driven-unit-truncated";
+            warning.message = base::concatenate(
+                {"the eigenvalue gradients take the fixed-interface modes of ", std::to_string(count),
+                 " condensed units that a design variable drives (unit ", std::to_string(first),
+                 " the first) as fixed: they are not the rates of the eigenvalues of the reduced model, by a part that "
+                 "falls as more modes are kept; keep the driven units full (condensation \"recommended\"), or "
+                 "condense them statically"});
+            evaluation.results.diagnostics.push_back(std::move(warning));
+        }
+    }
     evaluation.subcases = std::move(staticSubcases);
     evaluation.staticSubcasesRead = evaluation.subcases;
     for (const std::int32_t subcase : evaluation.preloadSubcases)

@@ -190,9 +190,16 @@ double plyStrengthRatio(FailureTheory theory, const ShellMaterial& material, con
         const double linear = (1.0 / xt - 1.0 / xc) * s1 + (1.0 / yt - 1.0 / yc) * s2;
         double quadratic = s1 * s1 / (xt * xc) + s2 * s2 / (yt * yc) + t12 * t12 / (s * s);
         quadratic += theory == FailureTheory::Hoffman ? -s1 * s2 / (xt * xc) : 2.0 * allowables.f12 * s1 * s2;
-        if (quadratic <= 0.0)
-            return linear > 0.0 ? boundedStrengthRatio(1.0 / linear) : UNLOADED_STRENGTH_RATIO;
-        return boundedStrengthRatio((-linear + std::sqrt(linear * linear + 4.0 * quadratic)) / (2.0 * quadratic));
+        // The smallest positive root of a λ² + b λ = 1 (a the quadratic part, b the linear one), in the form
+        // λ = 2 / (b + √(b² + 4a)) that holds whatever the sign of a and does not lose digits when a is small. An
+        // interaction term F12 above √(F11 F22) opens the envelope: a may be negative, and the stress multiplied by any
+        // factor then never reaches the criterion (b² + 4a < 0), nor does it when the root is not positive: the ratio
+        // of no failure, as for an unloaded ply.
+        const double discriminant = linear * linear + 4.0 * quadratic;
+        if (discriminant < 0.0)
+            return UNLOADED_STRENGTH_RATIO;
+        const double denominator = linear + std::sqrt(discriminant);
+        return denominator > 0.0 ? boundedStrengthRatio(2.0 / denominator) : UNLOADED_STRENGTH_RATIO;
     }
     case FailureTheory::None:
         break;

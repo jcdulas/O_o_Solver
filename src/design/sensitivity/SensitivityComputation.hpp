@@ -160,6 +160,9 @@ struct SubcaseState
     solutions::StaticSubcase subcase;
     std::size_t group = 0;
     base::BudgetedBuffer<double> displacements;
+    // The forces of the MPCs and rigid elements the analysis kept with the displacements (empty: none): the
+    // differential stiffness of the rigid elements of a preload reads them (assembly::PreloadState).
+    base::BudgetedBuffer<double> constraintForces;
     // Inertia relief (PARAM InertiaRelief = −1): the relief of its constraint set (null: none) and its relief
     // acceleration field D·ü_r (one value per g-set DOF).
     const solutions::KeptRelief* relief = nullptr;
@@ -751,6 +754,14 @@ protected:
                 continue;
             }
             readDisplacements(*m_in.results, m_dofMap, subcase.label, state.displacements.span());
+            for (const solutions::KeptDisplacements& kept : m_in.results->keptDisplacements)
+                if (kept.subcase == subcase.label && kept.constraintForces.size() == gSize())
+                {
+                    state.constraintForces =
+                        base::BudgetedBuffer<double>(m_budget, gSize(), "sensitivity relation forces");
+                    std::copy(kept.constraintForces.data(), kept.constraintForces.data() + gSize(),
+                              state.constraintForces.data());
+                }
             // A linearisation at a perturbed state (the Hessian-vector products): u + σ·δu.
             if (const auto shift = m_displacementShifts.find(subcase.label); shift != m_displacementShifts.end())
                 for (std::size_t g = 0; g < gSize(); ++g)
@@ -3995,9 +4006,13 @@ protected:
                 continue;
             const solutions::FollowerLoads& loads = m_followerLoads.emplace_back(
                 *m_in.overlaid, m_set, m_dofMap, params, state.subcase, m_budget, reported);
+            // The forces of the rigid elements are those of the solved preload: their rates (the change of what a
+            // rigid element carries with the design) are not differentiated, nor shifted with the displacements of a
+            // linearisation (docs/derivatives.md).
             m_preloadStates[state.subcase.label] = {state.displacements.span(),
                                                     state.temperatures ? &state.temperatures->temperatures() : nullptr,
-                                                    loads.pressures(), loads.centrifugal()};
+                                                    loads.pressures(), loads.centrifugal(),
+                                                    state.constraintForces.span()};
         }
     }
 

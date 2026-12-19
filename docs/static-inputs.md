@@ -120,10 +120,12 @@ A `Parameter` that no analysis of this solver reads changes nothing, and the run
 solver reads, and whose value is refused (`unsupported-parameter`) when it is not `ElemOffsetsOnly`, `ElemOffsetZ` or
 `LoadRecoveryOffsets`. Neither stops the run: check that the results do not count on one of them.
 
-`OffsetDefinition` says where the mass of an element with an offset is and where the loads applied to it act
-(pressures, line loads): at the grid points under `ElemOffsetsOnly`, the default, on the offset under the two other
-values. The thermal loads are not among them: they are the forces that hold the free expansion of the element, and
-go through the offset as its stiffness does, under every value. A shell, a bar or a beam with an offset that is free
+`OffsetDefinition` says where the loads applied to an element with an offset act (pressures, line loads): at the
+grid points under `ElemOffsetsOnly`, the default, on the offset under the two other values. The mass and the thermal
+loads are not among them: the mass is the inertia of the material, which is where the offset puts it, and the thermal
+loads are the forces that hold the free expansion of the element; both go through the offset as its stiffness does,
+under every value. The frequencies of a free plate, a shell or a bar do not depend on where its offset puts its grid
+points. A shell, a bar or a beam with an offset that is free
 to expand has no stress under a temperature rise, in `ClassicFormulation` as in `MixedHybridFormulation`.
 
 ## Materials that are no stiffness

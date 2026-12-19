@@ -219,8 +219,10 @@ $$
   dilatation of $\boldsymbol\varepsilon_{th}$ taken as ε times the strains of the homothety, and the transverse shear
   forces conjugate to the mean shear in the energy of the element,
   $\mathbf Q=\mathsf S H\mathsf S\,\bar{\boldsymbol\gamma}$ with $\mathsf S=\operatorname{diag}(\sqrt{s_{x0}},\sqrt{s_{y0}})$.
-- **Differential stiffness** of the membrane forces: as section 12 of the quadrilateral document, with the constant
-  gradients of the translations and the area j/2: one value of the forces is exact.
+- **Differential stiffness** of the membrane forces that the reference surface carries: as section 12 of the
+  quadrilateral document, the force $\mathbf S$ of the resultants of the centre, with the constant gradients of the
+  translations and the area j/2: one value of the forces is exact. Where the directors are shared on a curved
+  surface, $\mathbf S=\mathbf N-\mathbf M/R$ along a radius R, the axial force of the element.
 
 ## 6. Two triangles against one quadrilateral
 

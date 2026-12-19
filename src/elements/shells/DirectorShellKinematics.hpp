@@ -306,4 +306,58 @@ void addDilatationLoads(std::array<double, 6 * N>& loads, const ScalarMatrix<dou
     }
 }
 
+// The membrane force that the translations of the reference surface carry at a point (document section 12), from
+// the resultants (N11, N22, N12, M11, M22, M12) of the section, each conjugate to its strain of section 5.
+//
+// The strains of section 5 are taken at the faces ζ = ±1. Where the directors differ from node to node (normals
+// shared on a curved surface) the faces are curved while the reference surface of the element is flat: the
+// translation part of a face strain is ε± = sym(Q± L0), L0 the in-plane gradient of the translations at ζ = 0 in the
+// local frame and Q±_αc = Σ_k (e_α · g^k(±1)) (g_k(0) · e_c), k = ξ, η. With e0 = ½ (ε⁺ + ε⁻) and
+// κ = (ε⁺ − ε⁻) / (2 h), the work of the resultants is N:δe0 + M:δκ = Σ± F±:δε±, F± = N / 2 ± M / (2 h), and the
+// force conjugate to L0 is S = Σ± Q±ᵀ F±. Its symmetric part is returned (S11, S22, S12). It is the force of the
+// element along its reference surface, in equilibrium with its nodal forces: along a surface of radius R, Q± ≈
+// 1 / (1 ± h / R) and S = N − M / R. A curved strip in bending (M / R of the order of N) has its axial force in S, not
+// in N. On a flat element with normal directors, Q± = I and S = N.
+template <typename T, std::size_t N>
+[[nodiscard]] std::array<T, 3> carriedMembraneForceAt(const Points<N>& position, const Points<N>& normal,
+                                                      const std::array<T, N>& thickness, const Shape<N>& shape,
+                                                      const Frame& frame, const std::array<T, 6>& resultants)
+{
+    const Matrix3<T> middle = covariantAt(position, normal, thickness, shape, 0.0);
+    T height{};
+    for (std::size_t m = 0; m < 3; ++m)
+        height += middle(2, m) * frame.axis[2][m];
+    // g_k(0) · e_c, k = ξ, η and c = 1, 2: the tangent vectors in the local frame.
+    std::array<std::array<T, 2>, 2> tangent{};
+    for (std::size_t k = 0; k < 2; ++k)
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t m = 0; m < 3; ++m)
+                tangent[k][c] += middle(k, m) * frame.axis[c][m];
+    const std::array<std::array<T, 2>, 2> force{{{resultants[0], resultants[2]}, {resultants[2], resultants[1]}}};
+    const std::array<std::array<T, 2>, 2> moment{{{resultants[3], resultants[5]}, {resultants[5], resultants[4]}}};
+    std::array<std::array<T, 2>, 2> carried{};
+    for (const double zeta : {1.0, -1.0})
+    {
+        const Matrix3<T> inverse = inverseOf(covariantAt(position, normal, thickness, shape, zeta));
+        for (std::size_t alpha = 0; alpha < 2; ++alpha)
+        {
+            // e_α · g^k(ζ) = Σ_m E_αm (J(ζ)⁻¹)_mk
+            std::array<T, 2> contravariant{};
+            for (std::size_t k = 0; k < 2; ++k)
+                for (std::size_t m = 0; m < 3; ++m)
+                    contravariant[k] += frame.axis[alpha][m] * inverse(m, k);
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                const T q = contravariant[0] * tangent[0][c] + contravariant[1] * tangent[1][c];
+                for (std::size_t beta = 0; beta < 2; ++beta)
+                {
+                    const T face = 0.5 * force[alpha][beta] + zeta * 0.5 * moment[alpha][beta] / height;
+                    carried[c][beta] += q * face;
+                }
+            }
+        }
+    }
+    return {carried[0][0], carried[1][1], 0.5 * (carried[0][1] + carried[1][0])};
+}
+
 } // namespace oos::elements::director_shell

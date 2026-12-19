@@ -13,6 +13,10 @@
 #include "oos/elements/core/EntityLayout.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
+#include "oos/elements/shells/ShellDirectors.hpp"
+#include "oos/input/tables/ConnectivityView.hpp"
+#include "oos/input/tables/ElementBatch.hpp"
+#include "oos/input/tables/PiercingFootprint.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/eigen/BlockLanczos.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
@@ -573,6 +577,109 @@ void checkFormulationRotations(const SuperelementOptions& options, const Residua
                                 " of the part there, on which no stiffness of the part acts; join the part through the "
                                 "translations, or put a line element of the part on that grid point"})));
         }
+    }
+}
+
+// The sum of the unit normals of the shells at each grid point row of a model: the own normal of each shell at its
+// corner there (the cross product of the two sides that meet at it), the normal the shells of a smooth surface share
+// at the grid point once normalised (docs/shell-tria3-formulation.md, section 3). Zero at a grid point of no shell.
+std::vector<base::Vec3> shellNormalSums(const AnalysisModel& model)
+{
+    const input::ModelSnapshot& snapshot = model.index().snapshot();
+    const assembly::DofMap& dofMap = model.dofMap();
+    std::vector<base::Vec3> sums(static_cast<std::size_t>(dofMap.gridCount())); // bounded by the grid points
+    for (const std::string_view card : input::PIERCED_SHELL_CARDS)
+    {
+        const input::ElementBatch* batch = snapshot.findElementBatch(card);
+        if (batch == nullptr || !batch->hasNodeRows())
+            continue;
+        const std::size_t corners = card.find("Tria") != std::string_view::npos ? 3 : 4;
+        const input::ConnectivityView rows = batch->nodeRows();
+        for (std::int64_t row = 0; row < rows.size(); ++row)
+        {
+            const std::span<const std::int32_t> nodes = rows[row];
+            if (nodes.size() < corners)
+                continue;
+            for (std::size_t c = 0; c < corners; ++c)
+            {
+                const std::int32_t at = nodes[c];
+                const std::int32_t next = nodes[(c + 1) % corners];
+                const std::int32_t previous = nodes[(c + corners - 1) % corners];
+                if (at < 0 || next < 0 || previous < 0 || at >= dofMap.gridCount())
+                    continue;
+                const base::Vec3 here = dofMap.positionInBasic(at);
+                const base::Vec3 normal =
+                    base::cross(dofMap.positionInBasic(next) - here, dofMap.positionInBasic(previous) - here);
+                const double length = base::norm(normal);
+                if (length > 0.0)
+                    sums[static_cast<std::size_t>(at)] = sums[static_cast<std::size_t>(at)] + normal / length;
+            }
+        }
+    }
+    return sums;
+}
+
+// The angle below which two normals are the same (radians): the rounding of a normalised sum of unit vectors.
+constexpr double SAME_NORMAL_ANGLE = 1.0e-8;
+
+// Each part forms the directors of its shells from its own elements: at a boundary point of a curved surface, the
+// normal its shells share is that of its side, not that of the whole surface the residual structure's shells
+// complete, and the part and the residual structure then turn their boundary as two sides of a fold (a warped plate
+// cut in two: 3e-3 of its forces). Said, naming the first such point; normals given at those points (ShellNormal, in
+// both models) join them as the whole model does.
+void checkBoundaryNormals(const SuperelementOptions& options, const Residual& residual, base::DiagnosticSink& sink)
+{
+    const std::vector<base::Vec3> residualSums = shellNormalSums(*residual.model);
+    const assembly::DofMap& residualDofs = residual.model->dofMap();
+    for (std::size_t p = 0; p < options.parts.size(); ++p)
+    {
+        const PartReduction* part = residual.parts[p].get();
+        if (part == nullptr)
+            continue;
+        const SuperelementPart& definition = options.parts[p];
+        const std::vector<base::Vec3> partSums = shellNormalSums(part->model());
+        const assembly::DofMap& partDofs = part->model().dofMap();
+        // The grid points where the part's model gives the normal (ShellNormal): its directors there are those.
+        std::vector<std::int32_t> given; // bounded by the cards of the part
+        for (const elements::GivenShellNormal& normal : elements::givenShellNormals(part->model().index()))
+            given.push_back(normal.gridRow);
+        std::size_t count = 0;
+        base::EntityId first = 0;
+        double firstDegrees = 0.0;
+        for (const SuperelementBoundaryPoint& point : definition.boundary)
+        {
+            const std::optional<std::int32_t> partRow = partDofs.points().findGrid(point.nodeId);
+            const std::optional<std::int32_t> residualRow = residualDofs.points().findGrid(point.residualNodeId);
+            if (!partRow || !residualRow || std::find(given.begin(), given.end(), *partRow) != given.end())
+                continue;
+            const base::Vec3 own = partSums[static_cast<std::size_t>(*partRow)];
+            const base::Vec3 other = residualSums[static_cast<std::size_t>(*residualRow)];
+            if (!(base::norm(own) > 0.0) || !(base::norm(other) > 0.0))
+                continue;
+            const base::Vec3 whole = own + other;
+            const double cosine = base::dot(own, whole) / (base::norm(own) * base::norm(whole));
+            const double angle = std::acos(std::clamp(cosine, -1.0, 1.0));
+            if (!(angle > SAME_NORMAL_ANGLE))
+                continue;
+            if (count++ == 0)
+            {
+                first = point.residualNodeId;
+                firstDegrees = angle * 180.0 / std::acos(-1.0);
+            }
+        }
+        if (count == 0)
+            continue;
+        sink.report(runProblem(
+            "superelement-boundary-normals", "BEGIN SUPER", definition.superelementId,
+            base::concatenate(
+                {"the shells of superelement ", std::to_string(definition.superelementId), " meet those of the "
+                 "residual structure at ", std::to_string(count), " boundary grid points where their own normals "
+                 "differ from those of the whole surface (grid point ", std::to_string(first), ", by ",
+                 base::formatReal(firstDegrees), " degrees): each part forms the directors of its shells from its "
+                 "own elements, and the boundary turns as a fold would; give the normals of the surface there "
+                 "(ShellNormal cards in the part and in the residual structure) to join them as the whole model "
+                 "does"}),
+            base::Severity::Warning));
     }
 }
 
@@ -1287,6 +1394,7 @@ SuperelementResults SuperelementSolution::run(base::MemoryBudget& budget) const
     stopOnErrors(sink, "the analysis of the superelements");
     reduceSuperelements(m_options, kernels, residual, results, budget, sink);
     checkFormulationRotations(m_options, residual, sink);
+    checkBoundaryNormals(m_options, residual, sink);
     stopOnErrors(sink, "the analysis of the residual structure");
     results.reductionSeconds = watch.lap();
     if (m_options.analysis == AnalysisKind::Statics)

@@ -247,6 +247,10 @@ struct KeptDisplacements
 {
     base::EntityId subcase = 0;
     base::BudgetedBuffer<double> values;
+    // The forces of the MPCs and rigid elements on the g set (RigidElimination::computeMpcForces), when the model has
+    // such relations and the solution made them; empty otherwise. The differential stiffness of the rigid elements
+    // reads them (assembly::PreloadState::constraintForces).
+    base::BudgetedBuffer<double> constraintForces{};
 };
 
 // The seconds spent in each stage of a static analysis (summed over the constraint sets).

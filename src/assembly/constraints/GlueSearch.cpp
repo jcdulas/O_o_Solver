@@ -191,7 +191,9 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
         best.nearestDistance = std::min(best.nearestDistance, distance);
         const double normalDistance = base::norm(point - footPoint);
         const double inPlaneDistance = base::norm(footPoint - tiedPoint);
-        if (normalDistance > tolerances.position || inPlaneDistance > tolerances.inPlane || !(distance < bestDistance))
+        // The distance between the surfaces: the shells on either side are that much thicker than their mid-surfaces.
+        const double surfaceDistance = normalDistance - face.halfThickness - tolerances.pointHalfThickness;
+        if (surfaceDistance > tolerances.position || inPlaneDistance > tolerances.inPlane || !(distance < bestDistance))
             continue;
         bestDistance = distance;
         best.face = entry->face;

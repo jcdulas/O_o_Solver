@@ -47,9 +47,9 @@ struct ShellQuad4Geometry
     base::Mat3 axes = base::Mat3::identity();  // columns x, y, z of the element frame, in basic
     base::Vec3 centre;                         // the mean of the four grid points, in basic
     std::array<Vector3<double>, 4> position{}; // x_i: the grid points in the element frame, from the centre
-    // x_i + Δ: the points whose homothety is the free dilatation of the element, its grid points. They are `position`
-    // unless the surface is offset from them along directors that differ (EdgeShearShellFamily): the rigid arms of the
-    // offset do not dilate, and a free element then keeps the homothety of its grid points.
+    // The points whose homothety is the free dilatation of the element: `position`, the reference surface, offset or
+    // not (the rigid arms of an offset carry the grid points with it). A free element with an offset then expands
+    // without stress, as the shell it describes.
     std::array<Vector3<double>, 4> dilatation{};
     // n_i: the unit directors in the element frame: the normal of the bilinear surface at each node, or the normal
     // the grid point shares with the neighbouring elements (ShellDirectors.hpp).

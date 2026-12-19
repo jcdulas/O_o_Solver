@@ -78,10 +78,10 @@ bool DerivedProperties::bind(const input::ModelSnapshot& snapshot, std::size_t r
     {
         problem = base::concatenate(
             {"the field '", column, "' of ", card, " is not a design target: the elements read ", card,
-             isLaminateCard(card) ? " through its ply stack, whose ply thicknesses (CompProp.plyThickness1, "
-                                    "CompProp.plyThickness2 ...) are the designed fields"
-                                  : " through its section properties, whose dimensions (BarShapeProp.dimension1, "
-                                    "BarShapeProp.dimension2 ...) are the designed "
+             isLaminateCard(card) ? " through its ply stack, whose ply thicknesses (plyThickness(1), "
+                                    "plyThickness(2) ... in a relation) are the designed fields"
+                                  : " through its section properties, whose dimensions (dimension(1), "
+                                    "dimension(2) ... in a relation) are the designed "
                                     "fields",
              "; design those"});
         return false;

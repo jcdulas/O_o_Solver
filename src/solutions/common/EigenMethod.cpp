@@ -91,6 +91,16 @@ EigenMethod readLanczosEigenMethod(const input::CardTable& table, std::int64_t r
     method.modeCount = countOf(integerField(table, "desiredModeCount", row));
     method.blockSize = countOf(integerField(table, "maximumSet", row));
     method.messageLevel = integerField(table, "messageLevel", row);
+    // Without desiredModeCount the method asks for the roots of its range, and an open range for the lowest root
+    // alone (eigenRequestOf): said, so that a card written for several modes does not give one without a word.
+    const bool isClosed = method.upper.has_value() && (method.lower.has_value() || analysis != AnalysisKind::Buckling);
+    if (method.modeCount == 0 && !isClosed)
+        sink.report(methodProblem(base::Severity::Information, "lowest-root-only", "LanczosEigenMethod", setId,
+                                  "desiredModeCount",
+                                  base::concatenate({"LanczosEigenMethod ", std::to_string(setId),
+                                                     " gives no desiredModeCount and no closed range of "
+                                                     "frequencies: the lowest root alone is computed; give "
+                                                     "desiredModeCount, or both bounds, for more"})));
     const std::uint8_t norm = codeField(table, "norm", row);
     if (analysis == AnalysisKind::Buckling)
     {

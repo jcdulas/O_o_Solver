@@ -58,7 +58,11 @@ The eigenvalue responses:
   mass-normalised mode (Fox and Kapoor, *Rates of change of eigenvalues and eigenvectors*, AIAA Journal 6, 1968).
 - A buckling load factor: dλ/dx = λ φᵀ(∂K/∂x + λ dK_d/dx)φ with K_d the differential stiffness of the preload and φ
   the mode normalised on the stiffness. The part of dK_d/dx that comes from the change of the preload displacements
-  is a static response of the preload subcase, solved by the direct or the adjoint method as any other.
+  is a static response of the preload subcase, solved by the direct or the adjoint method as any other. The
+  differential stiffness of the rigid elements, which turn the forces they carry from one point to another, takes the
+  forces of the solved preload: their rates with the design are not differentiated. The gradient is exact where those
+  forces do not depend on the design (a load applied at the end of a rigid element), approximate where they do (a
+  rigid element between two parts whose stiffnesses the design changes).
 - A displacement, a force, a stress or a strain of a selected mode: an adjoint solve on a bordered system of that
   mode, one factor for all the fields of the mode ([modal guide](modal-derivatives.md)).
 

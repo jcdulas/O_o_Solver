@@ -59,9 +59,8 @@ public:
     {
         return m_batch->ids()[static_cast<std::size_t>(row)];
     }
-    // Whether the mass of an offset element is on its offset (the model's ModelParams OffsetDefinition
-    // LoadRecoveryOffsets or ElemOffsetZ) rather than at its grid points (ElemOffsetsOnly, the default):
-    // input::OffsetDefinition.
+    // Whether the mass of an offset element is on its offset rather than at its grid points: under every ModelParams
+    // OffsetDefinition (input::carriesMassOnOffsets).
     [[nodiscard]] bool isMassOnOffsets() const noexcept
     {
         return input::carriesMassOnOffsets(snapshot().offsetDefinition());

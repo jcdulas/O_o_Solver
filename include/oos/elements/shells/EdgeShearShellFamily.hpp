@@ -37,8 +37,9 @@
 //   the thermal strain and curvature are subtracted, so that the forces balance the loads; the fibre stresses are
 //   those of a plate of bending material G2 (without 12I/T³); the transverse shear forces are those conjugate to
 //   the mean shear strain in the energy of the element;
-// - the differential stiffness (SOL 105): the membrane forces recovered by the element (ShellCentreRecovery, the
-//   thermal force removed) act on the in-plane gradients of u, v, w (ShellDifferential),
+// - the differential stiffness (SOL 105): the membrane forces that the reference surface carries (the resultants of
+//   the element, the thermal force removed, through the metric of its faces: N − M / R along a radius R where the
+//   directors are shared) act on the in-plane gradients of u, v, w (ShellDifferential),
 //   ∫ (Nx w,x² + 2 Nxy w,x w,y + Ny w,y²) dA and the same terms on u and v;
 // - the offset: along the director n_i of each grid point, with which the reference surface moves, as in the ShellQuad8
 //   and the ShellTria6. Along the element normal instead, the elements that meet at a grid point of a curved surface
@@ -220,6 +221,20 @@ public:
         [[nodiscard]] const ShellNodeFrames<NODES>& framesOfLoads(bool isOnOffset) const noexcept
         {
             return onGridPoints && !isOnOffset ? onGridPoints->frames : frames;
+        }
+
+        // The element on the middle surface of its section, kept when a laminate is off its reference surface (its
+        // bottomOffset): its offset is that of the reference surface plus ShellSection::middleOffset. The material is
+        // about it: the mass is formed there, and the membrane forces of a preload turn its translations, so that
+        // neither depends on where the reference surface is taken.
+        std::optional<OnGridPoints> atMiddle;
+        [[nodiscard]] const typename Shell::Geometry& middleGeometry() const noexcept
+        {
+            return atMiddle ? atMiddle->geometry : geometry;
+        }
+        [[nodiscard]] const ShellNodeFrames<NODES>& middleFrames() const noexcept
+        {
+            return atMiddle ? atMiddle->frames : frames;
         }
 
         double materialAngle = 0.0;    // the material x axis from the element x axis, radians

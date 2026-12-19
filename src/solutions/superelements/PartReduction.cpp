@@ -430,7 +430,22 @@ void PartReduction::reduceModes(const Inputs& inputs, base::MemoryBudget& budget
     m_modes = linalg::DenseMatrix(budget, static_cast<std::size_t>(m_system->interiorDofCount()), 0,
                                   "superelement fixed-interface modes");
     if (m_modalPoints.empty())
+    {
+        // Said: the frequencies of a structure whose part is reduced statically are above those of the whole model,
+        // the more so the higher the mode and the more mass the part's interior has (a plate cut in two: 2 % on its
+        // first mode, 60 % on its tenth).
+        if (m_system->interiorDofCount() > 0)
+            sink.report(partProblem(
+                m_superelementId, "superelement-static-reduction",
+                base::concatenate({partName(m_superelementId),
+                                   " has no q set: it is reduced statically (Guyan), its mass condensed on its "
+                                   "boundary without modes of its own, and the frequencies of the structure are "
+                                   "above those of the whole model; give it a q set (GeneralizedDofSet of scalar "
+                                   "points of the part) and an EigenMethodSelection in its subcase to keep its "
+                                   "fixed-interface modes (Craig-Bampton)"}),
+                base::Severity::Warning));
         return;
+    }
 
     // The method of the fixed-interface modes: the METHOD of the part's subcases, read in the part's Bulk Data.
     const input::ModelSnapshot& snapshot = m_model->snapshot();

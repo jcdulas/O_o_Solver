@@ -409,20 +409,32 @@ Resolution<HigherOrderShellData<Shape>> resolveHigherOrderShell(const ElementBat
     // ZOFFS along each node's director: n for all (ShellNodeFrames::build, the bits of a flat element), or ν_i, the
     // reference surface moving with it.
     const double offset = columns.offset[r];
+    const double middle = data.section.middleOffset();
     const bool isEveryDirectorNormal = std::all_of(data.director.begin(), data.director.end(),
                                                    [](const base::Vec3& d) { return d == ELEMENT_NORMAL; });
     if (isEveryDirectorNormal)
     {
         data.frames = ShellNodeFrames<N>::build(nodes.rows, nodes.cdFrames, data.axes, offset);
+        if (middle != 0.0)
+            data.atMiddle = typename HigherOrderShellData<Shape>::Placement{
+                data.position, ShellNodeFrames<N>::build(nodes.rows, nodes.cdFrames, data.axes, offset + middle)};
         return Result::success(std::move(data));
     }
     std::array<base::Vec3, N> offsets{};
+    std::array<base::Vec3, N> middleOffsets{};
+    std::array<base::Vec3, N> middlePosition{};
     for (std::size_t i = 0; i < N; ++i)
     {
         offsets[i] = offset * data.director[i];
+        middleOffsets[i] = (offset + middle) * data.director[i];
+        middlePosition[i] = data.position[i] + middleOffsets[i];
         data.position[i] = data.position[i] + offsets[i];
     }
     data.frames = ShellNodeFrames<N>::buildWithNodeOffsets(nodes.rows, nodes.cdFrames, data.axes, offsets);
+    if (middle != 0.0)
+        data.atMiddle = typename HigherOrderShellData<Shape>::Placement{
+            middlePosition, ShellNodeFrames<N>::buildWithNodeOffsets(nodes.rows, nodes.cdFrames, data.axes,
+                                                                      middleOffsets)};
     return Result::success(std::move(data));
 }
 
@@ -463,7 +475,7 @@ void appendHigherOrderShellMass(const ElementBatchView& view, ElementRange range
         const double added = options.addedNonStructuralMass.empty()
                                  ? 0.0
                                  : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
-        appendElementMass(block, row, data, options.formulation, added, view.isMassOnOffsets());
+        appendElementMass(block, row, data.atMiddleSurface(), options.formulation, added, view.isMassOnOffsets());
     }
 }
 
@@ -563,9 +575,10 @@ void appendHigherOrderShellDifferential(const ElementBatchView& view, ElementRan
         const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
         const MindlinShell<Shape> shell = data.shell();
         const auto q = localDisplacementsOf(data, preload);
-        appendLocalMatrix(
-            block, row, data,
-            shell.differentialStiffness(shell.ruleMembraneForces(q, temperatureOf(view, row, data, preload))));
+        const auto forces = shell.ruleMembraneForces(q, temperatureOf(view, row, data, preload));
+        // The forces of the reference surface turn the translations of the middle surface, where the material is.
+        const HigherOrderShellData<Shape> placed = data.atMiddleSurface();
+        appendLocalMatrix(block, row, placed, placed.shell().differentialStiffness(forces));
     }
 }
 
@@ -745,6 +758,9 @@ bool higherOrderShellDifferentialRate(const ElementBatchView& view, std::int64_t
         return false;
     const HigherOrderShellColumns columns(view);
     const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
+    // A laminate off its reference surface: the middle surface its forces turn moves with its plies (differenced).
+    if (data.atMiddle)
+        return false;
     const std::optional<ShellSectionRate> rate = mindlinSectionRate(data, field);
     if (!rate)
         return false;

@@ -497,10 +497,10 @@ test("an eigenvalue analysis checks its selected mass set, and a design problem 
   });
 });
 
-test("the model's ModelParams OffsetDefinition says where the mass of an offset element is", () => {
-  // A Bar2 along x offset by 0.5 along z, clamped at one end, under a gravity along x. With the mass on the offset
-  // (LoadRecoveryOffsets) the weight acts on the axis: the bar stretches, u = ρ g L² / (2 E). With the mass at the
-  // grid points (ElemOffsetsOnly, the default) the weight acts 0.5 from the axis and bends the bar too.
+test("the mass of an offset element is on its offset under every ModelParams OffsetDefinition", () => {
+  // A Bar2 along x offset by 0.5 along z, clamped at one end, under a gravity along x. The weight acts on the axis,
+  // where the mass is, whatever the definition: the bar stretches, u = ρ g L² / (2 E), and does not bend. With the
+  // mass at the grid points (ElemOffsetsOnly, before) the weight acted 0.5 from the axis and bent the bar.
   const bulk = (value) => (value ? `ModelParams;OffsetDefinition;${value}\n` : "") +
     "Node;1;;0.;0.;0.\nNode;2;;3.;0.;0.\nBar2;1;1;1;2;0.;;1.;0.;;;;0.;0.;0.5;0.;0.;0.5\n" +
     "BarProp;1;1;2.;0.1;0.1;0.05\nIsoMat;1;1000.;;0.3;1.\nSinglePointConstrList;1;123456;1\n" +
@@ -516,9 +516,8 @@ test("the model's ModelParams OffsetDefinition says where the mass of an offset 
   const onOffsets = tipOf("LoadRecoveryOffsets");
   near(onOffsets[0], 0.045);
   assert.ok(Math.abs(onOffsets[2]) < 1e-12, `deflection ${onOffsets[2]} with the mass on the offset`);
-  const atGridPoints = tipOf("ElemOffsetsOnly");
-  assert.ok(Math.abs(atGridPoints[2]) > 0.1, `deflection ${atGridPoints[2]} with the mass at the grid points`);
-  assert.deepEqual(tipOf(null), atGridPoints);
+  assert.deepEqual(tipOf("ElemOffsetsOnly"), onOffsets);
+  assert.deepEqual(tipOf(null), onOffsets);
   // A value O_o_Solver does not take is refused, not ignored.
   withModel(CASE, bulk("NoMassOffsets"), model => {
     assert.ok(model.checkSupport("statics").refusals.some(d => d.code === "unsupported-parameter"));

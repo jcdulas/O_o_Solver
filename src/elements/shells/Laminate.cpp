@@ -400,7 +400,7 @@ Resolution<Laminate> resolveLaminate(const ElementBatchView& view, const Laminat
         if (!(ply.thickness > 0.0))
             return Result::failure(elementProblem(
                 view, row, problem_code::INVALID_FIELD,
-                base::concatenate({"", type, ".plyThickness", std::to_string(ply.number)}),
+                base::concatenate({"", type, ".plyThickness(", std::to_string(ply.number), ")"}),
                 base::concatenate({"expected a positive thickness for ply ", std::to_string(ply.number), " of ", type,
                                    " ", propId, ", found ", std::to_string(ply.thickness), "; correct the property"})));
         ply.stiffness = rotateToElementFrame(ply.material.planeStress, ply.angle);

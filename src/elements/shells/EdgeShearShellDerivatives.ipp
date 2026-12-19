@@ -187,18 +187,21 @@ bool EdgeShearShellFamily<Shell>::massFieldDerivative(const ElementBatchView& vi
     if (!isShellThickness(field) && !isPlyThickness(field))
         return false;
     const Data data = resolved(view, row);
+    // A laminate off its reference surface: its middle surface, where the mass is, moves with its plies; the element's
+    // differences take that.
+    if (data.atMiddle)
+        return false;
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
         return false;
     const double added =
         options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
     const ScalarMatrix<Complex, DOFS> m = Shell::mass(
-        data.geometryOfLoads(view.isMassOnOffsets()), complexStepped(data.values.density, direction->section.density),
+        data.geometry, complexStepped(data.values.density, direction->section.density),
         Complex(data.values.nonStructuralMass + added, 0.0), steppedThickness(data.thickness, direction->thickness),
         options.formulation);
     appendMatrix(block, row, data.frames.dofs(),
-                 data.framesOfLoads(view.isMassOnOffsets())
-                     .massToDisplacementSystems(matrixOf(complexStepDerivativeOf(m)), view.isMassOnOffsets()));
+                 data.frames.massToDisplacementSystems(matrixOf(complexStepDerivativeOf(m)), view.isMassOnOffsets()));
     return true;
 }
 
@@ -213,6 +216,9 @@ bool EdgeShearShellFamily<Shell>::differentialStiffnessFieldDerivative(const Ele
     if (preload.temperatures != nullptr)
         return false;
     const Data data = resolved(view, row);
+    // A laminate off its reference surface: the middle surface its forces turn moves with its plies (differenced).
+    if (data.atMiddle)
+        return false;
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
         return false;
@@ -238,6 +244,8 @@ bool EdgeShearShellFamily<Shell>::differentialStiffnessFieldMixedDerivative(
         preload.temperatures != nullptr)
         return ElementFamily::differentialStiffnessFieldMixedDerivative(view, row, first, second, preload, block);
     const Data data = resolved(view, row);
+    if (data.atMiddle)
+        return ElementFamily::differentialStiffnessFieldMixedDerivative(view, row, first, second, preload, block);
     const auto direction = directionOf(data, first);
     if (!direction)
         return false;
@@ -336,17 +344,18 @@ bool EdgeShearShellFamily<Shell>::massFieldSecondDerivative(const ElementBatchVi
     if (!isShellThickness(field))
         return false;
     const Data data = resolved(view, row);
+    if (data.atMiddle)
+        return false;
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
         return false;
     const double added =
         options.addedNonStructuralMass.empty() ? 0.0 : options.addedNonStructuralMass[static_cast<std::size_t>(row)];
     const auto second = secondDerivativeOf(
-        Shell::mass(data.geometryOfLoads(view.isMassOnOffsets()), SecondOrderScalar(data.values.density),
+        Shell::mass(data.geometry, SecondOrderScalar(data.values.density),
                     SecondOrderScalar(data.values.nonStructuralMass + added),
                     secondOrderThickness(data.thickness, direction->thickness), options.formulation));
-    appendMatrix(block, row, data.frames.dofs(),
-                 data.framesOfLoads(view.isMassOnOffsets()).massToDisplacementSystems(second, view.isMassOnOffsets()));
+    appendMatrix(block, row, data.frames.dofs(), data.frames.massToDisplacementSystems(second, view.isMassOnOffsets()));
     return true;
 }
 

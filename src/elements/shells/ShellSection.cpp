@@ -539,6 +539,38 @@ void reportSectionWarnings(const ShellSection& section, std::int32_t& lastReport
         sink.report(std::move(warning));
         return;
     }
+    // Tsai-Wu: an interaction term F12 with F12² ≥ F11 F22 (F11 = 1 / (Xt Xc), F22 = 1 / (Yt Yc)) makes the
+    // quadratic form of the criterion indefinite, the failure surface open (S. W. Tsai and E. M. Wu, "A general theory
+    // of strength for anisotropic materials", Journal of Composite Materials 5, 1971: the stability condition
+    // F11 F22 − F12² > 0). Along the stresses it leaves open the index may be negative, and no factor of the stress
+    // reaches it: the ratio of no failure (plyStrengthRatio).
+    if (laminate.failureTheory != FailureTheory::TsaiWu)
+        return;
+    for (const LaminatePly& ply : laminate.plies)
+    {
+        const PlyAllowables& allowables = ply.material.allowables;
+        if (!ply.hasOutput || !allowables.hasStrengths)
+            continue;
+        const double f11 = 1.0 / (allowables.xt * allowables.xc);
+        const double f22 = 1.0 / (allowables.yt * allowables.yc);
+        if (allowables.f12 * allowables.f12 < f11 * f22)
+            continue;
+        base::Diagnostic warning;
+        warning.severity = base::Severity::Warning;
+        warning.code = "open-failure-envelope";
+        warning.card = "OrthoMat2D";
+        warning.id = ply.material.matId;
+        warning.field = "interactionTerm12";
+        warning.message = base::concatenate(
+            {"expected an interactionTerm12 F12 with F12² below F11·F22 = ", base::formatReal(f11 * f22),
+             " for the Tsai-Wu criterion of ply ", std::to_string(ply.number), " of ",
+             laminate.isCompPropGlobal ? "CompPropGlobal " : "CompProp ", std::to_string(laminate.propId),
+             ", found F12 = ", base::formatReal(allowables.f12),
+             ": the failure surface is open, some stresses never reach it and their failure index may be negative; "
+             "check the term (it is usually −½√(F11·F22) or smaller in magnitude)"});
+        sink.report(std::move(warning));
+        return;
+    }
 }
 
 std::vector<LaminateShearSummary> summariseLaminateShear(const SnapshotIndex& index)

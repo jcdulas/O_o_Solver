@@ -164,6 +164,7 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
             builder.table(role, deck.card_table(card, columns))
     if counts.get("ModelParams"):
         builder.offset(deck.offset_definition)
+        builder.model_parameters(deck.card_table("ModelParams", ["name"]))
     for card in deck.card_types("elements"):
         stored, computed = card_columns(card)
         columns = stored + [c for c in ("nodesRows", "propIdRow", "propType") if c in computed]

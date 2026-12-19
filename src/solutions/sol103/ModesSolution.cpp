@@ -815,9 +815,17 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
     }
     for (const auto& [subcase, displacements] : given)
     {
-        base::BudgetedBuffer<double> kept(budget, gSize, "prestress displacements");
-        std::copy(displacements.begin(), displacements.end(), kept.data());
-        results.preload.keptDisplacements.push_back({subcase, std::move(kept)});
+        KeptDisplacements kept;
+        kept.subcase = subcase;
+        kept.values = base::BudgetedBuffer<double>(budget, gSize, "prestress displacements");
+        std::copy(displacements.begin(), displacements.end(), kept.values.data());
+        if (const auto forces = m_options.givenPreloadForces.find(subcase);
+            forces != m_options.givenPreloadForces.end() && forces->second.size() == gSize)
+        {
+            kept.constraintForces = base::BudgetedBuffer<double>(budget, gSize, "prestress relation forces");
+            std::copy(forces->second.begin(), forces->second.end(), kept.constraintForces.data());
+        }
+        results.preload.keptDisplacements.push_back(std::move(kept));
     }
 
     // 2. The solves: one per constraint set and method.

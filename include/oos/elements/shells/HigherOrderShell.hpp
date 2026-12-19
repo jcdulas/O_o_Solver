@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace oos::elements
@@ -90,9 +91,9 @@ struct HigherOrderShellData
     // The nodes on the reference surface (moved by ZOFFS along their directors on a curved element), in the element
     // frame from its origin; z = 0 on a flat element.
     std::array<base::Vec3, N> position{};
-    // The nodes at their grid points: `position` without the offset. The mass and the pressure loads act there unless
-    // ModelParams OffsetDefinition puts them on the offset, and the free dilatation is their homothety (the rigid arms
-    // of the offset do not dilate).
+    // The nodes at their grid points: `position` without the offset. The pressure loads act there unless ModelParams
+    // OffsetDefinition puts them on the offset. The free dilatation is the homothety of `position`, the reference
+    // surface itself, which the rigid arms of the offset carry: a free shell with an offset expands without stress.
     std::array<base::Vec3, N> gridPosition{};
     std::array<base::Vec3, N> director{}; // unit, in the element frame; n on a flat element
     ShellSection section;                 // in the element frame
@@ -102,12 +103,32 @@ struct HigherOrderShellData
     ShellNodeFrames<N> frames;             // those of the absent nodes are not used
     double materialAngle = 0.0;
     double drillingFactor = 0.0; // c_d of the model (ShellDirectors)
+    // The element on the middle surface of its section, kept when a laminate is off its reference surface (its
+    // bottomOffset): its nodes and frames at the offset plus ShellSection::middleOffset. The mass is formed there, and
+    // the membrane forces of a preload turn its translations (as EdgeShearShellFamily::Data::atMiddle).
+    struct Placement
+    {
+        std::array<base::Vec3, N> position{};
+        ShellNodeFrames<N> frames;
+    };
+    std::optional<Placement> atMiddle;
+
+    // The element placed on the middle surface of its section (itself when that is its reference surface).
+    [[nodiscard]] HigherOrderShellData atMiddleSurface() const
+    {
+        HigherOrderShellData placed = *this;
+        if (atMiddle)
+        {
+            placed.position = atMiddle->position;
+            placed.frames = atMiddle->frames;
+            placed.atMiddle.reset();
+        }
+        return placed;
+    }
 
     [[nodiscard]] MindlinShell<Shape> shell() const
     {
-        MindlinShell<Shape> shell(position, director, section, thickness, drillingFactor);
-        shell.setDilatationPoints(gridPosition);
-        return shell;
+        return MindlinShell<Shape>(position, director, section, thickness, drillingFactor);
     }
     // The shell of the mass and of the pressure loads (`isOnOffset`: taken on the offset).
     [[nodiscard]] MindlinShell<Shape> shellOfLoads(bool isOnOffset) const

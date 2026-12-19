@@ -100,11 +100,10 @@ for (const card of SHELLS)
           eigenvalues(run("modes", [...cylinder(card, { radius, offset, laminate, extra }).records, METHOD], MODES));
         const expected = at(RADIUS + OFFSET, 0, []);
         assert.equal(expected.length, 5);
-        for (const value of ["ElemOffsetZ", "LoadRecoveryOffsets"])
+        // The mass on the offset whatever the definition (it is where the material is).
+        for (const value of ["ElemOffsetZ", "LoadRecoveryOffsets", "ElemOffsetsOnly"])
           assertSame(at(RADIUS, OFFSET, [definition(value)]), expected, 1e-7, value);
-        // The mass at the grid points, the default: 2 % more of it, moved by the translations of the grid points alone.
-        for (const [k, value] of at(RADIUS, OFFSET, []).entries())
-          assert.ok(Math.abs(Math.sqrt(value / expected[k]) - 1) < 0.06, `mode ${k + 1}: ${value} for ${expected[k]}`);
+        assertSame(at(RADIUS, OFFSET, []), expected, 1e-7, "the default");
       });
 
 for (const card of ["ShellQuad4", "ShellTria3"])
@@ -120,10 +119,10 @@ for (const card of ["ShellQuad4", "ShellTria3"])
   });
 
 for (const card of SHELLS)
-  test(`the mass of a cylinder of ${card} does not depend on its offset when it is at the grid points`, () => {
-    const massOf = (offset) => run("modes", [...cylinder(card, { radius: RADIUS, offset,
+  test(`the mass of a cylinder of ${card} with an offset is that of the cylinder there`, () => {
+    const massOf = (radius, offset) => run("modes", [...cylinder(card, { radius, offset,
       extra: ["Parameter;WeightReferenceNode;0"] }).records, METHOD], MODES).gridPointWeight.masses[0];
-    assertSame([massOf(OFFSET)], [massOf(0)], 1e-12, "mass");
+    assertSame([massOf(RADIUS, OFFSET)], [massOf(RADIUS + OFFSET, 0)], 1e-12, "mass");
   });
 
 for (const card of SHELLS)
@@ -137,10 +136,12 @@ for (const card of SHELLS)
     const table = result.nodalTables.find((t) => t.kind === "displacements");
     const free = EXPANSION * RISE;
     const at = (id) => Array.from(table.values.slice(6 * table.ids.indexOf(id), 6 * table.ids.indexOf(id) + 6));
-    // The grid point at 90 degrees, from the one held at 0.
+    // The grid point at 90 degrees, from the one held at 0: the cylinder of the offset, of radius R + d, expands by
+    // its homothety, which the rigid arms of the offset carry to the grid points.
     const last = at(ids.get(`${AROUND / 4},0`));
-    for (const [k, expected] of [-free * RADIUS, free * RADIUS, 0, 0, 0, 0].entries())
-      assert.ok(Math.abs(last[k] - expected) < 1e-7 * free * RADIUS, `component ${k + 1}: ${last[k]}, ${expected}`);
+    const radius = RADIUS + OFFSET;
+    for (const [k, expected] of [-free * radius, free * radius, 0, 0, 0, 0].entries())
+      assert.ok(Math.abs(last[k] - expected) < 1e-7 * free * radius, `component ${k + 1}: ${last[k]}, ${expected}`);
     const stresses = result.elementTables.find((t) => t.kind === "stress");
     const held = YOUNG * free; // the stress of a bar whose dilatation is held
     assert.ok(stresses.values.length > 0 && stresses.components.includes("vonMises"));

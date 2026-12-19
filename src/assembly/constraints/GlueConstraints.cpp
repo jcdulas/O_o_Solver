@@ -5,7 +5,12 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/math/Mat3.hpp"
 #include "oos/base/math/Vec3.hpp"
+#include "oos/elements/core/ElementBatchView.hpp"
 #include "oos/elements/core/MatrixKernels.hpp"
+#include "oos/elements/core/SnapshotIndex.hpp"
+#include "oos/elements/shells/ShellSection.hpp"
+#include "oos/input/tables/ConnectivityView.hpp"
+#include "oos/input/tables/ElementBatch.hpp"
 #include "oos/input/tables/PiercingFootprint.hpp"
 
 #include <algorithm>
@@ -52,6 +57,9 @@ struct GlueRecord
     base::Vec3 arm;    // from the tied point of the face to the secondary point
     // w_i: the rotation of the sheet in its plane at the tied point, ω = Σ w_i·u_i (u_i in the basic system)
     std::array<base::Vec3, MAX_GLUE_FACE_POINTS> turn{};
+    // The secondary point is a grid point of a shell of the ClassicFormulation, tied to a face that has no rotation
+    // (that of a solid): the fibre of its shell meets the face, u_s − θ_s × d = u_P, with the arm d of `arm`.
+    std::uint8_t readsOwnRotation = 0;
 };
 
 // One face of a row of contactNodePairs, keyed by its pair (sorted, then made distinct).
@@ -227,6 +235,97 @@ base::BudgetedBuffer<std::int32_t> shellElementIds(const input::ModelSnapshot& s
                 ids[filled++] = id;
     std::sort(ids.data(), ids.data() + filled);
     return ids;
+}
+
+// Half the thickness of the shells of the model (PIERCED_SHELL_CARDS), by element and by grid point: a shell's surface
+// is that far from the reference surface its grid points describe, and two sheets laid on one another touch with their
+// mid-surfaces the sum of their half thicknesses apart (the distance the contact search of the model measures).
+struct ShellHalfThicknesses
+{
+    std::vector<std::pair<std::int32_t, double>> byElement; // sorted by element ID; bounded by the shells
+    std::vector<double> byGridRow;                          // the largest of the shells at each grid point
+    double largestByGrid = 0.0;
+
+    [[nodiscard]] double ofElement(std::int32_t elementId) const
+    {
+        const auto found = std::lower_bound(byElement.begin(), byElement.end(), elementId,
+                                            [](const auto& entry, std::int32_t id) { return entry.first < id; });
+        return found != byElement.end() && found->first == elementId ? found->second : 0.0;
+    }
+};
+
+// The thickness of a shell: the mean of its corners (a corner as given, a fraction of T under TFLAG 1, T when blank)
+// where its card gives them, else T; nothing for a shell whose section the element itself refuses (it reports why).
+ShellHalfThicknesses shellHalfThicknessesOf(const input::ModelSnapshot& snapshot, std::size_t gridCount,
+                                            base::MemoryBudget& budget)
+{
+    ShellHalfThicknesses result;
+    result.byGridRow.assign(gridCount, 0.0);
+    const elements::SnapshotIndex index(snapshot, budget);
+    for (const std::string_view card : input::PIERCED_SHELL_CARDS)
+    {
+        const input::ElementBatch* batch = snapshot.findElementBatch(card);
+        if (batch == nullptr)
+            continue;
+        const elements::ElementBatchView view(*batch, index);
+        const elements::ShellSectionColumns columns(view);
+        const base::ContractReader& reader = view.columns();
+        const bool hasCorners = reader.hasColumn("cornerThickness") && reader.hasColumn("thicknessFlag");
+        const std::span<const std::int32_t> flags =
+            hasCorners ? reader.values<std::int32_t>("thicknessFlag") : std::span<const std::int32_t>();
+        const base::FixedListView<double> corners =
+            hasCorners ? reader.fixedLists<double>("cornerThickness") : base::FixedListView<double>();
+        const std::span<const std::int32_t> ids = batch->ids();
+        const bool hasNodeRows = batch->hasNodeRows();
+        const input::ConnectivityView nodeRows = hasNodeRows ? batch->nodeRows() : input::ConnectivityView();
+        for (std::int64_t row = 0; row < batch->rowCount(); ++row)
+        {
+            const elements::Resolution<elements::ShellSection> section =
+                elements::resolveShellSection(view, columns, row);
+            if (!section || !section.required().hasThickness)
+                continue;
+            const double nominal = section.required().thickness;
+            double thickness = nominal;
+            if (hasCorners && section.required().laminate == nullptr)
+            {
+                const std::int32_t flag = flags[static_cast<std::size_t>(row)];
+                double sum = 0.0;
+                std::size_t count = 0;
+                for (const double corner : corners[row])
+                {
+                    sum += corner < 0.0 ? nominal : (flag == 1 ? corner * nominal : corner);
+                    ++count;
+                }
+                if (count > 0)
+                    thickness = sum / static_cast<double>(count);
+            }
+            if (!(thickness > 0.0))
+                continue;
+            const double half = 0.5 * thickness;
+            result.byElement.emplace_back(ids[static_cast<std::size_t>(row)], half);
+            if (!hasNodeRows)
+                continue;
+            for (const std::int32_t gridRow : nodeRows[row])
+                if (gridRow >= 0 && static_cast<std::size_t>(gridRow) < gridCount)
+                {
+                    double& atGrid = result.byGridRow[static_cast<std::size_t>(gridRow)];
+                    atGrid = std::max(atGrid, half);
+                    result.largestByGrid = std::max(result.largestByGrid, atGrid);
+                }
+        }
+    }
+    std::sort(result.byElement.begin(), result.byElement.end());
+    return result;
+}
+
+// How far from a face a point may be and still be tied: the tolerances, and the half thicknesses of the shells on
+// either side, the largest of the faces and that of the points.
+double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tolerances)
+{
+    double faceHalfThickness = 0.0;
+    for (const GlueFace& face : faces)
+        faceHalfThickness = std::max(faceHalfThickness, face.halfThickness);
+    return tolerances.position + tolerances.inPlane + faceHalfThickness + tolerances.pointHalfThickness;
 }
 
 // Fills what a record reads of a shell face at its tied point (GlueRecord): the normal n = x_,ξ × x_,η, the arm to
@@ -440,13 +539,13 @@ void reportPair(const GluedPairReport& report, const PairTally& tally, base::Ent
 // "the edges and faces of such a formulation"): appended to `dependents`, `offsets` and `terms`. Counts them in the
 // report of the pair and marks in `turnsWithFace` the grid points at the ends of the edges tied by their rotation.
 void tieBoundaries(GluedPairReport& report, std::span<const elements::FormulationModel::BoundaryTrace* const> traces,
-                   std::span<const GlueFace> faces, const DofMap& dofMap, const GlueContext& context,
-                   std::span<const std::uint8_t> states, base::MemoryBudget& budget,
+                   std::span<const GlueFace> faces, double pointHalfThickness, const DofMap& dofMap,
+                   const GlueContext& context, std::span<const std::uint8_t> states, base::MemoryBudget& budget,
                    std::vector<base::DofIndex>& dependents, std::vector<std::int64_t>& offsets,
                    std::vector<ConstraintTerm>& terms, std::span<std::uint8_t> turnsWithFace)
 {
-    const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance};
-    const GlueSearch search(faces, tolerances.position + tolerances.inPlane, budget);
+    const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, pointHalfThickness};
+    const GlueSearch search(faces, searchRadiusOf(faces, tolerances), budget);
     // A row is summed over the g set: the sums, and the DOFs it reaches.
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     base::BudgetedBuffer<double> sums(budget, gSize, "glue: row of a glued edge");
@@ -621,12 +720,33 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
     // is marked: a point tied to it follows the rotation of the shell (an element of a formulation with entities
     // gives its own motion, FormulationModel::facePointMotion).
     const base::BudgetedBuffer<std::int32_t> shellIds = shellElementIds(snapshot, budget);
+    const ShellHalfThicknesses halves =
+        shellHalfThicknessesOf(snapshot, static_cast<std::size_t>(dofMap.gridCount()), budget);
     const auto isClassicShell = [&](std::int32_t elementId)
     {
         return context.formulation == nullptr && elementId != 0 &&
                std::binary_search(shellIds.data(), shellIds.data() + shellIds.size(), elementId);
     };
     base::BudgetedBuffer<std::uint8_t> faceIsShell(budget, faceKeyCount, "glue: primary faces");
+    // The grid points of the shells of the ClassicFormulation: a secondary point of theirs tied to a face without
+    // rotation follows the fibre of its own shell to the face.
+    const auto gridCountOfModel = static_cast<std::size_t>(dofMap.gridCount());
+    base::BudgetedBuffer<std::uint8_t> gridOfShell(budget, gridCountOfModel, "glue: grid points of the shells");
+    for (std::size_t g = 0; g < gridCountOfModel; ++g)
+        gridOfShell[g] = 0;
+    if (context.formulation == nullptr)
+        for (const std::string_view card : input::PIERCED_SHELL_CARDS)
+        {
+            const input::ElementBatch* batch = snapshot.findElementBatch(card);
+            if (batch != nullptr && batch->hasNodeRows())
+            {
+                const input::ConnectivityView rows = batch->nodeRows();
+                for (std::int64_t row = 0; row < rows.size(); ++row)
+                    for (const std::int32_t gridRow : rows[row])
+                        if (gridRow >= 0 && static_cast<std::size_t>(gridRow) < gridCountOfModel)
+                            gridOfShell[static_cast<std::size_t>(gridRow)] = 1;
+            }
+        }
     base::BudgetedBuffer<GlueFace> faces(budget, faceKeyCount, "glue: primary faces");
     std::vector<std::size_t> faceBegin(m_pairs.size() + 1, 0); // bounded by the pairs of one contact table
     std::size_t faceCount = 0;
@@ -642,7 +762,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             continue;
         }
         faceIsShell[faceCount] = isClassicShell(key.elementId) ? 1 : 0;
-        faces[faceCount++] = std::get<GlueFace>(face);
+        faces[faceCount] = std::get<GlueFace>(face);
+        faces[faceCount++].halfThickness = halves.ofElement(key.elementId);
         faceBegin[static_cast<std::size_t>(key.pairIndex) + 1] = faceCount;
     }
     for (std::size_t p = 1; p <= m_pairs.size(); ++p)
@@ -706,8 +827,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         report.positionTolerance = report.pair.errorTolerance && *report.pair.errorTolerance > 0.0
                                        ? *report.pair.errorTolerance
                                        : report.inPlaneTolerance;
-        const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance};
-        const GlueSearch search(pairFaces, tolerances.position + tolerances.inPlane, budget);
+        GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, halves.largestByGrid};
+        const GlueSearch search(pairFaces, searchRadiusOf(pairFaces, tolerances), budget);
         // The grid points of the primary faces, sorted: a candidate among them is shared by the bodies.
         std::size_t primaryGridCount = 0;
         for (const GlueFace& face : pairFaces)
@@ -735,6 +856,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (isPrimaryGrid(nodeId))
                 continue; // the bodies share the point: nothing to tie
             const base::Vec3 position = dofMap.positionInBasic(*pointRow);
+            tolerances.pointHalfThickness = halves.byGridRow[static_cast<std::size_t>(*pointRow)];
             const GlueProjection projection = search.project(position, tolerances);
             if (projection.face < 0)
             {
@@ -769,9 +891,25 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                      return motion && motion->point.has_value();
                  }());
             const double gap = base::norm(position - face.pointAt(projection.coordinates));
+            // A grid point of a shell tied to a face without rotation (a solid): the material point of its shell that
+            // lies on the face is the one tied, u_s − θ_s × d = u_P, when its rotations are its own (none of them a
+            // dependent DOF). A shell glued on a solid by the grid points of its reference surface, half its thickness
+            // from the face, then keeps the lever arm of that half thickness.
+            if (!followsRotation && gap > 0.0 && gridOfShell[static_cast<std::size_t>(*pointRow)] != 0)
+            {
+                bool ownsRotations = true;
+                for (int component = TRANSLATIONS + 1; component <= COMPONENTS; ++component)
+                    if (states[static_cast<std::size_t>(dofMap.gridDof(*pointRow, component))] == DEPENDENT)
+                        ownsRotations = false;
+                if (ownsRotations)
+                {
+                    candidate.readsOwnRotation = 1;
+                    candidate.arm = position - face.pointAt(projection.coordinates);
+                }
+            }
             if (gap > GLUE_GAP_TOLERANCE * report.typicalElementSize)
             {
-                if (followsRotation)
+                if (followsRotation || candidate.readsOwnRotation != 0)
                     ++tally.gapFollowedCount;
                 else if (gap > tally.largestGap)
                 {
@@ -883,8 +1021,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (tracesOf[p].empty())
                 continue;
             const std::span<const GlueFace> pairFaces(faces.data() + faceBegin[p], faceBegin[p + 1] - faceBegin[p]);
-            tieBoundaries(m_pairs[p], tracesOf[p], pairFaces, dofMap, context, states.span(), budget,
-                          boundaryDependents, boundaryOffsets, boundaryTerms, turnsWithFace.span());
+            tieBoundaries(m_pairs[p], tracesOf[p], pairFaces, halves.largestByGrid, dofMap, context, states.span(),
+                          budget, boundaryDependents, boundaryOffsets, boundaryTerms, turnsWithFace.span());
         }
         // the tied grid points whose rotation the edges carry
         for (std::size_t r = 0; r < recordCount; ++r)
@@ -921,7 +1059,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
     // 3. The rows, by record then component (GlueConstraints.hpp, "the tie"). With (u_P, θ_P) the motion of the face
     //    at the tied point over the DOFs it reads, in the basic system, and d the arm to the secondary point,
     //        u_s = R_sᵀ·(u_P + θ_P × d),   θ_s = R_sᵀ·θ_P;
-    //    a face without rotation gives u_s = R_sᵀ·u_P. The coefficients are computed twice (to size the buffers
+    //    a face without rotation gives u_s = R_sᵀ·u_P, or u_s = R_sᵀ·u_P + R_sᵀ·(R_s·θ_s) × d for a grid point of a
+    //    shell, which follows the fibre of its own shell. The coefficients are computed twice (to size the buffers
     //    exactly, then to write them): cheap against the memory of an upper bound.
     const auto faceMotionOf = [&](const GlueRecord& record) -> std::optional<elements::FormulationModel::PointMotion>
     {
@@ -1005,6 +1144,15 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                 if (record.readsShell != 0 && rotationTransfer(c, k) != 0.0)
                     visit(dofMap.gridDof(faceRow, static_cast<int>(k) + 4), rotationTransfer(c, k));
             }
+        }
+        // The fibre of the secondary point's own shell: θ_s × d = −[d]×·R_s·θ_s on its translations.
+        if (record.readsOwnRotation != 0 && !isRotation)
+        {
+            const base::Mat3 ownTransfer = toPoint * ((-1.0) * elements::crossProductMatrix(record.arm)) *
+                                           dofMap.cdToBasic(record.pointRow);
+            for (std::size_t k = 0; k < 3; ++k)
+                if (ownTransfer(c, k) != 0.0)
+                    visit(dofMap.gridDof(record.pointRow, static_cast<int>(k) + 4), ownTransfer(c, k));
         }
     };
     const auto isTied = [](const GlueRecord& record, int component)

@@ -181,6 +181,11 @@ Parsed equations can be supplied through the two equation table packages. The [A
 declaration types.
 
 Model refuses design declarations that its export cannot represent, rather than silently dropping them.
+
+The bounds of a relation (`minValue` and `maxValue` of `DesignPropRelationLinear`, `DesignPropRelationEquation` and
+their material and connection forms) are constraints of the approximate problems of the native optimiser, which keeps
+its points within them. They do not clip the value of the field: `problem.evaluate(x)` at a point where a relation
+gives a value outside its bounds analyses the structure with that value, and its gradient is that of the relation.
 Model and declaration changes require a new problem. A problem can evaluate many points, and several evaluations may
 coexist. An evaluation retains its problem even if the JavaScript problem handle has been deleted.
 

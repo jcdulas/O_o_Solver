@@ -789,13 +789,27 @@ ShellTria3::PreloadForces<T> ShellTria3::preloadForces(const Geometry& geometry,
     // The fibres enter the stresses only.
     const CentreRecoveryOperator<T, DOFS> centre =
         recovery(geometry, constitutive, thickness, std::array<T, 2>{}, thermal);
-    PreloadForces<T> forces{};
+    // The resultants of the centre, each conjugate to its strain: the recovery gives the moments with the opposite
+    // sign.
+    std::array<T, 6> resultants{};
     for (std::size_t i = 0; i < 3; ++i)
     {
-        forces[0][i] = centre(centre_row::MEMBRANE_FORCE + i, DOFS);
+        T force = centre(centre_row::MEMBRANE_FORCE + i, DOFS);
+        T moment = centre(centre_row::MOMENT + i, DOFS);
         for (std::size_t k = 0; k < DOFS; ++k)
-            forces[0][i] += centre(centre_row::MEMBRANE_FORCE + i, k) * d[k];
+        {
+            force += centre(centre_row::MEMBRANE_FORCE + i, k) * d[k];
+            moment += centre(centre_row::MOMENT + i, k) * d[k];
+        }
+        resultants[i] = force;
+        resultants[3 + i] = -moment;
     }
+    // The force that the translations of the reference surface carry (section 12 of the quadrilateral document): N
+    // itself on a flat element, N − M / R along a surface of radius R whose directors are shared.
+    const Shape shape = shapeAt(CENTROID, CENTROID);
+    PreloadForces<T> forces{};
+    forces[0] = director_shell::carriedMembraneForceAt(geometry.position, geometry.normal, thickness, shape,
+                                                       frameAt(geometry, shape), resultants);
     return forces;
 }
 

@@ -202,7 +202,6 @@ std::string EdgeShearShellFamily<Shell>::moveToOffset(Data& data, const ShellCor
     for (std::size_t i = 0; i < NODES; ++i)
     {
         built.geometry.normal[i] = inElement(director[i]);
-        built.geometry.dilatation[i] = inElement(corners.positions[i] + (-1.0) * built.geometry.centre);
         arm[i] = toElement * (offset * director[i]);
     }
     data.onGridPoints = typename Data::OnGridPoints{
@@ -244,9 +243,25 @@ Resolution<typename EdgeShearShellFamily<Shell>::Data> EdgeShearShellFamily<Shel
     data.section = *section.value;
     if (std::optional<std::string> problem = offsetSectionProblem(data.section, columns.offset[r]))
         return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(*problem)));
+    if (const double middle = data.section.middleOffset(); middle != 0.0)
+    {
+        Data onMiddle = data;
+        if (std::string problem = moveToOffset(onMiddle, *corners.value, columns.offset[r] + middle); !problem.empty())
+            return Result::failure(
+                elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(problem)));
+        data.atMiddle = typename Data::OnGridPoints{onMiddle.geometry, onMiddle.frames};
+    }
     if (std::string problem = moveToOffset(data, *corners.value, columns.offset[r]); !problem.empty())
         return Result::failure(elementProblem(view, row, problem_code::INVALID_FIELD, "offset", std::move(problem)));
     data.gridIds = corners.value->ids;
+    // A free rise dilates the material, which is about the middle of the section: the homothety of the surface at
+    // its middle (the laminate off its reference surface by its bottomOffset), carried by the normals. With that of
+    // the reference surface, a curved laminate offset by e of its radius R took a strain e/R times the dilatation,
+    // which a ply across its fibres multiplies: 29 % of the radial expansion of a ring of fibres around it, e/R = 1 %.
+    if (const double middle = data.section.middleOffset(); middle != 0.0)
+        for (std::size_t i = 0; i < NODES; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                data.geometry.dilatation[i][k] = data.geometry.position[i][k] + middle * data.geometry.normal[i][k];
     Resolution<std::array<double, NODES>> thickness = resolveCornerThicknesses<NODES>(
         view, row, data.section, columns.thicknessFlag[r], columns.cornerThickness[row]);
     if (!thickness)
@@ -363,8 +378,7 @@ bool EdgeShearShellFamily<Shell>::computeStabilisationEnergies(const ElementBatc
 }
 
 // The kernel's translational mass, ρ t + NSM per unit area (the ShellProp's NSM and the NSM cards' share; ρ of MID1, of
-// MID2 without MID1, ShellSection), through the offset only under ModelParams OffsetDefinition LoadRecoveryOffsets or
-// ElemOffsetZ.
+// MID2 without MID1, ShellSection), on the middle surface of the section, through its offset from the grid points.
 template <typename Shell>
 void EdgeShearShellFamily<Shell>::computeMass(const ElementBatchView& view, ElementRange range,
                                               const MassOptions& options, ElementMatrixBlock& block) const
@@ -375,12 +389,12 @@ void EdgeShearShellFamily<Shell>::computeMass(const ElementBatchView& view, Elem
         const Data data = resolve(view, columns, row).required();
         const std::span<const double> addedMass = options.addedNonStructuralMass;
         const double added = addedMass.empty() ? 0.0 : addedMass[static_cast<std::size_t>(row)];
-        const ScalarMatrix<double, DOFS> m =
-            Shell::mass(data.geometryOfLoads(view.isMassOnOffsets()), data.values.density,
-                        data.values.nonStructuralMass + added, data.thickness, options.formulation);
+        const ScalarMatrix<double, DOFS> m = Shell::mass(data.middleGeometry(), data.values.density,
+                                                         data.values.nonStructuralMass + added, data.thickness,
+                                                         options.formulation);
         appendMatrix(block, row, data.frames.dofs(),
-                     data.framesOfLoads(view.isMassOnOffsets())
-                         .massMatrixToDisplacementSystems(edge_shear_detail::matrixOf(m), view.isMassOnOffsets()));
+                     data.middleFrames().massMatrixToDisplacementSystems(edge_shear_detail::matrixOf(m),
+                                                                         view.isMassOnOffsets()));
     }
 }
 
@@ -488,8 +502,11 @@ void EdgeShearShellFamily<Shell>::computeDifferentialStiffness(const ElementBatc
         const auto forces = Shell::preloadForces(data.geometry, data.constitutive, data.thickness,
                                                  edge_shear_detail::loadedThermalStrainOf(data, temperature),
                                                  data.frames.localDisplacements(preload));
+        // The forces of the reference surface turn the translations of the middle surface, where the material is:
+        // a laminate whose reference surface is a skin buckles as the same laminate centred on its grid points.
         appendMatrix(block, row, data.frames.dofs(),
-                     data.frames.toDisplacementSystems(Shell::differentialStiffness(data.geometry, forces)));
+                     data.middleFrames().toDisplacementSystems(
+                         Shell::differentialStiffness(data.middleGeometry(), forces)));
     }
 }
 

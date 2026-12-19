@@ -58,6 +58,9 @@ struct ModesOptions
     // in place of another static solution; not read when the g set of the modes is another one (the interior fields of
     // the solids of an element formulation). On the condensed path they hold every unit. Not owned.
     std::map<base::EntityId, std::span<const double>> givenPreloads;
+    // The forces of the MPCs and rigid elements of those subcases on the same g set, when the caller kept them: the
+    // differential stiffness of the rigid elements reads them. Not owned.
+    std::map<base::EntityId, std::span<const double>> givenPreloadForces;
     // The memory the result tables may take; nothing: half of the memory budget left when the recovery starts.
     std::optional<std::uint64_t> outputLimitBytes;
     // Fields read by design responses, added to the Case Control outputs.

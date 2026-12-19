@@ -20,6 +20,19 @@ namespace oos::assembly
 // K + σ·K_d). The element types without differential stiffness (ElementFamily::isDifferentiallyInert: springs, bushes,
 // gaps, fasteners) add nothing. The order of the sums is that of StiffnessAssembler, whatever the number of threads.
 //
+// The rigid elements. A rigid element whose six components of one point are independent (a RigidBodyStar, a
+// RigidBodyMulti, a RigidBar or RigidBarFromA of that kind) moves its points with that point as a rigid body, to the
+// second order u_p = u_a + θ × r_p + ½ θ × (θ × r_p), r_p = x_p − x_a and θ the rotation of the point a. The forces f_p
+// that the rest of the model applies to it at its dependent points (the opposite of the forces of the relation on
+// them, −q_mpc of the preload: PreloadState::constraintForces) then have the potential −Σ f_p · u_p, whose second
+// variation is the differential stiffness on the rotation of a,
+//     K_θθ = Σ_p [ (f_p · r_p) I − ½ (f_p r_pᵀ + r_p f_pᵀ) ]
+// (J. H. Argyris, "An excursion into large rotations", Computer Methods in Applied Mechanics and Engineering 32, 1982:
+// the second-order term of a finite rotation). A force carried along a rigid arm of length c in compression gives
+// −P c: a column loaded through a rigid extension of length c buckles under k L tan(k L) = L / c, where without the
+// term it buckled as the column alone. The other rigid elements (RigidRod, RigidInterpolation, the rigid plates) add
+// nothing.
+//
 // SOL 105 solves (K + λ·K_d)·φ = 0 with K_d of the preload at scale 1. A constant preload is added to the stiffness
 // itself, K + K_d, in both eigenvalue analyses.
 //

@@ -22,7 +22,9 @@ namespace oos::elements
 // a preload that bends the structure in the plane of an element varies across it, and the value of the centre alone
 // would miss it. Simplifications of this project: the bending moments and the transverse shear forces of the
 // preload give no differential stiffness, and the rotations take none (no t³/12 term): a differential stiffness formed
-// from the membrane forces only, the usual one of thin plates.
+// from the membrane forces only, the usual one of thin plates. The membrane forces are those the reference surface
+// carries: on a ShellQuad4 or a ShellTria3 whose directors are shared on a curved surface, N − M / R along a radius R
+// (DirectorShellKinematics.hpp, carriedMembraneForceAt).
 //
 // Adds the contribution of one integration point to `k`, the matrix over `STRIDE` DOFs per node whose first three are
 // the translations (u, v, w) of the element frame: `dX`, `dY` the physical derivatives of the shape functions there,

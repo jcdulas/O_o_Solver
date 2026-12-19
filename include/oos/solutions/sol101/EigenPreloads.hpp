@@ -59,11 +59,12 @@ public:
     [[nodiscard]] assembly::PreloadState state() const noexcept
     {
         return {m_displacements, m_strains ? &m_strains->temperatures() : nullptr, m_loads.pressures(),
-                m_loads.centrifugal()};
+                m_loads.centrifugal(), m_constraintForces};
     }
 
 private:
     std::span<const double> m_displacements;
+    std::span<const double> m_constraintForces; // of the rigid elements and MPCs, when the solution made them
     std::unique_ptr<assembly::TemperatureField> m_strains;
     FollowerLoads m_loads;
 };

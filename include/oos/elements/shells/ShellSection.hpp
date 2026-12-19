@@ -102,6 +102,15 @@ struct ShellSection
         0.0; // the angle from the x axis of the section's frame to the material axis (0: material frame)
 
     [[nodiscard]] bool isLaminate() const noexcept { return laminate != nullptr; }
+    // The distance from the reference surface to the middle of the section, along the normal: that of the stack of a
+    // laminate whose bottomOffset puts it off its reference surface (its bottom plus half its thickness), 0 for a
+    // laminate centred on it and for a ShellProp. The material of the shell is about that surface.
+    [[nodiscard]] double middleOffset() const noexcept
+    {
+        if (laminate == nullptr || laminate->plies.empty())
+            return 0.0;
+        return 0.5 * (laminate->plies.front().zBottom + laminate->plies.back().zTop);
+    }
     // D = (12I/T³)·t³/12·G2 at a thickness t.
     [[nodiscard]] base::Mat3 bendingStiffness(double t) const
     {

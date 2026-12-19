@@ -61,6 +61,11 @@ struct PreloadState
     const FollowerPressures* pressures = nullptr;
     // The rotation of the subcase, or null: none, or centrifugal forces that do not change with the displacements.
     const CentrifugalField* centrifugal = nullptr;
+    // The forces that the MPCs and the rigid elements apply to the grid points under the preload, one value per g-set
+    // DOF (RigidElimination::computeMpcForces), or empty: none known. A rigid element that carries a force from one of
+    // its points to another turns it as it turns (DifferentialStiffnessAssembler, "the rigid elements"); without these
+    // forces its differential stiffness is left out.
+    std::span<const double> constraintForces{};
 
     [[nodiscard]] bool isEmpty() const noexcept { return displacements.empty(); }
     // The state as the element families read it. Throws std::invalid_argument when the displacements are not of the

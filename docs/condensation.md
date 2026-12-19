@@ -241,7 +241,10 @@ an element of a designed property or material, or a grid point a shape variable 
 - `"automatic"` (the solver chooses the path, by the size of the model and of its factor) and `"recommended"` keep
   the driven units full: a design point then changes no condensed unit;
 - `"all"` or a list condense what they say: a driven unit given to the condensed path is condensed again at each
-  design point.
+  design point. Condensed on its first fixed-interface modes (normal modes, or buckling with a `mode_count`), its
+  modes are taken as fixed by the gradients, which are then not the rates of the eigenvalues of the reduced model: up
+  to 14 % on a shape variable of a plate with 6 modes a unit, 3e-4 with 30. A point says so
+  (`driven-unit-truncated`); a static condensation of the driven units, or keeping them full, has exact gradients.
 
 Measured on three plates of 4 × 4 `ShellQuad4` joined by springs, the thickness of the middle one designed: the
 static displacements and their gradients are those of the full path to round-off (a relative difference of 2e-11),

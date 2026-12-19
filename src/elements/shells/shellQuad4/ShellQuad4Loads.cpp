@@ -261,7 +261,10 @@ ShellQuad4::PreloadForces<T> ShellQuad4::preloadForces(const Geometry& geometry,
             for (std::size_t q = 0; q < ENHANCED_PER_PART; ++q)
                 strains[p][r] += point.enhanced(r % 3, q) * parameters((r < 3 ? 0 : ENHANCED_PER_PART) + q, 0);
         const std::array<T, 6> resultants = productOf(planeMatrixOf(point.section), strains[p]);
-        forces[p] = {resultants[0], resultants[1], resultants[2]};
+        // The force that the translations of the reference surface carry (document section 12): N itself on a flat
+        // element, N − M / R along a surface of radius R whose directors are shared.
+        forces[p] = director_shell::carriedMembraneForceAt(geometry.position, geometry.normal, thickness,
+                                                           shapeAt(point.xi, point.eta), point.frame, resultants);
     }
     return forces;
 }
@@ -279,8 +282,8 @@ template ShellQuad4::PreloadForces<SecondOrderScalar> ShellQuad4::preloadForces(
     const Geometry&, const PlateConstitutive<SecondOrderScalar>&, const std::array<SecondOrderScalar, NODES>&,
     const PlateThermalStrain&, const std::array<double, DOFS>&);
 
-// Document section 12: the differential stiffness of the membrane forces (N11, N22, N12) of the 2 × 2 points
-// (ShellDifferential), with the local gradients of the translations of the reference surface there,
+// Document section 12: the differential stiffness of the membrane forces carried by the reference surface at the
+// 2 × 2 points (preloadForces, ShellDifferential), with the local gradients of its translations there,
 //   K_σ = Σ j (N11 G1ᵀ G1 + N22 G2ᵀ G2 + N12 (G1ᵀ G2 + G2ᵀ G1)).
 // The gradient along local axis a is Σ_k (e_a · g^k) ∂N/∂ξ_k, g^k the contravariant vectors of (g1, g2, the director):
 // only the direction of the director enters, taken as Σ N_i n_i (the corner thicknesses being equal).
