@@ -5,6 +5,7 @@
 #include "oos/elements/mixedHybrid/core/DualScalar.hpp"
 #include "oos/elements/mixedHybrid/core/Quadrature.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
+#include "oos/elements/mixedHybrid/shell/ShellElementStresses.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellNonlinear.hpp"
 
 #include <algorithm>
@@ -358,10 +359,25 @@ std::optional<CondensedInterior> condenseInterior(const Matrix& stiffness, const
 
 Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                  const ShellElementMatrices& matrices, std::span<const double> x,
-                                 const Vector* momentTerm, const Vector* membraneTerm)
+                                 const Vector* momentTerm, const Vector* membraneTerm,
+                                 const TemperaturesAt& temperatures)
 {
     const NonlinearPreparation preparation = prepareNonlinear(re, def);
-    return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true).tangent;
+    // the distance from the surface of the grid points to the middle of the material at each point
+    MiddlePrestress middle;
+    middle.distances.reserve(re.points.size());
+    bool isOff = false;
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+    {
+        const SectionPoint section = def.section->at(re.points[q][0], re.points[q][1], preparation.geometries[q].e);
+        const double z = def.offset + section.middle;
+        middle.distances.push_back(z);
+        isOff = isOff || z != 0.0;
+    }
+    if (!isOff)
+        return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true).tangent;
+    middle.forces = membraneForces(re, def, matrices, x, momentTerm, temperatures);
+    return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true, &middle).tangent;
 }
 
 } // namespace oos::elements::mixedHybrid

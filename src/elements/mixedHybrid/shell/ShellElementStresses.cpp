@@ -72,7 +72,7 @@ std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellEle
     Voigt3 e = shelldetail::times3(rv, rc);
     if (temperatures[0] != 0.0 || temperatures[1] != 0.0)
     {
-        const Voigt3 e0 = freeStrains(sp, g.curvature(), temperatures).first;
+        const Voigt3 e0 = freeStrains(sp, temperatures).first;
         for (std::size_t i = 0; i < 3; ++i)
             e[i] -= e0[i];
     }
@@ -115,7 +115,7 @@ std::vector<Voigt3> membraneForces(const ShellReferenceElement& re, const ShellE
         const std::array<double, 2> t = temperatures ? temperatures(g) : std::array<double, 2>{0.0, 0.0};
         if (t[0] != 0.0 || t[1] != 0.0)
         {
-            const Voigt3 e0 = freeStrains(sp, g.curvature(), t).first;
+            const Voigt3 e0 = freeStrains(sp, t).first;
             for (std::size_t i = 0; i < 3; ++i)
                 e[i] -= e0[i];
         }

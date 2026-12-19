@@ -537,7 +537,10 @@ CHECK_CASE("shellpart: renumbering the grids leaves the results unchanged")
             scale = std::max(scale, std::fabs(u1[6 * first[g] + c]));
             error = std::max(error, std::fabs(u1[6 * first[g] + c] - u2[6 * second[g] + c]));
         }
-    runner.expect(error <= 1e-10 * scale, "grid displacements and rotations, error " + sci(error / scale));
+    // On a curved surface the law of the section couples membrane and bending at the order D / R (docs/mixed-hybrid-
+    // formulation-spec.md, section 3.7), whose round-off the frames of the elements move: 1.1e-10 measured (1.4e-11
+    // with the law of the plate).
+    runner.expect(error <= 3e-10 * scale, "grid displacements and rotations, error " + sci(error / scale));
     double resultantScale = 0.0;
     double resultantError = 0.0;
     for (std::size_t ie = 0; ie < r1.size(); ++ie)
@@ -546,7 +549,7 @@ CHECK_CASE("shellpart: renumbering the grids leaves the results unchanged")
             resultantScale = std::max(resultantScale, std::fabs(r1[ie][c]));
             resultantError = std::max(resultantError, std::fabs(r1[ie][c] - r2[ie][c]));
         }
-    runner.expect(resultantError <= 1e-10 * resultantScale,
+    runner.expect(resultantError <= 3e-10 * resultantScale,
                   "resultants, error " + sci(resultantError / resultantScale));
 }
 
@@ -849,21 +852,24 @@ CHECK_CASE("shellpart: reference numbers, plate")
     runner.expect(relativeDifference(u[6 * 8 + 4], 1.00000000000382162e-2) < 1e-9, "turned: u[8][4]");
 }
 
+// The cylinder panel: the numbers of the reference implementation until the section law of a curved surface
+// (docs/mixed-hybrid-formulation-spec.md, section 3.7), which moves them by 3e-6 to 1.2e-4 of the largest component
+// on this isotropic panel (its terms of order t / R); this implementation's since.
 CHECK_CASE("shellpart: reference numbers, cylinder panel")
 {
     // u[8][0 … 5] per case: forces, pressure, inertia; quadrilaterals then triangles
-    const double expected[2][3][6] = {{{-7.34878099716084436e-5, -8.08233457780759587e-4, -4.53262227829771824e-3,
-                                        -8.93561118887640539e-3, 3.55562153421785975e-3, -6.91981459344580534e-4},
-                                       {8.54049459078067778e-5, 3.28476804646046045e-5, 2.64092469133071469e-3,
-                                        4.61838584905001608e-4, -1.64482270143568362e-3, 4.49858380126390287e-6},
-                                       {-4.64914657368202368e-5, -1.65742977235159534e-5, -1.43302037911922290e-3,
-                                        -2.32457331780120319e-4, 8.95231903221537298e-4, -2.45731207478724950e-6}},
-                                      {{-7.33596638936229921e-5, -8.06579129491937765e-4, -4.52246791588128017e-3,
-                                        -8.88054893249031786e-3, 3.56261010625933024e-3, -6.94729169355397377e-4},
-                                       {8.52423562015507667e-5, 3.19352194818090006e-5, 2.63150213205992764e-3,
-                                        4.49274050230950308e-4, -1.64270471349012986e-3, 4.86236509099459161e-6},
-                                       {-4.64028547500125704e-5, -1.60810715593905448e-5, -1.42792076655935034e-3,
-                                        -2.26174435141006228e-4, 8.93958188033190508e-4, -2.62269363726931413e-6}}};
+    const double expected[2][3][6] = {{{-7.35190831111243046e-5, -8.08050869828386012e-4, -4.53249390693602656e-3,
+                                        -8.93552589672380257e-3, 3.55567222166182015e-3, -6.91928283783871585e-4},
+                                       {8.54127711197010941e-5, 3.28269950177460812e-5, 2.64061323582291500e-3,
+                                        4.61623980636415910e-4, -1.64464046872281420e-3, 4.53282427823219144e-6},
+                                       {-4.64958816253296199e-5, -1.65642720359497724e-5, -1.43286279128134386e-3,
+                                        -2.32355564012355734e-4, 8.95141734527340549e-4, -2.47539877735343229e-6}},
+                                      {{-7.33912860695771005e-5, -8.06396270139603526e-4, -4.52234112714193070e-3,
+                                        -8.88044592523042249e-3, 3.56267886218532542e-3, -6.94675146743132686e-4},
+                                       {8.52501930508812962e-5, 3.19189217100817544e-5, 2.63121216678605498e-3,
+                                        4.49032814896948565e-4, -1.64251586139046567e-3, 4.89932501984476889e-6},
+                                       {-4.64072744028742884e-5, -1.60733553444381091e-5, -1.42777452141542379e-3,
+                                        -2.26057612630654235e-4, 8.93864723115472414e-4, -2.64236968844769338e-6}}};
     for (const bool triangles : {false, true})
     {
         const std::vector<mh::ShellGridSupport> supports = gridSupports({0, 1, 2}, {0, 1, 2, 3, 4, 5});

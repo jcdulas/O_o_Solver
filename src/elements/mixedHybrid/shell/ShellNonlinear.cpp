@@ -450,10 +450,162 @@ NonlinearPreparation prepareNonlinear(const ShellReferenceElement& re, const She
     return pre;
 }
 
+namespace
+{
+
+// ∂_α β (α = ξ, η; 3 × unknowns each) at surface point q: β the change of the director of pointKinematics,
+// −(ν · ∂_γ u) a^γ + g_λ a^λ (g the shear field), with ∂_α ν, ∂_α a^γ = −Γ^γ_αμ a^μ + b_α^γ ν (b_α^γ = b_αμ a^μγ,
+// b_αμ = −a_α · ∂_μ ν) and the derivatives of the functions.
+std::array<Matrix, 2> directorDerivatives(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                                          std::size_t q, const PointGeometry& g, std::size_t unknownCount)
+{
+    const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
+    // b_αμ and the derivatives of the contravariant basis dac[α][γ] = ∂_α a^γ
+    Matrix22 b{};
+    for (std::size_t al = 0; al < 2; ++al)
+        for (std::size_t mu = 0; mu < 2; ++mu)
+            b[al][mu] = -0.5 * (dot3(g.a[al], g.dnu[mu]) + dot3(g.a[mu], g.dnu[al]));
+    std::array<SurfaceFrame, 2> dac{};
+    for (std::size_t al = 0; al < 2; ++al)
+    {
+        for (std::size_t ga = 0; ga < 2; ++ga)
+        {
+            double mixed = 0.0;
+            for (std::size_t mu = 0; mu < 2; ++mu)
+                mixed += b[al][mu] * dot3(g.ac[mu], g.ac[ga]);
+            SpaceVector v = scl3(g.nu, mixed);
+            for (std::size_t mu = 0; mu < 2; ++mu)
+                v = add3(v, scl3(g.ac[mu], -g.christoffel[ga][al][mu]));
+            dac[al][ga] = v;
+        }
+    }
+    std::array<Matrix, 2> out{Matrix(3, unknownCount), Matrix(3, unknownCount)};
+    for (std::size_t i = 0; i < n1; ++i)
+    {
+        const ReferenceJet& t = def.volumeJets[q * n1 + i];
+        const double first[2] = {t[1], t[2]};
+        const double second[2][2] = {{t[3], t[4]}, {t[4], t[5]}};
+        for (std::size_t al = 0; al < 2; ++al)
+        {
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                SpaceVector v{};
+                for (std::size_t ga = 0; ga < 2; ++ga)
+                {
+                    v = add3(v, scl3(g.ac[ga], -(g.dnu[al][c] * first[ga] + g.nu[c] * second[al][ga])));
+                    v = add3(v, scl3(dac[al][ga], -g.nu[c] * first[ga]));
+                }
+                for (std::size_t r = 0; r < 3; ++r)
+                    out[al](r, 3 * i + c) = v[r];
+            }
+        }
+    }
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        // g_ξ, g_η, ∂ξ g_ξ, ∂η g_ξ, ∂ξ g_η, ∂η g_η
+        const std::array<double, 6>& h = re.hcurl[q * nc + i];
+        for (std::size_t al = 0; al < 2; ++al)
+        {
+            SpaceVector v{};
+            for (std::size_t la = 0; la < 2; ++la)
+                v = add3(v, add3(scl3(g.ac[la], h[2 + 2 * la + al]), scl3(dac[al][la], h[la])));
+            for (std::size_t r = 0; r < 3; ++r)
+                out[al](r, 3 * n1 + i) = v[r];
+        }
+    }
+    return out;
+}
+
+// The membrane force of the preload at a point as contravariant components N^αβ = c[α][I] N_IJ c[β][J].
+Matrix22 contravariantForce(const PointGeometry& g, const Voigt3& n)
+{
+    const Matrix22 c = g.cov();
+    const Matrix22 local{{{n[0], n[2]}, {n[2], n[1]}}};
+    Matrix22 out{};
+    for (std::size_t al = 0; al < 2; ++al)
+        for (std::size_t be = 0; be < 2; ++be)
+            for (std::size_t i = 0; i < 2; ++i)
+                for (std::size_t j = 0; j < 2; ++j)
+                    out[al][be] += c[al][i] * local[i][j] * c[be][j];
+    return out;
+}
+
+// ∫ N^αβ (∂_α u_m · ∂_β u_m − ∂_α u · ∂_β u) dA, u_m = u + z β: the membrane term of the middle surface less that of
+// the grid surface (the Regge term of evaluateNonlinear). At each point, with the rows (α, component) of the
+// gradients ∂_α u (G) and ∂_α u_m = ∂_α u + z ∂_α β (G_m) of every unknown, and Ñ = N^αβ on each component:
+// G_mᵀ Ñ G_m − Gᵀ Ñ G.
+void addMiddleMembraneTerm(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                           const NonlinearPreparation& pre, const MiddlePrestress& middle, Matrix& kgeo)
+{
+    const std::size_t n1 = re.h1Count;
+    const std::size_t nx = kgeo.rows();
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+    {
+        const double z = middle.distances[q];
+        if (z == 0.0)
+            continue;
+        const PointGeometry& g = pre.geometries[q];
+        const Matrix22 n = contravariantForce(g, middle.forces[q]);
+        const std::array<Matrix, 2> db = directorDerivatives(re, def, q, g, nx);
+        // rows 3 α + r: the component r of ∂_α
+        Matrix gradient(6, nx);
+        for (std::size_t i = 0; i < n1; ++i)
+        {
+            const ReferenceJet& t = def.volumeJets[q * n1 + i];
+            for (std::size_t al = 0; al < 2; ++al)
+                for (std::size_t c = 0; c < 3; ++c)
+                    gradient(3 * al + c, 3 * i + c) = t[1 + al];
+        }
+        Matrix middleGradient = gradient;
+        for (std::size_t al = 0; al < 2; ++al)
+            for (std::size_t r = 0; r < 3; ++r)
+                for (std::size_t k = 0; k < nx; ++k)
+                    middleGradient(3 * al + r, k) += z * db[al](r, k);
+        Matrix force(6, 6);
+        for (std::size_t al = 0; al < 2; ++al)
+            for (std::size_t be = 0; be < 2; ++be)
+                for (std::size_t r = 0; r < 3; ++r)
+                    force(3 * al + r, 3 * be + r) = n[al][be];
+        const double w = re.weights[q] * g.j;
+        Matrix term = transposeTimes(middleGradient, force * middleGradient);
+        term -= transposeTimes(gradient, force * gradient);
+        term *= w;
+        kgeo += term;
+    }
+}
+
+// ∫ Sᵀ D⁻¹ z N dA on the moment functions: M_σ⁻¹ of it is the moment field nearest z N in the compliance.
+Vector middleMomentTerm(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                        const NonlinearPreparation& pre, const MiddlePrestress& middle)
+{
+    const std::size_t ns = re.momentCount;
+    Vector out(ns, 0.0);
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+    {
+        const double z = middle.distances[q];
+        if (z == 0.0)
+            continue;
+        const PointGeometry& g = pre.geometries[q];
+        const SectionLaws laws =
+            sectionLaws(sectionAtGeometry(*def.section, def.offset, re.points[q][0], re.points[q][1], g));
+        const Voigt3 zn{z * middle.forces[q][0], z * middle.forces[q][1], z * middle.forces[q][2]};
+        const Voigt3 curvature = times33(laws.dinv, zn);
+        const Matrix sv =
+            momentsLocal(re, [&](std::size_t jj) { return re.moments[q * ns + jj]; }, g, def.mapReferenceConstants);
+        const double w = re.weights[q] * g.j;
+        for (std::size_t j = 0; j < ns; ++j)
+            out[j] += w * (sv(0, j) * curvature[0] + sv(1, j) * curvature[1] + sv(2, j) * curvature[2]);
+    }
+    return out;
+}
+
+} // namespace
+
 NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                       const ShellElementMatrices& matrices, const NonlinearPreparation& pre,
                                       std::span<const double> x, const Vector* momentTerm, const Vector* membraneTerm,
-                                      bool geometric)
+                                      bool geometric, const MiddlePrestress* middle)
 {
     const std::size_t n1 = re.h1Count;
     const std::size_t nc = re.hcurlCount;
@@ -621,8 +773,16 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
         for (std::size_t j = 0; j < n1; ++j)
             for (std::size_t cc = 0; cc < 3; ++cc)
                 kgeo(3 * i + cc, 3 * j + cc) += ks1(i, j);
-    addBendingSecondVariation(re, def, pre, volumeMeasures, m, kgeo);
-    addKinkSecondVariation(re, def, pre, edgeAngles, m, kgeo);
+    // on the middle surface of the material: its membrane term and the moments about it
+    Vector bendingMoments = m;
+    if (geometric && middle != nullptr)
+    {
+        addMiddleMembraneTerm(re, def, pre, *middle, kgeo);
+        bendingMoments = subtract(std::move(bendingMoments),
+                                  matrices.complianceInverse * middleMomentTerm(re, def, pre, *middle));
+    }
+    addBendingSecondVariation(re, def, pre, volumeMeasures, bendingMoments, kgeo);
+    addKinkSecondVariation(re, def, pre, edgeAngles, bendingMoments, kgeo);
     shelldetail::symmetrise(kgeo);
 
     NonlinearEvaluation out;

@@ -8,10 +8,12 @@
 #include "oos/elements/mixedHybrid/shell/ShellElement.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellGeometry.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
+#include "oos/elements/shells/Laminate.hpp"
 #include "oos/elements/shells/ShellPressure.hpp"
 #include "oos/elements/shells/ShellRecovery.hpp"
 #include "oos/elements/shells/ShellTemperature.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -22,6 +24,10 @@ namespace oos::elements::mixedHybrid
 
 namespace
 {
+
+// The coupling of a laminate about the middle of its stack below this fraction of its membrane stiffness times its
+// thickness is the round-off of its plies (couplesMembraneAndBending).
+constexpr double COUPLING_RATIO = 1e-6;
 
 // The model's shell of a batch row, which check() accepted (a row it refused is a bug of the caller).
 const MixedShell& requiredShell(const MixedHybridModel& model, const ElementBatchView& view, std::int64_t row)
@@ -204,11 +210,12 @@ Matrix addedMassOf(const ShellPart& part, const ShellElementData& element, doubl
     return mass;
 }
 
-// The volume of a shell, ∫ t μ0 dA on the rule of the element (the rule of its mass): t the thickness of the section
-// at the point, μ0 the area of the reference surface of an offset section over that of the grid points (offsetArea; 1
-// without an offset). It is what the translational inertia of the element is the density times (the I0 of
-// sectionAtGeometry without the non-structural mass), and a sum over the points of a symmetric rule: the corner the
-// element starts from changes only the order of its terms.
+// The volume of a shell, ∫ t μ dA on the rule of the element (the rule of its mass): t the thickness of the section
+// at the point, μ the area of the middle surface of its material over that of the grid points (offsetArea at the
+// offset and the middle of a laminate off its reference surface; 1 on a flat element and without either). It is what
+// the translational inertia of the element is the density times (the I0 of sectionAtGeometry without the
+// non-structural mass), and a sum over the points of a symmetric rule: the corner the element starts from changes
+// only the order of its terms.
 double shellVolumeOf(const ShellPart& part, const MixedShell& shell)
 {
     const ShellElementData element = part.element(shell.partIndex);
@@ -219,7 +226,8 @@ double shellVolumeOf(const ShellPart& part, const MixedShell& shell)
     {
         const PointGeometry g = volumeGeometry(definition, re.h1Count, q);
         const double thickness = definition.section->thicknessAt(re.points[q][0], re.points[q][1]);
-        const double areaRatio = definition.offset == 0.0 ? 1.0 : offsetArea(g, definition.offset);
+        const double middle = definition.offset + definition.section->at(re.points[q][0], re.points[q][1], g.e).middle;
+        const double areaRatio = middle == 0.0 || isFlatPoint(g) ? 1.0 : offsetArea(g, middle);
         volume += re.weights[q] * g.j * thickness * areaRatio;
     }
     return volume;
@@ -413,6 +421,22 @@ FieldUse MixedHybridShellFamily::designFieldUse(const DesignedField& field) cons
     return isShellThickness(field) ? FieldUse::all().withoutDistributedLoads() : ElementFamily::designFieldUse(field);
 }
 
+namespace
+{
+
+// Whether the surface of an element is flat at every point of its rule (ShellPointLaw::isFlatPoint).
+bool isFlatElement(const MixedHybridModel& model, const ShellElementData& element)
+{
+    const ShellReferenceElement& re = model.shellPart()->referenceElement(element);
+    const ShellElementDefinition definition = element.definition();
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+        if (!isFlatPoint(volumeGeometry(definition, re.h1Count, q)))
+            return false;
+    return true;
+}
+
+} // namespace
+
 bool MixedHybridShellFamily::stiffnessFieldDerivative(const ElementBatchView& view, std::int64_t row,
                                                       const DesignedField& field, ElementMatrixBlock& block) const
 {
@@ -429,8 +453,11 @@ bool MixedHybridShellFamily::stiffnessFieldDerivative(const ElementBatchView& vi
 
     // At fixed geometry and proportional corner thicknesses, the membrane and shear terms scale with t.
     // For a centred uncoupled section the moment pairing G is geometric and its compliance scales with t^-3.
-    // Thus the eliminated bending term B = G^T C^-1 G scales with t^3, and dK/dt = (K + 2 B)/t.
+    // Thus the eliminated bending term B = G^T C^-1 G scales with t^3, and dK/dt = (K + 2 B)/t. On a curved element
+    // the law of the section has the terms of its curvature (ShellPointLaw.hpp), which couple t and t³: no closed form.
     const ShellElementData element = shellElementOf(model, shell, WITH_STIFFNESS);
+    if (!isFlatElement(model, element))
+        return false;
     const auto& matrices = element.matrices;
     Matrix rate = matrices.stiffness;
     if (section.hasBending)
@@ -575,10 +602,99 @@ void MixedHybridShellFamily::computeThermalLoads(const ElementBatchView& view, E
     }
 }
 
+namespace
+{
+
+// Whether the section of a shell couples its membrane and its bending about the middle of its material: the
+// coupling B = Σ Q̄_k (z_k² − z_{k−1}²) / 2 of its plies, z from the middle of the stack, above 1e-6 of A t, or the
+// coupling material of a ShellProp.
+bool couplesMembraneAndBending(const elements::ShellSection& section)
+{
+    if (!section.isLaminate())
+        return section.hasCoupling;
+    const Laminate& laminate = *section.laminate;
+    if (laminate.option != LaminateOption::Full || laminate.plies.empty())
+        return false;
+    const double middle = section.middleOffset();
+    base::Mat3 coupling{};
+    base::Mat3 membrane{};
+    for (const LaminatePly& ply : laminate.plies)
+    {
+        const double z0 = ply.zBottom - middle;
+        const double z1 = ply.zTop - middle;
+        coupling += 0.5 * (z1 * z1 - z0 * z0) * ply.stiffness;
+        membrane += (z1 - z0) * ply.stiffness;
+    }
+    double largestCoupling = 0.0;
+    double largestMembrane = 0.0;
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        for (std::size_t j = 0; j < 3; ++j)
+        {
+            largestCoupling = std::max(largestCoupling, std::fabs(coupling(i, j)));
+            largestMembrane = std::max(largestMembrane, std::fabs(membrane(i, j)));
+        }
+    }
+    return largestCoupling > COUPLING_RATIO * largestMembrane * laminate.thickness;
+}
+
+// The side of a shell: the square root of its area (the corners' polygon, split along its first diagonal).
+double sideOf(const std::array<SpaceVector, 4>& corners, std::size_t count)
+{
+    const auto area = [&](std::size_t a, std::size_t b, std::size_t c)
+    { return 0.5 * norm3(cross3(sub3(corners[b], corners[a]), sub3(corners[c], corners[a]))); };
+    return std::sqrt(count == 4 ? area(0, 1, 2) + area(0, 2, 3) : area(0, 1, 2));
+}
+
+} // namespace
+
 void MixedHybridShellFamily::checkDifferentialStiffness(const ElementBatchView& view, base::DiagnosticSink& sink) const
 {
-    static_cast<void>(view);
-    static_cast<void>(sink);
+    // The second variation of the moments of the preload over the bending measure and the kinks gives a shell whose
+    // laminate couples membrane and bending, on cells smaller than its thickness, buckling factors that fall as the
+    // mesh is refined, to negative ones under a pure compression (spec section 9): warned.
+    if (view.rowCount() == 0 || view.entities() == nullptr)
+        return;
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const ShellPart* part = model.shellPart();
+    if (part == nullptr || !part->usable())
+        return;
+    std::int64_t count = 0;
+    const MixedShell* first = nullptr;
+    double firstSide = 0.0;
+    double firstThickness = 0.0;
+    for (std::int64_t row = 0; row < view.rowCount(); ++row)
+    {
+        const MixedShell* shell = model.shellOf(view.card(), row);
+        if (shell == nullptr || !couplesMembraneAndBending(shell->classicSection))
+            continue;
+        const elements::ShellSection& section = shell->classicSection;
+        const double thickness = section.isLaminate() ? section.laminate->thickness : section.thickness;
+        const double side = sideOf(cornerPositionsOf(*part, *shell), shell->cornerCount);
+        if (!(side < thickness))
+            continue;
+        if (count++ == 0)
+        {
+            first = shell;
+            firstSide = side;
+            firstThickness = thickness;
+        }
+    }
+    if (count == 0)
+        return;
+    base::Diagnostic warning;
+    warning.severity = base::Severity::Warning;
+    warning.code = "buckling-cells-below-thickness";
+    warning.card = view.card();
+    warning.id = first->elementId;
+    warning.message = base::concatenate(
+        {"expected the shells of ", MIXED_HYBRID_FORMULATION, " whose section couples membrane and bending to be "
+         "larger than their thickness under a differential stiffness, found ", std::to_string(count), " smaller (",
+         std::string(view.card()), " ", std::to_string(first->elementId), ": side ", base::formatReal(firstSide),
+         " for a thickness ", base::formatReal(firstThickness), "); there the moments of the preload give "
+         "spurious buckling factors that fall as the mesh is refined, to negative ones: take cells larger than the "
+         "thickness, or ClassicFormulation"});
+    sink.report(std::move(warning));
 }
 
 void MixedHybridShellFamily::computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
@@ -597,7 +713,8 @@ void MixedHybridShellFamily::computeDifferentialStiffness(const ElementBatchView
             caseTemperaturesOf(view, row, part, shell, element, preload.temperatures);
         const Vector* momentTerm = temperatures.load ? &temperatures.load->momentTerm : nullptr;
         const Vector* membraneTerm = temperatures.load ? &temperatures.load->membraneTerm : nullptr;
-        block.append(row, map.dofs, congruent(part.geometricStiffness(element, x, momentTerm, membraneTerm), map));
+        block.append(row, map.dofs,
+                     congruent(part.geometricStiffness(element, x, momentTerm, membraneTerm, temperatures.at), map));
     }
 }
 
@@ -623,10 +740,13 @@ bool MixedHybridShellFamily::differentialStiffnessPreloadGradient(const ElementB
                                                                   ElementVectorBlock& block) const
 {
     // K_e(u) = Tᵀ K(T u) T (computeDifferentialStiffness), so φ_eᵀ K_e(e_k) φ_e = (T e_k) · ∇_x(φᵀ K(x) φ) at
-    // φ = T φ_e.
+    // φ = T φ_e. A material off the surface of the grid points has its geometric stiffness on its middle surface
+    // (elementGeometricStiffness), which that gradient does not follow: no product then.
     const MixedHybridModel& model = MixedHybridModel::of(view.index());
     const MixedShell& shell = requiredShell(model, view, row);
     const ShellElementData element = shellElementOf(model, shell, RECOVERY_OPERATORS);
+    if (element.offset != 0.0 || element.section.section().middle != 0.0)
+        return false;
     const LocalMap map = shellMapOf(view, model, shell);
     const Vector phi = localUnknowns(map, shape);
     block.append(row, map.dofs, onDofs(model.shellPart()->geometricStiffnessGradient(element, phi), map));

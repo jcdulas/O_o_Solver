@@ -2659,7 +2659,9 @@ for (const shape of ["ShellTria3", "ShellQuad4"]) {
           try {
             const result = point.gradients();
             const gradient = result.responses[0].values[0];
-            const fallback = regime === "fixed corner" || regime === "offset";
+            // A warped element (the distorted strip lifts a grid point) has the curvature terms of its law
+            // (docs/mixed-hybrid-formulation-spec.md, section 3.7), which couple t and t³: no closed form either.
+            const fallback = regime === "fixed corner" || regime === "offset" || regime === "distorted pressure";
             assert.equal(result.report.fieldPerturbations, fallback ? 1 : 0);
             assert.equal(result.report.analysisPerturbations, 0);
             const above = problem.evaluate([t + h]), below = problem.evaluate([t - h]);

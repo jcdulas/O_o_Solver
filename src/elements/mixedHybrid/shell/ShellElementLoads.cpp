@@ -41,7 +41,7 @@ ShellThermalLoad thermalLoad(const ShellReferenceElement& re, const ShellElement
             continue;
         const SectionPoint sp = sectionAtGeometry(*def.section, def.offset, re.points[q][0], re.points[q][1], g);
         const SectionLaws laws = sectionLaws(sp);
-        const auto [e0, k0] = freeStrains(sp, g.curvature(), t);
+        const auto [e0, k0] = freeStrains(sp, t);
         const double s = re.weights[q] * g.j;
         const Matrix rv =
             reggeLocal(re, [&](std::size_t m) { return re.regge[q * nr + m]; }, g, def.mapReferenceConstants);

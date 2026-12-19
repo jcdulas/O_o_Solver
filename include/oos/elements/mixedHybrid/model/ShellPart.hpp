@@ -743,11 +743,12 @@ public:
     [[nodiscard]] ShellRecovery recover(const ShellElementData& element, std::span<const double> x,
                                         const Vector* momentTerm, const TemperatureAtPosition& temperatures,
                                         std::span<const double> fibres) const;
-    // The geometric stiffness of a shell for its local preload unknowns x (with the thermal terms of the preload
-    // case, null without).
+    // The geometric stiffness of a shell for its local preload unknowns x (with the thermal terms and the
+    // temperatures of the preload case, null and empty without; elementGeometricStiffness).
     // Reference: the shells of tdnns/analysis.rs::Analysis::geometric_stiffness
     [[nodiscard]] Matrix geometricStiffness(const ShellElementData& element, std::span<const double> x,
-                                            const Vector* momentTerm, const Vector* membraneTerm) const;
+                                            const Vector* momentTerm, const Vector* membraneTerm,
+                                            const TemperatureAtPosition& temperatures = {}) const;
     // The load stiffness −∂f/∂u of a pressure that stays normal to the surface, given at the corners, on the local
     // unknowns (followerPressure of ShellElementLoads.hpp): the surface of the grid points, as they move.
     [[nodiscard]] Matrix followerStiffness(const ShellElementData& element, const std::array<double, 4>& corners) const;

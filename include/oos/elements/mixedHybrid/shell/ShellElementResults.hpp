@@ -68,15 +68,18 @@ struct ShellPointState
                                                    const TemperatureAtPosition& temperatureAt);
 
 // The generalised forces at (ξ, η) about the reference surface of the section (the moments of an offset section
-// about its own middle): N_s = P⁻ᵀ N_g / μ0, M_s = P⁻ᵀ M_g / μ0 − z0 N_s (offsetMap P, offsetArea μ0).
+// about its own middle), on the strain of that surface and the change of its curvature: (N, M_m) = G⁻ᵀ (N_g, M_g) / μ
+// about the middle of the material, z_m from the reference surface (middleStrainMap G, offsetArea μ), and
+// M = M_m + z_m N; on a flat element N = N_g, M = M_g − z0 N_g.
 // Reference: tdnns/analysis.rs::Analysis::resultants
 [[nodiscard]] std::array<double, 8> sectionResultants(const ShellReferenceElement& re, const ShellElementData& element,
                                                       double xi, double eta, std::span<const double> x,
                                                       const Vector* momentTerm,
                                                       const TemperatureAtPosition& temperatureAt);
 
-// The state at (ξ, η) for given resultants: the strains from the compliance of the section about its own reference
-// surface, plus the free strains of the temperatures.
+// The state at (ξ, η) for given resultants: the strains (ε, κ*) of the middle of the material from the compliance of
+// the section there (middleSectionAt), plus the free strains of the temperatures, given on the reference surface of
+// the section (ε − z_m κ*, κ*): the strain at z from it is ε + z κ* to first order in z K.
 // Reference: tdnns/analysis.rs::Analysis::state_of
 [[nodiscard]] ShellPointState pointStateOf(const ShellReferenceElement& re, const ShellElementData& element, double xi,
                                            double eta, const std::array<double, 8>& resultants,

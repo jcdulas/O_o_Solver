@@ -121,7 +121,7 @@ locking.
 - Sections without transverse shear flexibility (the third material blank): γ = 0 exactly (the HHJ plate), no
   penalty.
 - Offsets: the unknowns stay on the surface of the grid points; the section acts on the strains of the offset
-  surface (document 34, section 2.3).
+  surface, read with the kinematics of the parallel surfaces (section 3.7; not in the reference).
 - Mass: ½ ∫ (I0 |u̇|² + 2 I1 u̇ · β̇ + I2 |β̇|²) dA, consistent.
 - Degrees of the shells: every shell has the degree of the model, or its own when `MixedHybridDegree` is `Auto`
   (`ShellDegreeChoice`). Auto starts at degree 3. Let h be the square root of the affine area, s the maximum normal departure,
@@ -397,11 +397,12 @@ These are properties of the formulation; the port reproduces them and does not t
     the solids), and a line alone along an edge of solids, pass their moment to them along a line (section 3.4): the
     joint softens as the solids are refined. A shell whose fibre lies in the skin is read over its thickness and does
     not;
+  - the section law of a curved shell reads the curvature of its elements (section 3.7), and that of a distorted
+    mesh: the thick twisted beam (t = 0.32) under a force across the plane of its tip loses 0.4 % on 12 × 2 elements
+    distorted by 0.2 (0.9940 of the beam value, which is itself 0.2 to 0.3 % above the converged shells);
   - an inertia, a spring or a moment at a grid point of shells acts on their mean rotation there: the answer to a
     concentrated moment is 1 to 2.5 % softer or stiffer than a fine `ClassicFormulation` model, whose own answer
     depends on its mesh;
-  - the fibre stresses of a curved membrane carry the term of order t / R of the curvature measure with the sign
-    opposite to the thick-wall solution (0.5 % at R / t = 100).
 - What the mesh alone does not say is no limit of the formulation once the model file declares it (section 4.4).
   Measured by the same suite, on model files that carry the declaration as a preprocessor writes it:
   - a corner of the outline of the shells where a triangle meets another element is read as an outline that goes on
@@ -474,6 +475,62 @@ These are properties of the formulation; the port reproduces them and does not t
   than 4 thicknesses across them (`edge-layer-not-resolved`, section 5.6); the mesh carries the row. A free edge
   has a layer of the same kind where the plate twists (the first failure listed above); it is not counted.
 
+### 3.7 The section law on a curved surface
+
+Not in the reference. The unknowns stay on the surface of the grid points, whose bending strain is the formulation's
+κ = −δb, the change of the second fundamental form (read through the moments and the kinks). The law of the section
+and its strains follow the Kirchhoff kinematics of the parallel surfaces X + z ν, which move with u + z δν: their
+metric is a − 2 z b + z² c and their second fundamental form b − z c, c = b a⁻¹ b the third fundamental form
+(reference 9). In the local frame of a point, K = −b is the curvature tensor (`PointGeometry::curvature`). The law
+is formed about the middle of the material, at z = z0 + z_m from the surface of the grid points: z0 the offset, z_m
+the middle of a laminate whose bottomOffset puts it off its reference surface (0 for a centred section and for a
+section that lacks a part).
+
+- The middle surface. With S = I + z K, its strains are ε_m = S⁻¹ (e + z κ + z²/2 δc) S⁻¹ and
+  κ_m = S⁻¹ (κ + z δc) S⁻¹, δc = κ K + K κ − 2 K e K, for any z; its area is μ = det S times that of the grid
+  surface and its curvature K_m = K S⁻¹.
+- Through the thickness. The section is moved to the middle of its material (B − z_m A, D − 2 z_m B + z_m² A, and so
+  on). There its bending strain is the change of the curvature tensor, κ* = κ_m − (K_m ε_m + ε_m K_m): the strain at
+  ζ from the middle surface is ε + ζ κ* − ζ²/2 (K_m κ* + κ* K_m), on an area 1 + ζ tr K_m times its own, to first
+  order in ζ K_m. With the moments A, B, D, E3 of Q about the middle (∫ Q (1, ζ, ζ², ζ³) dζ), those of Q α, and L the
+  map X ↦ K_m X + X K_m on strains:
+  - A* = A + tr K_m B, B* = B + tr K_m D − ½ D L, D* = D + tr K_m E3 − ½ (E3 L + Lᵀ E3);
+  - N_T* = (A_T + tr K_m B_T) T + (B_T + tr K_m D_T) T1,
+    M_T* = (B_T + tr K_m D_T − ½ Lᵀ D_T) T + (D_T + tr K_m E_T − ½ Lᵀ E_T) T1,
+    T = T0 + z_m T1 the temperature of the middle, T0 that of the reference surface of the section.
+
+  These are the terms of a section with both parts; a membrane-only or bending-only section keeps the law of the
+  plate. The third moments of a laminate come from its plies; a `ShellProp` and a smeared laminate are symmetric
+  about their reference surface (E3 = 0). The inertia is the plate's about the middle: the area through the thickness
+  would move the centre of mass of a symmetric section off its middle surface by t² K / 12, which the kinematics of
+  the shell does not resolve (a free panel under a traction balanced by its inertia bent by 5 % of its membrane
+  displacement).
+- On the grid surface. With G the 6 × 6 map from (e, κ) to (ε_m, κ*), the section is μ Gᵀ [A* B*; B*ᵀ D*] G, the
+  thermal resultants μ Gᵀ (N_T*, M_T*) and the inertia μ (I0, I1 + z I0, I2 + 2 z I1 + z² I0) of the plate's about
+  the middle (`sectionAtGeometry`). On a flat element G is the shift (e + z κ, κ) and the law is the plate's.
+- Free strains: [A B; Bᵀ D]⁻¹ (N_T, M_T) of this law, and a uniform dilatation ε_f of them takes the change of
+  curvature −sym(ε_f K_m) of the homothety of the middle surface (G⁻¹ of it on the grid surface): its fibres lengthen
+  with it, which the kinematics of the shell leaves out, and a free curved shell heated uniformly expands without a
+  generalised force, as the other shells (shell-quad4-formulation.md, section 12). The reference added the homothety
+  of the surface of the grid points, in the plate law of its curvature.
+- Recovery: the forces of the middle surface on its strains, (N, M_m) = G⁻ᵀ (N_g, M_g) / μ, given about the
+  reference surface of the section (M = M_m + z_m N), and its strains (ε, κ*), given there as (ε − z_m κ*, κ*): the
+  plies take ε + z κ* at z from the reference surface, the strain of fibres that keep their length to first order. In
+  pure bending of a curved shell N is zero where N_g, the force conjugate to e, is not.
+- Measured (`wasm/test/cases/review-mixed-shells.mjs`):
+  - a ring of radius 100 and thickness 1 described with its grid at 100 − d and an offset d (d = ±0.5, ±2, ±5) or
+    with its plies on one side of its grid has the frequencies of the ring of radius 100 to 0.03 % (62.77, 177.52,
+    340.35 Hz against 62.77, 177.54, 340.43). The law of the reference bent it as a ring of radius 100 + d;
+  - the plies of a sphere of radius 10 and thickness 0.2 under pressure, of one material, take 25.126 and 24.876
+    MPa, those of the thick sphere whose fibres keep their length; the reference's law gave 24.874 and 25.124. The
+    plies of the same sphere heated freely by 100 K take +0.95 and −0.95 MPa (+0.96 and −0.95 for fibres that keep
+    their length; −1.0 and +1.0 before);
+  - a [0/90] ring under pressure is within 0.001 t / R of the thick ring at R / t = 50 and 100 (−0.64 t / R before);
+  - a free cylinder of isotropic, [90], [0/90] or [0/90/0] plies heated by 100 K has the same displacement and ply
+    stresses whether its grid is on its middle surface, offset or under a bottomOffset, the isotropic one α ΔT R.
+- A thickness derivative of a shell has its closed form on flat elements only: on a curved one the law couples t and
+  t³ (section 5.15).
+
 ## 4. Input
 
 ### 4.1 Shells
@@ -484,9 +541,9 @@ These are properties of the formulation; the port reproduces them and does not t
 | PID → ShellProp, CompProp, CompPropGlobal | the section through `shells/ShellSection`: at a thickness t, A = t·G1, D = (12I/T³)·t³/12·G2, B = t²·coupling, transverse shear κG·t along the material axes, thermal resultants, density, NSM. This gives the reference's section point (`SectionPoint`: A, B, D, H, I0, I1, I2, thermal terms) |
 | T1-T4 | thickness at the corners, interpolated at each quadrature point |
 | THETA, MCID | the material direction, as `EdgeShearShellFamily` builds it (THETA from G1→G2, MCID projected), handed over as a direction vector in the tangent plane |
-| ZOFFS | the offset of the section (section 3.1) |
+| ZOFFS | the offset of the section (sections 3.1 and 3.7) |
 | MID3 blank | no transverse shear flexibility: the section is a Kirchhoff section |
-| MID2 blank (membrane only) | the Regge membrane strains alone (Ā = A): no moments, no transverse shear, no rotation about the edges; its shear and edge rotation unknowns that no other element stiffens are held at zero (section 5.8). Offset, the membrane bends about the surface of the grid points (B' = z0 A, D' = z0² A: its strain is e + z0 κ) as a Kirchhoff shell. Its mass has no rotary inertia (I1 = I2 = 0), its thermal load is the force of the rise (section 15, decision 8; not in the reference) |
+| MID2 blank (membrane only) | the Regge membrane strains alone (Ā = A): no moments, no transverse shear, no rotation about the edges; its shear and edge rotation unknowns that no other element stiffens are held at zero (section 5.8). Offset, the membrane bends about the surface of the grid points (on a flat element B' = z0 A, D' = z0² A: its strain is e + z0 κ; on a curved one the strain of the offset surface, section 3.7) as a Kirchhoff shell. Its mass has no rotary inertia (I1 = I2 = 0), its thermal load is the force of the rise (section 15, decision 8; not in the reference) |
 | MID1 blank (bending only) | the moments and shear alone, A = B = 0; the in-plane directions that no element stiffens are held (section 5.8); without MID3 its Kirchhoff limit is measured on 12 D / t², the membrane stiffness of a homogeneous plate; its thermal load is the moment of the gradient (not in the reference) |
 | A membrane-only or bending-only laminate (its membrane or bending option) | as the two rows above |
 | two shells on the same corner grids (two properties laid over one surface) | refused: the edges would hold two shells on one side, where the reading of the surface, the supports along the edges and the continuity of the shear count one shell per side; one property with both parts is the way |
@@ -1760,6 +1817,35 @@ A following pressure (load stiffness in buckling) is described in section 5.9.
   with their stresses (thermal part included).
 - Offsets: under `OffsetDefinition ElemOffsetsOnly` the classic families refuse an offset element in buckling; the
   new formulation carries offsets in its section law and is not refused.
+- A shell whose material is off the surface of its grid points (an offset, or a laminate whose bottomOffset puts it
+  off its reference surface) has its geometric stiffness on the middle surface of its material, at z from the grid
+  surface, as the other shells (shell-quad4-formulation.md, section 12; not in the reference): the membrane term on
+  the displacement u + z β of that surface, N : (∂_α (u + z β) · ∂_β (u + z β)), β the change of the director and N
+  the membrane force of the preload at the points of the rule (with the temperatures of the preload case), and the
+  bending and kink terms with the moments about the middle, m − z N (z N carried to the moment space by the
+  compliance, M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA: exact where z N is a moment field of the element). About the grid surface the
+  moment z N over the second variation of the bending measure and of the kinks is not the work of the membrane force
+  on the displacement of the middle surface: on a C0 surface their difference is a sum over the edges. Measured on a
+  simply supported plate compressed along x through the middle of its plies (`wasm/test/cases/review-mixed-shells.mjs`
+  and the plates of the report of 19 December 2026): its reference at the middle, at the lower face or a thickness
+  below the plies gives the same factor to 1e-5 ([45/-45/0/90]s, 2 thick, 40 × 40 and 100 × 40; [0/90/0], 12 thick,
+  200 × 100, its reference at the lower face), where the factor was 0.35 to 80 % low. One case is left: the thick
+  plate of [0/90/0] (h / b = 0.12) with its reference 1.5 thicknesses below the middle of its plies buckles at 37 % of
+  the factor of the centred description on every mesh (3 % before), and at 91 % with its reference one thickness
+  below; the classic shells give the same factor in every description.
+- A shell whose section couples membrane and bending about the middle of its material (an unsymmetric laminate,
+  a `ShellProp` with a coupling material) has moments in a membrane preload, and their second variation over the
+  bending measure and the kinks gives it, on cells smaller than its thickness, buckling factors that fall as the mesh
+  is refined, to negative ones under a pure compression (a clamped plate 2 × 1 of [30/-45/10], 0.45 thick: 4.38 and
+  4.46 on 8 × 4, 2.09 and 2.85 on 16 × 8, 1.22 and −1.58 on 24 × 12 for the second and third factors, where
+  ClassicFormulation, which has no moment in its differential stiffness, converges to 4.44 and 5.04; the first
+  factor stays within 0.6 %). Without those terms the factors no longer fall below zero but stay 8 to 18 % low on
+  24 × 12: they are not the whole cause, and they carry the curvature of a curved shell, so they are kept. A
+  differential stiffness of such shells smaller than their thickness (the square root of their area) is warned once
+  for the model (`buckling-cells-below-thickness`, with their count and the first of them).
+- The closed-form gradient of the geometric stiffness along the preload (`differentialStiffnessPreloadGradient`) is
+  that of the stresses about the grid surface: a shell whose material is off that surface declines it, and the
+  derivative of its buckling factor takes the differential stiffness of each DOF (section 5.15).
 
 ## 10. Output
 
@@ -1794,7 +1880,8 @@ A following pressure (load stiffness in buckling) is described in section 5.9.
 Rows of `shells/ShellRecovery` (forces, stresses at Z1 and Z2, strains and curvatures, plies and failure indices of
 laminates), at the centre and at the corners, in the frame of `ClassicFormulation` (x along G1→G2 projected): the
 same tables and columns, so that every client reads them unchanged. The resultants are those of the reference
-(`resultants`): about the middle of an offset section. The corner rows are written unless a request asks for the
+surface of the section on its strain and the change of its curvature (section 3.7): about the middle of an offset
+section. The corner rows are written unless a request asks for the
 centre rows only (`CenterOnly`), where `ClassicFormulation` writes them on request: the element carries a stress field
 of the degree of the model, right at its corners on a coarse mesh, and its centre is one point of it. The stresses at
 the grid points and their discontinuities are those of [grid-point-stresses.md](grid-point-stresses.md): the shells
@@ -1903,6 +1990,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | Fasteners, welds and glued contacts read the shells and solids of the formulation at their point over every DOF of the element (section 5.10), the point placed by the shape functions of the card; a fastener or a weld reads the shells over the footprint of its cross-section | The reference has no such elements. |
 | Temperatures of a solid: nodal temperature changes interpolated at the physical points of the kernel. Corner data alone use the linear element. Mid-side temperatures use the quadratic nodal map, with missing edge data interpolated from the corners; an expansion that differs between directions is refused under a temperature load | The kernel of the reference takes one expansion coefficient and a temperature field of the position. |
 | A pressure along a direction on a solid face is taken when it is the same at every corner of the face | The kernel's traction field is uniform there. |
+| The section law of a curved shell follows the kinematics of the parallel surfaces about the middle of the material (section 3.7): the section acts on the strains of the middle surface at its offset and bottomOffset, its bending strain is the change of its curvature tensor with the terms of first order in ζ K through the thickness, and a free uniform rise is the homothety of the middle surface; T0 is the temperature of the reference surface of the section | The reference moves an offset section with the metric of the offset surface on the curvature of the grid surface (a ring of offset d had the frequencies of a ring of radius R + d) and integrates the plate law through the thickness: the strain e + ζ κ had its term of order ζ / R with the sign opposite to that of the thick wall (the plies of a sphere under pressure inverted, −0.64 t / R on a [0/90] ring), and a free heated shell took the homothety of its grid surface. |
 | Membrane-only and bending-only shells (section 4.1): the strains of the part a section lacks are recovered as zero (the generalised inverse of [A B; Bᵀ D], `membraneBendingCompliance`), and the strains of an offset membrane-only section are one split (e, κ) of its strain e + z0 κ | The reference takes both parts; its compliance is the inverse of the whole section. |
 | Two shells on the same corner grids are refused | The reading of the surface, the supports along the edges (an external edge has one shell) and the continuity of the shear (the second shell of an edge across from the first) of the reference count one shell per side of an edge. |
 | The static condensation of components takes the formulation (section 5.11) | The reference solves the whole model at once. |
@@ -2144,3 +2232,5 @@ they differ.
    elements, Journal of Scientific Computing 42 (2010) 345-381.
 8. T. H. H. Pian, Derivation of element stiffness matrices by assumed stress distributions, AIAA Journal 2 (1964)
    1333-1336.
+9. P. M. Naghdi, The theory of shells and plates, in: S. Flügge (ed.), Handbuch der Physik VIa/2, Springer, Berlin,
+   1972.

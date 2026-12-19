@@ -145,7 +145,6 @@ CHECK_CASE("shell: membrane-only and bending-only sections split a flat element"
 CHECK_CASE("shell: compliance and free strains of membrane-only and bending-only sections")
 {
     const mh::SurfaceFrame frame{mh::SpaceVector{1.0, 0.0, 0.0}, mh::SpaceVector{0.0, 1.0, 0.0}};
-    const mh::Matrix22 flat{};
     const double rise = 40.0;
     const double gradient = 300.0;
     for (const mh::SectionParts parts : {mh::SectionParts::MembraneOnly, mh::SectionParts::BendingOnly})
@@ -162,7 +161,7 @@ CHECK_CASE("shell: compliance and free strains of membrane-only and bending-only
                           name + " offset " + std::to_string(offset) + ": M C M = M");
         }
         const mh::SectionPoint point = mh::sectionAt(section, 0.0, 0.0, 0.0, frame);
-        const auto [e0, k0] = mh::freeStrains(point, flat, {rise, gradient});
+        const auto [e0, k0] = mh::freeStrains(point, {rise, gradient});
         const bool membraneOnly = parts == mh::SectionParts::MembraneOnly;
         for (std::size_t i = 0; i < 2; ++i)
         {

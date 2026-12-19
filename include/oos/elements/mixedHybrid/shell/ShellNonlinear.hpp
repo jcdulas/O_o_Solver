@@ -106,16 +106,35 @@ struct NonlinearEvaluation
     Matrix tangent;
 };
 
+// The preload of an element whose material is off the surface of its grid points (an offset, or a laminate whose
+// bottomOffset puts it off its reference surface): at each surface point, the membrane force about the surface of the
+// grid points (local N11, N22, N12; membraneForces of ShellElementStresses.hpp) and the distance z from that surface
+// to the middle of the material.
+struct MiddlePrestress
+{
+    std::vector<Voigt3> forces;
+    std::vector<double> distances;
+};
+
 // The energy, internal forces and tangent of the element at its unknowns x; `momentTerm` (h) and `membraneTerm` (f_R)
 // the thermal terms of the moments and of the membrane (null: no temperature). With `geometric` the result is the
 // geometric stiffness instead (in `tangent`; energy and forces zero): the second variation of the measures at the
 // reference with the stresses of the state x read as a linear solution.
-// Reference: tdnns/nonlinear.rs::evaluate
+//
+// With `middle` (geometric only) it is formed on the middle surface of the material, as that of the other shells
+// (shell-quad4-formulation.md, section 12): the membrane term on the displacement u + z β of that surface,
+// N : (∂_α (u + z β) · ∂_β (u + z β)), β the change of the director (pointKinematics), and the bending and kink terms
+// with the moments about it, m − z N (z N carried to the moment space by the compliance: m_N = M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA,
+// exact where z N is a moment field of the element). About the surface of the grid points, the moment z N of the
+// membrane force over the second variation of the bending measure and of the kinks is not the work of that force on
+// the displacement of the middle surface: on a C0 surface their difference is a sum over the edges, which made a
+// laminate whose reference surface is 1.5 thicknesses off its middle buckle at 20 % of its load.
+// Reference: tdnns/nonlinear.rs::evaluate (the middle surface is not in the reference)
 [[nodiscard]] NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                     const ShellElementMatrices& matrices,
                                                     const NonlinearPreparation& preparation, std::span<const double> x,
                                                     const Vector* momentTerm, const Vector* membraneTerm,
-                                                    bool geometric);
+                                                    bool geometric, const MiddlePrestress* middle = nullptr);
 
 // The gradient of φᵀ·K(x)·φ with respect to the preload unknowns x, K(x) the geometric stiffness evaluateNonlinear
 // gives with `geometric`: entry k is φᵀ·K(e_k)·φ, the thermal terms (constant in x) left out. K is linear in the

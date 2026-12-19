@@ -191,10 +191,14 @@ ShellRecovery ShellPart::recover(const ShellElementData& element, std::span<cons
 }
 
 Matrix ShellPart::geometricStiffness(const ShellElementData& element, std::span<const double> x,
-                                     const Vector* momentTerm, const Vector* membraneTerm) const
+                                     const Vector* momentTerm, const Vector* membraneTerm,
+                                     const TemperatureAtPosition& temperatures) const
 {
+    TemperaturesAt atPoints;
+    if (temperatures)
+        atPoints = [&](const PointGeometry& g) { return temperatures(g.x); };
     return elementGeometricStiffness(referenceElement(element), element.definition(), element.matrices, x, momentTerm,
-                                     membraneTerm);
+                                     membraneTerm, atPoints);
 }
 
 Matrix ShellPart::followerStiffness(const ShellElementData& element, const std::array<double, 4>& corners) const

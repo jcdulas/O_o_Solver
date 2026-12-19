@@ -11,14 +11,16 @@
 
 export const KNOWN_LIMITS = [
   // ---- the reading of the surface (section 3.6: kinks between elements are folds)
-  { match: "cylinder under internal pressure, 8 x 8 ShellTria6 over 90 degrees",
-    reason: "fibre stresses 1.17 % off at 8 x 8 (0.54 % at 16 x 16): the curvature term of the theory, O(t / R), and " +
-      "the parabolic edges of the mid-side nodes" },
   { match: "Lamé: an octant of a thick sphere of SolidHexa with mid-side nodes",
     reason: "mid-side nodes on a doubly curved skin: the eight-node face is not the sphere (stress 4.9 % at 22.5 " +
       "degrees per cell, 0.97 % at 11.25); the skin read without mid-side nodes gives 0.3 %" },
 
   // ---- properties of the formulation
+  { match: "twisted beam, t = 0.32, force across the plane of the tip, 12 x 2 ShellQuad4 distorted by 0.2",
+    reason: "0.9940 of the beam value for 0.995: that value is 0.2 to 0.3 % above the converged shells " +
+      "(ClassicFormulation 0.9945 and 0.9964 of it on 24 x 4 and 48 x 8, this formulation 0.9982 from 12 x 2), and " +
+      "the distortion takes 0.4 % more off this formulation, whose section law reads the curvature of its elements " +
+      "(section 3.7)" },
   { match: "with an offset point mass with inertia on a grid point, against the fine ClassicFormulation model",
     reason: "an inertia at a grid point of shells acts on their mean rotation there: the modes that turn it are 1 to " +
       "1.5 % above a fine ClassicFormulation model, whose own answer to a concentrated moment depends on its mesh" },

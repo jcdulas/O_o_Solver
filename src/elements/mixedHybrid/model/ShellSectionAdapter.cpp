@@ -1,5 +1,8 @@
 #include "oos/elements/mixedHybrid/model/ShellSectionAdapter.hpp"
 
+#include "oos/elements/core/MaterialMatrices.hpp"
+#include "oos/elements/shells/Laminate.hpp"
+
 #include <cmath>
 
 namespace oos::elements::mixedHybrid
@@ -37,6 +40,30 @@ std::optional<Matrix22> shearStiffnessPerThickness(const elements::ShellSection&
     // One direction rigid: the other's stiffness along the material axes, the rigid one large.
     const std::array<double, 2> along = section.transverseShearStiffnessAlongAxes();
     return Matrix22{{{along[0] > 0.0 ? along[0] : rigid, 0.0}, {0.0, along[1] > 0.0 ? along[1] : rigid}}};
+}
+
+// The third moments E3 = Σ Q̄_k (z_k⁴ − z_{k−1}⁴) / 4 and thermalE = Σ Q̄_k ᾱ_k (z_k⁴ − z_{k−1}⁴) / 4 of a laminate
+// that keeps every stiffness term, about its reference plane, in the frame of the section (the plies are in the
+// material frame: E3 turned as the stiffness matrices, thermalE as the thermal resultants). Zero for the other
+// options: the membrane or bending part alone, and the smeared laminate, symmetric about its reference plane.
+void setThirdMoments(const elements::ShellSection& section, Section& result)
+{
+    if (!section.isLaminate() || section.laminate->option != LaminateOption::Full)
+        return;
+    base::Mat3 e3{};
+    std::array<double, 3> thermal{};
+    for (const LaminatePly& ply : section.laminate->plies)
+    {
+        const double z0 = ply.zBottom;
+        const double z1 = ply.zTop;
+        const double fourth = (z1 * z1 * z1 * z1 - z0 * z0 * z0 * z0) / 4.0;
+        e3 += fourth * ply.stiffness;
+        const std::array<double, 3> stress = ply.stiffness * ply.expansion;
+        for (std::size_t k = 0; k < 3; ++k)
+            thermal[k] += fourth * stress[k];
+    }
+    result.e3 = toMatrix33(rotateToElementFrame(e3, section.frameAngle), 1.0);
+    result.thermalE = toVoigt3(strainRotation(section.frameAngle).transposed() * thermal);
 }
 
 } // namespace
@@ -132,6 +159,10 @@ std::variant<Section, std::string> mixedSectionOf(const elements::ShellSection& 
         result.thermalA = {};
         result.thermalB = {};
     }
+    setThirdMoments(section, result);
+    // the middle of the material, about which the law of a curved shell is formed (ShellPointLaw.hpp)
+    if (result.parts == SectionParts::MembraneAndBending)
+        result.middle = section.middleOffset();
     return result;
 }
 

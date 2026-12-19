@@ -22,7 +22,9 @@ namespace oos::elements::mixedHybrid
 //   N_T = thermalA T0 + thermalB T1, M_T = thermalBm T0 + thermalD T1. thermalBm is thermalB (both ∫ Q α z dz) but
 //   for a section that keeps one part: a membrane alone has the force of a gradient, whose plies are not at the
 //   same temperature, and no moment; a bending alone has the moment of a rise and no force;
-// - inertia (I0, I1, I2) = ∫ ρ (1, z, z²) dz about the reference surface of the section.
+// - inertia (I0, I1, I2) = ∫ ρ (1, z, z²) dz about the reference surface of the section;
+// - third moments E3 = ∫ Q z³ dz and thermalE = ∫ Q α z³ dz, for the terms of the curvature of a shell
+//   (ShellPointLaw.hpp): zero for a section symmetric about its reference surface.
 // The laminate is classical lamination theory (R. M. Jones, Mechanics of Composite Materials, 2nd ed., Taylor &
 // Francis, 1999, chapter 4). Its transverse shear stiffness is that of the equilibrium distribution of the shear
 // stress through the thickness in two cylindrical bendings (J. M. Whitney, Shear correction factors for orthotropic
@@ -63,6 +65,16 @@ struct SectionPoint
     Voigt3 thermalB{};
     Voigt3 thermalBm{};
     Voigt3 thermalD{};
+    // ∫ Q z³ dz and ∫ Q α z³ dz.
+    Matrix33 e3{};
+    Voigt3 thermalE{};
+    // The distance from the reference surface to the middle of the material (that of a laminate whose bottomOffset
+    // puts it off its reference surface), 0 for a centred section and for a section that lacks a part.
+    double middle = 0.0;
+    // The strains that the free strains of the temperatures take on a curved surface, per unit rise and per unit
+    // gradient (ShellPointLaw.hpp, freeStrains): with them a uniform rise is the homothety of the middle surface.
+    std::array<double, 6> homothetyPerRise{};
+    std::array<double, 6> homothetyPerGradient{};
     double thickness = 0.0;
 };
 
@@ -146,6 +158,12 @@ struct Section
     Voigt3 thermalB{};
     Voigt3 thermalBm{};
     Voigt3 thermalD{};
+    // ∫ Q z³ dz and ∫ Q α z³ dz (zero for a section symmetric about its reference surface).
+    Matrix33 e3{};
+    Voigt3 thermalE{};
+    // The distance from the reference surface to the middle of the material at the reference thickness (a laminate
+    // whose bottomOffset puts it off its reference surface); 0 for a centred section and for one that lacks a part.
+    double middle = 0.0;
     // Distance from the surface of the grid points to the reference surface of the section, along the normal.
     double offset = 0.0;
     std::vector<Ply> plies;
@@ -175,7 +193,8 @@ struct Section
     [[nodiscard]] std::optional<ShearDistribution> shearDistribution() const;
 
     // The section in the local frame for a thickness t and a material x axis at `angle` (radians) from e1: with
-    // r = t / t_ref, A r, B r², D r³, H r (or the Kirchhoff value), every stiffness turned by the angle.
+    // r = t / t_ref, A r, B r², D r³, E3 r⁴, H r (or the Kirchhoff value), the middle of the material r, every
+    // stiffness turned by the angle.
     [[nodiscard]] SectionPoint at(double thickness, double angle) const;
 };
 

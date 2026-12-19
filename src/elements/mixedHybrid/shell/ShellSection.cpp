@@ -195,6 +195,7 @@ Section Section::laminate(std::span<const LaminateLayer> layers)
         const double m0 = z1 - z0;
         const double m1 = 0.5 * (z1 * z1 - z0 * z0);
         const double m2 = (z1 * z1 * z1 - z0 * z0 * z0) / 3.0;
+        const double m3 = (z1 * z1 * z1 * z1 - z0 * z0 * z0 * z0) / 4.0;
         // the thermal expansion in the section axes is strain-like: ε_section = T(−angle) ε_ply
         const Matrix33 tm = strainTransformation(-layer.angle);
         const Voigt3 plyExpansion{layer.alpha1, layer.alpha2, 0.0};
@@ -213,11 +214,13 @@ Section Section::laminate(std::span<const LaminateLayer> layers)
                 s.a[i][j] += q[i][j] * m0;
                 s.b[i][j] += q[i][j] * m1;
                 s.d[i][j] += q[i][j] * m2;
+                s.e3[i][j] += q[i][j] * m3;
             }
             s.thermalA[i] += qa[i] * m0;
             s.thermalB[i] += qa[i] * m1;
             s.thermalBm[i] += qa[i] * m1;
             s.thermalD[i] += qa[i] * m2;
+            s.thermalE[i] += qa[i] * m3;
         }
         // the transverse shear moduli [[g13, 0], [0, g23]] turned by the ply angle
         const double sn = std::sin(layer.angle);
@@ -335,6 +338,9 @@ SectionPoint Section::at(double thickness, double angle) const
     point.thermalB = rotateResultant(scaled(thermalB, r * r), angle);
     point.thermalBm = rotateResultant(scaled(thermalBm, r * r), angle);
     point.thermalD = rotateResultant(scaled(thermalD, r * r * r), angle);
+    point.e3 = rotateStiffness(scaled(e3, r * r * r * r), angle);
+    point.thermalE = rotateResultant(scaled(thermalE, r * r * r * r), angle);
+    point.middle = r * middle;
     point.thickness = thickness;
     return point;
 }

@@ -204,7 +204,9 @@ CHECK_CASE("shell: geometric stiffness of a uniform membrane force")
 }
 
 // The gradient of φᵀ K_g(x) φ with respect to the preload x (the derivative of a buckling factor through its preload):
-// K_g is linear in x, so φᵀ K_g(x) φ = g · x for every x, on the curved elements with an offset section.
+// K_g is linear in x, so φᵀ K_g(x) φ = g · x for every x, on the curved elements with an offset section. The gradient
+// is that of the geometric stiffness about the surface of the grid points (evaluateNonlinear without the middle
+// surface of the material): a shell whose material is off that surface declines it (MixedHybridShellFamily).
 CHECK_CASE("shell: gradient of the geometric stiffness along a shape")
 {
     for (const TestElement& e : nonlinearElements(4))
@@ -220,8 +222,9 @@ CHECK_CASE("shell: gradient of the geometric stiffness along a shape")
             phi[k] = std::sin(1.3 * static_cast<double>(k) + 0.4);
             x[k] = 1e-3 * std::cos(0.7 * static_cast<double>(k) - 0.2);
         }
-        const mh::Vector g = mh::geometricStiffnessGradient(re, def, m, mh::prepareNonlinear(re, def), phi);
-        const mh::Matrix kg = mh::elementGeometricStiffness(re, def, m, x, nullptr, nullptr);
+        const mh::NonlinearPreparation preparation = mh::prepareNonlinear(re, def);
+        const mh::Vector g = mh::geometricStiffnessGradient(re, def, m, preparation, phi);
+        const mh::Matrix kg = mh::evaluateNonlinear(re, def, m, preparation, x, nullptr, nullptr, true).tangent;
         runner.expectNear(mh::dot(g, x) / mh::dot(phi, kg * phi), 1.0, 1e-10,
                           re.cornerCount == 4 ? "quadrilateral" : "triangle");
     }

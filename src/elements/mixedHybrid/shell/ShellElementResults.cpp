@@ -76,26 +76,25 @@ std::array<double, 8> sectionResultants(const ShellReferenceElement& re, const S
                                         const TemperatureAtPosition& temperatureAt)
 {
     std::array<double, 8> r = gridResultants(re, element, xi, eta, x, coefficients, temperatureAt);
-    const double z0 = element.offset;
-    if (z0 == 0.0)
-        return r;
-    // the forces of the reference surface of the section: N_g = μ0 Pᵀ N, M_g = μ0 Pᵀ (z0 N + M)
     const PointGeometry g = geometryAt(re, element.definition(), xi, eta);
-    const double mu0 = offsetArea(g, z0);
-    const Matrix33 p = offsetMap(g, z0);
-    Matrix33 pt{};
-    for (std::size_t i = 0; i < 3; ++i)
-        for (std::size_t j = 0; j < 3; ++j)
-            pt[i][j] = p[j][i];
-    const std::optional<Matrix33> pit = inverse33(pt);
-    if (!pit)
+    const double middle = element.section.at(xi, eta, g.e).middle;
+    const double z = element.offset + middle;
+    if (z == 0.0 && isFlatPoint(g))
+        return r;
+    // the forces of the middle surface of the material on its strains (ε, κ*): (N_g, M_g) = μ Gᵀ (N, M); about the
+    // reference surface of the section, M + z_m N
+    const double mu = z == 0.0 ? 1.0 : offsetArea(g, z);
+    const std::optional<Matrix> inverseMap = inverse(middleStrainMap(g, z, element.section.section().parts));
+    if (!inverseMap)
         throw base::InternalError("singular offset map");
-    const Voigt3 ng = times33(*pit, {r[0] / mu0, r[1] / mu0, r[2] / mu0});
-    const Voigt3 mp = times33(*pit, {r[3] / mu0, r[4] / mu0, r[5] / mu0});
+    std::array<double, 6> forces{};
+    for (std::size_t i = 0; i < 6; ++i)
+        for (std::size_t j = 0; j < 6; ++j)
+            forces[i] += (*inverseMap)(j, i) * r[j] / mu;
     for (std::size_t i = 0; i < 3; ++i)
     {
-        r[i] = ng[i];
-        r[3 + i] = mp[i] - ng[i] * z0;
+        r[i] = forces[i];
+        r[3 + i] = forces[3 + i] + middle * forces[i];
     }
     return r;
 }
@@ -104,23 +103,32 @@ ShellPointState pointStateOf(const ShellReferenceElement& re, const ShellElement
                              const std::array<double, 8>& resultants, const TemperatureAtPosition& temperatureAt)
 {
     const PointGeometry g = geometryAt(re, element.definition(), xi, eta);
-    // the section about its own reference surface, where the resultants are given
-    const SectionPoint sp = sectionAt(element.section, 0.0, xi, eta, g.e);
+    // the section about the middle of its material (ShellPointLaw.hpp): its strains are those of that surface and the
+    // change of its curvature, the strain at ζ from it ε + ζ κ* to first order; the resultants are given about the
+    // reference surface of the section, z_m from the middle
+    const SectionPoint sp = middleSectionAt(element.section, element.offset, xi, eta, g);
+    const double middle = sp.middle;
+    std::array<double, 8> aboutMiddle = resultants;
+    for (std::size_t i = 0; i < 3; ++i)
+        aboutMiddle[3 + i] -= middle * resultants[i];
     const std::array<std::array<double, 8>, 8> compliance = sectionCompliance(sp);
     ShellPointState state;
     for (std::size_t i = 0; i < 8; ++i)
         for (std::size_t j = 0; j < 8; ++j)
-            state.strains[i] += compliance[i][j] * resultants[j];
+            state.strains[i] += compliance[i][j] * aboutMiddle[j];
     if (temperatureAt)
     {
         state.thermal = temperatureAt(g.x);
-        const auto [e0, k0] = freeStrains(sp, g.curvature(), state.thermal);
+        const auto [e0, k0] = freeStrains(sp, state.thermal);
         for (std::size_t i = 0; i < 3; ++i)
         {
             state.strains[i] += e0[i];
             state.strains[3 + i] += k0[i];
         }
     }
+    // the strains of the reference surface of the section, ε − z_m κ*, whose fibres at z take ε + z κ*
+    for (std::size_t i = 0; i < 3; ++i)
+        state.strains[i] -= middle * state.strains[3 + i];
     state.x = add3(g.x, scl3(g.nu, element.offset));
     state.frame = g.e;
     state.normal = g.nu;
