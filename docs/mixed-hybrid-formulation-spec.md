@@ -1892,15 +1892,29 @@ A following pressure (load stiffness in buckling) is described in section 5.9.
   below the plies gives the same factor to 1e-5 ([45/-45/0/90]s, 2 thick, 40 × 40 and 100 × 40; [0/90/0], 12 thick,
   200 × 100), where the factor was 0.35 to 80 % low. On the thick plate of [0/90/0] (h / b = 0.12) with its reference
   1.5 thicknesses below the middle of its plies the remainder of the coupling (section 3.8) was needed as well: without
-  it the membrane of the grid surface buckled in its plane at 36 % of the factor. Known limit: with the middle of the
-  material 2.5 thicknesses or more from the grid surface, the plates buckle in the plane of their surface again, at
-  63 to 87 % of their factor at 2.5 thicknesses, 45 to 61 % at 3 (4 × 2 to 8 × 8 elements); at 2 thicknesses they
-  are within 1e-4 from 8 × 4 elements (6 % low on 4 × 2). The plate then bends with kinks between its elements, which
-  the moments read, and its grid surface follows them in its plane; the membrane term of the middle surface reads the
-  gradient of u + z β inside the elements, where the middle surface of such a bending tears at the kinks. The terms
-  of that gradient along the surface carry the in-plane buckling of the plate (a deep cantilever plate 2 × 1, 0.45
-  thick, buckles in its plane at 4.65 against 4.72 for a shear-flexible beam), so they are kept. ClassicFormulation,
-  whose middle surface follows rotations at the grid points, gives the same factor in every description.
+  it the membrane of the grid surface buckled in its plane at 36 % of the factor. Known limit: from a distance of the
+  middle of the material to the grid surface that depends on the section, the plates buckle in the plane of that
+  surface again. Measured on the plate 200 × 100, 12 thick, with its reference surface under a bottomOffset (an
+  element offset gives the same factors), against the plate about its middle: the [0/90/0] plate is exact to
+  2 thicknesses from 8 × 4 elements (6 % low on 4 × 2), 19 to 23 % low at 2.25, 34 to 37 % at 2.5 and 54 to 55 % at 3;
+  an isotropic plate is exact to 1 thickness, 19 to 22 % low at 1.25 and 43 to 45 % at 1.5; a plate of one ply at 90°
+  is within 1e-3 to 0.75 thickness and 37 to 38 % low at 1; one ply at 0° is exact to 0.75 thickness on 8 × 4, 6 % low
+  there on 16 × 8, and 4.5 and 14 % low at 1 on 8 × 4 and 16 × 8 (exact on 4 × 2). The plate of [45/-45/0/90]s,
+  2 thick, 40 × 40, is within 1e-4 to 2 thicknesses, 13 to 21 % low at 2.5 and 39 to 45 % at 3 (4 × 4 and 8 × 8
+  elements). The plate then bends with kinks between its elements, which the moments read, and its grid surface
+  follows them in its plane; the membrane term of the middle surface reads the gradient of u + z β inside the
+  elements, where the middle surface of such a bending tears at the kinks. The terms of that gradient along the
+  surface carry the in-plane buckling of the plate (a deep cantilever plate 2 × 1, 0.45 thick, buckles in its plane
+  at 4.65 against 4.72 for a shear-flexible beam), so they are kept. ClassicFormulation, whose middle surface follows
+  rotations at the grid points, gives the same factor in every description. A differential stiffness of shells whose
+  material is off the surface of their grid points (by more than 1e-6 of their thickness: the round-off of the plies
+  of a centred laminate) is warned once for the model (`buckling-material-off-grid-surface`, with their count and the
+  first of them).
+- About its middle, a plate of one orthotropic ply has buckling modes in its plane below those of
+  ClassicFormulation (the plate above, 16 × 8 elements: one ply at 0° has its second mode in its plane at 15160 where
+  ClassicFormulation has its first in-plane mode at 24873; one ply at 45° has its first mode in its plane at 13863,
+  below its first out-of-plane mode at 14816, where ClassicFormulation's first is out of its plane at 15175). Not
+  examined further; an isotropic plate has none among its first four modes.
 - A shell whose section couples membrane and bending about the middle of its material (an unsymmetric laminate,
   a `ShellProp` with a coupling material) has moments in a membrane preload, and their second variation over the
   bending measure and the kinks gives it, on cells smaller than its thickness, buckling factors that fall as the mesh

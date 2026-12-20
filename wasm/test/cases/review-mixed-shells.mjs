@@ -176,7 +176,7 @@ test("a free heated isotropic ring of mixed shells expands by α ΔT R whatever 
 // moment of every membrane strain of the grid surface, and those strains kept the stiffness A − B D⁻¹ Bᵀ, 1/28 of A
 // at this distance: the plate buckled in the plane of the grid surface along its free sides, at 36 % of the factor of
 // the plate (F1 of the report of 19 December 2026; −64 % on 4 × 2 elements).
-function offsetPlate(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45]
+function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45]
   .map((angle) => [0.25, angle]) } = {}) {
   const thickness = plies.reduce((sum, [t]) => sum + t, 0);
   const middle = bottom === null ? 0 : bottom + thickness / 2;
@@ -208,10 +208,15 @@ function offsetPlate(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45,
       if (middle !== 0) records.push(`PointMomentLoad;2;${node(i, j)};;${real(share * middle)};0.;${real(sign)};0.`);
     }
   }
-  const result = run("buckling", records, ["SinglePointConstrSelection;1", "SubcaseStart;1", "StaticLoadSelection;2",
+  return run("buckling", records, ["SinglePointConstrSelection;1", "SubcaseStart;1", "StaticLoadSelection;2",
     "SubcaseStart;2", "StaticSubcaseSelection;1", "EigenMethodSelection;3"]);
-  return result.eigenvalues.at(-1).rows[0].eigenvalue;
 }
+
+const firstFactor = (result) => result.eigenvalues.at(-1).rows[0].eigenvalue;
+const offsetPlate = (bottom, options) => firstFactor(offsetPlateBuckling(bottom, options));
+const offSurfaceWarnings = (result) =>
+  result.diagnostics.filter((d) => d.code === "buckling-material-off-grid-surface");
+const THICK = { nx: 4, ny: 2, a: 200, b: 100, plies: [[4, 0], [4, 90], [4, 0]] };
 
 for (const [what, bottom] of [["at its lower face", 0], ["a thickness below its plies", 2]])
   test(`a plate of mixed shells whose reference surface is ${what} buckles as the same plate about its middle`,
@@ -219,8 +224,26 @@ for (const [what, bottom] of [["at its lower face", 0], ["a thickness below its 
 
 test("a thick plate of mixed shells whose reference surface is a thickness below its plies buckles as the same plate " +
   "about its middle", () => {
-  const thick = { nx: 4, ny: 2, a: 200, b: 100, plies: [[4, 0], [4, 90], [4, 0]] };
-  within(offsetPlate(12, thick), offsetPlate(null, thick), 1e-4, "reference surface 12 below the plies");
+  within(offsetPlate(12, THICK), offsetPlate(null, THICK), 1e-4, "reference surface 12 below the plies");
+});
+
+// KNOWN LIMIT (docs/mixed-hybrid-formulation-spec.md, section 9): the same thick plate with the middle of its plies 2.5
+// thicknesses from its grid points (bottomOffset 24) bends with kinks between its elements, which the surface of its
+// grid points follows in its plane, where the membrane term of its middle surface does not see them: it buckles at
+// 63 % of the factor of the plate on 4 × 2 elements. Held to 40 %.
+test("a thick plate of mixed shells whose plies are 2.5 thicknesses from its grid points buckles low (KNOWN LIMIT)",
+  () => within(offsetPlate(24, THICK), offsetPlate(null, THICK), 0.4, "middle of the plies 30 from the grid points"));
+
+// How far the material may be from the grid points depends on the section (section 9: from 1 thickness for an
+// isotropic plate, 2 for this [0/90/0]): a buckling analysis of mixed shells whose material is off the surface of
+// their grid points is warned (buckling-material-off-grid-surface), once, with their count and the first of them; not
+// that of a laminate centred on it.
+test("a buckling analysis warns of mixed shells whose material is off the surface of their grid points", () => {
+  const [warning, ...more] = offSurfaceWarnings(offsetPlateBuckling(0));
+  assert.ok(warning && more.length === 0, "one warning");
+  assert.equal(warning.severity, "warning");
+  assert.match(warning.message, /found 16 off it \(ShellQuad4 1: middle 1\.? from that surface for a thickness 2\.?\)/);
+  assert.equal(offSurfaceWarnings(offsetPlateBuckling(null)).length, 0, "a laminate centred on its grid points");
 });
 
 // A clamped plate 2 × 1 of [30/-45/10], 0.45 thick, compressed along x. On cells smaller than its thickness the moments

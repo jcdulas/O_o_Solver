@@ -29,6 +29,10 @@ namespace
 // thickness is the round-off of its plies (couplesMembraneAndBending).
 constexpr double COUPLING_RATIO = 1e-6;
 
+// A distance from the surface of the grid points to the middle of the material below this fraction of the thickness
+// is the round-off of the plies of a centred laminate (materialDistanceOf).
+constexpr double OFF_SURFACE_RATIO = 1e-6;
+
 // The model's shell of a batch row, which check() accepted (a row it refused is a bug of the caller).
 const MixedShell& requiredShell(const MixedHybridModel& model, const ElementBatchView& view, std::int64_t row)
 {
@@ -646,19 +650,22 @@ double sideOf(const std::array<SpaceVector, 4>& corners, std::size_t count)
     return std::sqrt(count == 4 ? area(0, 1, 2) + area(0, 2, 3) : area(0, 1, 2));
 }
 
-} // namespace
-
-void MixedHybridShellFamily::checkDifferentialStiffness(const ElementBatchView& view, base::DiagnosticSink& sink) const
+// The distance from the surface of the grid points of a shell to the middle of its material, along the normal: the
+// offset of the element (or of its section) plus the middle of a laminate whose bottomOffset puts it off its
+// reference surface.
+double materialDistanceOf(const MixedShell& shell)
 {
-    // The second variation of the moments of the preload over the bending measure and the kinks gives a shell whose
-    // laminate couples membrane and bending, on cells smaller than its thickness, buckling factors that fall as the
-    // mesh is refined, to negative ones under a pure compression (spec section 9): warned.
-    if (view.rowCount() == 0 || view.entities() == nullptr)
-        return;
-    const MixedHybridModel& model = MixedHybridModel::of(view.index());
-    const ShellPart* part = model.shellPart();
-    if (part == nullptr || !part->usable())
-        return;
+    const Section& section = shell.part.section;
+    return shell.part.offset.value_or(section.offset) + section.middle;
+}
+
+// The second variation of the moments of the preload over the bending measure and the kinks gives a shell whose
+// laminate couples membrane and bending, on cells smaller than its thickness, buckling factors that fall as the mesh
+// is refined, to negative ones under a pure compression (spec section 9): warned once, with the count of those shells
+// and the first of them.
+void warnCellsBelowThickness(const ElementBatchView& view, const MixedHybridModel& model, const ShellPart& part,
+                             base::DiagnosticSink& sink)
+{
     std::int64_t count = 0;
     const MixedShell* first = nullptr;
     double firstSide = 0.0;
@@ -670,7 +677,7 @@ void MixedHybridShellFamily::checkDifferentialStiffness(const ElementBatchView& 
             continue;
         const elements::ShellSection& section = shell->classicSection;
         const double thickness = section.isLaminate() ? section.laminate->thickness : section.thickness;
-        const double side = sideOf(cornerPositionsOf(*part, *shell), shell->cornerCount);
+        const double side = sideOf(cornerPositionsOf(part, *shell), shell->cornerCount);
         if (!(side < thickness))
             continue;
         if (count++ == 0)
@@ -695,6 +702,65 @@ void MixedHybridShellFamily::checkDifferentialStiffness(const ElementBatchView& 
          "spurious buckling factors that fall as the mesh is refined, to negative ones: take cells larger than the "
          "thickness, or ClassicFormulation"});
     sink.report(std::move(warning));
+}
+
+// A shell whose material is off the surface of its grid points has its geometric stiffness on the middle surface of
+// its material, on the displacement u + z β of that surface read inside the elements, where a bending with kinks
+// between the elements tears it: the surface of the grid points can buckle in its plane, from a distance that depends
+// on the section (spec section 9). Warned once, with the count of those shells and the first of them.
+void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridModel& model,
+                                base::DiagnosticSink& sink)
+{
+    std::int64_t count = 0;
+    const MixedShell* first = nullptr;
+    double firstDistance = 0.0;
+    double firstThickness = 0.0;
+    for (std::int64_t row = 0; row < view.rowCount(); ++row)
+    {
+        const MixedShell* shell = model.shellOf(view.card(), row);
+        if (shell == nullptr)
+            continue;
+        const double distance = materialDistanceOf(*shell);
+        const double thickness = shell->part.section.referenceThickness;
+        if (!(std::fabs(distance) > OFF_SURFACE_RATIO * thickness))
+            continue;
+        if (count++ == 0)
+        {
+            first = shell;
+            firstDistance = distance;
+            firstThickness = thickness;
+        }
+    }
+    if (count == 0)
+        return;
+    base::Diagnostic warning;
+    warning.severity = base::Severity::Warning;
+    warning.code = "buckling-material-off-grid-surface";
+    warning.card = view.card();
+    warning.id = first->elementId;
+    warning.message = base::concatenate(
+        {"expected the shells of ", MIXED_HYBRID_FORMULATION, " to have the middle of their material on the surface "
+         "of their grid points under a differential stiffness, found ", std::to_string(count), " off it (",
+         std::string(view.card()), " ", std::to_string(first->elementId), ": middle ",
+         base::formatReal(firstDistance), " from that surface for a thickness ", base::formatReal(firstThickness),
+         "); there that surface can buckle in its plane, and the buckling factors are low by an amount that depends "
+         "on the section and grows with the distance and the refinement: put the grid points on the middle of the "
+         "material, or take ClassicFormulation"});
+    sink.report(std::move(warning));
+}
+
+} // namespace
+
+void MixedHybridShellFamily::checkDifferentialStiffness(const ElementBatchView& view, base::DiagnosticSink& sink) const
+{
+    if (view.rowCount() == 0 || view.entities() == nullptr)
+        return;
+    const MixedHybridModel& model = MixedHybridModel::of(view.index());
+    const ShellPart* part = model.shellPart();
+    if (part == nullptr || !part->usable())
+        return;
+    warnCellsBelowThickness(view, model, *part, sink);
+    warnMaterialOffGridSurface(view, model, sink);
 }
 
 void MixedHybridShellFamily::computeDifferentialStiffness(const ElementBatchView& view, ElementRange range,
