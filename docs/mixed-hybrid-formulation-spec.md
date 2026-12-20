@@ -191,8 +191,8 @@ locking.
   The full static result lists the final degree-4 element IDs in `selectedQuarticShells`. Analyses that need a fixed
   layout use the geometric selection, including normal modes, buckling, trim, condensed statics, and
   statics with external units or superelements.
-  On the regular 8 x 8 Scordelis-Lo quarter roof, the cubic, Auto and quartic sags are 0.30124559, 0.30150845
-  and 0.30150893. Auto starts with 28 quartic cells, adds six after the pilot solve and uses 4,590 equations.
+  On the regular 8 x 8 Scordelis-Lo quarter roof, the cubic, Auto and quartic sags are 0.30126215, 0.30152496
+  and 0.30152544. Auto starts with 28 quartic cells, adds six after the pilot solve and uses 4,590 equations.
   The bending moment difference against the uniform quartic centre and corner rows is 0.155%.
   On the 8 x 8 pinched hemisphere with a hole, geometry selects degree 4 throughout and Auto takes one solve.
   Both cases are in `wasm/test/validation/shell-statics.test.mjs`.

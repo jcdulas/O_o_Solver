@@ -97,11 +97,11 @@ The following classical results use one layer and the same three-dimensional ref
 | TET4, 8 × 8 | 99.19% | 100.92% | 99.19% | 101.01% |
 | TET4, 16 × 16 | 97.00% | 104.35% | 97.05% | 104.31% |
 | TET4, 32 × 32 | 90.49% | 116.65% | 90.93% | 117.88% |
-| TET10, 8 × 8 | 24.35% | 21.04% | 42.18% | 44.36% |
-| TET10, 16 × 16 | 2.70% | 1.55% | 11.88% | 14.64% |
-| TET10, 32 × 32 | 0.29% | 0.34% | 4.80% | 16.30% |
+| TET10, 8 × 8 | 24.35% | 21.04% | 45.90% | 47.99% |
+| TET10, 16 × 16 | 2.70% | 1.55% | 14.89% | 12.92% |
+| TET10, 32 × 32 | 0.29% | 0.34% | 6.19% | 16.65% |
 
-On the regular mesh, increasing the in-plane resolution to 32 × 32 brought both TET10 measurements below 0.35%. On the distorted mesh, the largest surface stress error rose between the last two refinements. A centre deflection within 5% therefore gives little assurance about individual corner stresses on this mesh.
+On the regular mesh, increasing the in-plane resolution to 32 × 32 brought both TET10 measurements below 0.35%. On the distorted mesh, the largest surface stress error rose between the last two refinements while the centre deflection error fell from 14.89% to 6.19%. A centre deflection that converges therefore gives little assurance about individual corner stresses on this mesh.
 
 ## Reproduce the results
 
@@ -113,7 +113,8 @@ stress error and the two centre node IDs in bottom-to-top order.
 
 With the Model and Solver packages built as described in the [validation guide](testing.md), run these commands
 from the repository root. The replay selects the formulation and degree for each model, checks the quarter reaction
-and compares the errors with the recorded measurements. The reference script requires Python and NumPy.
+and compares the errors with the recorded measurements. The WebAssembly workflow runs the replay on every build
+([testing](testing.md#replays-of-the-benchmarks)). The reference script requires Python and NumPy.
 
 ```bash
 python -m zipfile -e docs/benchmarks/thin-plate-inputs.zip build/thin-plate

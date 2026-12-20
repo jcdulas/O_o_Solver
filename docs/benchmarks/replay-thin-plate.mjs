@@ -1,11 +1,32 @@
 // From the repository root, extract thin-plate-inputs.zip into build/thin-plate first.
+//
+// Checks that every error of thin-plate-results.json is still the one the solver gives (to 1e-4 percentage points),
+// names every error that moved, and fails then. The WebAssembly workflow runs it on each build. With --write, the
+// errors that moved replace the stored ones: after a change that moves them on purpose, write them, and give
+// docs/thin-plate-solid-bending.md the new values in the same commit.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLASSIC, MIXED, nodal, runModel } from "../../wasm/test/validation/support.mjs";
 
-const directory = process.argv[2] ?? "build/thin-plate";
-const { reference, cases } = JSON.parse(readFileSync(new URL("thin-plate-results.json", import.meta.url)));
+// An error that moved is stored with ten significant digits.
+const STORED_DIGITS = 10;
+
+// The text of the results: the reference as `stored` has it, then one case per line.
+function resultsText(stored, cases) {
+  const field = ([key, value]) =>
+    `${JSON.stringify(key)}: ${Array.isArray(value) ? `[${value.join(", ")}]` : JSON.stringify(value)}`;
+  const lines = cases.map(sample => `    {${Object.entries(sample).map(field).join(", ")}}`);
+  const head = stored.slice(0, stored.indexOf(`  "cases": [`));
+  return `${head}  "cases": [\n${lines.join(",\n")}\n  ]\n}\n`;
+}
+
+const write = process.argv.includes("--write");
+const directory = process.argv.slice(2).find(argument => argument !== "--write") ?? "build/thin-plate";
+const results = new URL("thin-plate-results.json", import.meta.url);
+const stored = readFileSync(results, "utf8");
+const { reference, cases } = JSON.parse(stored);
+const moved = [];
 for (const sample of cases) {
   const { mesh, formulation, degree, centreNodes } = sample;
   let model = readFileSync(join(directory, mesh + ".oos"), "utf8");
@@ -35,7 +56,18 @@ for (const sample of cases) {
   const label = [mesh, formulation, degree].filter(Boolean).join(" ");
   console.log(`${label}: deflection ${wError.toFixed(5)}%, surface stress ${stressError.toFixed(5)}%`);
   assert.ok(Math.abs(vertical - 250) < 1e-4, `${label}: vertical reaction ${vertical} N`);
-  assert.ok(Math.abs(wError - sample.deflectionErrorPct) < 1e-4, label + " deflection");
-  assert.ok(Math.abs(stressError - sample.surfaceStressErrorPct) < 1e-4, label + " surface stress");
+  for (const [name, key, value] of [["deflection", "deflectionErrorPct", wError],
+                                    ["surface stress", "surfaceStressErrorPct", stressError]]) {
+    if (Math.abs(value - sample[key]) < 1e-4)
+      continue;
+    moved.push(`${label} ${name}: stored ${sample[key]} %, found ${value} %`);
+    sample[key] = Number(value.toPrecision(STORED_DIGITS));
+  }
 }
-console.log(`Verified ${cases.length} plate calculations.`);
+if (write) {
+  writeFileSync(results, resultsText(stored, cases));
+  console.log(`Wrote the errors of ${cases.length} plate calculations; ${moved.length} had moved.`);
+} else {
+  assert.deepEqual(moved, [], "errors moved: write them with --write and update docs/thin-plate-solid-bending.md");
+  console.log(`Verified ${cases.length} plate calculations.`);
+}

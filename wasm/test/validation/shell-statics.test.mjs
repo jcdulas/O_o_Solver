@@ -583,10 +583,12 @@ const RADIANS = Math.PI / 180;
 // The Scordelis-Lo roof: radius 25, length 50, 80 degrees of arc, t = 0.25, E = 4.32e8, nu = 0, weight 90 per unit
 // area, on diaphragms at its curved ends (the translations in their plane held), free along its straight edges. The
 // vertical displacement at the middle of a free edge is 0.3024 in MacNeal and Harder. A quarter of the roof.
-// This formulation gives 0.300592 with a Kirchhoff section on every mesh from 2 x 2, and with the shear material a
-// value that climbs slowly with the mesh (0.30089, 0.30113, 0.30151, 0.30186 at 2, 4, 8, 16): the layer of a
+// This formulation gives 0.300609 with a Kirchhoff section on every mesh from 2 x 2, and with the shear material a
+// value that climbs slowly with the mesh (0.30090, 0.30115, 0.30153, 0.30188 at 2, 4, 8, 16): the layer of a
 // shear-deformable shell along its free edges and soft supports, of the width of the thickness, is not resolved by
-// these meshes. The reference crate gives the same numbers on the same meshes.
+// these meshes. The reference crate gives 0.300592 and 0.30089, 0.30113, 0.30151, 0.30186 on the same meshes: it
+// integrates the plate law through the thickness of a curved shell, whose strain then has its term of order z / R
+// with the opposite sign (docs/mixed-hybrid-formulation-spec.md, sections 3.7 and 12).
 // The roof is declared smooth, or every element raw with `facets`.
 function scordelisLo({ n, shape = "ShellQuad4", distortion = 0, alternate = false, shear = true, facets = false }) {
   const grid = mesh({ nu: n, nv: n, shape, distortion, alternate,

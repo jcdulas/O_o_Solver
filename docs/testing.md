@@ -169,6 +169,26 @@ helpers `surfaceRecords` and `prepared` of `support.mjs`); the program only choo
 `node wasm/test/helpers/untimed.mjs [suite ...] [--match text]` runs the cases of the fast
 suite without its watchdog, for a machine busy with something else.
 
+## Replays of the benchmarks
+
+The values that [the structural benchmark comparison](structural-benchmark-comparison.md) and
+[the thin-plate solid benchmark](thin-plate-solid-bending.md) give are kept in `docs/benchmarks`, with their model
+files: `structural-comparison-results.json` to one millionth of each target, `thin-plate-results.json` to 1e-4
+percentage points. The replays compute every one again, name every value that moved and fail then:
+
+```bash
+python -m zipfile -e docs/benchmarks/structural-comparison-inputs.zip build/structural-comparison-inputs
+node docs/benchmarks/replay-structural-comparison.mjs
+python -m zipfile -e docs/benchmarks/thin-plate-inputs.zip build/thin-plate
+node docs/benchmarks/replay-thin-plate.mjs
+```
+
+A change that moves a value on purpose writes the values that moved with `--write`
+(`node docs/benchmarks/replay-structural-comparison.mjs --write`) and gives the page the new values in the same
+commit. The figures of the validation suite that the documentation quotes are checked by their test in the same way:
+`declared-normals.test.mjs` holds the errors of the declared normals that `comparing-solvers.md`, the specification
+and the Python example give, and fails when one moves.
+
 ## Continuous integration
 
 Two workflows run on a push to `main` and on a pull request that change the sources.
@@ -178,11 +198,13 @@ Two workflows run on a push to `main` and on a pull request that change the sour
 - the fast suite (`node wasm/test/run.mjs`, then the numerical derivative and worker pool tests), with
   `OOS_TEST_TIME_FACTOR` at 10 for the shared runners; its timing report is kept as the `O_o_Solver-test-timings`
   artifact;
-- the validation suite, its files dealt to four runners by their rank in `wasm/test/validation`.
+- the validation suite, its files dealt to four runners by their rank in `wasm/test/validation`;
+- the [replays of the benchmarks](#replays-of-the-benchmarks) of the documentation, on the single-threaded package.
 
-Both load the O_o_Model package of the `wasm-latest` release of the O_o_Model repository
+All load the O_o_Model package of the `wasm-latest` release of the O_o_Model repository
 (`.github/scripts/fetch-reader-package.sh`), so a change that needs a change of the reader passes once the reader's
-own change is on its main branch. The releases of the package are published only when both suites pass.
+own change is on its main branch. The releases of the package are published only when both suites and the replays
+pass.
 
 `Native` builds the libraries with GCC 12, the oldest compiler the sources are written for, with the warnings as
 errors, and runs the native checks (`checks/`).

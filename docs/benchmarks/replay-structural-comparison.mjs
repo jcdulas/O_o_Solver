@@ -1,6 +1,11 @@
 // Extract structural-comparison-inputs.zip into build/structural-comparison-inputs before running.
+//
+// Checks that every value of structural-comparison-results.json is still the one the solver gives (to 1e-6 of the
+// target), names every value that moved, and fails then. The WebAssembly workflow runs it on each build. With
+// --write, the values that moved replace the stored ones: after a change that moves them on purpose, write them, and
+// give docs/structural-benchmark-comparison.md the new values in the same commit.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLASSIC, MIXED, runModel } from "../../wasm/test/validation/support.mjs";
 
@@ -32,8 +37,12 @@ function measurement(run, probe) {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
-const directory = process.argv[2] ?? "build/structural-comparison-inputs";
-const cases = JSON.parse(readFileSync(new URL("structural-comparison-results.json", import.meta.url)));
+const write = process.argv.includes("--write");
+const directory =
+  process.argv.slice(2).find(argument => argument !== "--write") ?? "build/structural-comparison-inputs";
+const results = new URL("structural-comparison-results.json", import.meta.url);
+const cases = JSON.parse(readFileSync(results));
+const moved = [];
 for (const c of cases) {
   const input = readFileSync(join(directory, c.file), "utf8");
   for (const [label, options] of [["classic", CLASSIC], ["mixed", MIXED]]) {
@@ -43,7 +52,18 @@ for (const c of cases) {
       const value = measurement(run, probe);
       const name = `${c.id}/${c.mesh}/${label}/${probe.name}`;
       console.log(`${name}  ${value.toPrecision(10)}`);
-      assert.ok(Math.abs(value - probe[label]) <= 1e-6 * Math.abs(probe.target), name);
+      if (Math.abs(value - probe[label]) <= 1e-6 * Math.abs(probe.target))
+        continue;
+      moved.push(`${name}: stored ${probe[label]}, found ${value}`);
+      probe[label] = value;
     }
   }
+}
+if (write) {
+  writeFileSync(results, JSON.stringify(cases, null, 2) + "\n");
+  console.log(`Wrote the values of ${cases.length} meshes; ${moved.length} had moved.`);
+} else {
+  assert.deepEqual(moved, [],
+    "values moved: write them with --write and update docs/structural-benchmark-comparison.md");
+  console.log(`Verified ${cases.length} meshes.`);
 }

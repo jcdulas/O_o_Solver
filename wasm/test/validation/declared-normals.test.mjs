@@ -117,14 +117,36 @@ function referenceOf(surface) {
   return references.get(surface);
 }
 
+// The errors the documentation gives, to the three digits this test writes: with the normals read from the mesh and
+// with the declared normals. They are quoted by docs/comparing-solvers.md (curved shells), docs/getting-started.md,
+// section 4.4 of docs/mixed-hybrid-formulation-spec.md, docs/examples/declared_normals.py and python/tests/smoke.py
+// (the first row, through the Python interface): a change that moves one gives them the new value.
+const DOCUMENTED = {
+  "torus ShellQuad4 16 irregular": ["9.33e-3", "2.70e-4"],
+  "torus ShellQuad4 8 irregular": ["1.05e-1", "3.34e-3"],
+  "torus ShellQuad4 16 regular": ["1.02e-6", "1.02e-6"],
+  "torus ShellTria3 16 irregular": ["5.37e-3", "2.90e-4"],
+  "torus ShellTria3 8 irregular": ["8.23e-2", "3.53e-3"],
+  "torus ShellTria3 16 regular": ["1.94e-4", "2.38e-5"],
+  "wave ShellQuad4 16 irregular": ["7.46e-4", "7.60e-5"],
+  "wave ShellQuad4 8 irregular": ["4.52e-3", "1.11e-3"],
+  "wave ShellQuad4 16 regular": ["6.43e-4", "1.48e-5"],
+  "wave ShellTria3 16 irregular": ["2.33e-3", "4.30e-5"],
+  "wave ShellTria3 8 irregular": ["1.87e-2", "6.68e-4"],
+  "wave ShellTria3 16 regular": ["5.44e-4", "4.67e-6"],
+};
+
 // The errors of the displacements of a patch with the normals read from the mesh and with the declared normals,
-// written in the output of the test.
+// written in the output of the test and checked against those the documentation gives.
 function errorsOf(t, surface, shape, n, irregular) {
   const reference = referenceOf(surface);
   const fromMesh = difference(probeDisplacements(surface, shape, n, irregular, false), reference);
   const declared = difference(probeDisplacements(surface, shape, n, irregular, true), reference);
-  t.diagnostic(`     displacements: ${fromMesh.toExponential(2)} with the normals read from the mesh, ` +
-    `${declared.toExponential(2)} with the declared normals`);
+  const written = [fromMesh.toExponential(2), declared.toExponential(2)];
+  t.diagnostic(`     displacements: ${written[0]} with the normals read from the mesh, ` +
+    `${written[1]} with the declared normals`);
+  const key = `${surface} ${shape} ${n} ${irregular ? "irregular" : "regular"}`;
+  assert.deepEqual(written, DOCUMENTED[key], `the errors of ${key} that the documentation gives`);
   return { fromMesh, declared };
 }
 

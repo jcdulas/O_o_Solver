@@ -99,10 +99,10 @@ const hold = (components, grid) => `SinglePointConstrList;1;${[...new Set(compon
 // A quarter of the roof (radius 25, length 50, 40 degrees each side of the crown, thickness 0.25, E = 4.32e8, ν = 0,
 // weight 90 per unit area), on diaphragms at its ends and free along its sides: s along the axis from the middle to
 // the diaphragm, t along the circle from the crown to the free edge. The sag of the middle of the free edge of a
-// Kirchhoff section is 0.300592 on every regular mesh of the formulation (A. C. Scordelis, K. S. Lo, Computer
+// Kirchhoff section is 0.300609 on every regular mesh of the formulation (A. C. Scordelis, K. S. Lo, Computer
 // analysis of cylindrical shells, ACI Journal 61, 1964, gives 0.3086 with the shallow shell theory; R. H. MacNeal,
 // R. L. Harder, A proposed standard set of problems to test finite element accuracy, 1985, 0.3024).
-const ROOF_SAG = 0.300592;
+const ROOF_SAG = 0.300609;
 const roofPoint = (s, t) => [25 * s, 25 * Math.sin(40 * RADIANS * t), 25 * Math.cos(40 * RADIANS * t)];
 
 function roofSag(mesh, options, declared = true) {

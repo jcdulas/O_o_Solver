@@ -2,8 +2,9 @@ name: WebAssembly
 
 # Builds the two WebAssembly packages (64-bit WebAssembly): the default one, single-threaded (preset wasm,
 # build/wasm/dist), and the shared-memory one (preset wasm-threads, build/wasm-threads/dist, docs/threading.md). It runs
-# the test suites on each and, on the main branch, publishes both as the release that follows the branch and as the
-# release kept for their version. Packages whose suites fail are not published.
+# the test suites on each, replays the benchmarks of the documentation on the default one and, on the main branch,
+# publishes both as the release that follows the branch and as the release kept for their version. Packages whose
+# suites or replays fail are not published.
 # The suites need the O_o_Model package, which this repository does not build: they take the one that repository
 # publishes for its main branch.
 
@@ -17,6 +18,7 @@ on:
       - 'wasm/src/**'
       - 'wasm/js/**'
       - 'wasm/test/**'
+      - 'docs/benchmarks/**'
       - 'wasm/CMakeLists.txt'
       - 'wasm/package.json'
       - 'CMakeLists.txt'
@@ -32,6 +34,7 @@ on:
       - 'wasm/src/**'
       - 'wasm/js/**'
       - 'wasm/test/**'
+      - 'docs/benchmarks/**'
       - 'wasm/CMakeLists.txt'
       - 'wasm/package.json'
       - 'CMakeLists.txt'
@@ -204,13 +207,46 @@ jobs:
           test "${#files[@]}" -gt 0
           node --test "${files[@]}"
 
+  benchmarks:
+    name: Replay the benchmarks of the documentation
+    # The values that docs/structural-benchmark-comparison.md and docs/thin-plate-solid-bending.md give, kept in
+    # docs/benchmarks with their inputs: a change that moves one fails here until the results file and the page give
+    # the new value (docs/testing.md, replays of the benchmarks). They are values of the single-threaded package.
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OOS_SOLVER_DIST: build/wasm/dist
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: O_o_Solver-wasm
+          path: build/wasm/dist
+      - name: Fetch the O_o_Model package
+        run: bash .github/scripts/fetch-reader-package.sh
+      - name: Replay the structural benchmark comparison
+        run: |
+          python3 -m zipfile -e docs/benchmarks/structural-comparison-inputs.zip build/structural-comparison-inputs
+          node docs/benchmarks/replay-structural-comparison.mjs
+      - name: Replay the thin-plate benchmark
+        run: |
+          python3 -m zipfile -e docs/benchmarks/thin-plate-inputs.zip build/thin-plate
+          node docs/benchmarks/replay-thin-plate.mjs
+
   release:
     name: Publish the package as releases
     # Two kinds of release. One follows the main branch (wasm-latest, a pre-release): its tag moves to the commit built
     # and its archive is replaced. One is kept for each version of wasm/package.json (v0.2.1, ...): it is made by the
     # first build of that version and never changed afterwards, and the newest is the latest release of the repository.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [package, tests, validation]
+    needs: [package, tests, validation, benchmarks]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
