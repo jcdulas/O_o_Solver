@@ -177,7 +177,7 @@ test("a free heated isotropic ring of mixed shells expands by α ΔT R whatever 
 // at this distance: the plate buckled in the plane of the grid surface along its free sides, at 36 % of the factor of
 // the plate (F1 of the report of 19 December 2026; −64 % on 4 × 2 elements).
 function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45]
-  .map((angle) => [0.25, angle]) } = {}) {
+  .map((angle) => [0.25, angle]), material = "OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9" } = {}) {
   const thickness = plies.reduce((sum, [t]) => sum + t, 0);
   const middle = bottom === null ? 0 : bottom + thickness / 2;
   const node = (i, j) => 1 + i + j * (nx + 1), records = [];
@@ -194,7 +194,7 @@ function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [
       if (j === 0 || j === ny) along.push(node(i, j));
       all.push(node(i, j));
     }
-  records.push("OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9",
+  records.push(material,
     `CompProp;1;${bottom === null ? "" : real(bottom)};;;;0.;;;` +
       plies.map(([t, angle]) => `1;${real(t)};${real(angle)};Yes`).join(";"),
     `SinglePointConstrList;1;34;${across.join(";")}`, `SinglePointConstrList;1;35;${along.join(";")}`,
@@ -227,17 +227,27 @@ test("a thick plate of mixed shells whose reference surface is a thickness below
   within(offsetPlate(12, THICK), offsetPlate(null, THICK), 1e-4, "reference surface 12 below the plies");
 });
 
-// KNOWN LIMIT (docs/mixed-hybrid-formulation-spec.md, section 9): the same thick plate with the middle of its plies 2.5
-// thicknesses from its grid points (bottomOffset 24) bends with kinks between its elements, which the surface of its
-// grid points follows in its plane, where the membrane term of its middle surface does not see them: it buckles at
-// 63 % of the factor of the plate on 4 × 2 elements. Held to 40 %.
+// The kinks lifted into the gradient of the middle surface (section 9): an isotropic plate 200 × 100, 12 thick, with
+// the middle of its material 1.5 thicknesses from its grid points (bottomOffset 12) bent with kinks between its
+// elements, which its grid surface followed in its plane where the membrane term of the middle surface did not see
+// them: 43 % low on 4 × 2 elements (43 to 45 % on 8 × 4 and 16 × 8).
+test("an isotropic thick plate of mixed shells whose material is 1.5 thicknesses from its grid points buckles as the " +
+  "same plate about its middle", () => {
+  const isotropic = { ...THICK, plies: [[12, 0]],
+    material: "OrthoMat2D;1;140000.;140000.;0.3;53846.;53846.;53846.;1.6E-9" };
+  within(offsetPlate(12, isotropic), offsetPlate(null, isotropic), 1e-4, "material 18 from the grid points");
+});
+
+// KNOWN LIMIT (docs/mixed-hybrid-formulation-spec.md, section 9, a section soft across the load): the [0/90/0] plate
+// with the middle of its plies 2.5 thicknesses from its grid points (bottomOffset 24) buckles at 63 % of the factor of
+// the plate on 4 × 2 elements; its factors gather at a value that refinement does not change. Held to 40 %.
 test("a thick plate of mixed shells whose plies are 2.5 thicknesses from its grid points buckles low (KNOWN LIMIT)",
   () => within(offsetPlate(24, THICK), offsetPlate(null, THICK), 0.4, "middle of the plies 30 from the grid points"));
 
-// How far the material may be from the grid points depends on the section (section 9: from 1 thickness for an
-// isotropic plate, 2 for this [0/90/0]): a buckling analysis of mixed shells whose material is off the surface of
-// their grid points is warned (buckling-material-off-grid-surface), once, with their count and the first of them; not
-// that of a laminate centred on it.
+// How far the material may be from the grid points depends on the section (section 9: 1.5 thicknesses for a ply at
+// 0°, 2 for the [0/90/0] plate, 2.5 and more for an isotropic plate): a buckling analysis of mixed shells whose
+// material is off the surface of their grid points is warned (buckling-material-off-grid-surface), once, with their
+// count and the first of them; not that of a laminate centred on it.
 test("a buckling analysis warns of mixed shells whose material is off the surface of their grid points", () => {
   const [warning, ...more] = offSurfaceWarnings(offsetPlateBuckling(0));
   assert.ok(warning && more.length === 0, "one warning");

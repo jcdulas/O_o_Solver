@@ -650,7 +650,8 @@ void expectRelative(oos::checks::CheckRunner& runner, double value, double expec
 // its own functions) until the section law of a curved surface and the geometric stiffness of a material off the
 // surface of the grid points (docs/mixed-hybrid-formulation-spec.md, sections 3.7 and 9), which depart from it on
 // these elements by 0.1 to 3 %; they are now this implementation's, the same elements, with the remainder of the
-// coupling (section 3.8: 0.4 to 44 % on these strongly coupled elements under a pseudo-random field). The
+// coupling (section 3.8: 0.4 to 44 % on these strongly coupled elements under a pseudo-random field) and the kinks
+// lifted into the gradient of the middle surface (section 9: −8.7 % and −0.95 % on the traces of Pᵀ Kg P). The
 // preload is the field of the pseudo-random boundary unknowns (Xorshift, scaled by 1e-3) with its interior unknowns
 // recovered by the condensation.
 CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
@@ -668,10 +669,10 @@ CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
         double energy;
     };
     const Expected quadExpected{1.36705252876190795e6,  2.81206610434644856e5,   1.59284308059331287e-8,
-                                4.36501827879238863e3,  -1.19085932623751063e1,  -2.61738917619976252e-1,
+                                3.98700786092818180e3,  -1.19085932623751063e1,  -2.61738917619976252e-1,
                                 -1.19025699014205983e1, -1.42684501046329654e-1, 1.55562286272055803e3};
     const Expected triangleExpected{1.59666942139303125e6,  4.90294990570731054e5,  3.16033125292174061e-8,
-                                    -2.52781552754926633e4, -5.51094836129424959e0, 6.35267650817154389e-2,
+                                    -2.50380264678082240e4, -5.51094836129424959e0, 6.35267650817154389e-2,
                                     -5.49548163012461099e0, 3.59009263668366024e-2, 1.62140221923358731e4};
     struct Case
     {

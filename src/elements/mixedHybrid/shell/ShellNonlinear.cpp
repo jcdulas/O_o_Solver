@@ -1,11 +1,13 @@
 #include "oos/elements/mixedHybrid/shell/ShellNonlinear.hpp"
 
 #include "ShellElementDetail.hpp"
+#include "oos/elements/mixedHybrid/core/DenseDecompositions.hpp"
 #include "oos/elements/mixedHybrid/core/DualScalar.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellSection.hpp"
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -540,15 +542,84 @@ Matrix22 contravariantForce(const PointGeometry& g, const Voigt3& n)
     return out;
 }
 
+// The local moment basis S at surface point q (3 × momentCount: m11, m22, m12).
+Matrix pointMoments(const ShellReferenceElement& re, const ShellElementDefinition& def, const PointGeometry& g,
+                    std::size_t q)
+{
+    const std::size_t ns = re.momentCount;
+    return momentsLocal(re, [&](std::size_t jj) { return re.moments[q * ns + jj]; }, g, def.mapReferenceConstants);
+}
+
+// The lift of the jumps of the director change at the edges into the moment space (momentCount × unknowns): the
+// coefficients j of the tensor field J = S j such that ∫ τ : J dA = ∫_∂T τ_μμ (β_E − β_T) · μ ds for every τ of the
+// moment space, β_T · μ the director change of the element across its edge and β_E · μ that of the edge (its hybrid
+// rotation). The right side is the edge part of the pairing of the moments with the bending measure (`edgePairing`),
+// and the left side the L2 product of two tensors, τ : J = τ11 J11 + τ22 J22 + 2 τ12 J12: j = M_S⁻¹ G_E x with
+// M_S = ∫ Sᵀ W S dA, W = diag(1, 1, 2). Empty when M_S cannot be factored.
+Matrix edgeJumpLift(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                    const NonlinearPreparation& pre, const Matrix& edgePairing)
+{
+    const std::size_t ns = re.momentCount;
+    Matrix gram(ns, ns);
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+    {
+        const PointGeometry& g = pre.geometries[q];
+        const Matrix sv = pointMoments(re, def, g, q);
+        const double w = re.weights[q] * g.j;
+        for (std::size_t a = 0; a < ns; ++a)
+            for (std::size_t b = 0; b < ns; ++b)
+                gram(a, b) += w * (sv(0, a) * sv(0, b) + sv(1, a) * sv(1, b) + 2.0 * sv(2, a) * sv(2, b));
+    }
+    const std::optional<EquilibratedCholesky> factor = EquilibratedCholesky::factor(gram);
+    if (!factor)
+        return {};
+    return factor->solve(edgePairing);
+}
+
+// Adds z J_αβ a^β = z Σ_IJ (e_I · a_α) J_IJ e_J to the rows (α, component) of the gradient of the middle surface at
+// surface point q, J = S j the lift of the jumps (edgeJumpLift) of every unknown.
+void addLiftedJump(const ShellReferenceElement& re, const ShellElementDefinition& def, const PointGeometry& g,
+                   std::size_t q, double z, const Matrix& lift, Matrix& middleGradient)
+{
+    // J11, J22, J12 of every unknown at the point, and d[α][I] = e_I · a_α
+    const Matrix jump = pointMoments(re, def, g, q) * lift;
+    const Matrix22 d = g.con();
+    for (std::size_t k = 0; k < jump.columns(); ++k)
+    {
+        const Matrix22 tensor{{{jump(0, k), jump(2, k)}, {jump(2, k), jump(1, k)}}};
+        for (std::size_t al = 0; al < 2; ++al)
+        {
+            SpaceVector v{};
+            for (std::size_t i = 0; i < 2; ++i)
+                for (std::size_t jj = 0; jj < 2; ++jj)
+                    v = add3(v, scl3(g.e[jj], d[al][i] * tensor[i][jj]));
+            for (std::size_t r = 0; r < 3; ++r)
+                middleGradient(3 * al + r, k) += z * v[r];
+        }
+    }
+}
+
 // ∫ N^αβ (∂_α u_m · ∂_β u_m − ∂_α u · ∂_β u) dA, u_m = u + z β: the membrane term of the middle surface less that of
 // the grid surface (the Regge term of evaluateNonlinear). At each point, with the rows (α, component) of the
-// gradients ∂_α u (G) and ∂_α u_m = ∂_α u + z ∂_α β (G_m) of every unknown, and Ñ = N^αβ on each component:
-// G_mᵀ Ñ G_m − Gᵀ Ñ G.
+// gradients ∂_α u (G) and ∂_α u_m (G_m) of every unknown, and Ñ = N^αβ on each component: G_mᵀ Ñ G_m − Gᵀ Ñ G.
+//
+// The director change β of the element is not continuous across its edges: its component β · μ across an edge jumps
+// by the kink, which the moments read (the edge terms of the bending measure). The middle surface u + z β of the
+// element then parts from that of its neighbour by z (β_E − β_T) · μ along μ at the edge, and its gradient is
+// ∂_α u + z ∂_α β inside the element plus that jump on the edge. The jump is lifted into the moment space (the
+// lifted gradient of discontinuous Galerkin methods: D. N. Arnold, F. Brezzi, B. Cockburn, L. D. Marini, Unified
+// analysis of discontinuous Galerkin methods for elliptic problems, SIAM J. Numer. Anal. 39 (2002) 1749-1779):
+//   ∂_α u_m = ∂_α u + z (∂_α β + J_αβ a^β),   J_αβ a^β = Σ_IJ (e_I · a_α) J_IJ e_J,
+// so that the symmetric part of the gradient of the middle surface is that of its membrane strain e + z κ, κ with the
+// kinks as the moments read it. Without the lift, a bending with kinks between the elements, which the moments read,
+// left the middle surface free of them in this term, and the surface of the grid points buckled in its plane.
 void addMiddleMembraneTerm(const ShellReferenceElement& re, const ShellElementDefinition& def,
-                           const NonlinearPreparation& pre, const MiddlePrestress& middle, Matrix& kgeo)
+                           const NonlinearPreparation& pre, const MiddlePrestress& middle, const Matrix& edgePairing,
+                           Matrix& kgeo)
 {
     const std::size_t n1 = re.h1Count;
     const std::size_t nx = kgeo.rows();
+    const Matrix lift = edgeJumpLift(re, def, pre, edgePairing);
     for (std::size_t q = 0; q < re.points.size(); ++q)
     {
         const double z = middle.distances[q];
@@ -571,6 +642,8 @@ void addMiddleMembraneTerm(const ShellReferenceElement& re, const ShellElementDe
             for (std::size_t r = 0; r < 3; ++r)
                 for (std::size_t k = 0; k < nx; ++k)
                     middleGradient(3 * al + r, k) += z * db[al](r, k);
+        if (!lift.empty())
+            addLiftedJump(re, def, g, q, z, lift, middleGradient);
         Matrix force(6, 6);
         for (std::size_t al = 0; al < 2; ++al)
             for (std::size_t be = 0; be < 2; ++be)
@@ -727,7 +800,10 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
         volumeMeasures.push_back(kb);
     }
 
-    // ---- the kinks: the angle of each side about the edge, γ · μ and the hybrid unknown
+    // ---- the kinks: the angle of each side about the edge, γ · μ and the hybrid unknown; on the middle surface of
+    // the material their pairing with the moments apart (addMiddleMembraneTerm)
+    const bool onMiddle = geometric && middle != nullptr;
+    Matrix edgePairing = onMiddle ? Matrix(ns, nx) : Matrix();
     std::vector<std::vector<HessianScalar<EDGE_VARIABLES>>> edgeAngles(nv);
     std::vector<std::vector<SurfaceFrame>> edgePhi(nv);
     for (std::size_t k = 0; k < nv; ++k)
@@ -779,6 +855,12 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                 for (std::size_t i = 0; i < nx; ++i)
                     if (column[i] != 0.0)
                         row[i] += f * column[i];
+                if (onMiddle)
+                {
+                    std::span<double> edgeRow = edgePairing.rowSpan(jj);
+                    for (std::size_t i = 0; i < nx; ++i)
+                        edgeRow[i] += f * column[i];
+                }
             }
             edgeAngles[k].push_back(angle);
         }
@@ -824,9 +906,9 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                 kgeo(3 * i + cc, 3 * j + cc) += ks1(i, j);
     // on the middle surface of the material: its membrane term and the moments about it
     Vector bendingMoments = m;
-    if (geometric && middle != nullptr)
+    if (onMiddle)
     {
-        addMiddleMembraneTerm(re, def, pre, *middle, kgeo);
+        addMiddleMembraneTerm(re, def, pre, *middle, edgePairing, kgeo);
         bendingMoments = subtract(std::move(bendingMoments),
                                   matrices.complianceInverse * middleMomentTerm(re, def, pre, *middle));
     }

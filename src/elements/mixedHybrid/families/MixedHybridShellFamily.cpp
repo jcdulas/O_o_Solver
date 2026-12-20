@@ -705,9 +705,9 @@ void warnCellsBelowThickness(const ElementBatchView& view, const MixedHybridMode
 }
 
 // A shell whose material is off the surface of its grid points has its geometric stiffness on the middle surface of
-// its material, on the displacement u + z β of that surface read inside the elements, where a bending with kinks
-// between the elements tears it: the surface of the grid points can buckle in its plane, from a distance that depends
-// on the section (spec section 9). Warned once, with the count of those shells and the first of them.
+// its material; on a section soft across the load the element then has an instability of its own, from a distance of
+// the material that depends on the section, and the surface of the grid points buckles in its plane (spec section 9).
+// Warned once, with the count of those shells and the first of them.
 void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridModel& model,
                                 base::DiagnosticSink& sink)
 {
@@ -744,8 +744,8 @@ void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridM
          std::string(view.card()), " ", std::to_string(first->elementId), ": middle ",
          base::formatReal(firstDistance), " from that surface for a thickness ", base::formatReal(firstThickness),
          "); there that surface can buckle in its plane, and the buckling factors are low by an amount that depends "
-         "on the section and grows with the distance and the refinement: put the grid points on the middle of the "
-         "material, or take ClassicFormulation"});
+         "on the section and grows with the distance: put the grid points on the middle of the material, or take "
+         "ClassicFormulation"});
     sink.report(std::move(warning));
 }
 
