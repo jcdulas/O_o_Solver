@@ -336,8 +336,10 @@ The [fast input combination tests](https://jcdulas.github.io/O_o_Solver/docs/tes
 `node wasm/test/run.mjs` for a compact summary and a JSON timing report.
 
 The package is in `build/wasm/dist` (`oos_solver_core.js`, `.wasm`, `index.js`, `index.d.ts`, `package.json`).
-The `WebAssembly` workflow builds it on every push to `main` that changes the sources, runs the test suites on it
-(see [continuous integration](https://jcdulas.github.io/O_o_Solver/docs/testing.html#continuous-integration)) and, when they pass, publishes it as
+The `WebAssembly` workflow builds it on every push to `main` that changes the sources, runs the test suites and the
+[replays of the benchmarks](https://jcdulas.github.io/O_o_Solver/docs/testing.html#replays-of-the-benchmarks) of the
+documentation on it (see [continuous integration](https://jcdulas.github.io/O_o_Solver/docs/testing.html#continuous-integration))
+and, when they pass, publishes it as
 `O_o_Solver-wasm.zip` in two [releases](https://github.com/jcdulas/O_o_Solver/releases): `wasm-latest`, a pre-release
 that follows the branch, and one release kept for each version of `wasm/package.json` (`v0.10.3`, ...), made by the
 first build of that version and not changed afterwards; the newest of these is the latest release of the repository.

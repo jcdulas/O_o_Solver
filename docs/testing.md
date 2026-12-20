@@ -129,7 +129,8 @@ main branch of the model library.
 ## Validation of the mixed hybrid formulation
 
 The [structural benchmark comparison](structural-benchmark-comparison.md) reports both formulations on the same meshes,
-the closest results observed under refinement, and commercial solver values with their sources. The input files and replay are included.
+the closest results observed under refinement, and commercial solver values with their sources. The input files and replay are included,
+and the WebAssembly workflow replays them on every build ([replays of the benchmarks](#replays-of-the-benchmarks)).
 
 The [thin-plate solid benchmark](thin-plate-solid-bending.md) reports measured deflection and surface stress errors
 for tetrahedra and hexahedra, with model files for replaying the degree and mesh refinements.

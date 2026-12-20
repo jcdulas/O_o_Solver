@@ -43,6 +43,11 @@ cmake --build build/wasm -j
 node --test wasm/test/*.test.mjs                               # needs ../O_o_Model/build/wasm/dist
 ```
 
+The figures of the benchmark pages are replayed by `docs/benchmarks/replay-*.mjs` on every build
+([docs/testing.md](docs/testing.md#replays-of-the-benchmarks)), and those of the validation suite that the
+documentation quotes by their test: a change that moves one updates the results file (`--write`) or the test and the
+page in the same commit.
+
 ## Way of working
 
 - Commits on the owner's request only.

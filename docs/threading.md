@@ -14,7 +14,8 @@ recent x86-64 processor use fused multiply-adds, the reference kernels do not.
 
 Each [release](https://github.com/jcdulas/O_o_Solver/releases) holds both WebAssembly packages:
 `O_o_Solver-wasm.zip` (single-threaded) and `O_o_Solver-wasm-threads.zip` (shared memory). The `WebAssembly` workflow
-builds both and runs the test suites on each before it publishes them.
+builds both, runs the test suites on each and replays the benchmarks of the documentation on the single-threaded
+one ([testing](testing.md#replays-of-the-benchmarks)) before it publishes them.
 
 ## Build and test
 

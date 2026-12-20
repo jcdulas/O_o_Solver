@@ -137,8 +137,8 @@ one is made by its user, and [comparing with another solver](comparing-solvers.m
 | --- | --- | --- |
 | Time and memory against size and threads | [Solver scaling](benchmarks/scaling/results.md) | [raw data](benchmarks/scaling/results.json), [models](benchmarks/scaling/models.py), [runner](benchmarks/scaling/run.py) |
 | The condensed path against the full path on an assembly | [Condensation benchmark](benchmarks/condensation/results.md) | [raw data](benchmarks/condensation/results.json), [model](benchmarks/condensation/models.py), [runner](benchmarks/condensation/run.py) |
-| Accuracy on classical problems | [Structural benchmark comparison](structural-benchmark-comparison.md) | the model files, the numerical results and the replay script are downloaded from that page |
-| Solid elements in thin-plate bending | [Thin-plate bending with solid elements](thin-plate-solid-bending.md) | the model files and the results are downloaded from that page |
+| Accuracy on classical problems | [Structural benchmark comparison](structural-benchmark-comparison.md) | the model files, the numerical results and the replay script are downloaded from that page; every build replays them ([testing](testing.md#replays-of-the-benchmarks)) |
+| Solid elements in thin-plate bending | [Thin-plate bending with solid elements](thin-plate-solid-bending.md) | the model files, the results and the replay script are downloaded from that page; every build replays them ([testing](testing.md#replays-of-the-benchmarks)) |
 | The same optimization run from the three interfaces | [Optimizer API benchmark](benchmarks/optimizer-api/README.md) | its scripts are in that folder |
 
 ## The mesh was made on a CAD geometry or from an equation. Can the solver use it?

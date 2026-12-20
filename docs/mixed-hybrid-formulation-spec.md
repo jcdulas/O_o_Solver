@@ -2192,10 +2192,16 @@ meshes is checked by `checks/mixedHybrid/FlattenedTriangleChecks.cpp`.
 `wasm/test/validation/declared-normals.test.mjs` computes irregular meshes of a torus and of a doubly sinusoidal
 surface with the normals read from the mesh and with the normals of the surface written as `ShellNormal` records
 (section 4.4): within 5e-4 of a fine regular mesh at 16 × 16 cells with the declared normals, at least five times
-nearer than with those read, and no farther on regular meshes or at 8 × 8 cells. The fast suite checks the
+nearer than with those read, and no farther on regular meshes or at 8 × 8 cells. Its figures are those of the table
+of section 4.4 and of `docs/comparing-solvers.md`, to the three digits the test writes: a change that moves one fails
+it until the documentation gives the new value. The fast suite checks the
 information `normals-read-from-mesh` (given on a doubly sinusoidal patch, not once its normals are declared, not on
 a cylinder) and what the kink warnings then name; `python/tests/smoke.py` runs `docs/examples/declared_normals.py`,
 the first of these meshes through the Python interface, and checks its two figures and what its runs say.
+
+The values that `docs/structural-benchmark-comparison.md` and `docs/thin-plate-solid-bending.md` give for this
+formulation and for `ClassicFormulation` are kept in `docs/benchmarks` with their model files and replayed on every
+build (`docs/testing.md`, replays of the benchmarks).
 
 ### 13.4 Checks of this repository
 
