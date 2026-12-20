@@ -96,12 +96,12 @@ on their outline under pressure, as the largest error of the displacement at fiv
 
 | Surface, mesh | Normals read from the mesh | Normals of the surface given |
 | --- | --- | --- |
-| Torus, 16 × 16 distorted quadrilaterals | 0.96 % | 0.03 % |
-| Torus, 16 × 16 distorted triangles | 0.55 % | 0.03 % |
-| Torus, 8 × 8 distorted quadrilaterals | 10.5 % | 0.34 % |
-| Doubly sinusoidal surface, 16 × 16 distorted quadrilaterals | 0.08 % | 0.008 % |
+| Torus, 16 × 16 distorted quadrilaterals | 0.93 % | 0.03 % |
+| Torus, 16 × 16 distorted triangles | 0.54 % | 0.03 % |
+| Torus, 8 × 8 distorted quadrilaterals | 10.5 % | 0.33 % |
+| Doubly sinusoidal surface, 16 × 16 distorted quadrilaterals | 0.07 % | 0.008 % |
 | Doubly sinusoidal surface, 16 × 16 distorted triangles | 0.23 % | 0.004 % |
-| Doubly sinusoidal surface, 16 × 16 regular quadrilaterals | 0.07 % | 0.002 % |
+| Doubly sinusoidal surface, 16 × 16 regular quadrilaterals | 0.06 % | 0.0015 % |
 
 **When they change the results, and when they do not.**
 
@@ -164,7 +164,7 @@ one degree the largest of these edges are also named by `geometry-kink` warnings
   formulations.
 
 The [example](examples/declared_normals.py) does all of it in Python on the distorted torus of the first row: it
-prints `9.63e-03` with the normals read and `2.74e-04` with those of the surface, and
+prints `9.33e-03` with the normals read and `2.70e-04` with those of the surface, and
 `python/tests/smoke.py` checks both figures on every wheel. Section 4.4 of the
 [specification](mixed-hybrid-formulation-spec.md) gives the rules in full.
 

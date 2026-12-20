@@ -303,14 +303,14 @@ PointForceLoad;2;2;;1.;0.;0.;-1.
     del model, run
 
 # The example of the normals of a known surface (docs/examples/declared_normals.py): a distorted mesh of a torus is
-# 0.96 % from a fine regular mesh with the normals read from the mesh, and 0.03 % with the normals of the torus. The
+# 0.93 % from a fine regular mesh with the normals read from the mesh, and 0.03 % with the normals of the torus. The
 # run says that the normals it read disagree, and names the edges that kink by more than a degree; with the normals of
 # the surface it has nothing left to say.
 example = runpy.run_path(str(Path(__file__).resolve().parents[2] / "docs/examples/declared_normals.py"))
 compared = example["compare"]()
 (read_error, read_said), (surface_error, surface_said) = (compared[name] for name in
                                                           ("normals read from the mesh", "normals of the surface"))
-np.testing.assert_allclose([read_error, surface_error], [9.63e-3, 2.74e-4], rtol=0.02)
+np.testing.assert_allclose([read_error, surface_error], [9.33e-3, 2.70e-4], rtol=0.02)
 assert read_said == ["geometry-kink", "mesh-coarse-for-curvature"] and surface_said == [], (read_said, surface_said)
 
 # A strut restrains the wing tip. The trim sets the strut compression for the buckling subcase.

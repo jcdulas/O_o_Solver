@@ -199,7 +199,7 @@ never from the mesh.
 
 A run says when there is something to gain: the information `normals-read-from-mesh` counts the edges along which the
 normals read from the mesh disagree. The [Python example](examples/declared_normals.py) meshes a torus with distorted
-quadrilaterals and computes the normals from its equation: the displacements are 0.96 % from those of a fine mesh
+quadrilaterals and computes the normals from its equation: the displacements are 0.93 % from those of a fine mesh
 with the normals read and 0.03 % with those of the surface.
 [Curved shells](comparing-solvers.md#curved-shells-the-normals-of-the-surface) gives the recipe, the surfaces where
 the normals change nothing (plates, spheres, cylinders) and what to avoid.

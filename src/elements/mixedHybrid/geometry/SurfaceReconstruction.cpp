@@ -1704,7 +1704,7 @@ const Vector3* SurfaceReconstruction::declaredNormal(std::size_t e, std::size_t 
 // gives. A declared normal is that of the surface the mesh was made on, which no reading of the grids reaches on a
 // surface that is not a quadric: on patches of a torus and of a doubly sinusoidal surface clamped under pressure
 // (16 x 16 cells, radius over thickness about 100), declaring the normals took the error of the displacements from
-// 0.06 - 0.96 % to 0.002 - 0.03 % (quadrilaterals and triangles, regular and irregular), and changed nothing on a
+// 0.05 - 0.93 % to 0.002 - 0.03 % (quadrilaterals and triangles, regular and irregular), and changed nothing on a
 // sphere, which the reading has exactly.
 // Not in the reference, which has no declared normal.
 Vector3 SurfaceReconstruction::normal(std::size_t e, std::size_t a)

@@ -448,7 +448,7 @@ These are properties of the formulation; the port reproduces them and does not t
     the reference): the normals of the surface declared at the grid points take the place of those read
     (section 4.4). On patches of a torus and of a doubly sinusoidal surface clamped under pressure, 16 × 16 cells
     moved by 0.3 cell, the displacements are then 0.3e-3 and 0.08e-3 from those of a fine regular mesh in
-    quadrilaterals (9.6e-3 and 0.8e-3 with the normals read) and 0.3e-3 and 0.04e-3 in triangles (5.5e-3 and
+    quadrilaterals (9.3e-3 and 0.7e-3 with the normals read) and 0.3e-3 and 0.04e-3 in triangles (5.4e-3 and
     2.3e-3);
   - flat triangles whose normals differ by more than 90 degrees across an edge of a smooth surface (rows of
     triangles of 152 degrees whose long edge turns by 45 degrees) are refused (`degenerate-geometry`).
@@ -823,16 +823,16 @@ quadrilaterals with declared normals:
 
 | Surface, mesh | Normals read | Normals declared |
 |---|---|---|
-| torus, 16 × 16 irregular quadrilaterals | 9.6e-3 | 0.27e-3 |
-| torus, 16 × 16 irregular triangles | 5.5e-3 | 0.30e-3 |
-| torus, 8 × 8 irregular quadrilaterals | 105e-3 | 3.4e-3 |
-| torus, 8 × 8 irregular triangles | 83e-3 | 3.5e-3 |
-| torus, 16 × 16 regular triangles | 0.20e-3 | 0.03e-3 |
-| doubly sinusoidal, 16 × 16 irregular quadrilaterals | 0.78e-3 | 0.08e-3 |
+| torus, 16 × 16 irregular quadrilaterals | 9.3e-3 | 0.27e-3 |
+| torus, 16 × 16 irregular triangles | 5.4e-3 | 0.29e-3 |
+| torus, 8 × 8 irregular quadrilaterals | 105e-3 | 3.3e-3 |
+| torus, 8 × 8 irregular triangles | 82e-3 | 3.5e-3 |
+| torus, 16 × 16 regular triangles | 0.19e-3 | 0.02e-3 |
+| doubly sinusoidal, 16 × 16 irregular quadrilaterals | 0.75e-3 | 0.08e-3 |
 | doubly sinusoidal, 16 × 16 irregular triangles | 2.3e-3 | 0.04e-3 |
 | doubly sinusoidal, 8 × 8 irregular quadrilaterals | 4.5e-3 | 1.1e-3 |
-| doubly sinusoidal, 8 × 8 irregular triangles | 19e-3 | 0.66e-3 |
-| doubly sinusoidal, 16 × 16 regular quadrilaterals | 0.66e-3 | 0.02e-3 |
+| doubly sinusoidal, 8 × 8 irregular triangles | 19e-3 | 0.67e-3 |
+| doubly sinusoidal, 16 × 16 regular quadrilaterals | 0.64e-3 | 0.015e-3 |
 
 No case is farther with the declared normals than with those read, and nothing changes on a sphere or a cylinder,
 which the reading has exactly. A run whose normals read disagree along edges read smooth says that they can be
