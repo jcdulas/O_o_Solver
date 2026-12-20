@@ -343,8 +343,8 @@ ShellInteriorDefect shellDefects(const ElementBatchView& view, std::int64_t row,
     const auto& element = kept ? *kept : *built;
     const Vector x = localUnknowns(shellMapOf(view, model, shell), field);
     const auto thermal = caseTemperaturesOf(view, row, part, shell, element, field.temperatures);
-    const auto coefficients =
-        solutionCoefficients(element.matrices, x, thermal.load ? &thermal.load->momentTerm : nullptr);
+    const auto coefficients = solutionCoefficients(part.referenceElement(element), element, x,
+                                                   thermal.load ? &thermal.load->momentTerm : nullptr, thermal.at);
     appendTraceDefects(part, shell.partIndex, element, x, coefficients, thermal.at, defects);
     if (testInterior && element.degree == 3 && !element.kirchhoff && part.carriesMoments(shell.partIndex))
         return directorEquilibrium(part, shell.partIndex, element, x, coefficients, field.bodyAcceleration);

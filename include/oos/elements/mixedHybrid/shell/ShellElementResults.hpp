@@ -34,6 +34,13 @@ namespace oos::elements::mixedHybrid
 // The temperatures (T0, T1) of a load case at a position of the space.
 using TemperatureAtPosition = std::function<std::array<double, 2>(const SpaceVector&)>;
 
+// The coefficients of the solution x of an element (solutionCoefficients of ShellElementStresses.hpp) for the
+// temperatures of a load case given by position (empty without; the element then needs no table of its points).
+[[nodiscard]] ShellSolutionCoefficients solutionCoefficients(const ShellReferenceElement& re,
+                                                             const ShellElementData& element,
+                                                             std::span<const double> x, const Vector* momentTerm,
+                                                             const TemperatureAtPosition& temperatureAt);
+
 // The state of the shell at one point of an element.
 // Reference: analysis.rs::PointState
 struct ShellPointState

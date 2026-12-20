@@ -170,32 +170,40 @@ test("a free heated isotropic ring of mixed shells expands by α ΔT R whatever 
 // thickness below it (bottomOffset 2). The structure and its preload are the same: so is its buckling factor. About
 // the surface of the grid points, the moment of the membrane force over the second variation of the bending measure
 // and of the kinks made the factors 0.35 % and 80 % low.
-function offsetPlate(bottom) {
-  const N = 4, SIDE = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45];
-  const middle = bottom === null ? 0 : bottom + 1;
-  const node = (i, j) => 1 + i + j * (N + 1), records = [];
-  for (let j = 0; j <= N; ++j)
-    for (let i = 0; i <= N; ++i) records.push(`Node;${node(i, j)};;${real((SIDE * i) / N)};${real((SIDE * j) / N)};0.`);
-  for (let j = 0; j < N; ++j)
-    for (let i = 0; i < N; ++i)
-      records.push(`ShellQuad4;${1 + i + j * N};1;${[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)]
+//
+// The remainder of the coupling (section 3.8): the same for a thick plate 200 × 100 of [0/90/0], 12 thick, a
+// thickness below its plies (bottomOffset 12, its middle 18 from the grid points). The moment space did not hold the
+// moment of every membrane strain of the grid surface, and those strains kept the stiffness A − B D⁻¹ Bᵀ, 1/28 of A
+// at this distance: the plate buckled in the plane of the grid surface along its free sides, at 36 % of the factor of
+// the plate (F1 of the report of 19 December 2026; −64 % on 4 × 2 elements).
+function offsetPlate(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45]
+  .map((angle) => [0.25, angle]) } = {}) {
+  const thickness = plies.reduce((sum, [t]) => sum + t, 0);
+  const middle = bottom === null ? 0 : bottom + thickness / 2;
+  const node = (i, j) => 1 + i + j * (nx + 1), records = [];
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i) records.push(`Node;${node(i, j)};;${real((a * i) / nx)};${real((b * j) / ny)};0.`);
+  for (let j = 0; j < ny; ++j)
+    for (let i = 0; i < nx; ++i)
+      records.push(`ShellQuad4;${1 + i + j * nx};1;${[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)]
         .join(";")};0.`);
   const across = [], along = [], all = [];
-  for (let j = 0; j <= N; ++j)
-    for (let i = 0; i <= N; ++i) {
-      if (i === 0 || i === N) across.push(node(i, j));
-      if (j === 0 || j === N) along.push(node(i, j));
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i) {
+      if (i === 0 || i === nx) across.push(node(i, j));
+      if (j === 0 || j === ny) along.push(node(i, j));
       all.push(node(i, j));
     }
   records.push("OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9",
-    `CompProp;1;${bottom === null ? "" : real(bottom)};;;;0.;;;` + plies.map((a) => `1;0.25;${real(a)};Yes`).join(";"),
+    `CompProp;1;${bottom === null ? "" : real(bottom)};;;;0.;;;` +
+      plies.map(([t, angle]) => `1;${real(t)};${real(angle)};Yes`).join(";"),
     `SinglePointConstrList;1;34;${across.join(";")}`, `SinglePointConstrList;1;35;${along.join(";")}`,
     `SinglePointConstrList;1;6;${all.join(";")}`, `SinglePointConstr;1;${node(0, 0)};12;0.`,
-    `SinglePointConstr;1;${node(N, 0)};2;0.`, "LanczosEigenMethod;3;;;1");
+    `SinglePointConstr;1;${node(nx, 0)};2;0.`, "LanczosEigenMethod;3;;;1");
   // 1 N/mm along x at the middle of the plies: the couple (0, 0, e) × F at the grid points
-  for (let j = 0; j <= N; ++j) {
-    const share = (SIDE / N) * (j === 0 || j === N ? 0.5 : 1);
-    for (const [i, sign] of [[0, 1], [N, -1]]) {
+  for (let j = 0; j <= ny; ++j) {
+    const share = (b / ny) * (j === 0 || j === ny ? 0.5 : 1);
+    for (const [i, sign] of [[0, 1], [nx, -1]]) {
       records.push(`PointForceLoad;2;${node(i, j)};;${real(share)};${real(sign)};0.;0.`);
       if (middle !== 0) records.push(`PointMomentLoad;2;${node(i, j)};;${real(share * middle)};0.;${real(sign)};0.`);
     }
@@ -208,6 +216,12 @@ function offsetPlate(bottom) {
 for (const [what, bottom] of [["at its lower face", 0], ["a thickness below its plies", 2]])
   test(`a plate of mixed shells whose reference surface is ${what} buckles as the same plate about its middle`,
     () => within(offsetPlate(bottom), offsetPlate(null), 1e-4, `reference surface ${what}`));
+
+test("a thick plate of mixed shells whose reference surface is a thickness below its plies buckles as the same plate " +
+  "about its middle", () => {
+  const thick = { nx: 4, ny: 2, a: 200, b: 100, plies: [[4, 0], [4, 90], [4, 0]] };
+  within(offsetPlate(12, thick), offsetPlate(null, thick), 1e-4, "reference surface 12 below the plies");
+});
 
 // A clamped plate 2 × 1 of [30/-45/10], 0.45 thick, compressed along x. On cells smaller than its thickness the moments
 // of the preload of this laminate, which couples membrane and bending, over the second variation of the bending

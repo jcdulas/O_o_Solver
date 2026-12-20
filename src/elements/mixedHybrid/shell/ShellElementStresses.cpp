@@ -2,7 +2,9 @@
 
 #include "ShellElementDetail.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
+#include "oos/elements/mixedHybrid/shell/ShellCouplingRemainder.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
+
 
 namespace oos::elements::mixedHybrid
 {
@@ -35,10 +37,14 @@ std::array<double, 3> evaluate3(const Field& f, double xi, double eta)
 
 } // namespace
 
-ShellSolutionCoefficients solutionCoefficients(const ShellElementMatrices& matrices, std::span<const double> x,
-                                               const Vector* momentTerm)
+ShellSolutionCoefficients solutionCoefficients(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                                               const ShellElementMatrices& matrices, std::span<const double> x,
+                                               const Vector* momentTerm, const TemperaturesAt& temperatures)
 {
-    return {momentCoefficients(matrices, x, momentTerm), matrices.reggeInterpolation * x};
+    ShellSolutionCoefficients out{momentCoefficients(matrices, x, momentTerm), matrices.reggeInterpolation * x, {}};
+    if (matrices.remainderPairing.rows() != 0)
+        out.remainder = remainderCoefficients(matrices, x, remainderMomentTerm(re, def, temperatures));
+    return out;
 }
 
 std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellElementDefinition& def,
@@ -46,7 +52,11 @@ std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellEle
                                  const Vector* momentTerm, const std::array<double, 2>& temperatures, double xi,
                                  double eta)
 {
-    return resultants(re, def, solutionCoefficients(matrices, x, momentTerm), x, temperatures, xi, eta);
+    TemperaturesAt uniform;
+    if (temperatures[0] != 0.0 || temperatures[1] != 0.0)
+        uniform = [temperatures](const PointGeometry&) { return temperatures; };
+    return resultants(re, def, solutionCoefficients(re, def, matrices, x, momentTerm, uniform), x, temperatures, xi,
+                      eta);
 }
 
 std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellElementDefinition& def,
@@ -64,7 +74,7 @@ std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellEle
     const Matrix sv = momentsLocal(
         re, [&](std::size_t j) { return kept ? kept->moments[j] : evaluate3(re.momentBasis[j], xi, eta); }, g,
         def.mapReferenceConstants);
-    const Voigt3 m = shelldetail::times3(sv, mc);
+    Voigt3 m = shelldetail::times3(sv, mc);
     const Vector& rc = coefficients.membraneStrains;
     const Matrix rv = reggeLocal(
         re, [&](std::size_t k) { return kept ? kept->regge[k] : evaluate3(re.reggeBasis[k], xi, eta); }, g,
@@ -75,6 +85,13 @@ std::array<double, 8> resultants(const ShellReferenceElement& re, const ShellEle
         const Voigt3 e0 = freeStrains(sp, temperatures).first;
         for (std::size_t i = 0; i < 3; ++i)
             e[i] -= e0[i];
+    }
+    if (!coefficients.remainder.empty() && laws.coupled)
+    {
+        // the remainder of the coupling (ShellCouplingRemainder.hpp)
+        const Voigt3 r = remainderMoment(laws, e, sv, coefficients.remainder);
+        for (std::size_t i = 0; i < 3; ++i)
+            m[i] += r[i];
     }
     const Voigt3 n = membraneForce(laws, e, m);
     const Matrix22 cv = g.cov();
@@ -99,6 +116,7 @@ std::vector<Voigt3> membraneForces(const ShellReferenceElement& re, const ShellE
 {
     const Vector mc = momentCoefficients(matrices, x, momentTerm);
     const Vector rc = matrices.reggeInterpolation * x;
+    const std::vector<Voigt3> remainder = remainderMoments(re, def, matrices, x, temperatures);
     std::vector<Voigt3> out;
     out.reserve(re.points.size());
     for (std::size_t q = 0; q < re.points.size(); ++q)
@@ -110,7 +128,10 @@ std::vector<Voigt3> membraneForces(const ShellReferenceElement& re, const ShellE
             re, [&](std::size_t jj) { return re.moments[q * re.momentCount + jj]; }, g, def.mapReferenceConstants);
         const Matrix rv = reggeLocal(
             re, [&](std::size_t m) { return re.regge[q * re.reggeCount + m]; }, g, def.mapReferenceConstants);
-        const Voigt3 m = shelldetail::times3(sv, mc);
+        Voigt3 m = shelldetail::times3(sv, mc);
+        if (!remainder.empty())
+            for (std::size_t i = 0; i < 3; ++i)
+                m[i] += remainder[q][i];
         Voigt3 e = shelldetail::times3(rv, rc);
         const std::array<double, 2> t = temperatures ? temperatures(g) : std::array<double, 2>{0.0, 0.0};
         if (t[0] != 0.0 || t[1] != 0.0)

@@ -24,6 +24,16 @@ constexpr double PLY_TOLERANCE = 1e-12;
 
 } // namespace
 
+ShellSolutionCoefficients solutionCoefficients(const ShellReferenceElement& re, const ShellElementData& element,
+                                               std::span<const double> x, const Vector* momentTerm,
+                                               const TemperatureAtPosition& temperatureAt)
+{
+    TemperaturesAt atPoints;
+    if (temperatureAt)
+        atPoints = [&](const PointGeometry& g) { return temperatureAt(g.x); };
+    return solutionCoefficients(re, element.definition(), element.matrices, x, momentTerm, atPoints);
+}
+
 std::array<std::array<double, 8>, 8> sectionCompliance(const SectionPoint& point)
 {
     const Matrix mi = membraneBendingCompliance(point);
@@ -46,7 +56,7 @@ std::array<double, 8> gridResultants(const ShellReferenceElement& re, const Shel
                                      double eta, std::span<const double> x, const Vector* momentTerm,
                                      const TemperatureAtPosition& temperatureAt)
 {
-    return gridResultants(re, element, xi, eta, x, solutionCoefficients(element.matrices, x, momentTerm),
+    return gridResultants(re, element, xi, eta, x, solutionCoefficients(re, element, x, momentTerm, temperatureAt),
                           temperatureAt);
 }
 
@@ -66,7 +76,7 @@ std::array<double, 8> sectionResultants(const ShellReferenceElement& re, const S
                                         double eta, std::span<const double> x, const Vector* momentTerm,
                                         const TemperatureAtPosition& temperatureAt)
 {
-    return sectionResultants(re, element, xi, eta, x, solutionCoefficients(element.matrices, x, momentTerm),
+    return sectionResultants(re, element, xi, eta, x, solutionCoefficients(re, element, x, momentTerm, temperatureAt),
                              temperatureAt);
 }
 
@@ -142,7 +152,8 @@ ShellPointState pointState(const ShellReferenceElement& re, const ShellElementDa
                            std::span<const double> x, const Vector* momentTerm,
                            const TemperatureAtPosition& temperatureAt)
 {
-    return pointState(re, element, xi, eta, x, solutionCoefficients(element.matrices, x, momentTerm), temperatureAt);
+    return pointState(re, element, xi, eta, x, solutionCoefficients(re, element, x, momentTerm, temperatureAt),
+                      temperatureAt);
 }
 
 ShellPointState pointState(const ShellReferenceElement& re, const ShellElementData& element, double xi, double eta,
@@ -157,7 +168,8 @@ ShellPointState cornerState(const ShellReferenceElement& re, const ShellElementD
                             std::span<const double> x, const Vector* momentTerm,
                             const TemperatureAtPosition& temperatureAt)
 {
-    return cornerState(re, element, corner, x, solutionCoefficients(element.matrices, x, momentTerm), temperatureAt);
+    return cornerState(re, element, corner, x, solutionCoefficients(re, element, x, momentTerm, temperatureAt),
+                       temperatureAt);
 }
 
 ShellPointState cornerState(const ShellReferenceElement& re, const ShellElementData& element, std::size_t corner,
@@ -202,7 +214,7 @@ std::pair<std::array<double, 2>, std::array<double, 2>> transverseShear(
     const ShellReferenceElement& re, const ShellElementData& element, double xi, double eta, std::span<const double> x,
     const Vector* momentTerm, const TemperatureAtPosition& temperatureAt, double z)
 {
-    return transverseShear(re, element, xi, eta, x, solutionCoefficients(element.matrices, x, momentTerm),
+    return transverseShear(re, element, xi, eta, x, solutionCoefficients(re, element, x, momentTerm, temperatureAt),
                            temperatureAt, z);
 }
 

@@ -1522,7 +1522,8 @@ for (const { shape, offset } of OFFSET_CASES)
 
 // The same on a distorted mesh. KNOWN LIMIT (section 3.6: imposed curvatures on irregular meshes whose inner edges
 // are read smooth; see the constant moment state of this strip in section 9 of this file): the force and the
-// deflection stay within 1e-6, the forces and moments of the rows are 2.6e-3 and 1.2e-3 off. Held to 5e-3.
+// deflection stay within 1e-6, the forces and moments of the rows are 2.9e-3 and 1.4e-3 off (2.6e-3 and 1.2e-3
+// without the remainder of the coupling, section 3.8; exact from 8 x 4 elements). Held to 5e-3.
 test("strip with its section offset by 0.4 t, 4 x 2 ShellQuad4 distorted by 0.3 (KNOWN LIMIT on the rows)", (t) => {
   const checks = checksOf(t);
   const errors = offsetStrip({ shape: "ShellQuad4", offset: 0.004, distortion: 0.3 });

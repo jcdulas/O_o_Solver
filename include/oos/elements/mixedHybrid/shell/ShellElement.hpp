@@ -75,6 +75,9 @@ struct ShellElementMatrices
     Matrix reggeInterpolation;
     // The inverse of the membrane functionals on the element's membrane basis (reggeCount × reggeCount).
     Matrix reggeFunctionalInverse;
+    // H = C_R I with C_R = ∫ Sᵀ D⁻¹ Bᵀ R dA: the moments paired with the moment Bᵀ e of the membrane strain
+    // (momentCount × unknownCount; ShellCouplingRemainder.hpp). Empty on an element whose section is not coupled.
+    Matrix remainderPairing;
 };
 
 // The number of local unknowns: 3 h1Count + hcurlCount + cornerCount (p + 1).

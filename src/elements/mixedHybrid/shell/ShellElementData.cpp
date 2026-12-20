@@ -5,6 +5,7 @@
 #include "oos/elements/mixedHybrid/core/DualScalar.hpp"
 #include "oos/elements/mixedHybrid/core/Quadrature.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
+#include "oos/elements/mixedHybrid/shell/ShellCouplingRemainder.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellElementStresses.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellNonlinear.hpp"
 
@@ -379,10 +380,14 @@ Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellEle
         middle.distances.push_back(z);
         isOff = isOff || z != 0.0;
     }
+    // the moments of the remainder of the coupling (ShellCouplingRemainder.hpp), on a coupled section
+    const std::vector<Voigt3> remainder = remainderMoments(re, def, matrices, x, temperatures);
     if (!isOff)
-        return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true).tangent;
+        return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true, nullptr, remainder)
+            .tangent;
     middle.forces = membraneForces(re, def, matrices, x, momentTerm, temperatures);
-    return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true, &middle).tangent;
+    return evaluateNonlinear(re, def, matrices, preparation, x, momentTerm, membraneTerm, true, &middle, remainder)
+        .tangent;
 }
 
 } // namespace oos::elements::mixedHybrid

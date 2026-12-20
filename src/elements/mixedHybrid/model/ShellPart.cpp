@@ -753,7 +753,7 @@ std::size_t bytesOf(const ShellElementMatrices& matrices)
 {
     return bytesOf(matrices.stiffness) + bytesOf(matrices.pairing) + bytesOf(matrices.complianceInverse) +
            bytesOf(matrices.reggeInterpolation) + bytesOf(matrices.reggeFunctionalInverse) +
-           (matrices.mass ? bytesOf(*matrices.mass) : 0);
+           bytesOf(matrices.remainderPairing) + (matrices.mass ? bytesOf(*matrices.mass) : 0);
 }
 
 // Whether the matrices hold what `request` asks.

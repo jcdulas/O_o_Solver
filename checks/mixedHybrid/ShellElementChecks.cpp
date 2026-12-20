@@ -434,7 +434,7 @@ CHECK_CASE("shell: the resultants from the coefficients of a solution have the b
         Xorshift random;
         for (double& value : x)
             value = 1e-3 * random.next();
-        const mh::ShellSolutionCoefficients coefficients = mh::solutionCoefficients(m, x, nullptr);
+        const mh::ShellSolutionCoefficients coefficients = mh::solutionCoefficients(*e.re, def, m, x, nullptr, {});
         // an output point (the bases kept by the reference element) and another one (their polynomials)
         const mh::ReferencePoint centre = mh::referenceCentre(e.re->cornerCount);
         for (const mh::ReferencePoint& point : {centre, mh::ReferencePoint{-0.31, -0.42}})
@@ -649,7 +649,8 @@ void expectRelative(oos::checks::CheckRunner& runner, double value, double expec
 // those of the reference implementation (the crate at commit 9f55f0b, through a probe building the same elements with
 // its own functions) until the section law of a curved surface and the geometric stiffness of a material off the
 // surface of the grid points (docs/mixed-hybrid-formulation-spec.md, sections 3.7 and 9), which depart from it on
-// these elements by 0.1 to 3 %; they are now this implementation's, the same elements. The
+// these elements by 0.1 to 3 %; they are now this implementation's, the same elements, with the remainder of the
+// coupling (section 3.8: 0.4 to 44 % on these strongly coupled elements under a pseudo-random field). The
 // preload is the field of the pseudo-random boundary unknowns (Xorshift, scaled by 1e-3) with its interior unknowns
 // recovered by the condensation.
 CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
@@ -666,12 +667,12 @@ CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
         double sectionM22;
         double energy;
     };
-    const Expected quadExpected{1.29243687713534711e6,  2.62576358390732727e5,   1.39104733139676979e-8,
-                                3.44330181491693565e3,  -1.19595802633619677e1,  -2.56025067392791739e-1,
-                                -1.19535465708411373e1, -1.36460753907878873e-1, 1.08191339462103087e3};
-    const Expected triangleExpected{1.53951580746984435e6,  4.80338485549689562e5,  3.17217151926857973e-8,
-                                    -2.57834025892258032e4, -5.41701555396848899e0, 5.54945064331074170e-2,
-                                    -5.40148021181403060e0, 2.83556132558765717e-2, 1.64261820348087640e4};
+    const Expected quadExpected{1.36705252876190795e6,  2.81206610434644856e5,   1.59284308059331287e-8,
+                                4.36501827879238863e3,  -1.19085932623751063e1,  -2.61738917619976252e-1,
+                                -1.19025699014205983e1, -1.42684501046329654e-1, 1.55562286272055803e3};
+    const Expected triangleExpected{1.59666942139303125e6,  4.90294990570731054e5,  3.16033125292174061e-8,
+                                    -2.52781552754926633e4, -5.51094836129424959e0, 6.35267650817154389e-2,
+                                    -5.49548163012461099e0, 3.59009263668366024e-2, 1.62140221923358731e4};
     struct Case
     {
         std::string name;
@@ -716,9 +717,11 @@ CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
         expectRelative(runner, mh::evaluateNonlinear(re, def, m, preparation, large, nullptr, nullptr, false).energy,
                        c.expected.energy, c.name + ": nonlinear energy at a large displacement");
     }
-    // the plain stiffness of the quadrilateral, whose bases agreed with the reference's
+    // the plain stiffness of the quadrilateral, whose bases agreed with the reference's: its numbers until the
+    // remainder of the coupling of its laminate and offset (section 3.8), which adds 8.4 % to the trace; this
+    // implementation's since
     const TestElement quad = warpedQuadrilateral();
-    expectRelative(runner, mh::trace(quad.data.matrices.stiffness), 3.89951330865494441e6,
+    expectRelative(runner, mh::trace(quad.data.matrices.stiffness), 4.22804956341268122e6,
                    "warped quadrilateral: trace K");
-    expectRelative(runner, quad.data.matrices.stiffness(0, 0), 2.15022495797186821e3, "warped quadrilateral: K(0, 0)");
+    expectRelative(runner, quad.data.matrices.stiffness(0, 0), 2.21506315505470639e3, "warped quadrilateral: K(0, 0)");
 }

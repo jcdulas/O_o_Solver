@@ -74,7 +74,9 @@ namespace oos::elements::mixedHybrid
 // Whether the surface is flat at the point (no derivative of the normal there): the section law is the plate's.
 [[nodiscard]] bool isFlatPoint(const PointGeometry& g);
 
-// The matrices of the section used by the mixed form: Ā = A − B D⁻¹ Bᵀ, D⁻¹, D⁻¹ Bᵀ, B and H.
+// The matrices of the section used by the mixed form: Ā = A − B D⁻¹ Bᵀ, D⁻¹, D⁻¹ Bᵀ, B and H; whether membrane and
+// bending are coupled (B ≠ 0) and B D⁻¹ Bᵀ, which the remainder of the coupling reads (spec section 3.8; not in the
+// reference).
 // Reference: tdnns/element.rs::Laws
 struct SectionLaws
 {
@@ -83,6 +85,8 @@ struct SectionLaws
     Matrix33 dinvBt{};
     Matrix33 b{};
     Matrix22 h{};
+    bool coupled = false;
+    Matrix33 bDinvBt{};
 };
 
 // A membrane-only section on the surface of the grid points (D = 0, spec section 4.1; not in the reference) has no

@@ -165,7 +165,7 @@ ShellRecovery ShellPart::recover(const ShellElementData& element, std::span<cons
     // formed them again: two products by the matrices of the element, most of the cost of a point.
     // Measured on the recovery of 10 modes of 1 024 quadrilaterals, with the element taken as the part keeps it
     // (no table of its points built for a case without temperatures): 3.9 s to 2.5 s.
-    const ShellSolutionCoefficients coefficients = solutionCoefficients(element.matrices, x, momentTerm);
+    const ShellSolutionCoefficients coefficients = solutionCoefficients(re, element, x, momentTerm, temperatures);
     const auto pointResults = [&](double xi, double eta, ShellPointState state)
     {
         ShellRecoveryPoint point;

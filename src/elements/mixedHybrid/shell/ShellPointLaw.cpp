@@ -534,12 +534,13 @@ SectionLaws sectionLaws(const SectionPoint& point)
         for (std::size_t j = 0; j < 3; ++j)
             bt[i][j] = point.b[j][i];
     laws.dinvBt = product33(laws.dinv, bt);
-    const Matrix33 bDinvBt = product33(point.b, laws.dinvBt);
+    laws.bDinvBt = product33(point.b, laws.dinvBt);
     for (std::size_t i = 0; i < 3; ++i)
         for (std::size_t j = 0; j < 3; ++j)
-            laws.abar[i][j] = point.a[i][j] - bDinvBt[i][j];
+            laws.abar[i][j] = point.a[i][j] - laws.bDinvBt[i][j];
     laws.b = point.b;
     laws.h = point.h;
+    laws.coupled = !isZero(point.b);
     return laws;
 }
 

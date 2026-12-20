@@ -87,10 +87,12 @@ struct NonlinearPreparation
     std::vector<std::array<double, 3>> referenceCurvature;
     // [k][g]
     std::vector<std::vector<NonlinearEdgePoint>> edges;
-    // ∫ Rᵀ Ā R (reggeCount²), ∫ Sᵀ D⁻¹ Bᵀ R (momentCount × reggeCount), ∫ γᵀ H γ (unknownCount²).
+    // ∫ Rᵀ Ā R (reggeCount²), ∫ Sᵀ D⁻¹ Bᵀ R (momentCount × reggeCount), ∫ γᵀ H γ (unknownCount²), and on a coupled
+    // section ∫ Rᵀ B D⁻¹ Bᵀ R (reggeCount², ShellCouplingRemainder.hpp; empty otherwise).
     Matrix kr;
     Matrix cr;
     Matrix ks;
+    Matrix kb;
 };
 
 // The precomputed data of an element.
@@ -129,12 +131,19 @@ struct MiddlePrestress
 // membrane force over the second variation of the bending measure and of the kinks is not the work of that force on
 // the displacement of the middle surface: on a C0 surface their difference is a sum over the edges, which made a
 // laminate whose reference surface is 1.5 thicknesses off its middle buckle at 20 % of its load.
-// Reference: tdnns/nonlinear.rs::evaluate (the middle surface is not in the reference)
+//
+// On a coupled section the element holds the remainder of the coupling (ShellCouplingRemainder.hpp, without free
+// strains) on the Regge interpolation of the Green strain: its tangent at the reference is the linear stiffness. With
+// `geometric` its membrane forces join those of the moments: B D⁻¹ r of the moments r of the remainder of the preload
+// given by `remainder` (at the surface points, with the free strains of the preload case), or those of the state x
+// without free strains when `remainder` is empty.
+// Reference: tdnns/nonlinear.rs::evaluate (the middle surface and the remainder are not in the reference)
 [[nodiscard]] NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                     const ShellElementMatrices& matrices,
                                                     const NonlinearPreparation& preparation, std::span<const double> x,
                                                     const Vector* momentTerm, const Vector* membraneTerm,
-                                                    bool geometric, const MiddlePrestress* middle = nullptr);
+                                                    bool geometric, const MiddlePrestress* middle = nullptr,
+                                                    std::span<const Voigt3> remainder = {});
 
 // The gradient of φᵀ·K(x)·φ with respect to the preload unknowns x, K(x) the geometric stiffness evaluateNonlinear
 // gives with `geometric`: entry k is φᵀ·K(e_k)·φ, the thermal terms (constant in x) left out. K is linear in the

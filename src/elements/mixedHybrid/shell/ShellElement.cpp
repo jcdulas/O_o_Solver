@@ -536,16 +536,15 @@ std::variant<ShellElementMatrices, std::string> buildShellElement(const ShellRef
     if (withMass)
         mass = Matrix(nx, nx);
     bool coupled = false;
+    // K_b = ∫ Rᵀ B D⁻¹ Bᵀ R dA on the membrane basis, for the remainder of the coupling (ShellCouplingRemainder.hpp)
+    Matrix kb = withStiffness ? Matrix(nr, nr) : Matrix();
     for (std::size_t q = 0; q < nq; ++q)
     {
         const PointGeometry& g = geometries[q];
         const double wj = re.weights[q] * g.j;
         const SectionPoint sp = sectionAtGeometry(*def.section, def.offset, re.points[q][0], re.points[q][1], g);
         const SectionLaws laws = sectionLaws(sp);
-        for (const auto& row : laws.b)
-            for (double v : row)
-                if (v != 0.0)
-                    coupled = true;
+        coupled = coupled || laws.coupled;
         const Matrix rv =
             reggeLocal(re, [&](std::size_t m) { return re.regge[q * nr + m]; }, g, def.mapReferenceConstants);
         const Matrix sv =
@@ -557,6 +556,8 @@ std::variant<ShellElementMatrices, std::string> buildShellElement(const ShellRef
             shelldetail::addCongruence(msig, sv, laws.dinv, wj);
             if (coupled)
                 shelldetail::addTransposeProduct33(cr, sv, laws.dinvBt, rv, wj);
+            if (withStiffness && laws.coupled)
+                shelldetail::addCongruence(kb, rv, laws.bDinvBt, wj);
             // the interior part of b_T: ∫ m : κ dA, κ in local Voigt components
             shelldetail::addTransposeProduct(gmat, sv, curvatureOperator(re, def, q, g, nx), wj, fieldColumns);
             if (withStiffness && !def.kirchhoff)
@@ -641,7 +642,16 @@ std::variant<ShellElementMatrices, std::string> buildShellElement(const ShellRef
     ShellElementMatrices out;
     out.unknownCount = nx;
     out.complianceInverse = factor->inverse();
-    out.pairing = coupled ? gmat + cr * interpolation : std::move(gmat);
+    if (coupled)
+    {
+        // the remainder of the coupling (ShellCouplingRemainder.hpp): H = C_R I
+        out.remainderPairing = cr * interpolation;
+        out.pairing = gmat + out.remainderPairing;
+    }
+    else
+    {
+        out.pairing = std::move(gmat);
+    }
     if (withStiffness)
     {
         const Matrix y = factor->halfSolve(out.pairing);
@@ -649,6 +659,13 @@ std::variant<ShellElementMatrices, std::string> buildShellElement(const ShellRef
             interpolation, timesLeadingColumns(kr, interpolation, displacementColumns), displacementColumns);
         stiffness += ks;
         stiffness += transposeTimesSelf(y);
+        if (coupled)
+        {
+            // K_r = Iᵀ K_b I − Hᵀ M_σ⁻¹ H
+            stiffness += transposeTimesLeadingColumns(
+                interpolation, timesLeadingColumns(kb, interpolation, displacementColumns), displacementColumns);
+            stiffness -= transposeTimesSelf(factor->halfSolve(out.remainderPairing));
+        }
         shelldetail::symmetrise(stiffness);
         out.stiffness = std::move(stiffness);
     }

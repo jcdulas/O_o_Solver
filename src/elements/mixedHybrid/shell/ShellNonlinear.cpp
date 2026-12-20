@@ -6,6 +6,9 @@
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellSection.hpp"
 
+#include <span>
+#include <vector>
+
 namespace oos::elements::mixedHybrid
 {
 
@@ -434,6 +437,12 @@ NonlinearPreparation prepareNonlinear(const ShellReferenceElement& re, const She
             momentsLocal(re, [&](std::size_t jj) { return re.moments[q * ns + jj]; }, g, def.mapReferenceConstants);
         shelldetail::addCongruence(pre.kr, rv, laws.abar, w);
         shelldetail::addTransposeProduct33(pre.cr, sv, laws.dinvBt, rv, w);
+        if (laws.coupled)
+        {
+            if (pre.kb.rows() == 0)
+                pre.kb = Matrix(nr, nr);
+            shelldetail::addCongruence(pre.kb, rv, laws.bDinvBt, w);
+        }
         if (sheared)
         {
             const Matrix22 cv = g.cov();
@@ -600,12 +609,46 @@ Vector middleMomentTerm(const ShellReferenceElement& re, const ShellElementDefin
     return out;
 }
 
+// D_R = K_b − C_Rᵀ M_σ⁻¹ C_R (reggeCount²): the remainder of the coupling (ShellCouplingRemainder.hpp) on the Regge
+// coefficients c of a membrane strain without free part, ½ c · D_R c its energy and D_R c its work on the membrane
+// basis. Empty on an element whose section is not coupled.
+Matrix remainderDeficit(const ShellElementMatrices& matrices, const NonlinearPreparation& pre)
+{
+    if (matrices.remainderPairing.rows() == 0)
+        return {};
+    return pre.kb - transposeTimes(pre.cr, matrices.complianceInverse * pre.cr);
+}
+
+// ∫ Rᵀ B D⁻¹ r dA on the membrane basis: the work of the membrane forces of the remainder moments r of the coupling.
+Vector remainderMembraneWork(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                             const NonlinearPreparation& pre, std::span<const Voigt3> remainder)
+{
+    const std::size_t nr = re.reggeCount;
+    Vector out(nr, 0.0);
+    for (std::size_t q = 0; q < re.points.size(); ++q)
+    {
+        const Voigt3& r = remainder[q];
+        if (r[0] == 0.0 && r[1] == 0.0 && r[2] == 0.0)
+            continue;
+        const PointGeometry& g = pre.geometries[q];
+        const SectionLaws laws =
+            sectionLaws(sectionAtGeometry(*def.section, def.offset, re.points[q][0], re.points[q][1], g));
+        const Voigt3 n = times33(laws.b, times33(laws.dinv, r));
+        const Matrix rv =
+            reggeLocal(re, [&](std::size_t m) { return re.regge[q * nr + m]; }, g, def.mapReferenceConstants);
+        const double w = re.weights[q] * g.j;
+        for (std::size_t m = 0; m < nr; ++m)
+            out[m] += w * (rv(0, m) * n[0] + rv(1, m) * n[1] + rv(2, m) * n[2]);
+    }
+    return out;
+}
+
 } // namespace
 
 NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                       const ShellElementMatrices& matrices, const NonlinearPreparation& pre,
                                       std::span<const double> x, const Vector* momentTerm, const Vector* membraneTerm,
-                                      bool geometric, const MiddlePrestress* middle)
+                                      bool geometric, const MiddlePrestress* middle, std::span<const Voigt3> remainder)
 {
     const std::size_t n1 = re.h1Count;
     const std::size_t nc = re.hcurlCount;
@@ -763,8 +806,14 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
         gt = subtract(std::move(gt), *momentTerm);
     const Vector m = matrices.complianceInverse * gt;
     const Vector nmem = subtract(pre.kr * c, fr0);
-    const Vector wf =
-        re.rawMembraneWeights(transposeTimes(matrices.reggeFunctionalInverse, add(nmem, transposeTimes(pre.cr, m))));
+    // the remainder of the coupling: the moments given of the preload, or those of the state c (without free strains)
+    const Matrix deficit = remainderDeficit(matrices, pre);
+    Vector forceWork = add(nmem, transposeTimes(pre.cr, m));
+    if (!remainder.empty())
+        forceWork = add(std::move(forceWork), remainderMembraneWork(re, def, pre, remainder));
+    else if (deficit.rows() != 0)
+        forceWork = add(std::move(forceWork), deficit * c);
+    const Vector wf = re.rawMembraneWeights(transposeTimes(matrices.reggeFunctionalInverse, forceWork));
 
     // ---- the second variations weighted by the stresses
     Matrix kgeo(nx, nx);
@@ -800,6 +849,14 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
     tangent += transposeTimes(gtd, matrices.complianceInverse * gtd);
     tangent += pre.ks;
     tangent += kgeo;
+    if (deficit.rows() != 0)
+    {
+        // E_r = ½ c · D_R c: its forces J_mᵀ D_R c and the rest of its tangent J_mᵀ D_R J_m
+        const Vector work = deficit * c;
+        out.energy += 0.5 * dot(c, work);
+        out.forces = add(std::move(out.forces), transposeTimes(jm, work));
+        tangent += transposeTimes(jm, deficit * jm);
+    }
     shelldetail::symmetrise(tangent);
     out.tangent = std::move(tangent);
     return out;
@@ -964,16 +1021,20 @@ Vector geometricStiffnessGradient(const ShellReferenceElement& re, const ShellEl
                                   std::span<const double> phi)
 {
     // In evaluateNonlinear with `geometric`: K(x) = Σ_f w_f (Q_f ⊗ I₃) + Σ_j m_j B_j, with c = R x, m = C⁻¹ P x and
-    // w = F⁻ᵀ (K_r c + C_rᵀ m) (R the Regge interpolation, P the pairing, C⁻¹ the inverse compliance, F⁻¹ the inverse
-    // of the Regge functionals; the thermal terms are constant in x). With a_f = φᵀ (Q_f ⊗ I₃) φ, b_j = φᵀ B_j φ and
-    // α = F⁻¹ a:
-    //   φᵀ K(x) φ = w · a + m · b,   ∂/∂x = Rᵀ K_rᵀ α + Pᵀ C⁻ᵀ (C_r α + b).
+    // w = F⁻ᵀ (K_r c + C_rᵀ m + D_R c) (R the Regge interpolation, P the pairing, C⁻¹ the inverse compliance, F⁻¹ the
+    // inverse of the Regge functionals, D_R the remainder of the coupling, zero on a section without coupling; the
+    // thermal terms are constant in x). With a_f = φᵀ (Q_f ⊗ I₃) φ, b_j = φᵀ B_j φ and α = F⁻¹ a:
+    //   φᵀ K(x) φ = w · a + m · b,   ∂/∂x = Rᵀ (K_rᵀ + D_R) α + Pᵀ C⁻ᵀ (C_r α + b).
     const Vector alpha =
         matrices.reggeFunctionalInverse * re.membraneFunctionals(membraneSecondVariationProducts(re, def, pre, phi));
     const Vector b = momentSecondVariationProducts(re, def, pre, phi);
     const Vector onMoments = transposeTimes(matrices.complianceInverse, add(pre.cr * alpha, b));
-    return add(transposeTimes(matrices.reggeInterpolation, transposeTimes(pre.kr, alpha)),
-               transposeTimes(matrices.pairing, onMoments));
+    Vector onMembrane = transposeTimes(pre.kr, alpha);
+    // the remainder of the coupling: w also has D_R c, whose derivative is Iᵀ D_R α (D_R symmetric)
+    const Matrix deficit = remainderDeficit(matrices, pre);
+    if (deficit.rows() != 0)
+        onMembrane = add(std::move(onMembrane), deficit * alpha);
+    return add(transposeTimes(matrices.reggeInterpolation, onMembrane), transposeTimes(matrices.pairing, onMoments));
 }
 
 void acceptNonlinearState(const ShellReferenceElement& re, const ShellElementDefinition& def,
