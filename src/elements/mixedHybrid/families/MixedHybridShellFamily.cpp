@@ -6,6 +6,7 @@
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/model/MixedHybridModel.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellElement.hpp"
+#include "oos/elements/mixedHybrid/shell/ShellElementData.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellGeometry.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
 #include "oos/elements/shells/Laminate.hpp"
@@ -28,10 +29,6 @@ namespace
 // The coupling of a laminate about the middle of its stack below this fraction of its membrane stiffness times its
 // thickness is the round-off of its plies (couplesMembraneAndBending).
 constexpr double COUPLING_RATIO = 1e-6;
-
-// A distance from the surface of the grid points to the middle of the material below this fraction of the thickness
-// is the round-off of the plies of a centred laminate (materialDistanceOf).
-constexpr double OFF_SURFACE_RATIO = 1e-6;
 
 // The model's shell of a batch row, which check() accepted (a row it refused is a bug of the caller).
 const MixedShell& requiredShell(const MixedHybridModel& model, const ElementBatchView& view, std::int64_t row)
@@ -705,9 +702,10 @@ void warnCellsBelowThickness(const ElementBatchView& view, const MixedHybridMode
 }
 
 // A shell whose material is off the surface of its grid points has its geometric stiffness on the middle surface of
-// its material; on a section soft across the load the element then has an instability of its own, from a distance of
-// the material that depends on the section, and the surface of the grid points buckles in its plane (spec section 9).
-// Warned once, with the count of those shells and the first of them.
+// its material. A support of a grid point holds that material in its plane only through the change of the director at
+// the point, whose component across the edges is not continuous in this formulation: a plane held at points then
+// buckles at factors that fall as the mesh is refined (spec section 9). Warned once, with the count of those shells
+// and the first of them.
 void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridModel& model,
                                 base::DiagnosticSink& sink)
 {
@@ -722,7 +720,7 @@ void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridM
             continue;
         const double distance = materialDistanceOf(*shell);
         const double thickness = shell->part.section.referenceThickness;
-        if (!(std::fabs(distance) > OFF_SURFACE_RATIO * thickness))
+        if (!(std::fabs(distance) > MATERIAL_OFF_SURFACE_RATIO * thickness))
             continue;
         if (count++ == 0)
         {
@@ -743,9 +741,9 @@ void warnMaterialOffGridSurface(const ElementBatchView& view, const MixedHybridM
          "of their grid points under a differential stiffness, found ", std::to_string(count), " off it (",
          std::string(view.card()), " ", std::to_string(first->elementId), ": middle ",
          base::formatReal(firstDistance), " from that surface for a thickness ", base::formatReal(firstThickness),
-         "); there that surface can buckle in its plane, and the buckling factors are low by an amount that depends "
-         "on the section and grows with the distance: put the grid points on the middle of the material, or take "
-         "ClassicFormulation"});
+         "); a support of a grid point holds that material in its plane only through the change of the director "
+         "there, so that a plane held at points buckles at factors that fall as the mesh is refined: hold the plane "
+         "along supported edges, put the grid points on the middle of the material, or take ClassicFormulation"});
     sink.report(std::move(warning));
 }
 

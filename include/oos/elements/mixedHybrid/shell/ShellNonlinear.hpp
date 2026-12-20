@@ -124,14 +124,16 @@ struct MiddlePrestress
 // reference with the stresses of the state x read as a linear solution.
 //
 // With `middle` (geometric only) it is formed on the middle surface of the material, as that of the other shells
-// (shell-quad4-formulation.md, section 12): the membrane term on the displacement u + z β of that surface,
-// N : (∂_α (u + z β) · ∂_β (u + z β)), β the change of the director (pointKinematics), its jumps across the edges
-// (the kinks) lifted into the moment space, and the bending and kink terms with the moments about it, m − z N (z N
-// carried to the moment space by the compliance: m_N = M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA, exact where z N is a moment field of the
-// element). About the surface of the grid points, the moment z N of the membrane force over the second variation of
-// the bending measure and of the kinks is not the work of that force on the displacement of the middle surface: on a
-// C0 surface their difference is a sum over the edges, which made a laminate whose reference surface is 1.5
-// thicknesses off its middle buckle at 20 % of its load.
+// (shell-quad4-formulation.md, section 12): the membrane term on the displacement u_m of that surface,
+// N : (∂_α u_m · ∂_β u_m), and the bending and kink terms with the moments about it, m − z N (z N carried to the moment
+// space by the compliance: m_N = M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA, exact where z N is a moment field of the element). The gradient
+// of u_m is the one the element measures: its tangential strain the strain e + z κ̃ that the energy holds (e the Regge
+// interpolation of the membrane strain, κ̃ the curvature of the moments), its rotation about the normal that of u with
+// the rotation compatible with what that strain adds to the strain of u, and its normal part that of u + z β, β the
+// change of the director (pointKinematics). About the surface of the grid points, the moment z N of the membrane
+// force over the second variation of the bending measure and of the kinks is not the work of that force on the
+// displacement of the middle surface: on a C0 surface their difference is a sum over the edges, which made a laminate
+// whose reference surface is 1.5 thicknesses off its middle buckle at 20 % of its load.
 //
 // On a coupled section the element holds the remainder of the coupling (ShellCouplingRemainder.hpp, without free
 // strains) on the Regge interpolation of the Green strain: its tangent at the reference is the linear stiffness. With

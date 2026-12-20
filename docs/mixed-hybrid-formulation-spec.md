@@ -1881,55 +1881,76 @@ A following pressure (load stiffness in buckling) is described in section 5.9.
 - A shell whose material is off the surface of its grid points (an offset, or a laminate whose bottomOffset puts it
   off its reference surface) has its geometric stiffness on the middle surface of its material, at z from the grid
   surface, as the other shells (shell-quad4-formulation.md, section 12; not in the reference): the membrane term on
-  the displacement u_m = u + z β of that surface, N : (∂_α u_m · ∂_β u_m), β the change of the director and N the
-  membrane force of the preload at the points of the rule (with the temperatures of the preload case), and the
-  bending and kink terms with the moments about the middle, m − z N (z N carried to the moment space by the
-  compliance, M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA: exact where z N is a moment field of the element). About the grid surface the
-  moment z N over the second variation of the bending measure and of the kinks is not the work of the membrane force
-  on the displacement of the middle surface: on a C0 surface their difference is a sum over the edges.
-- The director change β is not continuous across the edges: its component β · μ across an edge jumps by the kink,
-  which the moments read, and the middle surface of an element parts from that of its neighbour by z times that jump.
-  The gradient of the middle surface takes the jump lifted into the moment space (the lifted gradient of
-  discontinuous Galerkin methods: D. N. Arnold, F. Brezzi, B. Cockburn, L. D. Marini, SIAM J. Numer. Anal. 39 (2002)
-  1749-1779): ∂_α u_m = ∂_α u + z (∂_α β + J_αβ a^β), J the tensor of the moment space with
-  ∫ τ : J dA = ∫_∂T τ_μμ (β_E − β_T) · μ ds for every τ of that space, β_E · μ the hybrid rotation of the edge. The
-  symmetric part of the gradient of the middle surface is then e + z κ, κ with the kinks as the moments read them.
+  the displacement u_m of that surface, N : (∂_α u_m · ∂_β u_m), N the membrane force of the preload at the points of
+  the rule (with the temperatures of the preload case), and the bending and kink terms with the moments about the
+  middle, m − z N (z N carried to the moment space by the compliance, M_σ⁻¹ ∫ Sᵀ D⁻¹ z N dA: exact where z N is a
+  moment field of the element). About the grid surface the moment z N over the second variation of the bending
+  measure and of the kinks is not the work of the membrane force on the displacement of the middle surface: on a C0
+  surface their difference is a sum over the edges.
+- The gradient of the middle surface is the one the element measures. Point by point the middle surface is u + z β,
+  β the change of the director, but it is not continuous (its component β · μ across an edge jumps by the kink, which
+  the moments read), and its gradient is not the strain that the energy holds. With κ̃ = D⁻¹ m the curvature of the
+  moment field that the bending measure pairs with (m = S M_σ⁻¹ G x, G the pairing without the moment of the
+  coupling, whose remainder keeps a stiffness of its own, section 3.8), the energy of a section A, B, D about the grid
+  surface is ½ e · A e + e · B κ̃ + ½ κ̃ · D κ̃: the strain at the distance z is e + z κ̃, e the Regge interpolation
+  of the membrane strain. So, at each point of the rule:
+  - the symmetric part of the tangential gradient T_IJ = e_J · ∂_{e_I} u_m is e + z κ̃;
+  - its rotation about the normal is ω(u) + ω_c + ω̄: ω(u) that of the grid surface; ω_c the rotation, less its
+    mean, of the field ψ = Σ y_iJ φ_i e_J of the element (its displacement functions on its local axes, held constant
+    over it) whose strain is nearest e + z κ̃ − sym T(u), in least squares over the element and of least norm (the
+    rotation that compatibility gives to a strain, after Saint-Venant and Cesàro); ω̄ the mean rotation of u + z β
+    less that of u over the element (the mean rotation of a field is its circulation along the edges over twice the
+    area, and neighbours share the tangential traces of u and β);
+  - its normal part ν · ∂_α u_m is that of u + z β.
+
+  Where the middle surface does not stretch (e + z κ̃ = 0) its rotation is then constant over the element, as in a
+  rigid motion. As z vanishes the term tends to the difference between the strain of u and its Regge interpolation,
+  which is zero where that interpolation holds the strain of u: with the material at 1e-9 of a thickness from the
+  grid points the plates below give the factor of the centred plate to 5e-10, the cylindrical panel below to 5e-8.
+  A material within 1e-6 of its thickness from the grid surface is on it and has no middle surface term: that is the
+  round-off of the plies of a centred laminate (a [30/-45/10] of plies 0.1, 0.2 and 0.15 had its second and third
+  factors moved by 1e-4 to 1e-3 on cells smaller than its thickness without that rule).
+  Formed point by point from u + z β, with the kinks lifted into the moment space for its symmetric part (the lifted
+  gradient of D. N. Arnold, F. Brezzi, B. Cockburn, L. D. Marini, SIAM J. Numer. Anal. 39 (2002) 1749-1779), this
+  term met strains and rotations of the middle surface that cost the element nothing, and the grid surface buckled in
+  its plane.
 - Measured on a simply supported plate compressed along x through the middle of its plies
   (`wasm/test/cases/review-mixed-shells.mjs` and the plates of the report of 19 December 2026): its reference at the
   middle, at the lower face or a thickness below the plies gives the same factor to 1e-5 ([45/-45/0/90]s, 2 thick,
   40 × 40 and 100 × 40; [0/90/0], 12 thick, 200 × 100), where the factor was 0.35 to 80 % low about the grid surface.
   On the thick plate of [0/90/0] (h / b = 0.12) with its reference 1.5 thicknesses below the middle of its plies the
   remainder of the coupling (section 3.8) was needed as well: without it the membrane of the grid surface buckled in
-  its plane at 36 % of the factor. Without the lift of the kinks an isotropic plate 200 × 100, 12 thick, was 43 to
-  45 % low with the middle of its material 1.5 thicknesses from the grid surface and 79 to 80 % at 2.5, and a plate of
-  one ply at 90° 37 to 38 % low at 1 thickness: the plate bent with kinks between its elements and its grid surface
-  followed them in its plane, where the membrane term did not see them. With the lift they are within 3e-8 to
-  2.5 thicknesses and 2e-6 to 3 (8 × 4 and 16 × 8 elements, the supports below). The terms of the gradient along the
-  surface carry the in-plane buckling of the plate (a deep cantilever plate 2 × 1, 0.45 thick, buckles in its plane at
-  4.65 against 4.72 for a shear-flexible beam), so they are kept.
-- Known limit, a section soft across the load: measured on the plate 200 × 100, 12 thick, held along x at one corner
-  and across x along its centre line y = b / 2, where its first mode turns no fibre about x, so that the supports hold
-  the same plate in every description (ClassicFormulation gives the same factor to 1e-13; an element offset gives the
-  factors of a bottomOffset), against the plate about its middle: one ply at 0° (E2 = E1 / 14 across the load) is
-  exact to 1.5 thicknesses and 61 to 62 % low at 3; the [0/90/0] plate is exact to 2 thicknesses, 32 to 35 % low at
-  2.5 and 52 to 55 % at 3 (8 × 4 and 16 × 8 elements). The [45/-45/0/90]s plate, 2 thick, follows ClassicFormulation
-  to 1e-4 up to 3 thicknesses. There the buckling factors gather at a value that refinement does not change (4911 to
-  4959 for the ply at 0° at 3 thicknesses on 16 × 8 and 32 × 16 elements, 13148 about its middle): an instability of
-  the element, which a transverse modulus equal to the axial one removes and transverse shear moduli ten times larger
-  raise by 4 to 11 %. Its cause is not found: neither the kinks, nor the Regge interpolation of the membrane strain of
-  the grid surface, nor the projection of the curvature on the moment space; leaving out the turn of the middle
-  surface in its plane or the shear part of β makes it worse. ClassicFormulation, whose middle surface follows
-  rotations at the grid points, gives the same factor in every description. A differential stiffness of shells whose
-  material is off the surface of their grid points (by more than 1e-6 of their thickness: the round-off of the plies
-  of a centred laminate) is warned once for the model (`buckling-material-off-grid-surface`, with their count and the
-  first of them).
-- A plate held in its plane at two points only (the plates of the report, held across x at their two lower corners)
-  has a mode in its plane, its turn about those points, whose factor falls as the mesh is refined in both
-  formulations, for a point support in plane elasticity has no stiffness: about its middle a plate of one ply at 0°,
-  200 × 100, 12 thick, has it at 17496, 15160, 13393 and 12007 on 8 × 4 to 64 × 32 elements, where ClassicFormulation
-  has it at 31435, 24873, 20476 and 17376. With the material off the grid surface the points hold that surface, not
-  the material, and the mode falls further in this formulation (10171 at 0.75 thickness on 64 × 32): below the
-  out-of-plane mode (13148) from 0.75 thickness on 16 × 8 elements.
+  its plane at 36 % of the factor. On the plate 200 × 100, 12 thick, held along x at one corner and across x along its
+  centre line y = b / 2, where its first mode turns no fibre about x, so that the supports hold the same plate in
+  every description (ClassicFormulation gives the same factor to 1e-13; an element offset gives the factors of a
+  bottomOffset), an isotropic plate, one ply at 0° (E2 = E1 / 14 across the load) and the [0/90/0] plate give the
+  factor of the plate about its middle to 1e-7 up to 3 thicknesses from the grid points (8 × 4 and 16 × 8 elements).
+  Held across x along its loaded sides as well, the isotropic plate and the ply at 0° give it to 1e-4 up to 10
+  thicknesses, the [0/90/0] plate up to 6 on 4 × 2 elements (the 1e-5 to 1e-4 left come from the rotations held on
+  those sides). Point by point, with the kinks lifted, the ply at 0° was exact to 1.5 thicknesses and 61 to 62 % low
+  at 3, the [0/90/0] plate 32 to 35 % low at 2.5 and 52 to 55 % at 3, the isotropic plate 11 to 18 % low at 3, their
+  factors gathered at a value that refinement did not change (4911 to 4959 for the ply at 0° at 3 thicknesses, 13148
+  about its middle); without the lift the isotropic plate was 43 to 45 % low at 1.5 thicknesses and a ply at 90° 37
+  to 38 % at 1. A cylindrical panel (radius 100, length 100, arc 100, 2 thick, isotropic or of one ply along its
+  axis) compressed along its axis, with its grid points z inside its material, gives the factor of the panel about
+  its middle to 0.35 % at 3 thicknesses on 16 × 16 elements, as ClassicFormulation (0.3 %): the rest is the geometry
+  of the grid. The terms of the gradient along the surface carry the in-plane buckling of the plate (a deep
+  cantilever plate 2 × 1, 0.45 thick, buckles in its plane at 4.65 against 4.72 for a shear-flexible beam), so they
+  are kept.
+- A support of a grid point holds the material of a shell off the grid surface in its plane through the change of
+  the director at that point (its rotation there, θ = ν × β + ν w at the corners, section 5.4), and β is continuous
+  only along the edges in this formulation: a plane held at points has in-plane modes, the turn of the plate about
+  its supports, whose factors fall as the mesh is refined. The plate 200 × 100 of one ply at 0°, 12 thick, held
+  across x at its two lower corners (the plates of the report) with the middle of its material 1.5 thicknesses from
+  its grid points is 7.9, 11, 19 and 26 % low on 4 × 2 to 32 × 16 elements, where ClassicFormulation, whose
+  rotations at the grid points carry the support to the material, gives the factor of the plate about its middle to
+  1e-13; held across x along its centre line only, the turn of the isotropic plate at 10 thicknesses comes 56 and
+  27 % below its factor on 8 × 4 and 16 × 8 elements and above it on 32 × 16. Even about its middle a plate held in
+  its plane at two points has that mode, for a point support in plane elasticity has no stiffness: the ply at 0° has
+  it at 17496, 15160, 13393 and 12007 on 8 × 4 to 64 × 32 elements, where ClassicFormulation has it at 31435, 24873,
+  20476 and 17376. A differential stiffness of shells whose material is off the surface of their grid points (by more
+  than 1e-6 of their thickness: the round-off of the plies of a centred laminate) is warned once for the model
+  (`buckling-material-off-grid-surface`, with their count and the first of them).
 - A shell whose section couples membrane and bending about the middle of its material (an unsymmetric laminate,
   a `ShellProp` with a coupling material) has moments in a membrane preload, and their second variation over the
   bending measure and the kinks gives it, on cells smaller than its thickness, buckling factors that fall as the mesh
@@ -2090,7 +2111,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | A pressure along a direction on a solid face is taken when it is the same at every corner of the face | The kernel's traction field is uniform there. |
 | The section law of a curved shell follows the kinematics of the parallel surfaces about the middle of the material (section 3.7): the section acts on the strains of the middle surface at its offset and bottomOffset, its bending strain is the change of its curvature tensor with the terms of first order in ζ K through the thickness, and a free uniform rise is the homothety of the middle surface; T0 is the temperature of the reference surface of the section | The reference moves an offset section with the metric of the offset surface on the curvature of the grid surface (a ring of offset d had the frequencies of a ring of radius R + d) and integrates the plate law through the thickness: the strain e + ζ κ had its term of order ζ / R with the sign opposite to that of the thick wall (the plies of a sphere under pressure inverted, −0.64 t / R on a [0/90] ring), and a free heated shell took the homothety of its grid surface. |
 | A section that couples membrane and bending keeps the energy of the part of the moment Bᵀ e of its membrane strain that the moment space lacks, ½ ∫ r · D⁻¹ r dA with r = (I − P) Bᵀ (e − e0) (section 3.8) | The reference keeps the projection alone: those membrane strains of the grid surface had the stiffness A − B D⁻¹ Bᵀ only, 1/28 of A for a section 1.5 thicknesses off the grid surface, and a thick plate described so buckled in the plane of that surface at 36 % of its factor. |
-| The geometric stiffness of a shell whose material is off the surface of its grid points is formed on the middle surface of its material, the jumps of the director change across the edges (the kinks) lifted into the gradient of that surface through the moment space (section 9) | The reference forms it about the grid surface, with the moment z N over the second variation of the bending measure and of the kinks: the factors of such plates were 0.35 to 80 % low. Without the lift an isotropic plate with the middle of its material 1.5 thicknesses from the grid surface buckled in the plane of that surface at 55 % of its factor. |
+| The geometric stiffness of a shell whose material is off the surface of its grid points is formed on the middle surface of its material, with the gradient of that surface the element measures: the strain e + z κ̃ that its energy holds and the rotation compatible with it (section 9) | The reference forms it about the grid surface, with the moment z N over the second variation of the bending measure and of the kinks: the factors of such plates were 0.35 to 80 % low. Formed point by point from u + z β, the gradient met strains and rotations that cost the element nothing: an isotropic plate with the middle of its material 1.5 thicknesses from the grid surface buckled in the plane of that surface at 55 % of its factor, and a ply at 0° at 3 thicknesses at 38 % even with the kinks lifted into it. |
 | Membrane-only and bending-only shells (section 4.1): the strains of the part a section lacks are recovered as zero (the generalised inverse of [A B; Bᵀ D], `membraneBendingCompliance`), and the strains of an offset membrane-only section are one split (e, κ) of its strain e + z0 κ | The reference takes both parts; its compliance is the inverse of the whole section. |
 | Two shells on the same corner grids are refused | The reading of the surface, the supports along the edges (an external edge has one shell) and the continuity of the shear (the second shell of an edge across from the first) of the reference count one shell per side of an edge. |
 | The static condensation of components takes the formulation (section 5.11) | The reference solves the whole model at once. |

@@ -1,13 +1,14 @@
 #include "oos/elements/mixedHybrid/shell/ShellNonlinear.hpp"
 
 #include "ShellElementDetail.hpp"
-#include "oos/elements/mixedHybrid/core/DenseDecompositions.hpp"
 #include "oos/elements/mixedHybrid/core/DualScalar.hpp"
+#include "oos/elements/mixedHybrid/core/JacobiEigen.hpp"
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellPointLaw.hpp"
 #include "oos/elements/mixedHybrid/shell/ShellSection.hpp"
 
-#include <optional>
+#include <algorithm>
+#include <cmath>
 #include <span>
 #include <vector>
 
@@ -542,93 +543,205 @@ Matrix22 contravariantForce(const PointGeometry& g, const Voigt3& n)
     return out;
 }
 
-// The local moment basis S at surface point q (3 × momentCount: m11, m22, m12).
-Matrix pointMoments(const ShellReferenceElement& re, const ShellElementDefinition& def, const PointGeometry& g,
-                    std::size_t q)
+// The tangential part T_IJ = e_J · ∂_{e_I} of the gradient of unknown k at a surface point, from the rows of that
+// gradient (3 α + r: the component r of ∂_α), with ∂_{e_I} = Σ_α (e_I · a^α) ∂_α.
+Matrix22 tangentialGradient(const PointGeometry& g, const Matrix& rows, std::size_t k)
 {
-    const std::size_t ns = re.momentCount;
-    return momentsLocal(re, [&](std::size_t jj) { return re.moments[q * ns + jj]; }, g, def.mapReferenceConstants);
+    const Matrix22 c = g.cov();
+    Matrix22 t{};
+    for (std::size_t al = 0; al < 2; ++al)
+    {
+        const SpaceVector derivative{rows(3 * al, k), rows(3 * al + 1, k), rows(3 * al + 2, k)};
+        for (std::size_t jj = 0; jj < 2; ++jj)
+        {
+            const double component = dot3(derivative, g.e[jj]);
+            for (std::size_t i = 0; i < 2; ++i)
+                t[i][jj] += c[al][i] * component;
+        }
+    }
+    return t;
 }
 
-// The lift of the jumps of the director change at the edges into the moment space (momentCount × unknowns): the
-// coefficients j of the tensor field J = S j such that ∫ τ : J dA = ∫_∂T τ_μμ (β_E − β_T) · μ ds for every τ of the
-// moment space, β_T · μ the director change of the element across its edge and β_E · μ that of the edge (its hybrid
-// rotation). The right side is the edge part of the pairing of the moments with the bending measure (`edgePairing`),
-// and the left side the L2 product of two tensors, τ : J = τ11 J11 + τ22 J22 + 2 τ12 J12: j = M_S⁻¹ G_E x with
-// M_S = ∫ Sᵀ W S dA, W = diag(1, 1, 2). Empty when M_S cannot be factored.
-Matrix edgeJumpLift(const ShellReferenceElement& re, const ShellElementDefinition& def,
-                    const NonlinearPreparation& pre, const Matrix& edgePairing)
+// The rotation about the normal of a tangential gradient: ω = ½ (T_12 − T_21).
+double rotationOf(const Matrix22& t)
+{
+    return 0.5 * (t[0][1] - t[1][0]);
+}
+
+// The membrane strain of the middle surface of the material as the energy of the element holds it, at each surface
+// point (3 × unknowns: the tensor components e11, e22, e12 in the local frame): e + z κ̃, e the Regge interpolation of
+// the membrane strain and κ̃ = D⁻¹ m the curvature of the moment field m = S M_σ⁻¹ G x that the bending measure pairs
+// with, G the pairing less the moment of the coupling C_R I (whose remainder keeps a stiffness of its own,
+// ShellCouplingRemainder.hpp). With them the energy of a section A, B, D about the grid surface is
+// ½ e · Ā e + ½ (Bᵀ e + D κ̃) · D⁻¹ (Bᵀ e + D κ̃) = ½ e · A e + e · B κ̃ + ½ κ̃ · D κ̃, the strain at the distance z
+// from the grid surface being e + z κ̃.
+std::vector<Matrix> measuredMiddleStrains(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                                          const ShellElementMatrices& matrices, const NonlinearPreparation& pre,
+                                          const MiddlePrestress& middle)
 {
     const std::size_t ns = re.momentCount;
-    Matrix gram(ns, ns);
+    const std::size_t nr = re.reggeCount;
+    Matrix bendingPairing = matrices.pairing;
+    if (matrices.remainderPairing.rows() != 0)
+        bendingPairing -= matrices.remainderPairing;
+    const Matrix momentCoefficients = matrices.complianceInverse * bendingPairing;
+    std::vector<Matrix> out;
+    out.reserve(re.points.size());
     for (std::size_t q = 0; q < re.points.size(); ++q)
     {
         const PointGeometry& g = pre.geometries[q];
-        const Matrix sv = pointMoments(re, def, g, q);
-        const double w = re.weights[q] * g.j;
-        for (std::size_t a = 0; a < ns; ++a)
-            for (std::size_t b = 0; b < ns; ++b)
-                gram(a, b) += w * (sv(0, a) * sv(0, b) + sv(1, a) * sv(1, b) + 2.0 * sv(2, a) * sv(2, b));
+        const SectionLaws laws =
+            sectionLaws(sectionAtGeometry(*def.section, def.offset, re.points[q][0], re.points[q][1], g));
+        const Matrix rv =
+            reggeLocal(re, [&](std::size_t m) { return re.regge[q * nr + m]; }, g, def.mapReferenceConstants);
+        const Matrix sv =
+            momentsLocal(re, [&](std::size_t jj) { return re.moments[q * ns + jj]; }, g, def.mapReferenceConstants);
+        const Matrix membrane = rv * matrices.reggeInterpolation;
+        const Matrix moments = sv * momentCoefficients;
+        const double z = middle.distances[q];
+        Matrix strain(3, membrane.columns());
+        for (std::size_t k = 0; k < membrane.columns(); ++k)
+        {
+            const Voigt3 curvature = times33(laws.dinv, {moments(0, k), moments(1, k), moments(2, k)});
+            for (std::size_t r = 0; r < 3; ++r)
+                strain(r, k) = membrane(r, k) + z * curvature[r];
+            // the Voigt vectors hold 2 e12 and 2 κ12
+            strain(2, k) *= 0.5;
+        }
+        out.push_back(std::move(strain));
     }
-    const std::optional<EquilibratedCholesky> factor = EquilibratedCholesky::factor(gram);
-    if (!factor)
-        return {};
-    return factor->solve(edgePairing);
+    return out;
 }
 
-// Adds z J_αβ a^β = z Σ_IJ (e_I · a_α) J_IJ e_J to the rows (α, component) of the gradient of the middle surface at
-// surface point q, J = S j the lift of the jumps (edgeJumpLift) of every unknown.
-void addLiftedJump(const ShellReferenceElement& re, const ShellElementDefinition& def, const PointGeometry& g,
-                   std::size_t q, double z, const Matrix& lift, Matrix& middleGradient)
+// The rotation about the normal ω(ψ) − ω̄ (points × unknowns) of the field ψ of the element whose strain is nearest the
+// strains d given at its points (3 × unknowns each, tensor components): ψ = Σ_iJ y_iJ φ_i e_J over the displacement
+// functions φ_i of the element and its local axes e_J, held constant over the element (∇(φ_i e_J) = ∇φ_i ⊗ e_J),
+// min ∫ |sym ∇ψ − d|² dA with |τ|² = τ11² + τ22² + 2 τ12², solved for the least norm (minimumNormInverse, after
+// scaling its columns to unit length: the rigid motions of ψ have no strain); ω̄ the mean of ω(ψ) over the element.
+// It is the rotation that the compatibility of a strain gives (∂_I ω follows from the derivatives of the strain, the
+// relation of Saint-Venant and Cesàro), in least squares over the element.
+Matrix compatibleRotation(const ShellReferenceElement& re, const ShellElementDefinition& def,
+                          const NonlinearPreparation& pre, const std::vector<Matrix>& strains)
 {
-    // J11, J22, J12 of every unknown at the point, and d[α][I] = e_I · a_α
-    const Matrix jump = pointMoments(re, def, g, q) * lift;
-    const Matrix22 d = g.con();
-    for (std::size_t k = 0; k < jump.columns(); ++k)
+    const std::size_t n1 = re.h1Count;
+    const std::size_t nq = re.points.size();
+    const std::size_t nx = strains.front().columns();
+    // ∂_{e_I} φ_i at each point
+    std::vector<std::array<double, 2>> derivatives(nq * n1);
+    for (std::size_t q = 0; q < nq; ++q)
     {
-        const Matrix22 tensor{{{jump(0, k), jump(2, k)}, {jump(2, k), jump(1, k)}}};
-        for (std::size_t al = 0; al < 2; ++al)
+        const Matrix22 c = pre.geometries[q].cov();
+        for (std::size_t i = 0; i < n1; ++i)
         {
-            SpaceVector v{};
-            for (std::size_t i = 0; i < 2; ++i)
-                for (std::size_t jj = 0; jj < 2; ++jj)
-                    v = add3(v, scl3(g.e[jj], d[al][i] * tensor[i][jj]));
-            for (std::size_t r = 0; r < 3; ++r)
-                middleGradient(3 * al + r, k) += z * v[r];
+            const ReferenceJet& t = def.volumeJets[q * n1 + i];
+            for (std::size_t ii = 0; ii < 2; ++ii)
+                derivatives[q * n1 + i][ii] = c[0][ii] * t[1] + c[1][ii] * t[2];
         }
     }
+    // the rows √w (s11, s22, √2 s12) of the strain s of each function φ_i e_J (column 2 i + J) and of each strain d
+    Matrix a(3 * nq, 2 * n1);
+    Matrix b(3 * nq, nx);
+    double area = 0.0;
+    for (std::size_t q = 0; q < nq; ++q)
+    {
+        const double w = re.weights[q] * pre.geometries[q].j;
+        area += w;
+        const double rootW = std::sqrt(w);
+        const double rootShear = std::sqrt(2.0 * w);
+        for (std::size_t i = 0; i < n1; ++i)
+        {
+            const std::array<double, 2>& d = derivatives[q * n1 + i];
+            // φ e_1: s11 = ∂_1 φ, s12 = ½ ∂_2 φ;  φ e_2: s22 = ∂_2 φ, s12 = ½ ∂_1 φ
+            a(3 * q, 2 * i) = rootW * d[0];
+            a(3 * q + 2, 2 * i) = rootShear * 0.5 * d[1];
+            a(3 * q + 1, 2 * i + 1) = rootW * d[1];
+            a(3 * q + 2, 2 * i + 1) = rootShear * 0.5 * d[0];
+        }
+        for (std::size_t k = 0; k < nx; ++k)
+        {
+            b(3 * q, k) = rootW * strains[q](0, k);
+            b(3 * q + 1, k) = rootW * strains[q](1, k);
+            b(3 * q + 2, k) = rootShear * strains[q](2, k);
+        }
+    }
+    std::vector<double> scales(2 * n1, 0.0);
+    for (std::size_t col = 0; col < 2 * n1; ++col)
+    {
+        double length = 0.0;
+        for (std::size_t row = 0; row < 3 * nq; ++row)
+            length += a(row, col) * a(row, col);
+        scales[col] = length > 0.0 ? 1.0 / std::sqrt(length) : 0.0;
+        for (std::size_t row = 0; row < 3 * nq; ++row)
+            a(row, col) *= scales[col];
+    }
+    Matrix y = minimumNormInverse(a) * b;
+    for (std::size_t col = 0; col < 2 * n1; ++col)
+        for (std::size_t k = 0; k < nx; ++k)
+            y(col, k) *= scales[col];
+    // ω(ψ) = ½ (∂_1 ψ_2 − ∂_2 ψ_1) at each point, less its mean
+    Matrix out(nq, nx);
+    Vector mean(nx, 0.0);
+    for (std::size_t q = 0; q < nq; ++q)
+    {
+        const double w = re.weights[q] * pre.geometries[q].j;
+        for (std::size_t k = 0; k < nx; ++k)
+        {
+            double rotation = 0.0;
+            for (std::size_t i = 0; i < n1; ++i)
+            {
+                const std::array<double, 2>& d = derivatives[q * n1 + i];
+                rotation += 0.5 * (y(2 * i + 1, k) * d[0] - y(2 * i, k) * d[1]);
+            }
+            out(q, k) = rotation;
+            mean[k] += w * rotation;
+        }
+    }
+    for (std::size_t q = 0; q < nq; ++q)
+        for (std::size_t k = 0; k < nx; ++k)
+            out(q, k) -= mean[k] / area;
+    return out;
 }
 
-// ∫ N^αβ (∂_α u_m · ∂_β u_m − ∂_α u · ∂_β u) dA, u_m = u + z β: the membrane term of the middle surface less that of
-// the grid surface (the Regge term of evaluateNonlinear). At each point, with the rows (α, component) of the
-// gradients ∂_α u (G) and ∂_α u_m (G_m) of every unknown, and Ñ = N^αβ on each component: G_mᵀ Ñ G_m − Gᵀ Ñ G.
+// ∫ N^αβ (∂_α u_m · ∂_β u_m − ∂_α u · ∂_β u) dA, u_m the displacement of the middle surface of the material: the
+// membrane term of the middle surface less that of the grid surface (the Regge term of evaluateNonlinear). At each
+// point, with the rows (α, component) of the gradients ∂_α u (G) and ∂_α u_m (G_m) of every unknown, and Ñ = N^αβ on
+// each component: G_mᵀ Ñ G_m − Gᵀ Ñ G.
 //
-// The director change β of the element is not continuous across its edges: its component β · μ across an edge jumps
-// by the kink, which the moments read (the edge terms of the bending measure). The middle surface u + z β of the
-// element then parts from that of its neighbour by z (β_E − β_T) · μ along μ at the edge, and its gradient is
-// ∂_α u + z ∂_α β inside the element plus that jump on the edge. The jump is lifted into the moment space (the
-// lifted gradient of discontinuous Galerkin methods: D. N. Arnold, F. Brezzi, B. Cockburn, L. D. Marini, Unified
-// analysis of discontinuous Galerkin methods for elliptic problems, SIAM J. Numer. Anal. 39 (2002) 1749-1779):
-//   ∂_α u_m = ∂_α u + z (∂_α β + J_αβ a^β),   J_αβ a^β = Σ_IJ (e_I · a_α) J_IJ e_J,
-// so that the symmetric part of the gradient of the middle surface is that of its membrane strain e + z κ, κ with the
-// kinks as the moments read it. Without the lift, a bending with kinks between the elements, which the moments read,
-// left the middle surface free of them in this term, and the surface of the grid points buckled in its plane.
+// The middle surface u + z β of the element is not continuous (β · μ jumps across the edges by the kinks, which the
+// moments read), and its gradient is not the strain that the energy of the element holds, e + z κ̃
+// (measuredMiddleStrains): e is the Regge interpolation of the strain of u and κ̃ the curvature of the moments, kinks
+// included. Formed point by point from u + z β, this term met strains and rotations of the middle surface that cost
+// the element nothing, and the surface of the grid points buckled in its plane, from an offset of one thickness on a
+// section soft across the load (spec section 9). The gradient of the middle surface is then the one the element
+// measures:
+// - the symmetric part of its tangential gradient T_IJ = e_J · ∂_{e_I} u_m is the strain e + z κ̃;
+// - its rotation about the normal is ω(u) + ω_c + ω̄: ω(u) that of the grid surface, ω_c the rotation compatible with
+//   the strain that e + z κ̃ adds to that of u (compatibleRotation, of mean zero), and ω̄ the mean rotation of u + z β
+//   less that of u over the element (the mean rotation of a field is its circulation along the edges over twice the
+//   area, and neighbours share the tangential traces of u and β);
+// - its normal part ν · ∂_α u_m is that of u + z β.
+// Where the middle surface does not stretch (e + z κ̃ = 0) its rotation is thus the constant rotation of the element.
+// As z vanishes the term tends to the difference between the strain of u and its Regge interpolation, which is zero
+// where that interpolation holds the strain of u; a material within MATERIAL_OFF_SURFACE_RATIO of the thickness from
+// the grid surface is on it (elementGeometricStiffness), so that the round-off of the plies of a centred laminate
+// does not bring that difference in.
 void addMiddleMembraneTerm(const ShellReferenceElement& re, const ShellElementDefinition& def,
-                           const NonlinearPreparation& pre, const MiddlePrestress& middle, const Matrix& edgePairing,
-                           Matrix& kgeo)
+                           const ShellElementMatrices& matrices, const NonlinearPreparation& pre,
+                           const MiddlePrestress& middle, Matrix& kgeo)
 {
     const std::size_t n1 = re.h1Count;
     const std::size_t nx = kgeo.rows();
-    const Matrix lift = edgeJumpLift(re, def, pre, edgePairing);
-    for (std::size_t q = 0; q < re.points.size(); ++q)
+    const std::size_t nq = re.points.size();
+    if (std::all_of(middle.distances.begin(), middle.distances.end(), [](double z) { return z == 0.0; }))
+        return;
+    // the gradients G of u and G_m of u + z β at every point (rows 3 α + r: the component r of ∂_α)
+    std::vector<Matrix> gradients;
+    std::vector<Matrix> middleGradients;
+    gradients.reserve(nq);
+    middleGradients.reserve(nq);
+    for (std::size_t q = 0; q < nq; ++q)
     {
-        const double z = middle.distances[q];
-        if (z == 0.0)
-            continue;
-        const PointGeometry& g = pre.geometries[q];
-        const Matrix22 n = contravariantForce(g, middle.forces[q]);
-        const std::array<Matrix, 2> db = directorDerivatives(re, def, q, g, nx);
-        // rows 3 α + r: the component r of ∂_α
+        const std::array<Matrix, 2> db = directorDerivatives(re, def, q, pre.geometries[q], nx);
         Matrix gradient(6, nx);
         for (std::size_t i = 0; i < n1; ++i)
         {
@@ -641,17 +754,68 @@ void addMiddleMembraneTerm(const ShellReferenceElement& re, const ShellElementDe
         for (std::size_t al = 0; al < 2; ++al)
             for (std::size_t r = 0; r < 3; ++r)
                 for (std::size_t k = 0; k < nx; ++k)
-                    middleGradient(3 * al + r, k) += z * db[al](r, k);
-        if (!lift.empty())
-            addLiftedJump(re, def, g, q, z, lift, middleGradient);
+                    middleGradient(3 * al + r, k) += middle.distances[q] * db[al](r, k);
+        gradients.push_back(std::move(gradient));
+        middleGradients.push_back(std::move(middleGradient));
+    }
+    // the measured strain, what it adds to the strain of u, and the mean rotation of u + z β less that of u
+    const std::vector<Matrix> measured = measuredMiddleStrains(re, def, matrices, pre, middle);
+    std::vector<Matrix> added(nq, Matrix(3, nx));
+    Vector meanRotation(nx, 0.0);
+    double area = 0.0;
+    for (std::size_t q = 0; q < nq; ++q)
+    {
+        const PointGeometry& g = pre.geometries[q];
+        const double w = re.weights[q] * g.j;
+        area += w;
+        for (std::size_t k = 0; k < nx; ++k)
+        {
+            const Matrix22 t = tangentialGradient(g, gradients[q], k);
+            added[q](0, k) = measured[q](0, k) - t[0][0];
+            added[q](1, k) = measured[q](1, k) - t[1][1];
+            added[q](2, k) = measured[q](2, k) - 0.5 * (t[0][1] + t[1][0]);
+            meanRotation[k] += w * (rotationOf(tangentialGradient(g, middleGradients[q], k)) - rotationOf(t));
+        }
+    }
+    for (std::size_t k = 0; k < nx; ++k)
+        meanRotation[k] /= area;
+    const Matrix compatible = compatibleRotation(re, def, pre, added);
+
+    for (std::size_t q = 0; q < nq; ++q)
+    {
+        const PointGeometry& g = pre.geometries[q];
+        const Matrix22 d = g.con();
+        // the gradient of the middle surface as the element measures it
+        Matrix measuredGradient(6, nx);
+        for (std::size_t k = 0; k < nx; ++k)
+        {
+            const double rotation =
+                rotationOf(tangentialGradient(g, gradients[q], k)) + compatible(q, k) + meanRotation[k];
+            const Matrix& e = measured[q];
+            const Matrix22 t{{{e(0, k), e(2, k) + rotation}, {e(2, k) - rotation, e(1, k)}}};
+            for (std::size_t al = 0; al < 2; ++al)
+            {
+                // ∂_α = Σ_IJ (e_I · a_α) T_IJ e_J + (ν · ∂_α) ν
+                double normal = 0.0;
+                for (std::size_t r = 0; r < 3; ++r)
+                    normal += middleGradients[q](3 * al + r, k) * g.nu[r];
+                SpaceVector v = scl3(g.nu, normal);
+                for (std::size_t i = 0; i < 2; ++i)
+                    for (std::size_t jj = 0; jj < 2; ++jj)
+                        v = add3(v, scl3(g.e[jj], d[al][i] * t[i][jj]));
+                for (std::size_t r = 0; r < 3; ++r)
+                    measuredGradient(3 * al + r, k) = v[r];
+            }
+        }
+        const Matrix22 n = contravariantForce(g, middle.forces[q]);
         Matrix force(6, 6);
         for (std::size_t al = 0; al < 2; ++al)
             for (std::size_t be = 0; be < 2; ++be)
                 for (std::size_t r = 0; r < 3; ++r)
                     force(3 * al + r, 3 * be + r) = n[al][be];
         const double w = re.weights[q] * g.j;
-        Matrix term = transposeTimes(middleGradient, force * middleGradient);
-        term -= transposeTimes(gradient, force * gradient);
+        Matrix term = transposeTimes(measuredGradient, force * measuredGradient);
+        term -= transposeTimes(gradients[q], force * gradients[q]);
         term *= w;
         kgeo += term;
     }
@@ -800,10 +964,7 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
         volumeMeasures.push_back(kb);
     }
 
-    // ---- the kinks: the angle of each side about the edge, γ · μ and the hybrid unknown; on the middle surface of
-    // the material their pairing with the moments apart (addMiddleMembraneTerm)
-    const bool onMiddle = geometric && middle != nullptr;
-    Matrix edgePairing = onMiddle ? Matrix(ns, nx) : Matrix();
+    // ---- the kinks: the angle of each side about the edge, γ · μ and the hybrid unknown
     std::vector<std::vector<HessianScalar<EDGE_VARIABLES>>> edgeAngles(nv);
     std::vector<std::vector<SurfaceFrame>> edgePhi(nv);
     for (std::size_t k = 0; k < nv; ++k)
@@ -855,12 +1016,6 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                 for (std::size_t i = 0; i < nx; ++i)
                     if (column[i] != 0.0)
                         row[i] += f * column[i];
-                if (onMiddle)
-                {
-                    std::span<double> edgeRow = edgePairing.rowSpan(jj);
-                    for (std::size_t i = 0; i < nx; ++i)
-                        edgeRow[i] += f * column[i];
-                }
             }
             edgeAngles[k].push_back(angle);
         }
@@ -906,9 +1061,9 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                 kgeo(3 * i + cc, 3 * j + cc) += ks1(i, j);
     // on the middle surface of the material: its membrane term and the moments about it
     Vector bendingMoments = m;
-    if (onMiddle)
+    if (geometric && middle != nullptr)
     {
-        addMiddleMembraneTerm(re, def, pre, *middle, edgePairing, kgeo);
+        addMiddleMembraneTerm(re, def, matrices, pre, *middle, kgeo);
         bendingMoments = subtract(std::move(bendingMoments),
                                   matrices.complianceInverse * middleMomentTerm(re, def, pre, *middle));
     }

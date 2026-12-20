@@ -188,11 +188,16 @@ struct CondensedInterior
 [[nodiscard]] std::optional<CondensedInterior> condenseInterior(const Matrix& stiffness,
                                                                 const std::vector<bool>& isInterior);
 
+// A distance from the surface of the grid points to the middle of the material below this fraction of the thickness
+// is the round-off of the plies of a centred laminate: the material is on that surface.
+constexpr double MATERIAL_OFF_SURFACE_RATIO = 1e-6;
+
 // The geometric stiffness of the element for its local preload unknowns x (a linear solution): the second variation
 // of the membrane, bending and kink measures at the reference with the stresses of x (evaluateNonlinear with
 // `geometric`), on the middle surface of the material when it is off the surface of the grid points (an offset, or
-// the middle of a laminate off its reference surface: MiddlePrestress, its membrane forces with the temperatures of
-// the preload case). The load stiffness of a following pressure is a term of its own (followerPressure).
+// the middle of a laminate off its reference surface, by more than MATERIAL_OFF_SURFACE_RATIO of the thickness at a
+// point of the rule: MiddlePrestress, its membrane forces with the temperatures of the preload case). The load
+// stiffness of a following pressure is a term of its own (followerPressure).
 // Reference: the element part of tdnns/analysis.rs::Analysis::geometric_stiffness
 [[nodiscard]] Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                const ShellElementMatrices& matrices, std::span<const double> x,

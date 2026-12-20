@@ -176,8 +176,12 @@ test("a free heated isotropic ring of mixed shells expands by α ΔT R whatever 
 // moment of every membrane strain of the grid surface, and those strains kept the stiffness A − B D⁻¹ Bᵀ, 1/28 of A
 // at this distance: the plate buckled in the plane of the grid surface along its free sides, at 36 % of the factor of
 // the plate (F1 of the report of 19 December 2026; −64 % on 4 × 2 elements).
+//
+// The plane of the plate is held at two corners (x and y at the first, y at the second), or with `heldSides` also
+// along its loaded sides (y).
 function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [45, -45, 0, 90, 90, 0, -45, 45]
-  .map((angle) => [0.25, angle]), material = "OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9" } = {}) {
+  .map((angle) => [0.25, angle]), material = "OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9",
+heldSides = false } = {}) {
   const thickness = plies.reduce((sum, [t]) => sum + t, 0);
   const middle = bottom === null ? 0 : bottom + thickness / 2;
   const node = (i, j) => 1 + i + j * (nx + 1), records = [];
@@ -187,10 +191,11 @@ function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [
     for (let i = 0; i < nx; ++i)
       records.push(`ShellQuad4;${1 + i + j * nx};1;${[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)]
         .join(";")};0.`);
-  const across = [], along = [], all = [];
+  const across = [], along = [], all = [], sides = [];
   for (let j = 0; j <= ny; ++j)
     for (let i = 0; i <= nx; ++i) {
       if (i === 0 || i === nx) across.push(node(i, j));
+      if ((i === 0 || i === nx) && j > 0) sides.push(node(i, j));
       if (j === 0 || j === ny) along.push(node(i, j));
       all.push(node(i, j));
     }
@@ -200,6 +205,7 @@ function offsetPlateBuckling(bottom, { nx = 4, ny = 4, a = 40, b = 40, plies = [
     `SinglePointConstrList;1;34;${across.join(";")}`, `SinglePointConstrList;1;35;${along.join(";")}`,
     `SinglePointConstrList;1;6;${all.join(";")}`, `SinglePointConstr;1;${node(0, 0)};12;0.`,
     `SinglePointConstr;1;${node(nx, 0)};2;0.`, "LanczosEigenMethod;3;;;1");
+  if (heldSides) records.push(`SinglePointConstrList;1;2;${sides.join(";")}`);
   // 1 N/mm along x at the middle of the plies: the couple (0, 0, e) × F at the grid points
   for (let j = 0; j <= ny; ++j) {
     const share = (b / ny) * (j === 0 || j === ny ? 0.5 : 1);
@@ -227,10 +233,11 @@ test("a thick plate of mixed shells whose reference surface is a thickness below
   within(offsetPlate(12, THICK), offsetPlate(null, THICK), 1e-4, "reference surface 12 below the plies");
 });
 
-// The kinks lifted into the gradient of the middle surface (section 9): an isotropic plate 200 × 100, 12 thick, with
-// the middle of its material 1.5 thicknesses from its grid points (bottomOffset 12) bent with kinks between its
-// elements, which its grid surface followed in its plane where the membrane term of the middle surface did not see
-// them: 43 % low on 4 × 2 elements (43 to 45 % on 8 × 4 and 16 × 8).
+// The gradient of the middle surface as the element measures it (section 9): its strain the strain e + z κ̃ that the
+// energy holds, its rotation the one compatible with it. Formed point by point from u + z β, this term met strains
+// and rotations that cost the element nothing, and the grid surface buckled in its plane. An isotropic plate
+// 200 × 100, 12 thick, with the middle of its material 1.5 thicknesses from its grid points (bottomOffset 12): 43 %
+// low on 4 × 2 elements before the kinks of its middle surface entered that term (43 to 45 % on 8 × 4 and 16 × 8).
 test("an isotropic thick plate of mixed shells whose material is 1.5 thicknesses from its grid points buckles as the " +
   "same plate about its middle", () => {
   const isotropic = { ...THICK, plies: [[12, 0]],
@@ -238,21 +245,35 @@ test("an isotropic thick plate of mixed shells whose material is 1.5 thicknesses
   within(offsetPlate(12, isotropic), offsetPlate(null, isotropic), 1e-4, "material 18 from the grid points");
 });
 
-// KNOWN LIMIT (docs/mixed-hybrid-formulation-spec.md, section 9, a section soft across the load): the [0/90/0] plate
-// with the middle of its plies 2.5 thicknesses from its grid points (bottomOffset 24) buckles at 63 % of the factor of
-// the plate on 4 × 2 elements; its factors gather at a value that refinement does not change. Held to 40 %.
-test("a thick plate of mixed shells whose plies are 2.5 thicknesses from its grid points buckles low (KNOWN LIMIT)",
-  () => within(offsetPlate(24, THICK), offsetPlate(null, THICK), 0.4, "middle of the plies 30 from the grid points"));
+// The [0/90/0] plate with the middle of its plies 2.5 thicknesses from its grid points (bottomOffset 24): 37 % low on
+// 4 × 2 elements with the kinks lifted into the point by point gradient, its factors gathered at a value that
+// refinement did not change.
+test("a thick plate of mixed shells whose plies are 2.5 thicknesses from its grid points buckles as the same plate " +
+  "about its middle", () => {
+  within(offsetPlate(24, THICK), offsetPlate(null, THICK), 1e-4, "middle of the plies 30 from the grid points");
+});
 
-// How far the material may be from the grid points depends on the section (section 9: 1.5 thicknesses for a ply at
-// 0°, 2 for the [0/90/0] plate, 2.5 and more for an isotropic plate): a buckling analysis of mixed shells whose
-// material is off the surface of their grid points is warned (buckling-material-off-grid-surface), once, with their
-// count and the first of them; not that of a laminate centred on it.
+// A section soft across the load, one ply at 0° 12 thick, its middle 3 thicknesses from its grid points (bottomOffset
+// 30), its plane held along its loaded sides: 56 % low on 4 × 2 elements with the kinks lifted into the point by point
+// gradient (61 to 62 % on 8 × 4 and 16 × 8 with its plane held along its middle line).
+test("a plate of one ply at 0° whose material is 3 thicknesses from its grid points buckles as the same plate about " +
+  "its middle", () => {
+  const ply = { ...THICK, plies: [[12, 0]], heldSides: true };
+  within(offsetPlate(30, ply), offsetPlate(null, ply), 1e-4, "material 36 from the grid points");
+});
+
+// A support of a grid point holds the material of an offset shell in its plane through the change of the director at
+// the point (section 9): a plane held at points buckles at factors that fall as the mesh is refined (the ply at 0°
+// with its middle 1.5 thicknesses from its grid points, held at two corners: 7.9 % low on 4 × 2 elements, 11 %, 19 %
+// and 26 % on 8 × 4, 16 × 8 and 32 × 16). A buckling analysis of mixed shells whose material is off the surface of
+// their grid points is warned (buckling-material-off-grid-surface), once, with their count and the first of them; not
+// that of a laminate centred on it.
 test("a buckling analysis warns of mixed shells whose material is off the surface of their grid points", () => {
   const [warning, ...more] = offSurfaceWarnings(offsetPlateBuckling(0));
   assert.ok(warning && more.length === 0, "one warning");
   assert.equal(warning.severity, "warning");
   assert.match(warning.message, /found 16 off it \(ShellQuad4 1: middle 1\.? from that surface for a thickness 2\.?\)/);
+  assert.match(warning.message, /a plane held at points buckles at factors that fall as the mesh is refined/);
   assert.equal(offSurfaceWarnings(offsetPlateBuckling(null)).length, 0, "a laminate centred on its grid points");
 });
 

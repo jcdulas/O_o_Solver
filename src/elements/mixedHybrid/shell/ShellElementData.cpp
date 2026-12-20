@@ -378,7 +378,7 @@ Matrix elementGeometricStiffness(const ShellReferenceElement& re, const ShellEle
         const SectionPoint section = def.section->at(re.points[q][0], re.points[q][1], preparation.geometries[q].e);
         const double z = def.offset + section.middle;
         middle.distances.push_back(z);
-        isOff = isOff || z != 0.0;
+        isOff = isOff || std::fabs(z) > MATERIAL_OFF_SURFACE_RATIO * section.thickness;
     }
     // the moments of the remainder of the coupling (ShellCouplingRemainder.hpp), on a coupled section
     const std::vector<Voigt3> remainder = remainderMoments(re, def, matrices, x, temperatures);
