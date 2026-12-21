@@ -145,6 +145,62 @@ std::vector<std::array<double, 3>> heldRotationDirections(const std::array<bool,
     return directions;
 }
 
+// A direction is in the span of others when its part out of them is below this fraction of its length: the axes the
+// edges take come from the geometry of the shells at the grid point, to the round-off of the surface read.
+constexpr double TAKEN_RATIO = 1.0e-3;
+
+// What holds the rotation of a grid point of shells (CD system, orthonormal): `basis` the axes the edges take, then
+// the directions tied to the mean rotation of the shells, `tied` the latter.
+struct HeldRotationAxes
+{
+    std::vector<std::array<double, 3>> basis;
+    std::vector<std::array<double, 3>> tied;
+};
+
+// The directions about which the rotation held at a grid point is tied: the part of `candidates`
+// (heldRotationDirections, orthonormal: the directions of the held span that the ties may hold) out of the span of
+// the axes the edges take there (FormulationModel::takenRotationAxes), these brought into the span of the candidates
+// first. An axis's part out of it is nothing a tie would hold: the tangent of a curved edge leaves the plane of the
+// common normal by the kink of the surface read there, and that part would tie a direction near the normal. By
+// direction, not by component: an edge oblique to the axes of the CD system reads every component of a rotation
+// held about it, and leaves the others to the grid point.
+HeldRotationAxes heldRotationAxes(std::span<const base::Vec3> taken, std::span<const std::array<double, 3>> candidates)
+{
+    HeldRotationAxes axes;
+    // Gram-Schmidt: v joins the basis when its part out of it is longer than TAKEN_RATIO times `length`.
+    const auto joins = [&](std::array<double, 3> v, double length)
+    {
+        for (const std::array<double, 3>& b : axes.basis)
+        {
+            const double along = v[0] * b[0] + v[1] * b[1] + v[2] * b[2];
+            for (std::size_t s = 0; s < 3; ++s)
+                v[s] -= along * b[s];
+        }
+        const double rest = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (rest <= TAKEN_RATIO * length)
+            return false;
+        for (double& value : v)
+            value /= rest;
+        axes.basis.push_back(v);
+        return true;
+    };
+    for (const base::Vec3& axis : taken)
+    {
+        std::array<double, 3> inSpan{};
+        for (const std::array<double, 3>& c : candidates)
+        {
+            const double along = axis[0] * c[0] + axis[1] * c[1] + axis[2] * c[2];
+            for (std::size_t s = 0; s < 3; ++s)
+                inSpan[s] += along * c[s];
+        }
+        joins(inSpan, std::sqrt(base::dot(axis, axis)));
+    }
+    for (const std::array<double, 3>& candidate : candidates)
+        if (joins(candidate, 1.0))
+            axes.tied.push_back(axes.basis.back());
+    return axes;
+}
+
 } // namespace
 
 std::vector<elements::HeldGridComponent> heldGridComponentsOf(const SpcSet& spc, const DofMap& dofMap)
@@ -367,7 +423,7 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
     model.determinedGridComponents(kind, determined);
     std::set<std::int32_t> loadedZero;
     std::set<std::int32_t> heldZero;
-    // Per grid point, its rotation components held and dependent that no edge reads.
+    // Per grid point, its rotation components held, and those dependent that no edge reads.
     struct IsolatedRotations
     {
         std::array<bool, 3> held{};
@@ -381,11 +437,17 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
         const bool isHeldBySet = isHeld(spc, dof);
         if (isHeldBySet || userRelations.isDependent(dof))
         {
+            const auto s = static_cast<std::size_t>((component.component - 1) % 3);
+            // A held rotation is tied below about the directions its edges do not take, whatever components they read.
+            if (component.component >= 4 && isHeldBySet)
+            {
+                isolated[component.gridRow].held[s] = true;
+                continue;
+            }
             if (isCarried[static_cast<std::size_t>(dof)] != 0)
                 continue;
-            const auto s = static_cast<std::size_t>((component.component - 1) % 3);
             if (component.component >= 4)
-                (isHeldBySet ? isolated[component.gridRow].held : isolated[component.gridRow].dependent)[s] = true;
+                isolated[component.gridRow].dependent[s] = true;
             else
             {
                 TiedRow tied{component.gridRow, 1, {}};
@@ -419,9 +481,9 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
     }
     m_firstTiedRow = m_relations.rowCount();
 
-    // The rotations held or dependent at a grid point where no edge reads them (section 5.6): the mean rotation of the
-    // shells there is tied to them. A dependent one in each of its components; a held one about the axes of the plane
-    // of the shells only.
+    // The rotations held or dependent at a grid point that no edge takes (section 5.6): the mean rotation of the shells
+    // there is tied to them. A dependent one in each component no edge reads; a held one about the directions of the
+    // plane of the shells in its span that its edges do not take.
     // The grid points joined by an edge of shells to a grid point that holds a rotation.
     std::vector<std::uint8_t> hasHeldNeighbour;
     if (!isolated.empty())
@@ -442,6 +504,18 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
                 hasHeldNeighbour[static_cast<std::size_t>(edge[0])] = 1;
         }
     }
+    // The axes about which the edges take the held rotations of their grid points.
+    std::map<std::int32_t, std::vector<base::Vec3>> takenAt;
+    if (std::any_of(isolated.begin(), isolated.end(), [](const auto& entry)
+                    { return entry.second.held[0] || entry.second.held[1] || entry.second.held[2]; }))
+    {
+        std::vector<elements::GridRotationAxis> axes;
+        model.takenRotationAxes(kind, m_followed, axes);
+        for (const elements::GridRotationAxis& taken : axes)
+            takenAt[taken.gridRow].push_back(taken.axis);
+    }
+    // The grid points whose held rotation has a value about an axis that neither the edges nor the tie hold.
+    std::vector<std::int32_t> valuesNotHeld;
     for (const auto& [gridRow, rotations] : isolated)
     {
         for (std::size_t s = 0; s < 3; ++s)
@@ -451,14 +525,51 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
                 tied.direction[s] = 1.0;
                 m_tiedRows.push_back(tied);
             }
+        if (!rotations.held[0] && !rotations.held[1] && !rotations.held[2])
+            continue;
         const bool isAlone = hasHeldNeighbour[static_cast<std::size_t>(gridRow)] == 0;
-        for (const std::array<double, 3>& direction :
-             heldRotationDirections(rotations.held, model.commonShellNormal(gridRow), isAlone))
+        const auto taken = takenAt.find(gridRow);
+        const HeldRotationAxes axes =
+            heldRotationAxes(taken != takenAt.end() ? taken->second : std::vector<base::Vec3>{},
+                             heldRotationDirections(rotations.held, model.commonShellNormal(gridRow), isAlone));
+        for (const std::array<double, 3>& direction : axes.tied)
             m_tiedRows.push_back({gridRow, 4, direction});
+        // the part of the value held out of what the edges and the ties hold
+        std::array<double, 3> rest{};
+        for (std::size_t s = 0; s < 3; ++s)
+            if (rotations.held[s])
+                rest[s] = enforcedValueOf(spc, dofMap.gridDof(gridRow, 4 + static_cast<int>(s)));
+        const double value = std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]);
+        for (const std::array<double, 3>& b : axes.basis)
+        {
+            const double along = rest[0] * b[0] + rest[1] * b[1] + rest[2] * b[2];
+            for (std::size_t s = 0; s < 3; ++s)
+                rest[s] -= along * b[s];
+        }
+        if (value > 0.0 && std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]) > TAKEN_RATIO * value)
+            valuesNotHeld.push_back(gridRow);
+    }
+    if (!valuesNotHeld.empty())
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.severity = base::Severity::Warning;
+        diagnostic.code = "support-note";
+        diagnostic.card = "Node";
+        diagnostic.id = dofMap.gridId(valuesNotHeld.front());
+        diagnostic.message = base::concatenate(
+            {std::to_string(valuesNotHeld.size()),
+             " grid points of shells of the mixed hybrid formulation hold a rotation with a value about an axis out "
+             "of the surface of their shells (the first is grid point ",
+             std::to_string(dofMap.gridId(valuesNotHeld.front())),
+             "): a rotation about the normal of a shell turns its membrane in its plane, which the shells do not "
+             "resist, and the support holds the rotation there about the axes of its span that lie in the surface "
+             "only"});
+        sink.report(std::move(diagnostic));
     }
     // The rows eliminated one after the other: what the supports hold along directions that are no component of an
     // edge or a face (section 5.6), then the tied rotations.
     std::set<std::int32_t> notTransmitted;
+    std::set<std::int32_t> notHeld;
     std::vector<ConstraintRow> rows = constraintRowsOn(model);
     m_supportRowCount = rows.size() - m_tiedRows.size();
     m_rowPivots.assign(rows.size(), -1);
@@ -518,13 +629,16 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
             {
                 if (index < m_supportRowCount)
                     return base::DofIndex{-1};
-                // The rotation of shells that a relation moves and no unknown of the shells can follow.
+                // The rotation of shells that a relation moves, or a support holds, and no unknown of the shells can
+                // follow.
                 const TiedRow& tied = m_tiedRows[index - m_supportRowCount];
                 const base::DofIndex first = dofMap.gridDof(tied.gridRow, tied.firstComponent);
-                if (largest > 0.0 && tied.firstComponent == 4 &&
-                    (userRelations.isDependent(first) || userRelations.isDependent(first + 1) ||
-                     userRelations.isDependent(first + 2)))
-                    notTransmitted.insert(tied.gridRow);
+                if (largest > 0.0 && tied.firstComponent == 4)
+                {
+                    const bool isMoved = userRelations.isDependent(first) || userRelations.isDependent(first + 1) ||
+                                         userRelations.isDependent(first + 2);
+                    (isMoved ? notTransmitted : notHeld).insert(tied.gridRow);
+                }
                 return base::DofIndex{-1};
             }
             isFree[static_cast<std::size_t>(pivot)] = 0;
@@ -546,6 +660,21 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
              "dependent: the relation moves that rotation, but no unknown of the shells there is free to follow it "
              "(other relations and supports determine them all), so the shells are not tied to it; tie the relation "
              "to the translations of the shells' grid points instead"});
+        sink.report(std::move(diagnostic));
+    }
+    if (!notHeld.empty())
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.severity = base::Severity::Warning;
+        diagnostic.code = "rotation-not-held";
+        diagnostic.card = "Node";
+        diagnostic.id = dofMap.gridId(*notHeld.begin());
+        diagnostic.message = base::concatenate(
+            {std::to_string(notHeld.size()),
+             " grid points of shells of the mixed hybrid formulation hold a rotation that their edges do not take and "
+             "that no unknown of the shells there is free to follow (other supports and relations determine them "
+             "all): the shells are not tied to it there (the first is grid point ",
+             std::to_string(dofMap.gridId(*notHeld.begin())), ")"});
         sink.report(std::move(diagnostic));
     }
     for (const std::int32_t gridRow : loadedZero)

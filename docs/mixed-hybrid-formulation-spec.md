@@ -1052,8 +1052,9 @@ the element: about 1000 terms per grid point. That is too many for the m set of 
 
 **Held or dependent rotations.** A rotation component held by a support, or made dependent by a user relation (a
 rigid element, a multipoint constraint), has no observer relation: it is read along the edges whose two grid points
-have it, and tied to the mean rotation of the shells where no edge reads it (section 5.6). A warning
-(`rotation-not-transmitted`) names a grid point whose dependent rotation no unknown of the shells is free to follow.
+have it, and tied to the mean rotation of the shells about what those edges do not take (section 5.6). A warning
+(`rotation-not-transmitted`) names a grid point whose dependent rotation no unknown of the shells is free to follow;
+another (`rotation-not-held`) counts the grid points whose held rotation is in that case.
 
 ### 5.5 Formulation relations
 
@@ -1089,6 +1090,7 @@ document 35). For each constraint set the formulation derives supports of entity
 | translation along a direction | the displacement moments of the edge along it |
 | rotation about the edge axis (t in the span of the held rotation axes) | the edge rotation |
 | rotation about the conormal μ, with the normal translation held | the shear γ · t of the edge |
+| rotation about the conormal μ, with the normal translation free | the moments of the rotation about μ along the edge, as relations (below) |
 
 - The edges read: the external edges (the reference's rule), and an edge inside the shells one of whose two grid
   points is inside them too, so that a line of supports across a plate holds the plate along it (the model files
@@ -1103,7 +1105,12 @@ document 35). For each constraint set the formulation derives supports of entity
 - An entity DOF that follows another through a tie is held through it, never directly.
 - Enforced values (`EnforcedMotionConstr`) are carried along the edge as by a rod: linear along the chord, cubic
   Hermite across it with the rotations held at both grid points. The edge rotation takes W² θ · X_τ with θ linear
-  along the chord.
+  along the chord. Rotations held with values that do not move the edge as a rigid body with the translations held
+  there (the rod leaves the line between the displacements of its grid points by more than 1e-6 of its length times
+  the largest rotation held) bend the edge between its grid points: the edge takes them at its grid points only, and
+  their effect falls as the edges are shortened (a rotation about the conormal held with the normal displacement:
+  the shear of the edge is held at zero, so the rotation is the slope of the deflection along it). One `support-note`
+  warning counts such edges and names the first.
 - A soft support of a shell with transverse shear (an outline edge that holds the translation along the normal of
   the shell and not the shear γ · t: the rotation about the conormal is free) on an element deeper than 4
   thicknesses across the edge (`ShellPart::EDGE_LAYER_DEPTH_RATIO`; the depth is the area of the element over the
@@ -1168,9 +1175,25 @@ system, and an edge or a face holds the directions its grid points share:
   along a shared direction by the relation above, the grid point of the basic axes entering by its basic
   components; the rotations by the spans of both. An edge or a face of solids whose grid points hold a direction
   some by a direction of their own and the others by their basic axes is held along it the same way;
-- both grid points of an edge of shells may hold a rotation that is neither about the edge nor about its conormal
-  (an axis oblique to the edge, with a part in the surface): the edge takes nothing of it, the grid points hold it
-  through the mean rotation of the shells (below), and one `support-note` warning counts such edges.
+- both grid points of an edge of shells may hold a rotation with a part in the surface that the edge does not take:
+  an axis oblique to the edge, neither its tangent nor its conormal in the span of the held axes. The grid points hold
+  that part through the mean rotation of the shells (below), and one `support-note` warning counts such edges.
+
+Rotation about the conormal with the normal displacement free. Along an edge the rotation of the shells about its
+conormal μ = t × ν is θ · μ = ν · ∂_t u − γ · t (the rotation of section 5.4, `rotationRowsOf`, read on the edge: the
+trace of the displacement and the shear of the edge alone, nothing of the interior or of the other edges). Where the
+conormal lies in the span of the rotation axes both grid points hold and the normal displacement is free, the edge
+holds it to θ_held · μ, θ_held linear along the chord between the values of the two grid points, by its moments
+∫ (θ − θ_held) · μ P_l W = 0 for l = 0 to p, the degree of θ · μ along a straight edge (`ShellPart::supportsOf`). The
+rows name the unknowns of the edge and the held rotations of its grid points; they are eliminated as relations with the
+rows of the directions above (`FormulationModel::supportRows`), each on the shear of the edge. Before, the edge left
+this rotation to the grid points; a reading of the components the edge touched then tied it to the mean rotation of the
+shells at some of them and to none at others (an edge oblique to the axes of the CD system touches every component),
+and a strip whose end held the rotations about its axis and about the end edge did not turn at all, along the basic
+axes as well as turned by 45°. Now the deflections of that strip are the same at 0°, 30°, 45° and 90° to 1e-8. Holding
+the rotation about its axis alone, its end deflection on 8 × 4 cells (1.998e-4) is that of `ClassicFormulation` on
+32 × 16 (1.998e-4), where a tie of the mean rotation at each grid point gave 1.905e-4, with a dense row per grid point
+(five times the run time of a ring that holds its three rotations).
 
 Reactions. The force of a held entity DOF is reported at the grid points of its edge or face as forces and moments
 with the same resultant force and moment (`DerivedSupportDof::reactionTo`, the map of the grid point force balance,
@@ -1196,24 +1219,40 @@ relations of the formulation name the independent DOFs of the model's relations 
 (`FormulationConstraints::addRelation`), so that no relation of the formulation chains through a relation of the
 model, which the condensed path may eliminate elsewhere.
 
-Rotations no edge reads. A rotation of a grid point of shells that a support holds, or a relation makes dependent,
-with no edge to read it (the neighbour grid points do not have it), is tied to the mean rotation of the shells there
-(the rotation of section 5.4): Σ_s d_s·(W_s·u − θ_s) = 0, W_s the row of the mean rotation and θ_s the grid component
-(held, with its value, or dependent). Each such row is written on one unknown of the shells (the largest coefficient
+Rotations the edges do not take. A rotation of a grid point of shells that a support holds, or a relation makes
+dependent, is tied to the mean rotation of the shells there (the rotation of section 5.4) about what its edges do not
+take: Σ_s d_s·(W_s·u − θ_s) = 0, W_s the row of the mean rotation and θ_s the grid component (held, with its value, or
+dependent). Each such row is written on one unknown of the shells (the largest coefficient
 among the entity DOFs that nothing else determines and no other relation reads; the rows eliminated one after the
 other), a relation as any other. On a coarse mesh the observer relations of the grid points beside it (a moment on one
 of them) may read every unknown around a held rotation: the row then takes one of those, which closes no loop as long
 as it names no dependent DOF itself, as the row of a held rotation never does. The directions d:
 
-- a dependent rotation: each of its components (a rigid element joined to the shells at one grid point turns them,
-  about their normal too);
-- a held rotation: the axes of the span of the held components that lie in the plane of the shells (their common
-  normal, `FormulationModel::commonShellNormal`). The rotation about the normal is the rotation of the membrane field
-  in its plane, which the same support leaves free on a shell without drilling stiffness: the rotation about the
-  normal held at every grid point of a plate, written to remove that singularity, stiffens nothing;
+- a dependent rotation: each of its components that no edge reads (a rigid element joined to the shells at one grid
+  point turns them, about their normal too);
+- a held rotation: the directions of the span of the held components that lie in the plane of the shells (their
+  common normal, `FormulationModel::commonShellNormal`), less the axes its edges take there. The rotation about the
+  normal is the rotation of the membrane field in its plane, which the same support leaves free on a shell without
+  drilling stiffness: the rotation about the normal held at every grid point of a plate, written to remove that
+  singularity, stiffens nothing;
 - a held rotation at a fold, or at a grid point that holds its rotations alone (no grid point joined to it by an
-  edge holds a rotation): each held component. The six components held at one grid point hold a plate as a free
-  body.
+  edge holds a rotation): each held component, less the axes its edges take there. The six components held at one
+  grid point hold a plate as a free body.
+
+The axes an edge takes at its grid points (`FormulationModel::takenRotationAxes`, from `ShellPart::supportsOf`): its
+tangent where it holds its rotation; where it holds its shear with the normal displacement, the conormal of each of its
+shells whose normal displacement is held; where it holds the rotation about its conormal by the rows above, that
+conormal; each where it lies in the span of the held rotation axes. The axes taken are brought into the span of the
+candidate directions (those of the list above, orthonormal), and the candidates out of their span are tied
+(Gram-Schmidt; a direction is in the span when its part out of it is below 1e-3 of its length, `TAKEN_RATIO`). An
+axis's part out of the candidates is nothing a tie would hold: the tangent of a curved edge leaves the plane of the
+common normal by the kink of the surface read there, and that part tied a direction near the normal (a hemisphere of
+triangles held on its planes of symmetry moved by 2e-6). By direction and not by component: an edge oblique to the
+axes of the CD system reads every component of a rotation held about it, and leaves the others to the grid point. The
+part of a held value out of what the edges and the ties hold (about the normal of the shells, at a grid point neither
+at a fold nor alone) is not held: one `support-note` warning counts such grid points and names the first. A tied row of
+a held rotation that no unknown of the shells is free to follow is left out: one `rotation-not-held` warning counts such
+grid points.
 
 The translations of a mid-side grid point of shells (section 4.1) that a support holds or a relation makes dependent
 are tied the same way to the point of its edge.
@@ -2115,6 +2154,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | Membrane-only and bending-only shells (section 4.1): the strains of the part a section lacks are recovered as zero (the generalised inverse of [A B; Bᵀ D], `membraneBendingCompliance`), and the strains of an offset membrane-only section are one split (e, κ) of its strain e + z0 κ | The reference takes both parts; its compliance is the inverse of the whole section. |
 | Two shells on the same corner grids are refused | The reading of the surface, the supports along the edges (an external edge has one shell) and the continuity of the shear (the second shell of an edge across from the first) of the reference count one shell per side of an edge. |
 | The static condensation of components takes the formulation (section 5.11) | The reference solves the whole model at once. |
+| A rotation about the conormal of an edge held with its normal displacement free is held along the edge by the moments of θ · μ = ν · ∂_t u − γ · t, eliminated as relations (section 5.6) | The reference does not represent it. The model files state such supports at grid points (the three rotations held with the translations free), and a grid point alone gives them no meaning along the edge; the edge holds them as it holds the rotation about itself, by its own unknowns. |
 | Supports are read along the edges inside the shells that have a grid point inside them, as along the external ones (section 5.6) | The reference reads the grid supports along the external edges and states the others on the edges; a model file states supports at grid points only, and a line of supports inside a plate must hold it along the line. |
 | Isostatic supports hold their grid points and not the edges between them; their reactions act along those edges (section 5.6) | The reference states its supports on the edges. At grid points, reading isostatic ones along the edges strained a body that they leave free. |
 | Supports along a direction that is no basic axis, the same at the grid points of an edge or a face, are relations on its functions (section 5.6) | The reference has global axes only; a plane of symmetry in any orientation must hold the edges and faces in it. |
@@ -2126,7 +2166,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | A shell that continues solids or stands on them is tied to them over its thickness: the displacement of its edge to the mean of the skin over its fibre, the rotation about its edge to the slope of the skin across the fibre (section 3.4) | The reference ties both on the line of the edge: a force and a couple on a line of a continuum, a joint that softens without bound as the solids are refined (1.26 to 3.8 times the deflection of a beam). |
 | The functions of the corners and edges of a shell triangle are orthogonal to its interior functions on the triangle itself (`h1Space`) | The reference takes the product of the reference square for the triangle too: the functions then depend on the corner the element starts from, and with them the share of a distributed load between the grid points in the applied load table (22 % on one grid point of an assembly). The space and the solution are the same. |
 | A held direction is read along an edge to within 1e-4 rad, and from the spans of what its two grid points hold when one states it by basic axes and the other by directions off them (section 5.6) | The reference has global axes and exact planes. With the round-off of the arithmetic as tolerance, the edges of a plane of symmetry whose grid points have coordinates of seven digits kept their rotation free (a hinge along the plane), and the edge between a clamped grid point and the first grid point of a turned plane of symmetry was held along nothing. |
-| Warnings for what is read without effect or under a limit: a rotation both grid points of an edge hold and the edge does not take (`support-note`), triangular shells on a quadrilateral face of solids (`shell-triangles-on-solid-face`), a mid-side node under a line alone (`mid-side-grid-ignored`), declarations that change nothing (`geometry-declaration-not-applied`); a declared mesh line goes to a part of the skin only by edges of that part (sections 3.6, 4.4, 5.6) | The reference states its supports and its raw edges on the edges themselves and has no model file to check; here a model file may say more than the reading takes, and it is told. |
+| Warnings for what is read without effect or under a limit: a rotation both grid points of an edge hold and the edge does not take, rotations held with values that bend an edge between its grid points, a value held about the normal of the shells (`support-note`), a held rotation no unknown of the shells can follow (`rotation-not-held`), triangular shells on a quadrilateral face of solids (`shell-triangles-on-solid-face`), a mid-side node under a line alone (`mid-side-grid-ignored`), declarations that change nothing (`geometry-declaration-not-applied`); a declared mesh line goes to a part of the skin only by edges of that part (sections 3.6, 4.4, 5.6) | The reference states its supports and its raw edges on the edges themselves and has no model file to check; here a model file may say more than the reading takes, and it is told. |
 | Forces at both grid points of an edge of the outline of the shells are read as a traction along the edge, with the resultant force and moment of the forces (section 7) | The reference puts a force on the translations of its grid point and states tractions on the edges; a model file states the traction of an edge as forces at its grid points, concentrated forces on elements of degree 4 (a critical load 4.8 % low on 2 × 2 elements). The owner's decision of 26 November 2026. |
 | Forces at every corner of a face of the solids, and the rows of a `RigidInterpolation` that has them, are read as a traction over the face, with their resultant force and moment (section 7) | The reference puts a force on the translations of its grid point and has no interpolation element; a grid point of a solid alone sinks under its force, and a connection on such grid points is softer than the faces it holds, without bound as the mesh is refined. |
 | The boundary lines of the skin of the solids end where more than two sharp edges meet between quadrilaterals too, and the lines that cross the trace of a fold on a flat part end at it (section 4.4) | The reference reads the declared corners at the grid points that have a triangle only: the facets of a faceted skin in quadrilaterals kept curved rims, and thin layers folded. |

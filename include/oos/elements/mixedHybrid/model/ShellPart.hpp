@@ -318,10 +318,11 @@ struct ShellAxisTerm
 };
 
 // A constraint that the supports put on the unknowns of an edge along a direction that is no basic axis (a
-// translation held in a displacement system turned from the basic one, at both grids of the edge):
-// Σ unknowns + Σ grids + Σ basicGrids = 0. It is no support of one unknown: the solver eliminates it as a relation.
-// `basicGrids`: the terms of a grid that holds the direction by its basic flags (the other grid of the edge holding
-// it off the basic axes), on its basic components, which the caller carries to its displacement system.
+// translation held in a displacement system turned from the basic one, at both grids of the edge), or on the rotation
+// about its conormal held with its normal displacement free: Σ unknowns + Σ grids + Σ basicGrids = 0. It is no
+// support of one unknown: the solver eliminates it as a relation. `basicGrids`: the terms of a grid that holds the
+// direction by its basic flags (the other grid of the edge holding it off the basic axes; both grids, for the rotation
+// about the conormal), on its basic components, which the caller carries to its displacement system.
 struct ShellSupportRow
 {
     std::vector<ShellPartTerm> unknowns;
@@ -329,14 +330,24 @@ struct ShellSupportRow
     std::vector<ShellGridTerm> basicGrids;
 };
 
+// An axis about which an edge takes the rotation that a support holds at one of its grids (basic components, unit):
+// the tangent of the edge where it holds its rotation, its conormal on a shell where it holds its shear with its
+// normal displacement.
+struct ShellTakenAxis
+{
+    std::size_t grid = 0;
+    SpaceVector axis{};
+};
+
 // The supports derived from those of the grid points, by increasing unknown; the rows of the directions that are no
-// basic axis; the notes on what the shells do not represent (a rotation across an edge held with the normal
-// displacement free); and the count of edges whose two grids hold directions that differ (a cylindrical displacement
-// system along a circle: the grids hold them, the edge between them does not).
+// basic axis; the axes about which the edges take the held rotations of their grids; the notes on what the edges do
+// not take or take at their grids only; and the count of edges whose two grids hold directions that differ (a
+// cylindrical displacement system along a circle: the grids hold them, the edge between them does not).
 struct ShellSupports
 {
     std::vector<ShellDerivedSupport> held;
     std::vector<ShellSupportRow> rows;
+    std::vector<ShellTakenAxis> takenRotationAxes;
     std::vector<std::string> notes;
     std::size_t uncarriedEdges = 0;
     // The outline edges of shells with transverse shear that hold the deflection and leave the rotation about their
@@ -618,12 +629,17 @@ public:
     // grid values carried along the edge as by a rod (linear along the chord, cubic Hermite across it with the
     // rotations held at both grids, moments on the isoparametric edge); where the tangent is in the span of the held
     // rotation axes, the edge rotation (2l + 1) ∫ W² θ · X_τ P_l with θ linear along the chord; where the conormal is
-    // in that span and the normal displacement is held, the shear at zero. A DOF given by two rules takes the last.
-    // The notes: a rotation across an edge held with the normal displacement free (not represented), and the rotations
-    // held with a value at corners of shells that are not grids of lines (ShellPartInput::lineGrids): they act only
-    // through the edges that hold them.
+    // in that span and the normal displacement is held, the shear at zero; where it is in that span and the normal
+    // displacement is free, the rows of the moments of the rotation about the conormal along the edge (ShellSupportRow,
+    // with `withRows`). A DOF given by two rules takes the last. The axes the edges take at their grids: the tangent
+    // where the edge rotation is held, the conormal of each shell whose normal displacement is held where the shear is,
+    // and that of the rows. The notes: the edges whose grids hold a rotation about an axis of the surface that the edge
+    // does not take (the grids hold it through the mean rotation of the shells, assembly::FormulationConstraints), and
+    // those that bend between their grids to the rotations held there.
+    // `withRows`: the rows of the rotations about the conormal of the edges are formed (their caller eliminates them;
+    // the other callers read the supports alone).
     // Reference: the supports of tdnns/analysis.rs::Analysis::new
-    [[nodiscard]] ShellSupports supportsOf(std::span<const ShellGridSupport> grids) const;
+    [[nodiscard]] ShellSupports supportsOf(std::span<const ShellGridSupport> grids, bool withRows = true) const;
 
     // The entity unknowns that no shell or line of the part stiffens, to be held at zero in every constraint set (spec
     // sections 4.1 and 5.8; not in the reference). Only the entities whose shells are all membrane-only or bending-only

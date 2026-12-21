@@ -68,11 +68,12 @@ folders in that order, which is the order in which the pieces depend on one anot
   the edges and faces that follow the grid components a relation of the model makes dependent (as they follow a
   support; an edge or a face between grid points of a glued contact follows the face under it instead, by the rows
   of `GlueConstraints::boundaryRow`), the observer relations of the rotations of shell grid points that something
-  else uses, the excluded set
-  of those nothing uses, and the tied rows of a rotation held or dependent at a grid point where no edge reads it (the
-  mean rotation of the shells written on one of their unknowns). Its relations name the independent DOFs of the
-  model's relations, never their dependent ones. The supports along a direction that is no basic axis
-  (`FormulationModel::supportRows`: a plane of symmetry in any orientation) are rows eliminated with the tied ones.
+  else uses, the excluded set of those nothing uses, and the tied rows of a rotation held or dependent at a grid
+  point about what its edges do not take (`FormulationModel::takenRotationAxes`; the mean rotation of the shells
+  written on one of their unknowns). Its relations name the independent DOFs of the model's relations, never their
+  dependent ones. The supports along a direction that is no basic axis
+  (`FormulationModel::supportRows`: a plane of symmetry in any orientation), and the rotation about the conormal of a
+  shell edge held with its normal displacement free, are rows eliminated with the tied ones.
   `withFormulationSupports` adds the supports of the entity DOFs the formulation derives from an SPC set, each with
   the map that reports its reaction at the grid points. Handed to RigidElimination first.
 - `constraints/DeterminateSupports`: the supports whose reaction the loads of their body alone give, which the

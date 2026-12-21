@@ -168,6 +168,29 @@ CHECK_CASE("shellpart supports: a rotation the edge does not take is noted, the 
     runner.expect(drilling.notes.empty(), "no note for the rotation about the normal");
 }
 
+CHECK_CASE("shellpart supports: the rotation about the conormal held with the normal displacement free is held along "
+           "the edge")
+{
+    const mh::ShellPart part = plateOf(turnedPlate(-1));
+    const std::size_t edge = part.topology().indexOf(0, 1);
+    // both grids hold the rotations about x and y, the plane of the plate, and no translation: the side, 30 degrees
+    // from y, takes the rotation about itself by its edge rotation, and that about its conormal by the moments of
+    // θ · μ = ν · ∂_t u − γ · t along it, as relations (its shear is free: the normal displacement is)
+    const mh::ShellSupports supports = part.supportsOf(gridSupports({0, 1}, {3, 4}));
+    const HeldOfEdge held = heldOfEdge(part, supports, edge);
+    runner.expect(held.rotations == part.edgeDegree(edge) && held.shears == 0 && held.moments == 0,
+                  "the rotation of the edge is held, its shear and its displacement free");
+    runner.expect(supports.rows.size() == part.edgeDegree(edge), "one relation per moment of the rotation");
+    bool onBoth = !supports.rows.empty();
+    for (const mh::ShellSupportRow& row : supports.rows)
+        // the conormal is turned from x and y: both grids by both components
+        onBoth = onBoth && !row.unknowns.empty() && row.basicGrids.size() == 4;
+    runner.expect(onBoth, "each relation names the edge and the rotations of both grids");
+    runner.expect(supports.notes.empty(), "nothing is left out");
+    runner.expect(supports.takenRotationAxes.size() == 4, "the tangent and the conormal are taken at both grids");
+    runner.expect(part.supportsOf(gridSupports({0, 1}, {3, 4}), false).rows.empty(), "the rows when asked only");
+}
+
 CHECK_CASE("shellpart supports: the shells of a grid, with their corner there")
 {
     const MappedMesh mesh = mappedMesh(2, 2, [](double s, double t) { return mh::SpaceVector{s, t, 0.0}; });

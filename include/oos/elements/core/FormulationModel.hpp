@@ -57,6 +57,14 @@ struct DerivedSupport
     std::vector<FormulationRelationTerm> carriedTo;
 };
 
+// An axis about which an edge of shells takes the rotation that a support holds at one of its grid points
+// (FormulationModel::takenRotationAxes): a unit vector in the CD system of the grid point.
+struct GridRotationAxis
+{
+    std::int32_t gridRow = 0;
+    base::Vec3 axis{};
+};
+
 // What an element formulation whose unknowns are not all at grid points tells the rest of the solver (the mixed
 // hybrid formulation: docs/mixed-hybrid-formulation-spec.md sections 5.1 to 5.7). The assembly, the constraints and
 // the solutions see the formulation through this interface only; the element families read their own model.
@@ -149,11 +157,25 @@ public:
     virtual void deriveSupports(EntityLayout::Kind kind, std::span<const HeldGridComponent> held,
                                 std::vector<DerivedSupport>& supports, base::DiagnosticSink& sink) const = 0;
 
+    // The axes about which the edges of the shells take the rotations that the grid components `held` hold at their
+    // grid points (section 5.6), appended to `axes`: at each grid point of an edge, the tangent of the edge where it
+    // holds its rotation and its conormal where it holds the rotation about it (by its shear with its normal
+    // displacement, or by the rows of supportRows). A held rotation about another axis of the surface is tied to the
+    // mean rotation of the shells there (assembly::FormulationConstraints). None by default.
+    virtual void takenRotationAxes(EntityLayout::Kind kind, std::span<const HeldGridComponent> held,
+                                   std::vector<GridRotationAxis>& axes) const
+    {
+        static_cast<void>(kind);
+        static_cast<void>(held);
+        static_cast<void>(axes);
+    }
+
     // What the grid components `held` hold along a direction that is no component of the unknowns of an edge or a
     // face (a translation held in a displacement system turned from the basic one, the same direction at every grid
-    // point of the edge or face: a plane of symmetry that is not along the basic axes), section 5.6: each row is a
-    // constraint Σ terms = 0 on entity DOFs and on the held grid components, appended to `rows`. They are no support
-    // of one DOF: the constraints eliminate them as relations (assembly::FormulationConstraints). None by default.
+    // point of the edge or face: a plane of symmetry that is not along the basic axes), and the rotation about the
+    // conormal of a shell edge held with its normal displacement free, section 5.6: each row is a constraint
+    // Σ terms = 0 on entity DOFs and on the held grid components, appended to `rows`. They are no support of one DOF:
+    // the constraints eliminate them as relations (assembly::FormulationConstraints). None by default.
     virtual void supportRows(EntityLayout::Kind kind, std::span<const HeldGridComponent> held,
                              std::vector<std::vector<FormulationRelationTerm>>& rows) const
     {

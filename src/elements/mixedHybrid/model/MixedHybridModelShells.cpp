@@ -1771,6 +1771,32 @@ std::map<std::int32_t, MixedHybridModel::BasicSupport> MixedHybridModel::basicSu
     return perGrid;
 }
 
+std::vector<ShellGridSupport> MixedHybridModel::shellGridSupportsOf(const std::map<std::int32_t, BasicSupport>& basic)
+{
+    std::vector<ShellGridSupport> grids;
+    for (const auto& [grid, support] : basic)
+        grids.push_back({static_cast<std::size_t>(grid), support.isHeld, support.values, support.skew,
+                         support.followsRelation});
+    return grids;
+}
+
+void MixedHybridModel::takenRotationAxes(EntityLayout::Kind, std::span<const HeldGridComponent> held,
+                                         std::vector<GridRotationAxis>& axes) const
+{
+    if (m_shellPart == nullptr || !m_shellPart->usable())
+        return;
+    const ShellSupports derived = m_shellPart->supportsOf(shellGridSupportsOf(basicSupportsOf(held)), false);
+    for (const ShellTakenAxis& taken : derived.takenRotationAxes)
+    {
+        // a_CD(s) = Σ_b R(b, s) a_basic(b).
+        const base::Mat3& frame = m_gridFrames[taken.grid];
+        base::Vec3 inCd{};
+        for (std::size_t s = 0; s < 3; ++s)
+            inCd[s] = frame(0, s) * taken.axis[0] + frame(1, s) * taken.axis[1] + frame(2, s) * taken.axis[2];
+        axes.push_back({m_gridRows[taken.grid], inCd});
+    }
+}
+
 void MixedHybridModel::shellSupports(const std::map<std::int32_t, BasicSupport>& perGrid,
                                      std::vector<DerivedSupport>* supports,
                                      std::vector<std::vector<FormulationRelationTerm>>* rows,
@@ -1778,11 +1804,7 @@ void MixedHybridModel::shellSupports(const std::map<std::int32_t, BasicSupport>&
 {
     if (m_shellPart == nullptr || !m_shellPart->usable())
         return;
-    std::vector<ShellGridSupport> grids;
-    for (const auto& [grid, support] : perGrid)
-        grids.push_back({static_cast<std::size_t>(grid), support.isHeld, support.values, support.skew,
-                         support.followsRelation});
-    const ShellSupports derived = m_shellPart->supportsOf(grids);
+    const ShellSupports derived = m_shellPart->supportsOf(shellGridSupportsOf(perGrid), rows != nullptr);
     for (const ShellDerivedSupport& support : derived.held)
     {
         if (supports == nullptr)

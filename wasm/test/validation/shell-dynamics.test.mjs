@@ -1237,9 +1237,8 @@ for (const { name, shape, distortion } of PLATE_MESHES)
     }
     check.ratio("force of the supports of the end", force, -2 * d * b * width, criterion);
     check.ratio("moment of the supports of the end", couple, -d * (a + 2 * b * length) * width, criterion);
-    // The formulation notes that the rotations enforced at grid points of shells act through the edges (support-note).
-    const others = warningsOf(run).filter((text) => !text.includes("[support-note]"));
-    check.truth(`no warning but the note of the enforced rotations: ${others}`, others.length === 0);
+    // The end edge takes the rotation enforced about it, and the enforced motion is a rigid one along it: no note.
+    check.truth(`no warning: ${warningsOf(run)}`, warningsOf(run).length === 0);
     check.done();
   });
 

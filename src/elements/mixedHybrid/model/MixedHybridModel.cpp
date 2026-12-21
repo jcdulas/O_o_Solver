@@ -892,9 +892,15 @@ void MixedHybridModel::supportRows(EntityLayout::Kind, std::span<const HeldGridC
     if ((m_shellPart == nullptr || !m_shellPart->usable()) && m_solidPart == nullptr)
         return;
     const std::map<std::int32_t, BasicSupport> basic = basicSupportsOf(held);
-    const bool hasSkew =
-        std::any_of(basic.begin(), basic.end(), [](const auto& entry) { return !entry.second.skew.empty(); });
-    if (!hasSkew)
+    // the rows of the directions off the basic axes, and of the rotations about the conormal of the shell edges held
+    // with the normal displacement free
+    const bool hasRows = std::any_of(basic.begin(), basic.end(), [](const auto& entry)
+                                     {
+                                         const BasicSupport& support = entry.second;
+                                         return !support.skew.empty() || support.isHeld[3] || support.isHeld[4] ||
+                                                support.isHeld[5];
+                                     });
+    if (!hasRows)
         return;
     base::DiagnosticSink quiet; // deriveSupports reports the directions the edges and faces do not carry
     shellSupports(basic, nullptr, &rows, quiet);

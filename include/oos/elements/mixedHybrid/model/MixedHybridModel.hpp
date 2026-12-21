@@ -161,6 +161,8 @@ public:
                         std::vector<DerivedSupport>& supports, base::DiagnosticSink& sink) const override;
     void supportRows(EntityLayout::Kind kind, std::span<const HeldGridComponent> held,
                      std::vector<std::vector<FormulationRelationTerm>>& rows) const override;
+    void takenRotationAxes(EntityLayout::Kind kind, std::span<const HeldGridComponent> held,
+                           std::vector<GridRotationAxis>& axes) const override;
     [[nodiscard]] std::optional<base::Vec3> commonShellNormal(std::int32_t gridRow) const override;
     void shellEdges(std::vector<std::array<std::int32_t, 2>>& edges) const override;
     void expectElementRecovery(bool isExpected) const override;
@@ -429,6 +431,9 @@ private:
         bool followsRelation = false;
     };
     [[nodiscard]] std::map<std::int32_t, BasicSupport> basicSupportsOf(std::span<const HeldGridComponent> held) const;
+    // The supports of the grids of the shells (ShellPart::supportsOf) of those of `basic`.
+    [[nodiscard]] static std::vector<ShellGridSupport> shellGridSupportsOf(
+        const std::map<std::int32_t, BasicSupport>& basic);
     // The supports of the entity DOFs of the shells (`supports`) and the rows of the directions off the basic axes
     // (`rows`), either null when not asked; a warning counts the edges whose grids hold different directions.
     void shellSupports(const std::map<std::int32_t, BasicSupport>& basic, std::vector<DerivedSupport>* supports,

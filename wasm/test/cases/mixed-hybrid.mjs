@@ -356,10 +356,12 @@ const STRIP = { length: 2.0, width: 0.4, thickness: 0.01, young: 7.0e10 };
 const SHELL_OPTIONS = { elementFormulation: "MixedHybridFormulation", formulationGeometry: {} };
 
 // A strip of nx × ny shells of `shape` (ShellQuad4, ShellTria3: each quadrilateral cut along its diagonal, ShellQuad8,
-// ShellTria6) in the XY plane, STRIP.length along x and STRIP.width along y, lifted by z(x, y), with the constraint and
-// load records `records(node, nx, ny)`: `node(i, j)` its corner grid point at column i and row j; `points` every grid
-// point with its position.
-function strip({ shape = "ShellQuad4", nx = 4, ny = 2, poisson = 0.3, z = () => 0, records = () => [], extra = [] }) {
+// ShellTria6) in the XY plane, STRIP.length along x and STRIP.width along y, lifted by z(x, y) and turned by `turn`
+// (radians) about z, with the constraint and load records `records(node, nx, ny)`: `node(i, j)` its corner grid point
+// at column i and row j; `points` every grid point with its position.
+function strip({ shape = "ShellQuad4", nx = 4, ny = 2, poisson = 0.3, z = () => 0, turn = 0, records = () => [],
+  extra = [] }) {
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
   const m = shape === "ShellQuad8" || shape === "ShellTria6" ? 2 : 1;
   const at = (a, b) => b * (m * nx + 1) + a + 1;
   const node = (i, j) => at(m * i, m * j);
@@ -369,10 +371,10 @@ function strip({ shape = "ShellQuad4", nx = 4, ny = 2, poisson = 0.3, z = () => 
   for (let b = 0; b <= m * ny; ++b)
     for (let a = 0; a <= m * nx; ++a) {
       if (shape === "ShellQuad8" && a % 2 === 1 && b % 2 === 1) continue;
-      const x = (STRIP.length * a) / (m * nx);
-      const y = (STRIP.width * b) / (m * ny);
-      points.push({ id: at(a, b), x, y, z: z(x, y), corner: a % m === 0 && b % m === 0 });
-      lines.push(`Node;${at(a, b)};;${real(x)};${real(y)};${real(z(x, y))}`);
+      const [u, v] = [(STRIP.length * a) / (m * nx), (STRIP.width * b) / (m * ny)];
+      const [x, y] = turn === 0 ? [u, v] : [cos * u - sin * v, sin * u + cos * v];
+      points.push({ id: at(a, b), x, y, z: z(u, v), corner: a % m === 0 && b % m === 0 });
+      lines.push(`Node;${at(a, b)};;${real(x)};${real(y)};${real(z(u, v))}`);
     }
   let element = 0;
   for (let j = 0; j < ny; ++j)
@@ -2129,7 +2131,8 @@ test("a superelement that shares the edges of shells of MixedHybridFormulation w
 // ---------------------------------------------------------------------------------------------------------------------
 // Supports and relations at the grid points of shells (docs/mixed-hybrid-formulation-spec.md section 5.6): the shells
 // have no rotation at their grid points, so what a support holds there, or what a rigid element moves, is read along
-// the edges whose two grid points have it, and tied to the mean rotation of the shells where no edge reads it.
+// the edges whose two grid points have it, and tied to the mean rotation of the shells about what those edges do not
+// take.
 
 // A strip with a static load set selected.
 function loadedStrip(options) {
@@ -2153,6 +2156,68 @@ function displacementGap(a, b, ids, count = 6) {
 }
 
 const clampedEnd = (node, ny) => Array.from({ length: ny + 1 }, (_, j) => `SinglePointConstrList;1;123456;${node(0, j)}`);
+
+// The components `values` ({ component: value }) held with their values at grid point `id`, and `free` held at zero.
+const heldWith = (id, values, free = "") => [...(free ? [`SinglePointConstrList;1;${free};${id}`] : []),
+  ...Object.entries(values).map(([c, v]) => `SinglePointConstr;1;${id};${c};${real(v)}`)];
+const supportNotes = (run) => run.diagnostics.filter((d) => d.code === "support-note").map((d) => d.message);
+
+test("a rotation held about the axis of a strip of ShellQuad4 in MixedHybridFormulation at its free end turns it the same at any angle of the strip", () => {
+  // The end grid points hold the rotation θ about the axis of the strip (the conormal of the end edge) and 0 about the
+  // edge, their deflection free: the edge holds the moments of the rotation about its conormal along it (spec section
+  // 5.6), whatever the components of the grid points that hold it.
+  const theta = 1.0e-3;
+  const deflections = (turn) => {
+    const model = strip({ turn, records: (node, nx, ny) => clampedEnd(node, ny).concat(
+      ...Array.from({ length: ny + 1 }, (_, j) =>
+        heldWith(node(nx, j), { 4: theta * Math.cos(turn), 5: theta * Math.sin(turn) }))) });
+    const run = runShells(model.text, "mixed-turned-strip");
+    assert.deepEqual(supportNotes(run), [], "no note");
+    return model.points.map((point) => nodal(run, "displacements", point.id)[2]);
+  };
+  const along = deflections(0);
+  const largest = Math.max(...along.map(Math.abs));
+  // The end turns about the axis: its corners rise and fall by about θ W / 2.
+  assert.ok(largest > 0.5 * theta * STRIP.width / 2, `the strip turns (largest deflection ${largest})`);
+  for (const degrees of [30, 45]) {
+    const turned = deflections((degrees * Math.PI) / 180);
+    const gap = Math.max(...along.map((w, k) => Math.abs(w - turned[k])));
+    assert.ok(gap < 1e-7 * largest, `turned by ${degrees} degrees, the deflections differ by ${gap / largest}`);
+  }
+});
+
+test("a grid point of ShellQuad4 in MixedHybridFormulation that holds its six components with rotations moves the strip as a rigid body", () => {
+  // Nothing else holds the strip: the rotations held at grid point 1 alone are tied to the mean rotation of the shells
+  // there in every component, and the strip turns rigidly, w = θx y − θy x.
+  const [tx, ty] = [1.0e-3, 2.0e-3];
+  const model = strip({ records: (node) => heldWith(node(0, 0), { 4: tx, 5: ty }, "1236") });
+  const run = runShells(model.text, "mixed-rigid-rotation");
+  assert.deepEqual(supportNotes(run), [], "no note");
+  for (const point of model.points)
+    assertClose([nodal(run, "displacements", point.id)[2]], [tx * point.y - ty * point.x], 1e-8,
+      `the deflection of grid point ${point.id}`, tx * STRIP.length);
+});
+
+test("a rotation held with a value about the normal of ShellQuad4 in MixedHybridFormulation is told as not held", () => {
+  // The shells do not resist a rotation about their normal: the support holds nothing of it, and says so.
+  const model = strip({ records: (node, nx, ny) => clampedEnd(node, ny).concat(
+    ...Array.from({ length: ny + 1 }, (_, j) => heldWith(node(nx, j), { 6: 1.0e-3 }))) });
+  const run = runShells(model.text, "mixed-normal-rotation");
+  for (const point of model.points)
+    assert.ok(nodal(run, "displacements", point.id).slice(0, 3).every((u) => Math.abs(u) < 1e-15), "no motion");
+  assert.ok(supportNotes(run).some((text) => text.includes("about an axis out of the surface")),
+    `the note of the value not held: ${supportNotes(run)}`);
+});
+
+test("rotations held with values that bend the end edge of ShellQuad4 in MixedHybridFormulation are told", () => {
+  // The end holds its deflection at zero and the rotation about the axis of the strip at θ: the edge holds its shear at
+  // zero, so the rotation is the slope of the deflection along it, which bends between the grid points to take θ there.
+  const model = strip({ records: (node, nx, ny) => clampedEnd(node, ny).concat(
+    ...Array.from({ length: ny + 1 }, (_, j) => heldWith(node(nx, j), { 4: 1.0e-3 }, "3"))) });
+  const run = runShells(model.text, "mixed-bent-edge");
+  assert.ok(supportNotes(run).some((text) => text.includes("bends between them")),
+    `the note of the edges bent: ${supportNotes(run)}`);
+});
 
 test("an edge of ShellQuad4 in MixedHybridFormulation tied to a RigidBodyStar moves as under the same enforced motion", () => {
   // The grid points of the end x = L depend on grid point 900 above its middle, which is moved by w along z and

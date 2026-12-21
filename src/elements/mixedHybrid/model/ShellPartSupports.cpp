@@ -56,6 +56,14 @@ constexpr double CORNER_EDGES_APART = 1e-6;
 constexpr double CURVED_EDGE_RATIO = 1e-10;
 // Two directions held at the two grids of an edge are one when they are parallel within this (1 − |cosine|).
 constexpr double PARALLEL_TOLERANCE = 1e-10;
+// The terms of a row of the rotation about the conormal along an edge are kept above this fraction of its largest: the
+// unknowns that do not reach the edge (the interior and the other edges of the element) give it round-off only, as do
+// the components of the conormal out of the plane it lies in.
+constexpr double CONORMAL_ROW_THRESHOLD = 1e-12;
+// The rod of an edge bends to the rotations held at its grids when it leaves the line between the displacements held
+// there by more than this fraction of its length times the largest rotation held (a rigid motion leaves it by the
+// round-off of the arithmetic).
+constexpr double BENT_ROD_RATIO = 1e-6;
 
 // The axes a grid holds in its translations (`first` 0) or its rotations (`first` 3): the basic axes of its flags and
 // its directions that are no basic axis.
@@ -212,7 +220,7 @@ struct CarriedRod
 
 } // namespace
 
-ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) const
+ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids, bool withRows) const
 {
     const std::size_t ng = m_input.grids.size();
     ShellSupports out;
@@ -282,6 +290,9 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
     // the edges whose two grids hold a rotation that the edge does not take, and the first of them
     std::size_t untakenRotationEdges = 0;
     std::string firstUntakenEdge;
+    // the edges that bend between their grids to the rotations held there, and the first of them
+    std::size_t bentEdges = 0;
+    std::string firstBentEdge;
     for (std::size_t e = 0; e < m_topology.edges.size(); ++e)
     {
         // the degree of the trace of the displacement on the edge, and that of its shear and of its rotation
@@ -403,6 +414,7 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
         // [l][end]: the moment l of the function of the chord that is 1 at the grid `end` and 0 at the other
         std::vector<std::array<double, 2>> linearMoments(k - 1, std::array<double, 2>{});
         double largestOffset = 0.0; // of the points of the edge from its chord
+        double largestBend = 0.0;   // of the rod from the line between the displacements of its grids, where held
         for (std::size_t gi = 0; gi < re.edgeParameters.size(); ++gi)
         {
             const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
@@ -416,7 +428,12 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
             const SpaceVector offset = sub3(sub3(g.x, xa), scl3(rod.tangent, sc * rod.length));
             largestOffset = std::max(largestOffset, norm3(offset));
             const SpaceVector theta = add3(scl3(rod.ta, 1.0 - sc), scl3(rod.tb, sc));
-            const SpaceVector uv = add3(rod.at(sc), cross3(theta, offset));
+            const SpaceVector along = rod.at(sc);
+            const SpaceVector bend = sub3(along, add3(scl3(rod.ua, 1.0 - sc), scl3(rod.ub, sc)));
+            for (std::size_t c = 0; c < 3; ++c)
+                if (held.translations[c])
+                    largestBend = std::max(largestBend, std::fabs(bend[c]));
+            const SpaceVector uv = add3(along, cross3(theta, offset));
             for (std::size_t l = 0; l + 1 < k; ++l)
             {
                 const double f = re.edgeWeights[gi] * legendreValue(l, 2.0 * te - 1.0) * we;
@@ -474,14 +491,27 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
                 hold(first + 3 * l + c, traceMoments[l][c], std::move(carried));
             }
         }
+        // Rotations held with values that do not move the edge as a rigid body with the displacements held: the
+        // trace of the edge bends between its grids to take them there (a cubic across the chord, whose size falls
+        // with the length of the edge), which the note below says.
+        double largestRotation = 0.0;
+        for (std::size_t c = 0; c < 3; ++c)
+            largestRotation = std::max({largestRotation, std::fabs(rod.ta[c]), std::fabs(rod.tb[c])});
+        if (largestRotation > 0.0 && largestBend > BENT_ROD_RATIO * rod.length * largestRotation)
+        {
+            if (bentEdges == 0)
+                firstBentEdge = gridName(ga) + "-" + gridName(gb);
+            ++bentEdges;
+        }
         // what the held rotations reach: the edge rotation where the tangent is in their span, the shear where the
         // conormal is (with the normal displacement held)
         bool rotationHeld = true;
         bool shearHeld = true;
         bool normalHeld = true;
-        // a rotation axis both grids hold has a part in the surface somewhere along the edge (a rotation about the
-        // normal alone turns the membrane field in its plane: the edge has nothing to take of it)
-        bool turnsSurface = false;
+        // a rotation axis both grids hold has a part about the edge, or about its conormal, somewhere along it (a
+        // rotation about the normal alone turns the membrane field in its plane: the edge has nothing to take of it)
+        bool aboutTangent = false;
+        bool aboutConormal = false;
         for (std::size_t gi = 0; gi < re.edgeParameters.size(); ++gi)
         {
             const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
@@ -490,8 +520,10 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
             const SpaceVector mu = cross3(t, g.nu);
             for (const SpaceVector& axis : turning)
             {
-                const SpaceVector inSurface = sub3(axis, scl3(g.nu, dot3(axis, g.nu)));
-                turnsSurface = turnsSurface || dot3(inSurface, inSurface) > SPAN_TOLERANCE_SQUARED;
+                const double alongTangent = dot3(axis, t);
+                const double alongConormal = dot3(axis, mu);
+                aboutTangent = aboutTangent || alongTangent * alongTangent > SPAN_TOLERANCE_SQUARED;
+                aboutConormal = aboutConormal || alongConormal * alongConormal > SPAN_TOLERANCE_SQUARED;
             }
             if (!readsSpans)
             {
@@ -508,10 +540,18 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
             ((hasSkew || mixedRotations) ? bothTurn
                                          : (held.rotations[0] || held.rotations[1] || held.rotations[2])) &&
             (!readsRelation || allRotations);
-        // Both grids hold a rotation with a part in the surface, and it is neither about the edge nor about its
-        // conormal all along it (an axis oblique to the edge): the edge takes nothing of it. The grids then hold it
-        // through the mean rotation of the shells there (section 5.6), which the note below says.
-        if (anyRotation && turnsSurface && !rotationHeld && !shearHeld)
+        // The edge takes the rotation about itself where it holds its rotation, and the rotation about its conormal
+        // where that lies in the span of the held axes: by its shear with the normal displacement held (the rotation
+        // is then the slope of that displacement along it), by the rows of its moments below with the normal
+        // displacement free. Both grids hold a rotation with a part in the surface that the edge does not take (an
+        // axis oblique to the edge): the grids hold that part through the mean rotation of the shells there (section
+        // 5.6), which the note below says.
+        const bool takesConormal = shearHeld && normalHeld;
+        // With the normal displacement free, the edge holds the moments of the rotation about its conormal along it
+        // (rows below).
+        const bool rowsOfConormal = shearHeld && !normalHeld;
+        if (anyRotation &&
+            ((aboutTangent && !rotationHeld) || (aboutConormal && !takesConormal && !rowsOfConormal)))
         {
             if (untakenRotationEdges == 0)
                 firstUntakenEdge = gridName(ga) + "-" + gridName(gb);
@@ -530,15 +570,95 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
                             carried.push_back({ends[end], 3 + cp, scale * rotationByRotation[l][end][cp]});
                 hold(first + edgeRotationDof(e, l), scale * rotationMoments[l], std::move(carried));
             }
-        if (shearHeld && anyRotation)
+        if (shearHeld && anyRotation && normalHeld)
+            for (std::size_t l = 0; l <= p; ++l)
+                hold(first + edgeShearDof(e, l), 0.0, {});
+        if (rowsOfConormal && anyRotation && withRows)
         {
-            if (normalHeld)
+            // The rotation about the conormal held with the normal displacement free: along the edge the rotation of
+            // the shells about μ = t × ν is θ · μ = ν · ∂_t u − γ · t (rotationRowsOf: the trace of the displacement
+            // and the shear of the edge alone), held to θ_held · μ, θ_held linear along the chord between the values
+            // of the two grids, by its moments ∫ (θ − θ_held) · μ P_l W = 0 for l = 0 to p (θ · μ is of degree p
+            // along a straight edge). Each row is eliminated as a relation, on the shear of the edge. θ_held · μ is
+            // written on the basic components of the grids, which the caller carries to the components they hold:
+            // μ lies in the span of those (shearHeld), so the components they leave free have no part along it.
+            std::vector<std::map<std::size_t, double>> onUnknowns(p + 1);
+            std::vector<std::map<std::pair<std::size_t, std::size_t>, double>> onGrids(p + 1);
+            std::vector<ReferenceJet> jets(re.h1Count);
+            for (std::size_t gi = 0; gi < re.edgeParameters.size(); ++gi)
+            {
+                const auto [x, tv] = referenceEdgePointAndDirection(el.cornerCount, kk, re.edgeParameters[gi]);
+                const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
+                const SpaceVector mu =
+                    unit3(cross3(unit3(add3(scl3(g.a[0], tv[0]), scl3(g.a[1], tv[1]))), g.nu));
+                const double te = forward ? re.edgeParameters[gi] : 1.0 - re.edgeParameters[gi];
+                const double sc = dot3(sub3(g.x, xa), rod.tangent) / rod.length;
+                // the rotation reads the first derivatives of the displacement functions only: their table on the edge
+                for (std::size_t i = 0; i < re.h1Count; ++i)
+                {
+                    const EdgeJet& jet = def.edgeJets[kk][gi * re.h1Count + i];
+                    jets[i] = ReferenceJet{jet[0], jet[1], jet[2], 0.0, 0.0, 0.0};
+                }
+                const Matrix r = rotationRowsOf(re, g, jets, x[0], x[1]);
                 for (std::size_t l = 0; l <= p; ++l)
-                    hold(first + edgeShearDof(e, l), 0.0, {});
-            else
-                out.notes.push_back("edge " + gridName(ga) + "-" + gridName(gb) +
-                                    ": rotation across the edge held with the normal displacement free: not "
-                                    "represented");
+                {
+                    const double f = re.edgeWeights[gi] * legendreValue(l, 2.0 * te - 1.0) * def.edgeWeights[kk][gi];
+                    for (std::size_t i = 0; i < r.columns(); ++i)
+                    {
+                        const double about = mu[0] * r(0, i) + mu[1] * r(1, i) + mu[2] * r(2, i);
+                        if (about != 0.0)
+                            onUnknowns[l][el.dofs[i]] += f * el.signs[i] * about;
+                    }
+                    for (std::size_t c = 0; c < 3; ++c)
+                        if (std::fabs(mu[c]) > CONORMAL_ROW_THRESHOLD) // the components of μ above its round-off
+                        {
+                            onGrids[l][{ga, 3 + c}] -= f * (1.0 - sc) * mu[c];
+                            onGrids[l][{gb, 3 + c}] -= f * sc * mu[c];
+                        }
+                }
+            }
+            for (std::size_t l = 0; l <= p; ++l)
+            {
+                ShellSupportRow row;
+                row.unknowns = keptTerms(onUnknowns[l], CONORMAL_ROW_THRESHOLD);
+                for (const auto& [gridComponent, coefficient] : onGrids[l])
+                    row.basicGrids.push_back({gridComponent.first, gridComponent.second, coefficient});
+                out.rows.push_back(std::move(row));
+            }
+        }
+        // the axes the edge takes at its grids, on each of its shells (the shear of the edge is theirs: a shell
+        // whose normal displacement is held there has its conormal taken too; the rows of the rotation about the
+        // conormal are those of the first shell)
+        if (anyRotation && (rotationHeld || takesConormal || rowsOfConormal))
+        {
+            const auto inRotations = [&](const SpaceVector& v)
+            {
+                return readsSpans ? inSpanOf(v, rotationAxesA) && inSpanOf(v, rotationAxesB)
+                                  : inHeldSpan(v, held.rotations);
+            };
+            const auto inTranslations = [&](const SpaceVector& v)
+            {
+                return readsSpans ? inSpanOf(v, translationAxesA) && inSpanOf(v, translationAxesB)
+                                  : inHeldSpan(v, held.translations);
+            };
+            for (const std::size_t shell : m_topology.edgeElements[e])
+            {
+                const ShellElementData& on = elementAtPoints(shell);
+                const std::size_t local = localEdgeOf(shell, e);
+                const ReferencePoint along = referenceEdgePointAndDirection(on.cornerCount, local, 0.0).second;
+                for (const std::size_t corner : {local, (local + 1) % on.cornerCount})
+                {
+                    const ReferencePoint x = referenceCorner(on.cornerCount, corner);
+                    const PointGeometry g = geometryAt(referenceElement(on), on.definition(), x[0], x[1]);
+                    const SpaceVector t = unit3(add3(scl3(g.a[0], along[0]), scl3(g.a[1], along[1])));
+                    const SpaceVector mu = unit3(cross3(t, g.nu));
+                    if (rotationHeld && inRotations(t))
+                        out.takenRotationAxes.push_back({on.nodes[corner], t});
+                    if (((takesConormal && inTranslations(g.nu)) || (rowsOfConormal && shell == ie)) &&
+                        inRotations(mu))
+                        out.takenRotationAxes.push_back({on.nodes[corner], mu});
+                }
+            }
         }
         // A soft support: an outline edge that holds the deflection and leaves the rotation about its normal in the
         // surface free. A shell with transverse shear has an edge layer there, a third of the thickness long
@@ -646,41 +766,18 @@ ShellSupports ShellPart::supportsOf(std::span<const ShellGridSupport> grids) con
             ++out.uncarriedEdges;
     }
 
-    // the rotations held with a value at grids of shells without line elements: they act only through the edges that
-    // hold them
-    std::set<std::size_t> lineGrids = m_input.lineGrids;
-    for (const ShellPartLine& line : m_input.lines)
-        lineGrids.insert(line.element.grids.begin(), line.element.grids.end());
-    std::vector<bool> isCorner(ng, false);
-    for (const ShellElementData& shell : m_shells)
-        for (const std::size_t g : shell.nodes)
-            isCorner[g] = true;
-    std::size_t rotationsAtGrids = 0;
-    std::string named;
-    for (std::size_t g = 0; g < ng; ++g)
-    {
-        if (!isCorner[g] || lineGrids.contains(g))
-            continue;
-        bool counted = false;
-        for (std::size_t c = 3; c < 6; ++c)
-            if (supportOf[g].held[c] && supportOf[g].values[c] != 0.0)
-            {
-                ++rotationsAtGrids;
-                counted = true;
-            }
-        if (counted)
-            named += (named.empty() ? "" : ", ") + gridName(g);
-    }
-    if (rotationsAtGrids > 0)
-        out.notes.push_back(std::to_string(rotationsAtGrids) +
-                            " rotation components held at grids act only through the edges that hold them (grids " +
-                            named + ")");
     if (untakenRotationEdges > 0)
         out.notes.push_back(std::to_string(untakenRotationEdges) +
-                            " edges have both their grids holding a rotation that is neither about the edge nor "
-                            "about its conormal (an axis oblique to the edge): the edge does not take it, and the "
-                            "grids hold it through the mean rotation of the shells there (the first is edge " +
+                            " edges have both their grids holding a rotation about an axis of the surface that the "
+                            "edge does not take (an axis oblique to the edge): the grids hold it through the mean "
+                            "rotation of the shells there (the first is edge " +
                             firstUntakenEdge + ")");
+    if (bentEdges > 0)
+        out.notes.push_back(std::to_string(bentEdges) +
+                            " edges hold displacements and rotations whose values do not move them as a rigid body: "
+                            "the edge takes the rotations at its grids only and bends between them (a cubic across "
+                            "its chord), so that their effect falls as the edges are shortened (the first is edge " +
+                            firstBentEdge + ")");
 
     out.held.reserve(fixed.size());
     for (auto& [unknown, support] : fixed)

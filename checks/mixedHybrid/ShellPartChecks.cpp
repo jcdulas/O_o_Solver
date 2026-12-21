@@ -758,7 +758,8 @@ CHECK_CASE("shellpart: geometry report and supports of a folded plate")
     runner.expect(moments == 9 && rotations == 4 && shears == 0, "the held DOFs of the end edge");
     // â_0 = ∫ W² θ · X_τ in the canonical direction: θ_y = 0.01 along the edge of length 1
     runner.expectNear(rotationValue, 0.01, 1e-12, "the held rotation about the edge");
-    runner.expect(held.notes.size() == 1, "the rotation held at the grids is noted");
+    // the edge takes the rotation held about it, with its value: nothing to note
+    runner.expect(held.notes.empty(), "no note");
 }
 
 // ---- numbers of the reference implementation (computed by the reference crate at commit 9f55f0b, tdnns::Analysis on
