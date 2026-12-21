@@ -67,14 +67,14 @@ measurements.
 
 | Interface | Install |
 | --- | --- |
-| JavaScript / WebAssembly | Extract the [Model ZIP](https://github.com/jcdulas/O_o_Model/releases/download/v0.7.2/O_o_Model-wasm.zip) and [Solver ZIP](https://github.com/jcdulas/O_o_Solver/releases/download/v0.10.3/O_o_Solver-wasm.zip) into `model/` and `solver/`, respectively, next to your script. Use Node.js 24+ or a browser with Memory64 support. |
-| Python | Run `python -m pip install oo-solver==0.10.3` to get the Solver and its `oo-model` dependency. |
-| C++20 | Build version 0.10.3 [from the sources](#c-from-the-sources) and link `oos::api`. The [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has version 0.2.3, with a [CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod). |
+| JavaScript / WebAssembly | Extract the [Model ZIP](https://github.com/jcdulas/O_o_Model/releases/download/v0.7.2/O_o_Model-wasm.zip) and [Solver ZIP](https://github.com/jcdulas/O_o_Solver/releases/download/v0.10.4/O_o_Solver-wasm.zip) into `model/` and `solver/`, respectively, next to your script. Use Node.js 24+ or a browser with Memory64 support. |
+| Python | Run `python -m pip install oo-solver==0.10.4` to get the Solver and its `oo-model` dependency. |
+| C++20 | Build version 0.10.4 [from the sources](#c-from-the-sources) and link `oos::api`. The [O_o vcpkg registry](https://github.com/jcdulas/O_o_vcpkg) has version 0.2.3, with a [CMake example](https://github.com/jcdulas/O_o_vcpkg/tree/main/examples/rod). |
 
 Each [release](https://github.com/jcdulas/O_o_Solver/releases) also holds `O_o_Solver-wasm-threads.zip`, the
 shared-memory WebAssembly package whose analyses run on several threads ([threading guide](https://jcdulas.github.io/O_o_Solver/docs/threading.html)).
 
-Version 0.10.3 takes its models from version 0.7.2 of O_o_Model. The notes of each release say which results change for
+Version 0.10.4 takes its models from version 0.7.2 of O_o_Model. The notes of each release say which results change for
 existing models and which models are now refused: read them before moving to a new version.
 
 ### C++ from the sources
@@ -83,7 +83,7 @@ With a C++20 compiler, CMake 3.25 or later and Ninja, install both libraries in 
 
 ```bash
 git clone --branch v0.7.2 --depth 1 https://github.com/jcdulas/O_o_Model.git
-git clone --branch v0.10.3 --depth 1 https://github.com/jcdulas/O_o_Solver.git
+git clone --branch v0.10.4 --depth 1 https://github.com/jcdulas/O_o_Solver.git
 cmake -S O_o_Model -B build/model -G Ninja -DCMAKE_BUILD_TYPE=Release -DOOR_BUILD_TESTS=OFF -DOOR_FORMATS= -DCMAKE_INSTALL_PREFIX="$PWD/sdk"
 cmake --build build/model --target install
 cmake -S O_o_Solver -B build/solver -G Ninja -DCMAKE_BUILD_TYPE=Release -DOOS_WITH_MODEL=ON -DCMAKE_PREFIX_PATH="$PWD/sdk" -DCMAKE_INSTALL_PREFIX="$PWD/sdk"
@@ -93,7 +93,7 @@ cmake --build build/solver --target install
 Configure the application with `-DCMAKE_PREFIX_PATH` set to that folder, and link the solver in its `CMakeLists.txt`:
 
 ```cmake
-find_package(oo-solver 0.10.3 CONFIG REQUIRED)
+find_package(oo-solver 0.10.4 CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE oos::api)
 ```
 
@@ -341,7 +341,7 @@ The `WebAssembly` workflow builds it on every push to `main` that changes the so
 documentation on it (see [continuous integration](https://jcdulas.github.io/O_o_Solver/docs/testing.html#continuous-integration))
 and, when they pass, publishes it as
 `O_o_Solver-wasm.zip` in two [releases](https://github.com/jcdulas/O_o_Solver/releases): `wasm-latest`, a pre-release
-that follows the branch, and one release kept for each version of `wasm/package.json` (`v0.10.3`, ...), made by the
+that follows the branch, and one release kept for each version of `wasm/package.json` (`v0.10.4`, ...), made by the
 first build of that version and not changed afterwards; the newest of these is the latest release of the repository.
 Raise the version in `wasm/package.json` to keep a new one. Each run also keeps the package 90 days as its
 `O_o_Solver-wasm` artifact.
