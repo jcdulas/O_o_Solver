@@ -152,7 +152,7 @@ const shellCards = (deck, properties, thickness = 0.002, poisson = ALUMINIUM.poi
 // A plate of 0.3 × 0.2 m (3 × 2 cells) whose grid points are given the translations of a rigid motion
 // u(x) = a + ω × x, and a smaller plate of 0.16 × 0.1 m (3 × 2 cells, its lines not those of the first) glued on it,
 // its mid-surface 4 mm above (the sum of the half thicknesses of two sheets of 4 mm). The glued plate hangs on the
-// glue alone: it must follow the motion, to the rounding of the solution (measured: 1e-16 and 2e-13). Tied by the
+// glue alone: it must follow the motion, to the rounding of the solution (measured: 1.5e-16 and 4.5e-14). Tied by the
 // translations of the face alone, a glued point 4 mm off its face missed the motion by ω times the gap (0.97 % of
 // the largest translation here).
 
@@ -509,7 +509,7 @@ for (const theoryCase of THEORY_CASES)
   }
 
 // A plate glued on a face of a solid whose grid points are given a uniform strain, u_x = ε·x: the face holds a
-// linear field, so the plate has it too, to the rounding of the solution (measured: 2.7e-16 and 8.1e-16).
+// linear field, so the plate has it too, to the rounding of the solution (measured: 2.7e-16 and 1.4e-15).
 for (const { name, options } of FORMULATIONS)
   test(`5.8. a plate glued on a solid under a uniform strain has that strain (${name})`, (t) => {
     const deck = new Deck();

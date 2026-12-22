@@ -355,3 +355,41 @@ for (const n of [2, 4])
         } finally { problem.delete(); }
       } finally { deck.delete(); }
     });
+
+// Two plates 100 × 80 of [0/90] glued face to face, free, meshed alike (M7 of the report of 19 December 2026).
+// The relations of the edges and of the inside of the glued cells are sums over the points of a rule, and where the
+// cells face each other most of their terms are zero, computed as rounding errors. Kept, they coupled every dependent
+// DOF to hundreds of others, and their elimination filled the matrices: the memory of the normal modes was 5.0 times
+// that of the two plates apart on 3 × 2 cells, 8.7 times on 8 × 6, and the modes of 20 × 16 cells took 27 times the
+// time of the plate in one shell. GlueConstraints drops them (ROUND_OFF_SHARE, docs/mixed-hybrid-formulation-spec.md
+// section 5.10): 2.1 times on 3 × 2 cells, 2.2 times on 8 × 6.
+function stackedPlatesMemory(nx, ny, isGlued) {
+  const node = (i, j, first) => first + 1 + i + j * (nx + 1), records = [], lower = [], upper = [];
+  for (let j = 0; j <= ny; ++j)
+    for (let i = 0; i <= nx; ++i)
+      records.push(`Node;${node(i, j, 0)};;${real((100 * i) / nx)};${real((80 * j) / ny)};0.`,
+        `Node;${node(i, j, 1000)};;${real((100 * i) / nx)};${real((80 * j) / ny)};1.`);
+  for (let j = 0; j < ny; ++j)
+    for (let i = 0; i < nx; ++i) {
+      const cell = 1 + i + j * nx;
+      for (const [first, property, list] of [[0, 1, lower], [1000, 2, upper]]) {
+        records.push(`ShellQuad4;${first + cell};${property};` +
+          [node(i, j, first), node(i + 1, j, first), node(i + 1, j + 1, first), node(i, j + 1, first)].join(";"));
+        list.push(first + cell);
+      }
+    }
+  records.push("OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9",
+    "CompProp;1;;;;;0.;;;1;0.5;0.;Yes;1;0.5;90.;Yes", "CompProp;2;;;;;0.;;;1;0.5;90.;Yes;1;0.5;0.;Yes",
+    `ContactElemSurface;11;${lower.join(";")}`, `ContactElemSurface;12;${upper.join(";")}`,
+    "ContactBody;1;ThreeDimensional;Deformable;11", "ContactBody;2;ThreeDimensional;Deformable;12",
+    "ContactTable;5;;;1;;;Secondary;2;1.05;;;;1;Primary;1", "LanczosEigenMethod;3;;;3");
+  const result = run("modes", records, [...(isGlued ? ["ContactSelection;5"] : []), "EigenMethodSelection;3"]);
+  if (isGlued)
+    assert.ok(result.diagnostics.some((d) => d.code === "glued-pair"), "the pair is glued");
+  return result.report.peakBudgetBytes;
+}
+
+test("two plates of mixed shells glued face to face take the memory of the plates apart within three times", () => {
+  const glued = stackedPlatesMemory(3, 2, true), apart = stackedPlatesMemory(3, 2, false);
+  assert.ok(glued <= 3 * apart, `${glued} bytes glued, ${apart} apart`);
+});

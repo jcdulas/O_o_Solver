@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <tuple>
 
 // The points of the elements of the formulation that the elements of other cards read: a fastener or a weld that
@@ -18,19 +17,25 @@ namespace
 {
 
 // The terms of a row on one DOF each, summed, by increasing DOF (kind, row, component), without the zero ones.
+// PERFORMANCE: sorted in place, the terms on one DOF kept in their order (a stable sort), so that their sum is the one
+// a map of the DOFs gave; the map, a node per term, took a third of the time of the rows of a glued shell (which reads
+// the primary shells at tens of thousands of points, six rows of hundreds of terms at each).
 void mergeTerms(std::vector<FormulationRelationTerm>& terms)
 {
-    std::map<std::tuple<int, std::int32_t, int>, std::pair<ElementDof, double>> sums;
-    for (const FormulationRelationTerm& term : terms)
+    const auto keyOf = [](const FormulationRelationTerm& term)
+    { return std::tuple<int, std::int32_t, int>(static_cast<int>(term.dof.kind), term.dof.row, term.dof.component); };
+    std::stable_sort(terms.begin(), terms.end(), [&](const FormulationRelationTerm& a, const FormulationRelationTerm& b)
+                     { return keyOf(a) < keyOf(b); });
+    std::size_t kept = 0;
+    for (std::size_t t = 0; t < terms.size(); ++t)
     {
-        auto& [dof, sum] = sums[{static_cast<int>(term.dof.kind), term.dof.row, static_cast<int>(term.dof.component)}];
-        dof = term.dof;
-        sum += term.coefficient;
+        if (kept > 0 && keyOf(terms[kept - 1]) == keyOf(terms[t]))
+            terms[kept - 1].coefficient += terms[t].coefficient;
+        else
+            terms[kept++] = terms[t];
     }
-    terms.clear();
-    for (const auto& [key, sum] : sums)
-        if (sum.second != 0.0)
-            terms.push_back({sum.first, sum.second});
+    terms.resize(kept);
+    std::erase_if(terms, [](const FormulationRelationTerm& term) { return term.coefficient == 0.0; });
 }
 
 // The reference point of a shell at the point given by the shape functions `shapeValues` of grid points of its card

@@ -16,63 +16,23 @@ namespace oos::assembly
 namespace
 {
 
-// The terms of a symmetric matrix on a block pattern read and written as those of the full matrix: (i, j) and (j, i)
-// are the same stored value when the nodes differ (the block of the larger node row holds it), and two values of the
-// complete diagonal block when they are one node.
+// The terms of a symmetric matrix on a block pattern written as those of the full matrix: (i, j) and (j, i) are the
+// same stored value when the nodes differ (the block of the larger node row holds it), and two values of the complete
+// diagonal block when they are one node.
 class FullMatrixAccess
 {
 public:
     // `changedBlocks`: the blocks a term may be added to (one flag per block), or empty for any block.
-    FullMatrixAccess(const linalg::SparsePattern& pattern, const DofMap& dofMap,
-                     std::span<const std::uint8_t> changedBlocks)
-        : m_pattern(&pattern), m_dofMap(&dofMap), m_changedBlocks(changedBlocks)
+    FullMatrixAccess(const linalg::SparsePattern& pattern, std::span<const std::uint8_t> changedBlocks)
+        : m_pattern(&pattern), m_changedBlocks(changedBlocks)
     {
     }
 
-    // The position of term (i, j) in the values, or -1 when the nodes are not coupled, and its block; `isStored` is
-    // false for a term of the upper triangle of two different nodes (its value is that of (j, i)).
-    [[nodiscard]] std::int64_t positionOf(base::DofIndex i, base::DofIndex j, bool& isStored, std::int64_t& block) const
-    {
-        const linalg::NodeDof a = m_dofMap->nodeDofOf(i);
-        const linalg::NodeDof b = m_dofMap->nodeDofOf(j);
-        isStored = a.node >= b.node;
-        const linalg::NodeDof row = isStored ? a : b;
-        const linalg::NodeDof column = isStored ? b : a;
-        block = m_pattern->findBlock(row.node, column.node);
-        if (block < 0)
-            return -1;
-        return m_pattern->blockValueOffset(block) + row.component +
-               static_cast<std::int64_t>(m_pattern->nodeDofCount(row.node)) * column.component;
-    }
-
-    [[nodiscard]] double read(std::span<const double> values, base::DofIndex i, base::DofIndex j) const
-    {
-        bool isStored = false;
-        std::int64_t block = -1;
-        const std::int64_t position = positionOf(i, j, isStored, block);
-        return position < 0 ? 0.0 : values[static_cast<std::size_t>(position)];
-    }
-
-    // Adds `value` to term (i, j) of the full matrix: the caller adds (j, i) too, so a term of the upper triangle of
-    // two nodes is skipped (its partner writes the stored value).
-    void add(std::span<double> values, base::DofIndex i, base::DofIndex j, double value) const
-    {
-        bool isStored = false;
-        std::int64_t block = -1;
-        const std::int64_t position = positionOf(i, j, isStored, block);
-        if (position < 0)
-            throw std::invalid_argument(base::concatenate(
-                {"MsetElimination: the term (", std::to_string(i), ", ", std::to_string(j),
-                 ") of Knn is outside the pattern of the stiffness; build the node graph with MsetCouplings"}));
-        if (!isStored)
-            return;
-        requireChanged(block);
-        values[static_cast<std::size_t>(position)] += value;
-    }
-
-    // add() for two DOFs given by their node and component (the terms of the rows of Gm, looked up once per row), with
-    // the block of the last pair of nodes remembered: the terms of a row come by increasing DOF, so the six
-    // components of a node follow one another, and a relation of the element formulation has hundreds of terms.
+    // Adds `value` to term (a, b) of the full matrix, two DOFs given by their node and component (the terms of the
+    // rows of Gm, looked up once per row): the caller adds (b, a) too, so a term of the upper triangle of two nodes is
+    // skipped (its partner writes the stored value). The block of the last pair of nodes is remembered: the terms of
+    // a row come by increasing DOF, so the six components of a node follow one another, and a relation of the
+    // element formulation has hundreds of terms.
     void add(std::span<double> values, const linalg::NodeDof& a, const linalg::NodeDof& b, double value)
     {
         if (a.node < b.node)
@@ -119,19 +79,46 @@ private:
     }
 
     const linalg::SparsePattern* m_pattern;
-    const DofMap* m_dofMap;
     std::span<const std::uint8_t> m_changedBlocks;
     std::int32_t m_lastRowNode = -1;
     std::int32_t m_lastColumnNode = -1;
     std::int64_t m_lastBlock = -1;
 };
 
-// The g DOFs of a node.
-void appendNodeDofs(const DofMap& dofMap, std::int32_t node, std::vector<base::DofIndex>& dofs)
+// A DOF i coupled to the node D of the dependent DOFs being eliminated, with where K(i, d) lies in the values for a
+// DOF d of D: at first + stride · (the component of d), first < 0 when the pattern does not couple the two nodes.
+struct CoupledDof
+{
+    base::DofIndex dof = 0;
+    linalg::NodeDof nodeDof;
+    std::int64_t first = -1;
+    std::int64_t stride = 0;
+};
+
+// Appends the DOFs of `node` coupled to `nodeD`, each with where its term in a column of D lies: the block of the two
+// nodes looked up once for all their DOFs. A block holds the terms of two nodes, the larger the row node, column-major
+// with the row node's DOF count rows (the full block of one node).
+void appendCoupledDofs(const linalg::SparsePattern& pattern, const DofMap& dofMap, std::int32_t nodeD,
+                       std::int32_t node, std::vector<CoupledDof>& coupled)
 {
     const DofMap::NodeDofs nodeDofs = dofMap.dofsOfNode(node);
+    const std::int64_t block = pattern.findBlock(std::max(node, nodeD), std::min(node, nodeD));
+    const std::int64_t offset = block < 0 ? -1 : pattern.blockValueOffset(block);
     for (int c = 0; c < nodeDofs.count; ++c)
-        dofs.push_back(nodeDofs.first + c);
+    {
+        CoupledDof dof{nodeDofs.first + c, {node, c}, -1, 0};
+        if (offset >= 0 && node >= nodeD)
+        {
+            dof.first = offset + c; // K(i, d) stored: row i, column d
+            dof.stride = pattern.nodeDofCount(node);
+        }
+        else if (offset >= 0)
+        {
+            dof.first = offset + static_cast<std::int64_t>(pattern.nodeDofCount(nodeD)) * c; // its partner K(d, i)
+            dof.stride = 1;
+        }
+        coupled.push_back(dof);
+    }
 }
 
 // The nodes of the terms of the rows of Gm of the dependent DOFs of a node, each once, added to `nodes`; `isListed`
@@ -235,7 +222,7 @@ void MsetElimination::reduce(linalg::BlockSparseMatrix& matrix, const linalg::No
     // Read and written in place: the terms read are in the columns of the m DOFs, those written are of two n DOFs.
     const std::span<double> out = matrix.values();
     const std::span<const double> k = out;
-    FullMatrixAccess access(matrix.pattern(), dofMap, changedBlocks);
+    FullMatrixAccess access(matrix.pattern(), changedBlocks);
     // The node and component of every term of Gm, by row (bounded by Gm's terms).
     std::vector<std::size_t> termOffsets(gm.rowCount() + 1, 0);
     for (std::size_t r = 0; r < gm.rowCount(); ++r)
@@ -257,21 +244,35 @@ void MsetElimination::reduce(linalg::BlockSparseMatrix& matrix, const linalg::No
     std::vector<std::uint8_t> isReached(sums.size(), 0);
     std::vector<base::DofIndex> reached;         // bounded by the terms of the rows coupled to one m DOF
     std::vector<linalg::NodeDof> reachedNodes;   // their nodes and components
-    std::vector<base::DofIndex> coupled; // the DOFs of the nodes coupled to one node: bounded by a node's degree
+    // The DOFs of the nodes coupled to the node of the m DOFs eliminated (bounded by a node's degree), increasing,
+    // gathered once for the m DOFs of that node: K(i, d) read term by term, with a block looked up for each, took most
+    // of the time of the elimination of the relations of a glued shell (hundreds of DOFs coupled to each m DOF).
+    std::vector<CoupledDof> coupled;
+    std::int32_t coupledNode = -1;
     for (std::size_t r = 0; r < gm.rowCount(); ++r)
     {
         const base::DofIndex d = gm.mDofs()[r];
         const std::span<const ConstraintTerm> rowD = gm.row(r);
         const linalg::NodeDof* nodesD = termNodes.data() + termOffsets[r];
-        const std::int32_t nodeD = dofMap.nodeDofOf(d).node;
-        coupled.clear();
-        appendNodeDofs(dofMap, nodeD, coupled);
-        for (const std::int32_t neighbour : graph.neighbours(nodeD))
-            appendNodeDofs(dofMap, neighbour, coupled);
-        std::sort(coupled.begin(), coupled.end());
-        for (const base::DofIndex i : coupled)
+        const linalg::NodeDof nodeDofD = dofMap.nodeDofOf(d);
+        const std::int32_t nodeD = nodeDofD.node;
+        if (nodeD != coupledNode)
         {
-            const double kid = access.read(k, i, d);
+            coupledNode = nodeD;
+            coupled.clear();
+            appendCoupledDofs(matrix.pattern(), dofMap, nodeD, nodeD, coupled);
+            for (const std::int32_t neighbour : graph.neighbours(nodeD))
+                appendCoupledDofs(matrix.pattern(), dofMap, nodeD, neighbour, coupled);
+            std::sort(coupled.begin(), coupled.end(),
+                      [](const CoupledDof& a, const CoupledDof& b) { return a.dof < b.dof; });
+        }
+        for (const CoupledDof& coupledDof : coupled)
+        {
+            const base::DofIndex i = coupledDof.dof;
+            const double kid =
+                coupledDof.first < 0
+                    ? 0.0
+                    : k[static_cast<std::size_t>(coupledDof.first + coupledDof.stride * nodeDofD.component)];
             if (kid == 0.0)
                 continue;
             if (const std::optional<std::size_t> rowE = gm.findRow(i))
@@ -292,7 +293,7 @@ void MsetElimination::reduce(linalg::BlockSparseMatrix& matrix, const linalg::No
             // K̄nm·Gm and its transpose: i independent. The terms (i, j) first, then (j, i): the cached add looks a
             // block up once for each node of the row (each term goes to its own value, so the order of the two passes
             // leaves the sums as they were).
-            const linalg::NodeDof nodeI = dofMap.nodeDofOf(i);
+            const linalg::NodeDof& nodeI = coupledDof.nodeDof;
             for (std::size_t t = 0; t < rowD.size(); ++t)
                 access.add(out, nodeI, nodesD[t], kid * rowD[t].coefficient);
             for (std::size_t t = 0; t < rowD.size(); ++t)

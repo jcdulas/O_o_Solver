@@ -403,10 +403,10 @@ These are properties of the formulation; the port reproduces them and does not t
     mesh: the thick twisted beam (t = 0.32) under a force across the plane of its tip loses 0.4 % on 12 × 2 elements
     distorted by 0.2 (0.9940 of the beam value, which is itself 0.2 to 0.3 % above the converged shells);
   - a shell glued to another is tied over every DOF of the element it lies on at the points of its edges and faces
-    (section 5.10): its relations have hundreds of terms, their elimination and the fill they make cost most of the
-    analysis (two plates of 20 × 16 cells glued: 20 s for their modes, 0.8 s for one plate; more than 8 minutes before
-    the elimination took the blocks of the matrix once per pair of nodes and the faces were found by their grid points
-    through an index);
+    (section 5.10): its relations and their elimination cost most of the analysis (two plates of 20 × 16 cells glued
+    face to face: 5.7 s for their modes, 0.86 s for one plate; 24.7 s while the zeros of these relations were kept,
+    more than 8 minutes before the elimination took the blocks of the matrix once per pair of nodes and the faces were
+    found by their grid points through an index);
   - an inertia, a spring or a moment at a grid point of shells acts on their mean rotation there: the answer to a
     concentrated moment is 1 to 2.5 % softer or stiffer than a fine `ClassicFormulation` model, whose own answer
     depends on its mesh;
@@ -1452,6 +1452,19 @@ to one another through the element: `assembly/MsetElimination` sums Gmᵀ·K̄mm
 first (K̄mm·Gm, then the product with Gmᵀ) in place of pair by pair, which costs the product of the lengths of two
 rows for every pair. The cantilever of the table then takes 5 s for 27 (8 s with the interiors free, pair by pair),
 and the same one on 40 × 8 cells under 48 × 12, 116 s for 626.
+
+Most of these terms are zero: a function of the primary element that vanishes on the edge a point of the rule lies on, a
+moment the rule makes orthogonal to a function. Computed, they are the rounding errors of their sums. On two plates of
+8 × 6 and 12 × 10 cells glued face to face they were 94 % of the terms; there and on 8 × 6 cells under 9 × 6 and 11 × 6,
+all were below 1e-12 of the largest term of their row and every other term above 1e-7 of it. Kept, they coupled every
+dependent DOF to hundreds of others. `GlueConstraints` drops a term below 1e-10 of the largest of its row
+(`ROUND_OFF_SHARE`): the DOFs these rows name are all lengths (the grid translations and the unknowns of the elements,
+whose functions are dimensionless on the reference element), so the terms of a row compare. On two plates of 20 × 16
+cells glued face to face the relations keep 13 terms each in place of 234, the matrices 0.42 million blocks in place of
+1.06 million, and their first ten modes take 5.7 s in place of 24.7 s (0.86 s for the plate in one shell). The
+displacements of the plates clamped at one end and loaded at the other moved by at most 8e-10 of the largest
+(12 × 10 cells): the rounding the dropped terms carried into the solution. Their frequencies moved by at most 4e-10, within the convergence of the
+eigenvalues (1e-10).
 
 Two blocks of solids of 100 × 40 × 20 mm glued end to end, sections of 1 × 2 cells under 2 × 2, 2 × 2 under 3 × 3
 and 3 × 3 under 2 × 2, against the cantilever of the two together: 0.995, 0.996 and 1.007 with `ClassicFormulation`,

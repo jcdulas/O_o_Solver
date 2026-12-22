@@ -41,6 +41,29 @@ constexpr std::uint8_t DEPENDENT = 2; // rigid element, fastener, MPC
 // The card whose glue fields (IGLUE, JGLUE, ERROR) a message names, for every card that sets them.
 constexpr std::string_view CONTACT_TABLE_CARD = "ContactTable";
 
+// The share of the largest coefficient of a row on the face of an element of a formulation with unknowns besides its
+// grid points under which a coefficient is dropped as the rounding error of a sum whose exact value is zero. These
+// coefficients are sums over the points of a rule (the moments of the edges and of the interiors) and over the
+// functions of the element under each point, and many of them are zero (a function of the primary element that vanishes
+// on the edge a point lies on, a moment the rule makes orthogonal to a function); computed, they are not. On two plates
+// glued face to face, of 8 × 6 and 12 × 10 cells, these were 94 % of the terms; there and on 8 × 6 cells under 9 × 6
+// and 11 × 6, they were all below 1e-12 of the largest of their row and every other term above 1e-7 of it. Kept, they
+// coupled every dependent DOF to hundreds of others, and the elimination of the dependent DOFs filled the matrices (the
+// normal modes of the plates of 20 × 16 cells took 24.7 s, 5.7 s without them, against 0.86 s for the plate in one
+// shell). Every DOF these rows name is a length (a grid translation or an unknown of such an element, whose functions
+// are dimensionless on its reference element), so the coefficients of a row are of one unit and compare.
+constexpr double ROUND_OFF_SHARE = 1.0e-10;
+
+// The largest magnitude of the values `valueOf` gives for `items`.
+template <typename Items, typename ValueOf>
+double largestMagnitude(const Items& items, ValueOf valueOf)
+{
+    double largest = 0.0;
+    for (const auto& item : items)
+        largest = std::max(largest, std::fabs(valueOf(item)));
+    return largest;
+}
+
 // One tied point (model-sized: budgeted, so trivially copyable).
 struct GlueRecord
 {
@@ -630,10 +653,13 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
             // what the grid points and the edges of a face of solids carry, taken out
             add(moment.terms, 1.0);
             std::sort(reached.begin(), reached.end());
+            const double smallest =
+                ROUND_OFF_SHARE *
+                largestMagnitude(reached, [&](base::DofIndex dof) { return sums[static_cast<std::size_t>(dof)]; });
             for (const base::DofIndex dof : reached)
             {
                 const auto at = static_cast<std::size_t>(dof);
-                if (sums[at] != 0.0)
+                if (std::fabs(sums[at]) > smallest) // a zero is not above it either
                     terms.push_back({dof, sums[at]});
                 sums[at] = 0.0;
                 isReached[at] = 0;
@@ -1096,8 +1122,10 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                 for (std::size_t e = 0; e < 3; ++e)
                     add(motion->rows[3 + e], toPoint(c, b) * carry(b, e));
             }
+            const double smallest =
+                ROUND_OFF_SHARE * largestMagnitude(sums, [](const auto& term) { return term.second; });
             for (const auto& [dof, coefficient] : sums)
-                if (coefficient != 0.0)
+                if (std::fabs(coefficient) > smallest)
                     visit(dof, coefficient);
             return;
         }
