@@ -74,7 +74,12 @@ namespace oos::elements
 //   another one); the free dilatation of the four shells about their grid points; the skin of the solids of the
 //   MixedHybridFormulation whose faces are quadrilaterals, its mesh lines ended at the folds they cross (smooth
 //   across them before, between quadrilaterals only), and the rows of a RigidInterpolation on these solids, read over
-//   their faces (at their grid points before).
-inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 15;
+//   their faces (at their grid points before);
+// - 16: the shells of the MixedHybridFormulation: the bending and kink measures of their differential stiffness on
+//   the director of the shell, whose products with the tangents are the shear (on the normal of the deformed surface
+//   before, the shear added linearly); and, changed in version 0.10.3 without raising this number, their section law
+//   on a curved surface formed about the middle of their material and the remainder of the membrane-bending coupling
+//   of their sections kept in their stiffness, thermal loads and differential stiffness.
+inline constexpr std::uint32_t ELEMENT_FORMULATION_VERSION = 16;
 
 } // namespace oos::elements

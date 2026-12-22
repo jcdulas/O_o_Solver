@@ -277,12 +277,15 @@ test("a buckling analysis warns of mixed shells whose material is off the surfac
   assert.equal(offSurfaceWarnings(offsetPlateBuckling(null)).length, 0, "a laminate centred on its grid points");
 });
 
-// A clamped plate 2 × 1 of [30/-45/10], 0.45 thick, compressed along x. On cells smaller than its thickness the moments
-// of the preload of this laminate, which couples membrane and bending, over the second variation of the bending
-// measure and of the kinks give buckling factors that fall as the mesh is refined, to negative ones (16 × 8: 2.09 and
-// 2.85 where ClassicFormulation gives 4.46 and 5.06): warned (buckling-cells-below-thickness); not on cells larger
-// than the thickness, nor on a thin laminate.
-function couplingWarnings(nx, ny, scale) {
+// A clamped plate 2 × 1 of [30/-45/10], 0.45 thick, compressed along x (bug 10 and F5 of the report of 19 December
+// 2026). Measured with the normal of the deformed surface, the bending and the kinks turned the moments of the
+// preload of this laminate, which couples membrane and bending, against the slope of the deflection, which the shear
+// of a thick shell turns without turning its fibres: on cells smaller than the thickness the factors fell as the mesh
+// was refined, to negative ones (the third 11 % below that of 4 × 2 cells on 8 × 4, the second and third 2.09 and
+// 2.86 on 16 × 8, 1.22 and −1.58 on 24 × 12, where ClassicFormulation converges to 4.44 and 5.04). Measured with the
+// director (ShellNonlinear.hpp) the first three factors on 8 × 4 cells (0.25 for a thickness of 0.45) are those of
+// 4 × 2 cells to 2e-3.
+function coupledPlateFactors(nx, ny) {
   const node = (i, j) => 1 + i + j * (nx + 1), records = [];
   for (let j = 0; j <= ny; ++j)
     for (let i = 0; i <= nx; ++i) records.push(`Node;${node(i, j)};;${real((2 * i) / nx)};${real(j / ny)};0.`);
@@ -290,24 +293,21 @@ function couplingWarnings(nx, ny, scale) {
     for (let i = 0; i < nx; ++i)
       records.push(`ShellQuad4;${1 + i + j * nx};1;${[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)]
         .join(";")};0.`);
-  const plies = [[0.1, 30], [0.2, -45], [0.15, 10]].map(([t, a]) => `1;${real(t * scale)};${real(a)};Yes`);
+  const plies = [[0.1, 30], [0.2, -45], [0.15, 10]].map(([t, a]) => `1;${real(t)};${real(a)};Yes`);
   records.push("OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.;1.6E-9", `CompProp;1;;;;;0.;;;${plies.join(";")}`,
     `SinglePointConstrList;1;123456;${[...Array(ny + 1).keys()].map((j) => node(0, j)).join(";")}`,
-    "LanczosEigenMethod;3;;;1");
+    "LanczosEigenMethod;3;;;3");
   for (let j = 0; j <= ny; ++j)
     records.push(`PointForceLoad;2;${node(nx, j)};;${real(((j === 0 || j === ny ? 0.5 : 1) * 200) / ny)};-1.;0.;0.`);
   const result = run("buckling", records, ["SinglePointConstrSelection;1", "SubcaseStart;1", "StaticLoadSelection;2",
     "SubcaseStart;2", "StaticSubcaseSelection;1", "EigenMethodSelection;3"]);
-  return result.diagnostics.filter((d) => d.code === "buckling-cells-below-thickness");
+  return Array.from(result.eigenvalues.at(-1).rows, (row) => row.eigenvalue);
 }
 
-test("a buckling analysis warns of mixed shells of a coupled laminate on cells smaller than their thickness", () => {
-  const [warning, ...more] = couplingWarnings(8, 4, 1);
-  assert.ok(warning && more.length === 0, "one warning");
-  assert.equal(warning.severity, "warning");
-  assert.match(warning.message, /found 32 smaller \(ShellQuad4 1: side 0\.25 for a thickness 0\.45\)/);
-  assert.equal(couplingWarnings(2, 1, 1).length, 0, "cells larger than the thickness");
-  assert.equal(couplingWarnings(8, 4, 0.1).length, 0, "a thin laminate");
+test("the buckling factors of a clamped plate of a coupled laminate hold on cells smaller than its thickness", () => {
+  const coarse = coupledPlateFactors(4, 2), fine = coupledPlateFactors(8, 4);
+  for (let m = 0; m < 3; ++m)
+    assert.ok(Math.abs(fine[m] / coarse[m] - 1) < 2e-3, `factor ${m + 1}: ${fine[m]} on 8 × 4, ${coarse[m]} on 4 × 2`);
 });
 
 // A shape that bends a straight line of the mesh (bug 9 of the report of 19 December 2026). A clamped plate 2 × 1 of

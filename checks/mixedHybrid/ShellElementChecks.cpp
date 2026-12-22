@@ -653,8 +653,10 @@ void expectRelative(oos::checks::CheckRunner& runner, double value, double expec
 // coupling (section 3.8: 0.4 to 44 % on these strongly coupled elements under a pseudo-random field) and the gradient
 // of the middle surface as the element measures it (section 9: the traces of Pᵀ Kg P from 4365 to 6061 and from
 // −25278 to 5022; they sum every mode of the element, where the gradient formed point by point from u + z β held
-// strains that the element does not). The preload is the field of the pseudo-random boundary unknowns (Xorshift,
-// scaled by 1e-3) with its interior unknowns recovered by the condensation.
+// strains that the element does not), and the bending and kink measures of the director (ShellNonlinear.hpp: the traces
+// from 6061 to 6054 and from 5022 to 5001, the energies at a large displacement from 1556 to 1548 and from 16214 to
+// 16188, the second order of the shear these random fields have). The preload is the field of the pseudo-random
+// boundary unknowns (Xorshift, scaled by 1e-3) with its interior unknowns recovered by the condensation.
 CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
 {
     struct Expected
@@ -670,11 +672,11 @@ CHECK_CASE("shell: numbers of curved elements with a laminate and an offset")
         double energy;
     };
     const Expected quadExpected{1.36705252876190795e6,  2.81206610434644856e5,   1.59284308059331287e-8,
-                                6.06138055666058972e3,  -1.19085932623751063e1,  -2.61738917619976252e-1,
-                                -1.19025699014205983e1, -1.42684501046329654e-1, 1.55562286272055803e3};
+                                6.05401870924286959e3,  -1.19085932623751063e1,  -2.61738917619976252e-1,
+                                -1.19025699014205983e1, -1.42684501046329654e-1, 1.54793392928611024e3};
     const Expected triangleExpected{1.59666942139303125e6,  4.90294990570731054e5,  3.16033125292174061e-8,
-                                    5.02161083412101834e3, -5.51094836129424959e0, 6.35267650817154389e-2,
-                                    -5.49548163012461099e0, 3.59009263668366024e-2, 1.62140221923358731e4};
+                                    5.00135315280603209e3, -5.51094836129424959e0, 6.35267650817154389e-2,
+                                    -5.49548163012461099e0, 3.59009263668366024e-2, 1.61877139199022749e4};
     struct Case
     {
         std::string name;

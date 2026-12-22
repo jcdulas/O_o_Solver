@@ -20,10 +20,13 @@ using shelldetail::VOIGT_PAIRS;
 namespace
 {
 
-// The variables of a surface point: φ_,1, φ_,2, φ_,11, φ_,22, φ_,12, three components each.
-constexpr std::size_t POINT_VARIABLES = 15;
-// The variables of an edge point: φ_,1, φ_,2.
-constexpr std::size_t EDGE_VARIABLES = 6;
+// The variables of a surface point: φ_,1, φ_,2, φ_,11, φ_,22, φ_,12, three components each, then the covariant shear
+// γ_1, γ_2 from POINT_SHEAR.
+constexpr std::size_t POINT_VARIABLES = SHELL_POINT_VARIABLES;
+constexpr std::size_t POINT_SHEAR = 15;
+// The variables of an edge point: φ_,1, φ_,2, then γ_1, γ_2 from EDGE_SHEAR.
+constexpr std::size_t EDGE_VARIABLES = SHELL_EDGE_VARIABLES;
+constexpr std::size_t EDGE_SHEAR = 6;
 // The order of the jets of a displacement function in the point variables: ∂ξ, ∂η, ∂ξξ, ∂ηη, ∂ξη.
 constexpr std::size_t JET_OF_VARIABLE[5] = {1, 2, 3, 5, 4};
 
@@ -33,12 +36,13 @@ HessianVec3<N> constantVector(const SpaceVector& v)
     return {HessianScalar<N>::constant(v[0]), HessianScalar<N>::constant(v[1]), HessianScalar<N>::constant(v[2])};
 }
 
-// The values (φ_,1, φ_,2, φ_,11, φ_,22, φ_,12) at surface point q for the displacement unknowns x.
+// The values (φ_,1, φ_,2, φ_,11, φ_,22, φ_,12, γ_1, γ_2) at surface point q for the unknowns x.
 std::array<double, POINT_VARIABLES> pointVariables(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                    const NonlinearPreparation& pre, std::size_t q,
                                                    std::span<const double> x)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     const PointGeometry& g = pre.geometries[q];
     std::array<double, POINT_VARIABLES> v{};
     for (std::size_t c = 0; c < 3; ++c)
@@ -59,15 +63,22 @@ std::array<double, POINT_VARIABLES> pointVariables(const ShellReferenceElement& 
                 v[3 * d + c] += u * j[JET_OF_VARIABLE[d]];
         }
     }
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        const std::array<double, 6>& h = re.hcurl[q * nc + i];
+        v[POINT_SHEAR] += x[3 * n1 + i] * h[0];
+        v[POINT_SHEAR + 1] += x[3 * n1 + i] * h[1];
+    }
     return v;
 }
 
-// The values (φ_,1, φ_,2) at point g of edge k for the displacement unknowns x.
+// The values (φ_,1, φ_,2, γ_1, γ_2) at point g of edge k for the unknowns x.
 std::array<double, EDGE_VARIABLES> edgeVariables(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                  const NonlinearEdgePoint& point, std::size_t k, std::size_t gi,
                                                  std::span<const double> x)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     std::array<double, EDGE_VARIABLES> v{};
     for (std::size_t c = 0; c < 3; ++c)
     {
@@ -82,6 +93,12 @@ std::array<double, EDGE_VARIABLES> edgeVariables(const ShellReferenceElement& re
             v[c] += x[3 * i + c] * j[1];
             v[3 + c] += x[3 * i + c] * j[2];
         }
+    }
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        const std::array<double, 2>& h = re.hcurlEdge[k][gi * nc + i];
+        v[EDGE_SHEAR] += x[3 * n1 + i] * h[0];
+        v[EDGE_SHEAR + 1] += x[3 * n1 + i] * h[1];
     }
     return v;
 }
@@ -228,6 +245,64 @@ Matrix membraneSecondVariation(const ShellReferenceElement& re, const ShellEleme
     return ks;
 }
 
+// The second variation h (variables²) of a measure weighted by w, on the unknowns: kgeo += w Vᵀ h V, V the variation
+// of the variables along the unknowns. The displacement unknown (i, c) moves the variables 3 d + c < `shear` by the
+// jets jet(i) (d over the `jetCount` jets), the shear unknown i moves the variables `shear` and `shear` + 1 by
+// shearOf(i).
+template <std::size_t N, typename JetOf, typename ShearOf>
+void addMeasureSecondVariation(const std::array<std::array<double, N>, N>& h, double w, std::size_t n1,
+                               std::size_t nc, std::size_t jetCount, std::size_t shear, const JetOf& jetOf,
+                               const ShearOf& shearOf, Matrix& kgeo)
+{
+    // displacement × displacement: hj[a][cj] = Σ_e h[a][3e + cj] jet_j[e]
+    for (std::size_t j = 0; j < n1; ++j)
+    {
+        const auto jj = jetOf(j);
+        std::array<std::array<double, 3>, N> hj{};
+        for (std::size_t a = 0; a < N; ++a)
+            for (std::size_t cj = 0; cj < 3; ++cj)
+                for (std::size_t e = 0; e < jetCount; ++e)
+                    hj[a][cj] += h[a][3 * e + cj] * jj[e];
+        for (std::size_t i = 0; i < n1; ++i)
+        {
+            const auto ji = jetOf(i);
+            for (std::size_t ci = 0; ci < 3; ++ci)
+            {
+                for (std::size_t cj = 0; cj < 3; ++cj)
+                {
+                    double s = 0.0;
+                    for (std::size_t d = 0; d < jetCount; ++d)
+                        s += ji[d] * hj[3 * d + ci][cj];
+                    kgeo(3 * i + ci, 3 * j + cj) += w * s;
+                }
+            }
+        }
+        // displacement × shear, both triangles (h is symmetric)
+        for (std::size_t i = 0; i < nc; ++i)
+        {
+            const std::array<double, 2> si = shearOf(i);
+            for (std::size_t cj = 0; cj < 3; ++cj)
+            {
+                const double s = w * (si[0] * hj[shear][cj] + si[1] * hj[shear + 1][cj]);
+                kgeo(3 * n1 + i, 3 * j + cj) += s;
+                kgeo(3 * j + cj, 3 * n1 + i) += s;
+            }
+        }
+    }
+    // shear × shear
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        const std::array<double, 2> si = shearOf(i);
+        const std::array<double, 2> hs{si[0] * h[shear][shear] + si[1] * h[shear + 1][shear],
+                                       si[0] * h[shear][shear + 1] + si[1] * h[shear + 1][shear + 1]};
+        for (std::size_t j = 0; j < nc; ++j)
+        {
+            const std::array<double, 2> sj = shearOf(j);
+            kgeo(3 * n1 + i, 3 * n1 + j) += w * (hs[0] * sj[0] + hs[1] * sj[1]);
+        }
+    }
+}
+
 // ∫ m_loc · T · H(κ) dA: the second variation of the bending measures in the element weighted by its moments.
 void addBendingSecondVariation(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                const NonlinearPreparation& pre,
@@ -235,6 +310,7 @@ void addBendingSecondVariation(const ShellReferenceElement& re, const ShellEleme
                                const Vector& m, Matrix& kgeo)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     const std::size_t ns = re.momentCount;
     for (std::size_t q = 0; q < re.points.size(); ++q)
     {
@@ -249,30 +325,20 @@ void addBendingSecondVariation(const ShellReferenceElement& re, const ShellEleme
                 for (std::size_t b = 0; b < POINT_VARIABLES; ++b)
                     hh[a][b] += wcov[r] * measures[q][r].hessian[a][b];
         const double w = re.weights[q] * g.j;
-        for (std::size_t j = 0; j < n1; ++j)
+        const auto jetOf = [&](std::size_t i)
         {
-            const ReferenceJet& jj = def.volumeJets[q * n1 + j];
-            // hj[a][cj] = Σ_e hh[a][3e + cj] jet_j[e]
-            std::array<std::array<double, 3>, POINT_VARIABLES> hj{};
-            for (std::size_t a = 0; a < POINT_VARIABLES; ++a)
-                for (std::size_t cj = 0; cj < 3; ++cj)
-                    for (std::size_t e = 0; e < 5; ++e)
-                        hj[a][cj] += hh[a][3 * e + cj] * jj[JET_OF_VARIABLE[e]];
-            for (std::size_t i = 0; i < n1; ++i)
-            {
-                const ReferenceJet& ji = def.volumeJets[q * n1 + i];
-                for (std::size_t ci = 0; ci < 3; ++ci)
-                {
-                    for (std::size_t cj = 0; cj < 3; ++cj)
-                    {
-                        double s = 0.0;
-                        for (std::size_t d = 0; d < 5; ++d)
-                            s += ji[JET_OF_VARIABLE[d]] * hj[3 * d + ci][cj];
-                        kgeo(3 * i + ci, 3 * j + cj) += w * s;
-                    }
-                }
-            }
-        }
+            const ReferenceJet& t = def.volumeJets[q * n1 + i];
+            std::array<double, 5> out{};
+            for (std::size_t d = 0; d < 5; ++d)
+                out[d] = t[JET_OF_VARIABLE[d]];
+            return out;
+        };
+        const auto shearOf = [&](std::size_t i)
+        {
+            const std::array<double, 6>& h = re.hcurl[q * nc + i];
+            return std::array<double, 2>{h[0], h[1]};
+        };
+        addMeasureSecondVariation(hh, w, n1, nc, 5, POINT_SHEAR, jetOf, shearOf, kgeo);
     }
 }
 
@@ -283,6 +349,7 @@ void addKinkSecondVariation(const ShellReferenceElement& re, const ShellElementD
                             Matrix& kgeo)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     const std::size_t ns = re.momentCount;
     for (std::size_t k = 0; k < re.cornerCount; ++k)
     {
@@ -293,24 +360,13 @@ void addKinkSecondVariation(const ShellReferenceElement& re, const ShellElementD
             for (std::size_t jj = 0; jj < ns; ++jj)
                 mmu += point.normalMoments[jj] * m[jj];
             const double w = -re.edgeWeights[gi] * point.length * mmu;
-            const auto& hh = angles[k][gi].hessian;
-            for (std::size_t i = 0; i < n1; ++i)
+            const auto jetOf = [&](std::size_t i)
             {
-                const EdgeJet& ji = def.edgeJets[k][gi * n1 + i];
-                for (std::size_t j = 0; j < n1; ++j)
-                {
-                    const EdgeJet& jj = def.edgeJets[k][gi * n1 + j];
-                    for (std::size_t ci = 0; ci < 3; ++ci)
-                    {
-                        for (std::size_t cj = 0; cj < 3; ++cj)
-                        {
-                            const double s = ji[1] * (hh[ci][cj] * jj[1] + hh[ci][3 + cj] * jj[2]) +
-                                             ji[2] * (hh[3 + ci][cj] * jj[1] + hh[3 + ci][3 + cj] * jj[2]);
-                            kgeo(3 * i + ci, 3 * j + cj) += w * s;
-                        }
-                    }
-                }
-            }
+                const EdgeJet& t = def.edgeJets[k][gi * n1 + i];
+                return std::array<double, 2>{t[1], t[2]};
+            };
+            const auto shearOf = [&](std::size_t i) { return re.hcurlEdge[k][gi * nc + i]; };
+            addMeasureSecondVariation(angles[k][gi].hessian, w, n1, nc, 2, EDGE_SHEAR, jetOf, shearOf, kgeo);
         }
     }
 }
@@ -331,7 +387,8 @@ Vector add(Vector a, const Vector& b)
 
 } // namespace
 
-std::array<HessianScalar<15>, 3> bendingMeasure(const std::array<double, 15>& variables, const std::array<double, 3>& b)
+std::array<HessianScalar<SHELL_POINT_VARIABLES>, 3>
+bendingMeasure(const std::array<double, SHELL_POINT_VARIABLES>& variables, const std::array<double, 3>& b)
 {
     using H = HessianScalar<POINT_VARIABLES>;
     std::array<H, POINT_VARIABLES> x;
@@ -339,14 +396,15 @@ std::array<HessianScalar<15>, 3> bendingMeasure(const std::array<double, 15>& va
         x[i] = H::variable(variables[i], i);
     const HessianVec3<POINT_VARIABLES> a1{x[0], x[1], x[2]};
     const HessianVec3<POINT_VARIABLES> a2{x[3], x[4], x[5]};
-    const HessianVec3<POINT_VARIABLES> nu = hessianUnit(hessianCross(a1, a2));
+    const HessianVec3<POINT_VARIABLES> director = shellDirector(a1, a2, x[POINT_SHEAR], x[POINT_SHEAR + 1]);
     const auto d = [&](std::size_t o) { return HessianVec3<POINT_VARIABLES>{x[o], x[o + 1], x[o + 2]}; };
-    return {H::constant(b[0]) - hessianDot(d(6), nu), H::constant(b[1]) - hessianDot(d(9), nu),
-            H::constant(b[2]) - hessianDot(d(12), nu)};
+    return {H::constant(b[0]) - hessianDot(d(6), director), H::constant(b[1]) - hessianDot(d(9), director),
+            H::constant(b[2]) - hessianDot(d(12), director)};
 }
 
-HessianScalar<6> edgeAngle(const std::array<double, 6>& variables, const std::array<double, 2>& tv,
-                           const SpaceVector& t, const SpaceVector& nu)
+HessianScalar<SHELL_EDGE_VARIABLES> edgeAngle(const std::array<double, SHELL_EDGE_VARIABLES>& variables,
+                                              const std::array<double, 2>& tv, const SpaceVector& t,
+                                              const SpaceVector& nu)
 {
     using H = HessianScalar<EDGE_VARIABLES>;
     using V = HessianVec3<EDGE_VARIABLES>;
@@ -355,7 +413,7 @@ HessianScalar<6> edgeAngle(const std::array<double, 6>& variables, const std::ar
         x[i] = H::variable(variables[i], i);
     const V a1{x[0], x[1], x[2]};
     const V a2{x[3], x[4], x[5]};
-    const V normal = hessianUnit(hessianCross(a1, a2));
+    const V director = shellDirector(a1, a2, x[EDGE_SHEAR], x[EDGE_SHEAR + 1]);
     V xt;
     for (std::size_t c = 0; c < 3; ++c)
         xt[c] = scale(a1[c], tv[0]) + scale(a2[c], tv[1]);
@@ -370,7 +428,7 @@ HessianScalar<6> edgeAngle(const std::array<double, 6>& variables, const std::ar
     V rn;
     for (std::size_t c = 0; c < 3; ++c)
         rn[c] = nc[c] - s[c] * f;
-    return atan2(hessianDot(hessianCross(rn, normal), tangent), hessianDot(rn, normal));
+    return atan2(hessianDot(hessianCross(rn, director), tangent), hessianDot(rn, director));
 }
 
 NonlinearPreparation prepareNonlinear(const ShellReferenceElement& re, const ShellElementDefinition& def)
@@ -414,7 +472,6 @@ NonlinearPreparation prepareNonlinear(const ShellReferenceElement& re, const She
             point.length = norm3(point.xt);
             point.tangent = scl3(point.xt, 1.0 / point.length);
             const SpaceVector mu = cross3(point.tangent, point.g.nu);
-            point.mc = {dot3(mu, point.g.ac[0]), dot3(mu, point.g.ac[1])};
             point.normalMoments = shelldetail::normalMoments(re, k, gi, point.g, mu, def.mapReferenceConstants);
             point.canonicalParameter = sk > 0.0 ? tau : 1.0 - tau;
             point.weight = def.edgeWeights[k][gi];
@@ -911,7 +968,8 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
         const std::array<double, POINT_VARIABLES> v = pointVariables(re, def, pre, q, xs);
         phi1.push_back({SpaceVector{v[0], v[1], v[2]}, SpaceVector{v[3], v[4], v[5]}});
         const std::array<HessianScalar<POINT_VARIABLES>, 3> kb = bendingMeasure(v, pre.referenceCurvature[q]);
-        // the shear part (linear in the shear unknowns)
+        // the derivatives of the shear, sym ∂γ (linear in the shear unknowns; the Christoffel part of its covariant
+        // derivative, −Γ^λ_αβ γ_λ, is the first variation of the measure through the director)
         Voigt3 kg{};
         std::vector<Voigt3> kgd(nc);
         for (std::size_t i = 0; i < nc; ++i)
@@ -922,9 +980,8 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
             {
                 const std::size_t al = VOIGT_PAIRS[r][0];
                 const std::size_t be = VOIGT_PAIRS[r][1];
-                const double value = 0.5 * (dg[al][be] + dg[be][al]) - g.christoffel[0][al][be] * hc[0] -
-                                     g.christoffel[1][al][be] * hc[1];
-                kgd[i][r] = value;
+                const double value = 0.5 * (dg[al][be] + dg[be][al]);
+                kgd[i][r] = value + kb[r].gradient[POINT_SHEAR] * hc[0] + kb[r].gradient[POINT_SHEAR + 1] * hc[1];
                 kg[r] += value * x[3 * n1 + i];
             }
         }
@@ -980,15 +1037,12 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                           : edgeAngle(v, point.tv, point.previousTangent, point.previousNormal);
             if (!geometric)
                 angle.value += point.previousAngle;
-            // the linear terms: γ · μ and the hybrid unknown a_T
-            double gmu = 0.0;
+            // the shear through the director (its first variation γ · μ) and the hybrid unknown a_T (linear)
             Vector column(nx, 0.0);
             for (std::size_t i = 0; i < nc; ++i)
             {
                 const std::array<double, 2>& hc = re.hcurlEdge[k][gi * nc + i];
-                const double value = hc[0] * point.mc[0] + hc[1] * point.mc[1];
-                column[3 * n1 + i] += value;
-                gmu += value * x[3 * n1 + i];
+                column[3 * n1 + i] += angle.gradient[EDGE_SHEAR] * hc[0] + angle.gradient[EDGE_SHEAR + 1] * hc[1];
             }
             double aT = 0.0;
             for (std::size_t l = 0; l < re.rotationCount(k); ++l)
@@ -1005,7 +1059,7 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
                 for (std::size_t c = 0; c < 3; ++c)
                     column[3 * i + c] += angle.gradient[c] * j[1] + angle.gradient[3 + c] * j[2];
             }
-            const double bv = angle.value + gmu - aT;
+            const double bv = angle.value - aT;
             const double w = re.edgeWeights[gi] * point.length;
             for (std::size_t jj = 0; jj < ns; ++jj)
             {
@@ -1102,11 +1156,13 @@ NonlinearEvaluation evaluateNonlinear(const ShellReferenceElement& re, const She
 namespace
 {
 
-// The variation of the point variables (φ_,1, φ_,2, φ_,11, φ_,22, φ_,12) at surface point q along the unknowns `phi`.
+// The variation of the point variables (φ_,1, φ_,2, φ_,11, φ_,22, φ_,12, γ_1, γ_2) at surface point q along the
+// unknowns `phi`.
 std::array<double, POINT_VARIABLES> pointVariation(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                    std::size_t q, std::span<const double> phi)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     std::array<double, POINT_VARIABLES> v{};
     for (std::size_t i = 0; i < n1; ++i)
     {
@@ -1115,14 +1171,21 @@ std::array<double, POINT_VARIABLES> pointVariation(const ShellReferenceElement& 
             for (std::size_t d = 0; d < 5; ++d)
                 v[3 * d + c] += phi[3 * i + c] * j[JET_OF_VARIABLE[d]];
     }
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        const std::array<double, 6>& h = re.hcurl[q * nc + i];
+        v[POINT_SHEAR] += phi[3 * n1 + i] * h[0];
+        v[POINT_SHEAR + 1] += phi[3 * n1 + i] * h[1];
+    }
     return v;
 }
 
-// The variation of the edge variables (φ_,1, φ_,2) at point gi of edge k along the unknowns `phi`.
+// The variation of the edge variables (φ_,1, φ_,2, γ_1, γ_2) at point gi of edge k along the unknowns `phi`.
 std::array<double, EDGE_VARIABLES> edgeVariation(const ShellReferenceElement& re, const ShellElementDefinition& def,
                                                  std::size_t k, std::size_t gi, std::span<const double> phi)
 {
     const std::size_t n1 = re.h1Count;
+    const std::size_t nc = re.hcurlCount;
     std::array<double, EDGE_VARIABLES> v{};
     for (std::size_t i = 0; i < n1; ++i)
     {
@@ -1132,6 +1195,12 @@ std::array<double, EDGE_VARIABLES> edgeVariation(const ShellReferenceElement& re
             v[c] += phi[3 * i + c] * j[1];
             v[3 + c] += phi[3 * i + c] * j[2];
         }
+    }
+    for (std::size_t i = 0; i < nc; ++i)
+    {
+        const std::array<double, 2>& h = re.hcurlEdge[k][gi * nc + i];
+        v[EDGE_SHEAR] += phi[3 * n1 + i] * h[0];
+        v[EDGE_SHEAR + 1] += phi[3 * n1 + i] * h[1];
     }
     return v;
 }
@@ -1288,9 +1357,13 @@ void acceptNonlinearState(const ShellReferenceElement& re, const ShellElementDef
             const SpaceVector a1{v[0], v[1], v[2]};
             const SpaceVector a2{v[3], v[4], v[5]};
             const SpaceVector xt = add3(scl3(a1, point.tv[0]), scl3(a2, point.tv[1]));
+            using H = HessianScalar<EDGE_VARIABLES>;
+            const HessianVec3<EDGE_VARIABLES> director =
+                shellDirector<EDGE_VARIABLES>(constantVector<EDGE_VARIABLES>(a1), constantVector<EDGE_VARIABLES>(a2),
+                                              H::constant(v[EDGE_SHEAR]), H::constant(v[EDGE_SHEAR + 1]));
             point.previousAngle += angle.value;
             point.previousTangent = unit3(xt);
-            point.previousNormal = unit3(cross3(a1, a2));
+            point.previousNormal = {director[0].value, director[1].value, director[2].value};
         }
     }
 }

@@ -9,7 +9,8 @@ namespace oos::elements::mixedHybrid
 
 // A value with its gradient and its Hessian over N local variables: forward-mode differentiation to second order,
 // used for the second variation of the nonlinear strain measures (the geometric stiffness). The variables are those
-// of one point (N = 15 on a shell point: the first and second derivatives of the position; N = 6 on an edge point).
+// of one point (N = 17 on a shell point: the first and second derivatives of the position and the shear; N = 8 on an
+// edge point).
 // Each operation applies the chain rule to second order,
 //   f(a)_,i = f'(a) a_,i,   f(a)_,ij = f'(a) a_,ij + f''(a) a_,i a_,j,
 // and the product rule (ab)_,ij = a_,ij b + a b_,ij + a_,i b_,j + a_,j b_,i. The Hessian is kept full (both triangles),

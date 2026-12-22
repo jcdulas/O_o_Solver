@@ -197,7 +197,8 @@ locking.
   On the 8 x 8 pinched hemisphere with a hole, geometry selects degree 4 throughout and Auto takes one solve.
   Both cases are in `wasm/test/validation/shell-statics.test.mjs`.
 - Geometric stiffness: the second variation of the nonlinear energy at u = 0 with the stresses of the preload. It
-  includes the membrane forces, the moments in the elements and the moments at the kinks (folds).
+  includes the membrane forces, the moments in the elements and the moments at the kinks (folds), the bending and the
+  kinks measured with the director of the shell (section 9).
 
 ### 3.2 Line elements
 
@@ -1664,7 +1665,7 @@ computation changing (the default `FieldUse`).
 - **Moment compliance M_σ** of the shells: equilibrated (diagonal scaling) before its Cholesky factorisation. On
   elongated elements its diagonal spans many decades.
 - **Value-gradient-Hessian scalar** for the second variation: a small forward-mode type over the local variables of
-  a point (15 on a shell point, 6 on an edge point). `shells/SecondOrderScalar` is a related type; a separate one is
+  a point (17 on a shell point, 8 on an edge point: the derivatives of the position and the shear). `shells/SecondOrderScalar` is a related type; a separate one is
   fine.
 - **Determinism.** No result may depend on thread scheduling. Loops over quadrature points and assembly into an
   element matrix run in a fixed order.
@@ -1990,16 +1991,42 @@ A following pressure (load stiffness in buckling) is described in section 5.9.
   20476 and 17376. A differential stiffness of shells whose material is off the surface of their grid points (by more
   than 1e-6 of their thickness: the round-off of the plies of a centred laminate) is warned once for the model
   (`buckling-material-off-grid-surface`, with their count and the first of them).
-- A shell whose section couples membrane and bending about the middle of its material (an unsymmetric laminate,
-  a `ShellProp` with a coupling material) has moments in a membrane preload, and their second variation over the
-  bending measure and the kinks gives it, on cells smaller than its thickness, buckling factors that fall as the mesh
-  is refined, to negative ones under a pure compression (a clamped plate 2 × 1 of [30/-45/10], 0.45 thick: 4.38 and
-  4.46 on 8 × 4, 2.09 and 2.85 on 16 × 8, 1.22 and −1.58 on 24 × 12 for the second and third factors, where
-  ClassicFormulation, which has no moment in its differential stiffness, converges to 4.44 and 5.04; the first
-  factor stays within 0.6 %). Without those terms the factors no longer fall below zero but stay 8 to 18 % low on
-  24 × 12: they are not the whole cause, and they carry the curvature of a curved shell, so they are kept. A
-  differential stiffness of such shells smaller than their thickness (the square root of their area) is warned once
-  for the model (`buckling-cells-below-thickness`, with their count and the first of them).
+- The bending and the kinks of the second variation are measured with the director of the shell, not with the normal
+  of the deformed surface (`ShellNonlinear.hpp`): with the tangents a_α = φ_,α of the deformed piece and its shear
+  γ_α (the covariant components of the shear unknowns),
+
+      d̂ = unit(ν̂ + γ_λ a^λ),   ν̂ = unit(a_1 × a_2),   a^λ the contravariant basis of a_1, a_2,
+
+  the unit vector with a_α · d̂ = γ_α to second order: the shear is the cosine of the angle between the fibre and the
+  tangents, the shear strain of a director shell, here linear in its unknowns. The bending measure is
+  −(φ_,αβ · d̂ − b_αβ) + sym ∂γ and the kink the angle of d̂ about the deformed tangent of the edge. Their first
+  variation is that of the reference, where ν̂ takes the place of d̂ and the shear is added linearly (−Γ^λ_αβ γ_λ, the
+  Christoffel part of the covariant derivative of the shear, and γ · μ at the kinks, come through the director): the
+  stiffness does not change. Their second variation does: a piece whose fibres keep their direction while the surface
+  turns under them by its shear (the deflection of a thick shell at the scale of its thickness) has the director of
+  the reference to second order, and the moments of the preload do no work on it. With ν̂ they paired the in-plane
+  gradient of the displacement with the slope of the deflection, which on cells smaller than the thickness costs only
+  the shear: a shell whose section couples membrane and bending (an unsymmetric laminate, a `ShellProp` with a
+  coupling material), which has moments in a membrane preload, buckled in modes of the size of a cell, at factors that
+  fell as the mesh was refined, to negative ones under a pure compression. A clamped plate 2 × 1 of [30/-45/10] (plies
+  0.1, 0.2 and 0.15) compressed along x by 200 had 4.37 and 4.46 on 8 × 4 elements, 2.09 and 2.86 on 16 × 8, 1.22 and
+  −1.58 on 24 × 12 for its second and third factors, where ClassicFormulation, which has no moment in its differential
+  stiffness, converges to 4.44 and 5.04. The factors of its modes larger than the thickness are now 1.0914, 4.424
+  and 5.010 from 8 × 4 to 48 × 24 elements, those of ClassicFormulation 1.0921, 4.420 and 5.020 on 96 × 48; on
+  4 × 2 and 8 × 4 elements the first three agree to 2e-3 (`wasm/test/cases/review-mixed-shells.mjs`).
+- Where the preload concentrates under a support, a shell with transverse shear buckles in modes of the size of the
+  concentration, the shear of a piece whose fibres keep their direction against the membrane force there (the factor of
+  such a mode is about H / N, H the shear stiffness and N the force where it concentrates): at a corner where a clamped
+  edge meets a free one the membrane force of the plate above is singular, and the factors of these modes fall as the
+  mesh resolves it, in both formulations. In the plate above, about its clamped corners, they come below its third
+  factor on 16 × 8 elements (4.60 and 4.70; 5.68 and 5.79 on 8 × 4) and below its second on 24 × 12 (4.06 and 4.11, then
+  3.71 and 3.73 on 32 × 16 and 3.23 and 3.26 on 48 × 24; four times stiffer in transverse shear, 3.1 times higher), and
+  in ClassicFormulation, whose displacement elements spread the force over the first cell, below its third on 64 × 32
+  (4.96 and 5.14) and below its second on 96 × 48 (4.38 and 4.53; 6.39, 6.12 and 5.42 on 24 × 12, 32 × 16 and 48 × 24).
+  With the clamped edge free to slide along itself, which removes the singularity, the second and third factors of the
+  mixed formulation are 4.3848 and 4.8944 from 8 × 4 to 32 × 16 elements, those of ClassicFormulation 4.3895 and 4.9143
+  on 32 × 16. Under a shell model a mode smaller than its thickness is outside its validity: the factors that matter are
+  those of the modes larger than the thickness, which the two formulations give alike.
 - The closed-form gradient of the geometric stiffness along the preload (`differentialStiffnessPreloadGradient`) is
   that of the stresses about the grid surface, with the remainder of the coupling (its membrane work D_R I x is linear
   in x, D_R = K_b − C_Rᵀ M_σ⁻¹ C_R): a shell whose material is off that surface declines it, and the derivative of
@@ -2150,6 +2177,7 @@ shows what the fold angle alone decides, which is what a preprocessor shows befo
 | A pressure along a direction on a solid face is taken when it is the same at every corner of the face | The kernel's traction field is uniform there. |
 | The section law of a curved shell follows the kinematics of the parallel surfaces about the middle of the material (section 3.7): the section acts on the strains of the middle surface at its offset and bottomOffset, its bending strain is the change of its curvature tensor with the terms of first order in ζ K through the thickness, and a free uniform rise is the homothety of the middle surface; T0 is the temperature of the reference surface of the section | The reference moves an offset section with the metric of the offset surface on the curvature of the grid surface (a ring of offset d had the frequencies of a ring of radius R + d) and integrates the plate law through the thickness: the strain e + ζ κ had its term of order ζ / R with the sign opposite to that of the thick wall (the plies of a sphere under pressure inverted, −0.64 t / R on a [0/90] ring), and a free heated shell took the homothety of its grid surface. |
 | A section that couples membrane and bending keeps the energy of the part of the moment Bᵀ e of its membrane strain that the moment space lacks, ½ ∫ r · D⁻¹ r dA with r = (I − P) Bᵀ (e − e0) (section 3.8) | The reference keeps the projection alone: those membrane strains of the grid surface had the stiffness A − B D⁻¹ Bᵀ only, 1/28 of A for a section 1.5 thicknesses off the grid surface, and a thick plate described so buckled in the plane of that surface at 36 % of its factor. |
+| The bending and the kinks of the geometric stiffness are measured with the director d̂ = unit(ν̂ + γ_λ a^λ), the shear in it to second order (section 9) | The reference measures them with the normal ν̂ of the deformed surface and adds the shear linearly: the same first variation, but its second variation paired the moments of the preload with the slope of the deflection, which the shear of a thick shell turns without turning its fibres. On cells smaller than the thickness a laminate that couples membrane and bending buckled at factors that fell as the mesh was refined, to negative ones (−1.58 for a third factor of 5.04). |
 | The geometric stiffness of a shell whose material is off the surface of its grid points is formed on the middle surface of its material, with the gradient of that surface the element measures: the strain e + z κ̃ that its energy holds and the rotation compatible with it (section 9) | The reference forms it about the grid surface, with the moment z N over the second variation of the bending measure and of the kinks: the factors of such plates were 0.35 to 80 % low. Formed point by point from u + z β, the gradient met strains and rotations that cost the element nothing: an isotropic plate with the middle of its material 1.5 thicknesses from the grid surface buckled in the plane of that surface at 55 % of its factor, and a ply at 0° at 3 thicknesses at 38 % even with the kinks lifted into it. |
 | Membrane-only and bending-only shells (section 4.1): the strains of the part a section lacks are recovered as zero (the generalised inverse of [A B; Bᵀ D], `membraneBendingCompliance`), and the strains of an offset membrane-only section are one split (e, κ) of its strain e + z0 κ | The reference takes both parts; its compliance is the inverse of the whole section. |
 | Two shells on the same corner grids are refused | The reading of the surface, the supports along the edges (an external edge has one shell) and the continuity of the shear (the second shell of an edge across from the first) of the reference count one shell per side of an edge. |
