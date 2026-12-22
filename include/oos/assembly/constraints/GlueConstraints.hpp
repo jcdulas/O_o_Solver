@@ -110,8 +110,9 @@ struct GluedPairReport
 //   θ(P) × d) for a shell (its own rotation field, d from the point of its surface), u_s = R_sᵀ·u(P) for a solid.
 //   The rotations of the secondary grid point are not tied there (the elements of such a formulation do not read
 //   the rotations of the grid points). A term of these rows, and of those of the edges and faces below, under
-//   ROUND_OFF_SHARE of the largest of its row is dropped: the rounding error of a sum whose exact value is zero
-//   (GlueConstraints.cpp; docs/mixed-hybrid-formulation-spec.md section 5.10).
+//   ROUND_OFF_SHARE of the largest of its row is dropped: most are the rounding errors of sums whose exact value is
+//   zero, and none weighs more than that share in its relation (GlueConstraints.cpp;
+//   docs/mixed-hybrid-formulation-spec.md section 5.10).
 // - The edges and faces of such a formulation. Its elements have unknowns along their edges and over their faces,
 //   which the grid points do not hold: an edge or the interior of a shell, or an edge or a face of the skin of
 //   solids, whose grid

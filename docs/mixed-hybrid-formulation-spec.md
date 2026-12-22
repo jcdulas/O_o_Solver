@@ -404,9 +404,10 @@ These are properties of the formulation; the port reproduces them and does not t
     distorted by 0.2 (0.9940 of the beam value, which is itself 0.2 to 0.3 % above the converged shells);
   - a shell glued to another is tied over every DOF of the element it lies on at the points of its edges and faces
     (section 5.10): its relations and their elimination cost most of the analysis (two plates of 20 × 16 cells glued
-    face to face: 5.7 s for their modes, 0.86 s for one plate; 24.7 s while the zeros of these relations were kept,
-    more than 8 minutes before the elimination took the blocks of the matrix once per pair of nodes and the faces were
-    found by their grid points through an index);
+    face to face: 5.7 s for their modes, 0.86 s for one plate; 9.6 s for a plate of 20 × 16 cells on one of 12 × 10,
+    whose cells do not lie on one another; 24.7 s while the zeros of these relations were kept, more than 8 minutes
+    before the elimination took the blocks of the matrix once per pair of nodes and the faces were found by their grid
+    points through an index);
   - an inertia, a spring or a moment at a grid point of shells acts on their mean rotation there: the answer to a
     concentrated moment is 1 to 2.5 % softer or stiffer than a fine `ClassicFormulation` model, whose own answer
     depends on its mesh;
@@ -1454,17 +1455,26 @@ rows for every pair. The cantilever of the table then takes 5 s for 27 (8 s with
 and the same one on 40 × 8 cells under 48 × 12, 116 s for 626.
 
 Most of these terms are zero: a function of the primary element that vanishes on the edge a point of the rule lies on, a
-moment the rule makes orthogonal to a function. Computed, they are the rounding errors of their sums. On two plates of
-8 × 6 and 12 × 10 cells glued face to face they were 94 % of the terms; there and on 8 × 6 cells under 9 × 6 and 11 × 6,
-all were below 1e-12 of the largest term of their row and every other term above 1e-7 of it. Kept, they coupled every
+moment the rule makes orthogonal to a function. Computed, they are the rounding errors of their sums. On two plates
+glued face to face cell on cell, of 8 × 6, 12 × 10 and 20 × 16 cells, they were 88 % of the terms the rules give, all
+below 1e-11 of the largest term of their row, and every other term was above 1e-6 of it. Kept, they coupled every
 dependent DOF to hundreds of others. `GlueConstraints` drops a term below 1e-10 of the largest of its row
 (`ROUND_OFF_SHARE`): the DOFs these rows name are all lengths (the grid translations and the unknowns of the elements,
-whose functions are dimensionless on the reference element), so the terms of a row compare. On two plates of 20 × 16
-cells glued face to face the relations keep 13 terms each in place of 234, the matrices 0.42 million blocks in place of
-1.06 million, and their first ten modes take 5.7 s in place of 24.7 s (0.86 s for the plate in one shell). The
-displacements of the plates clamped at one end and loaded at the other moved by at most 8e-10 of the largest
-(12 × 10 cells): the rounding the dropped terms carried into the solution. Their frequencies moved by at most 4e-10, within the convergence of the
-eigenvalues (1e-10).
+whose functions are dimensionless on the reference element), so the terms of a row compare, and a term dropped weighs
+less than 1e-10 of the largest in its relation. On two plates of 20 × 16 cells glued cell on cell the relations
+eliminated keep 13 terms each in place of 234, the matrices 0.42 million blocks in place of 1.06 million, and their
+first ten modes take 5.7 s in place of 24.7 s (0.86 s for the plate in one shell). The displacements of the plates
+clamped at one end and loaded at the other moved by at most 8e-10 of the largest (12 × 10 cells), their frequencies by
+at most 4e-10, within the convergence of the eigenvalues (1e-10).
+
+Cells that do not lie on one another leave fewer zeros: an edge of a secondary cell crosses primary elements whose
+functions do not vanish on it. A true term can also be as small as a rounding error, at a point of the rule near the
+line where a function vanishes. A plate of 12 × 10 cells under one of 9 × 7 cells, of 10 × 8 distorted cells, of
+9 × 7 cells cut into triangles, of 20 × 16 cells or of a square of 7 × 7 cells turned by 30°, and a plate of 16 × 12
+cells under one of 6 × 5, keep 27 % to 54 % of their terms; under the turned square, true terms go down to 1e-10 of the
+largest of their row and rounding errors up to 1e-11. Their modes take 11 % to 33 % less time (9.6 s for the plate of
+20 × 16 cells on that of 12 × 10, against 0.86 s for one plate of 20 × 16 cells), and their frequencies and
+displacements move by at most 5e-10.
 
 Two blocks of solids of 100 × 40 × 20 mm glued end to end, sections of 1 × 2 cells under 2 × 2, 2 × 2 under 3 × 3
 and 3 × 3 under 2 × 2, against the cantilever of the two together: 0.995, 0.996 and 1.007 with `ClassicFormulation`,

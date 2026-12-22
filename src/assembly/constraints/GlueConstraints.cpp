@@ -42,16 +42,20 @@ constexpr std::uint8_t DEPENDENT = 2; // rigid element, fastener, MPC
 constexpr std::string_view CONTACT_TABLE_CARD = "ContactTable";
 
 // The share of the largest coefficient of a row on the face of an element of a formulation with unknowns besides its
-// grid points under which a coefficient is dropped as the rounding error of a sum whose exact value is zero. These
-// coefficients are sums over the points of a rule (the moments of the edges and of the interiors) and over the
-// functions of the element under each point, and many of them are zero (a function of the primary element that vanishes
-// on the edge a point lies on, a moment the rule makes orthogonal to a function); computed, they are not. On two plates
-// glued face to face, of 8 × 6 and 12 × 10 cells, these were 94 % of the terms; there and on 8 × 6 cells under 9 × 6
-// and 11 × 6, they were all below 1e-12 of the largest of their row and every other term above 1e-7 of it. Kept, they
-// coupled every dependent DOF to hundreds of others, and the elimination of the dependent DOFs filled the matrices (the
-// normal modes of the plates of 20 × 16 cells took 24.7 s, 5.7 s without them, against 0.86 s for the plate in one
-// shell). Every DOF these rows name is a length (a grid translation or an unknown of such an element, whose functions
-// are dimensionless on its reference element), so the coefficients of a row are of one unit and compare.
+// grid points under which a coefficient is dropped. These coefficients are sums over the points of a rule (the moments
+// of the edges and of the interiors) and over the functions of the element under each point, and many of them are zero
+// (a function of the primary element that vanishes on the edge a point lies on, a moment the rule makes orthogonal to a
+// function); computed, they are rounding errors. On two plates glued face to face cell on cell, of 8 × 6, 12 × 10 and
+// 20 × 16 cells, these were 88 % of the terms, all below 1e-11 of the largest of their row, and every other term was
+// above 1e-6 of it. Kept, they coupled every dependent DOF to hundreds of others, and the elimination of the dependent
+// DOFs filled the matrices (the normal modes of the plates of 20 × 16 cells took 24.7 s, 5.7 s without them, against
+// 0.86 s for the plate in one shell). Every DOF these rows name is a length (a grid translation or an unknown of such
+// an element, whose functions are dimensionless on its reference element), so the coefficients of a row are of one
+// unit, and one dropped weighs less than this share of the largest in its relation. Cells that do not lie on one
+// another leave fewer zeros (an edge crosses primary elements whose functions do not vanish on it) and true terms as
+// small as the rounding errors (at a point near the line where a function vanishes): on the meshes of
+// docs/mixed-hybrid-formulation-spec.md section 5.10, 46 % to 73 % of the terms are dropped and the results move by at
+// most 5e-10.
 constexpr double ROUND_OFF_SHARE = 1.0e-10;
 
 // The largest magnitude of the values `valueOf` gives for `items`.
