@@ -143,6 +143,50 @@ base::Diagnostic noRootProblem(base::EntityId subcase, base::EntityId preload, c
              "the bounds of the method; springs, bushings and fasteners have no differential stiffness"}));
 }
 
+// The load factors below zero of a search the user did not bound from below: the structure buckles under the preload
+// reversed, and the search takes the factors by magnitude, so that such a factor may come first and be read as the
+// critical one. The lowest positive factor a search gives is the lowest there is, and the message that gives it is an
+// information (a plate in shear always has factors of both signs); without any, the critical factor is missing: a
+// warning. A method with a lower bound asks for the factors it gets.
+void reportNegativeFactors(base::EntityId subcase, base::EntityId preload, const EigenMethod& method,
+                           std::span<const double> factors, base::DiagnosticSink& sink)
+{
+    if (method.lower.has_value())
+        return;
+    std::size_t negativeCount = 0;
+    std::optional<double> lowestPositive;
+    for (const double factor : factors)
+        if (factor < 0.0)
+            ++negativeCount;
+        else if (!lowestPositive || factor < *lowestPositive)
+            lowestPositive = factor;
+    if (negativeCount == 0)
+        return;
+    const std::string positive =
+        lowestPositive
+            ? base::concatenate({"the lowest positive factor found is ", base::formatReal(*lowestPositive)})
+            : std::string("no positive factor was found");
+    sink.report(subcaseProblem(
+        subcase, lowestPositive ? base::Severity::Information : base::Severity::Warning, "negative-load-factor",
+        base::concatenate({std::to_string(negativeCount), " of the ", std::to_string(factors.size()),
+                           " load factors found are below zero: they are those of the preload of subcase ",
+                           std::to_string(preload), " reversed; ", positive, ". Give ", method.card, " ",
+                           std::to_string(method.setId),
+                           " a lower bound of 0 for the factors of the preload as it is applied"})));
+}
+
+// What a search of load factors says of itself: a search that stopped early, one that found nothing, factors below
+// zero.
+void reportSearch(base::EntityId subcase, base::EntityId preload, const EigenMethod& method,
+                  const linalg::EigenSolution& solution, base::DiagnosticSink& sink)
+{
+    if (!solution.isComplete)
+        sink.report(incompleteProblem(subcase, method, solution));
+    else if (solution.eigenvalues.empty())
+        sink.report(noRootProblem(subcase, preload, method));
+    reportNegativeFactors(subcase, preload, method, solution.eigenvalues, sink);
+}
+
 // What the condensed buckling solves read and write.
 struct CondensedBucklingContext
 {
@@ -324,10 +368,7 @@ void solveCondensed(const CondensedBucklingContext& context)
         solve.analysisSetSize = solvedGroup.equationCount;
         solve.modalCoordinateCount = solvedGroup.modalCoordinateCount;
         results.largestAnalysisSetSize = std::max(results.largestAnalysisSetSize, solve.analysisSetSize);
-        if (!solution.isComplete)
-            sink.report(incompleteProblem(subcase.label, item.method, solution));
-        else if (solution.eigenvalues.empty())
-            sink.report(noRootProblem(subcase.label, preloadSubcase.label, item.method));
+        reportSearch(subcase.label, preloadSubcase.label, item.method, solution, sink);
         CondensedStatics::ModeVectors vectors = condensed.recoverModes(solvedGroup, budget);
         solve.scales = scaleEigenvectorsOnSet(vectors.vectors, vectors.isAnalysisSet.span(), item.method, dofMap, sink);
         solve.shifts = solution.shifts;
@@ -745,10 +786,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
         solve.factorisationCount = solution.factorisationCount;
         solve.verifiedCount = solution.verifiedCount;
         solve.isComplete = solution.isComplete;
-        if (!solution.isComplete)
-            sink.report(incompleteProblem(subcase.label, item.method, solution));
-        else if (solution.eigenvalues.empty())
-            sink.report(noRootProblem(subcase.label, preloadSubcase.label, item.method));
+        reportSearch(subcase.label, preloadSubcase.label, item.method, solution, sink);
         const std::size_t modes = solution.eigenvalues.size();
         fillEigenvalueRows(solve, solution.eigenvalues);
         solve.eigenvalues.solveSummary = eigenSolveSummaryOf(solution);

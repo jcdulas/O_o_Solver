@@ -93,6 +93,10 @@ at a grid (the `ShellNormal` card), in two ways:
   another coordinate system); farther than $\alpha_n$, it is taken and a warning says so. The normals given for a
   side come after those given for the grid.
 
+The models of a superelement run are one mesh for this rule: at a grid several of them share, the elements of all of
+them make the smooth groups, and the normals given in any of them count. The cut then changes no director. A
+superelement given by its matrices alone has no elements to bring.
+
 A zero vector leaves the elements that would take it their own normal. Given from the geometry the mesh was made
 on, these normals are the directors of the surface itself; the mixed hybrid formulation reads the same cards as the
 normals of its surface ([specification](mixed-hybrid-formulation-spec.md), section 4.4).

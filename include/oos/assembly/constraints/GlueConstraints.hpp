@@ -47,6 +47,11 @@ struct GluedPairReport
     std::int64_t outsidePointCount = 0;      // no face within the tolerances: not tied
     std::int64_t leftOutPointCount = 0; // already dependent or held, glued twice, a loop of glue
     std::int64_t faceCornerCount = 0;   // the distinct face corners the tied points depend on (the mesh ratio)
+    // The mean distance from a grid point to the nearest one of the same element: over the tied points, among the
+    // points of the glued surface, and over the points of the primary faces. 0: not measured (no two tied points of
+    // one element).
+    double secondarySpacing = 0.0;
+    double primarySpacing = 0.0;
     // With an element formulation that has unknowns along its edges and over its faces: the edges of the glued
     // surface (between two of its grid points that lie on a face) tied along their length, the faces of solids tied
     // over their extent, the edges tied by their rotation too, and the edges and faces left to their own unknowns
@@ -134,6 +139,13 @@ struct GluedPairReport
 //   shells and beams being expanded into them (section 7.132, first paragraph), and "the connection between 3D
 //   elements and all other elements (1D or 2D) is always hinged" (section 6.2.11). The tie of a shell above is this
 //   project's: a shell is not expanded here, and its normal fibre carries what the expanded solid would.
+// - The finer surface is the secondary one. The glue holds the primary surface through the grid points of the
+//   secondary one only (its edges and faces too with such a formulation): between points far apart, a primary surface
+//   of smaller elements gives way, and the more it is refined the more it does. Two plates of two plies each, glued
+//   face to face over their whole extent, lose this share of the first frequency of the plates glued cell on cell, by
+//   the ratio of the size of the secondary cells to that of the primary ones: 1 to 2 % up to 1.7, 4 to 12 % at 2, 6
+//   to 20 % at 3; with the two bodies exchanged, 0 to 3 %. A pair whose ratio is above COARSE_SECONDARY_RATIO is
+//   warned ("glue-coarse-secondary").
 // - The grid points are not moved. The manual moves a tied slave node onto the master surface by default
 //   (ADJUST=YES), but the model snapshot and its geometry are shared and immutable here, so the tie is that of
 //   ADJUST=NO; a pair whose tied points lie off the faces of solids is reported with the largest distance kept
@@ -169,6 +181,9 @@ public:
     // The distance from a tied point to its face, relative to the typical element size, under which the point is on its
     // face (round-off of the geometry) and no gap is reported.
     static constexpr double GLUE_GAP_TOLERANCE = 1.0e-6;
+    // The ratio of the spacing of the secondary grid points to that of the primary ones above which the pair is warned:
+    // between the ratios measured with a small loss (1.7) and with a large one (2), "the finer surface" above.
+    static constexpr double COARSE_SECONDARY_RATIO = 1.8;
 
     // `contactId`: the contact table the subcase selects (BCONTACT), nothing for none. Throws ContractError when the
     // contact tables lack the glue columns (requireGlueContract), MemoryBudgetError.

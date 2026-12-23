@@ -52,6 +52,9 @@ inline constexpr double FIXED_INTERFACE_TIE_TOLERANCE = 1.0e-8;
 //     K_CB = [K* 0; 0 K_qq],    M_CB = [M_bb M_bq; M_qb M_qq]    (ModalReduction);
 // without a q set the part is reduced statically (Guyan: K* and M_bb).
 //
+// Its shells take at its boundary points the normals of the whole surface, with the shells of the other models there
+// (Inputs::neighbourShells).
+//
 // The rules of a part superelement in the format:
 // - its constraints are those of its own Bulk Data that the subcases applying to it select (SPC, MPC, the PS of its
 //   grid points) with the grid point singularities of its interior (AutoSingularityConstr); they must be the same in
@@ -85,6 +88,8 @@ public:
         AnalysisKind analysis = AnalysisKind::Statics;
         // The labels of the subcases that apply to the part (SUPER), in the order of the Case Control.
         std::vector<base::EntityId> subcases;
+        // The shells of the residual structure and of the other parts at its boundary points (AnalysisModelOptions).
+        const elements::NeighbourShells* neighbourShells = nullptr;
         const linalg::DenseKernels* kernels = nullptr;
         base::ThreadPool* pool = nullptr;
         const base::CancellationToken* cancellation = nullptr;

@@ -26,10 +26,13 @@ namespace
 struct NodeNormal
 {
     std::int32_t gridRow = 0;
-    std::size_t table = 0; // the card: its place in DIRECTOR_SHELL_CARDS
-    std::size_t slot = 0;  // the node's index in the card's table (row · N + node)
+    // The card: its place in DIRECTOR_SHELL_CARDS; their number for an element of a neighbouring model, which counts in
+    // the normals and takes none here.
+    std::size_t table = 0;
+    std::size_t slot = 0; // the node's index in the card's table (row · N + node)
     base::Vec3 normal;
     std::int32_t elementId = 0;
+    std::int32_t neighbour = 0; // OwnShellNormal::neighbour
 };
 
 // The place of `card` in DIRECTOR_SHELL_CARDS (their number for another card).
@@ -234,11 +237,18 @@ struct SidedCard
     std::vector<SidedCard> placed; // bounded by the cards of one grid point
     for (const GivenShellNormal& card : given)
     {
-        const auto named = std::find_if(atGrid.begin(), atGrid.end(),
-                                        [&](const NodeNormal& node) { return node.elementId == card.elementId; });
+        const auto isNamed = [&](const NodeNormal& node)
+        { return node.elementId == card.elementId && node.neighbour == card.neighbour; };
+        const auto named = std::find_if(atGrid.begin(), atGrid.end(), isNamed);
+        // The cards of a neighbouring model are its own to report.
+        const auto reportProblem = [&](Kind kind, double degrees)
+        {
+            if (card.neighbour == 0)
+                problems.push_back({kind, card.gridRow, card.elementId, degrees});
+        };
         if (named == atGrid.end())
         {
-            problems.push_back({Kind::NoSuchShell, card.gridRow, card.elementId, 0.0});
+            reportProblem(Kind::NoSuchShell, 0.0);
             continue;
         }
         const auto place = static_cast<std::size_t>(named - atGrid.begin());
@@ -248,11 +258,11 @@ struct SidedCard
             const double degrees = degreesBetween(card.normal, named->normal);
             if (degrees > SHELL_NORMAL_LARGEST_ANGLE_DEGREES)
             {
-                problems.push_back({Kind::AgainstShell, card.gridRow, card.elementId, degrees});
+                reportProblem(Kind::AgainstShell, degrees);
                 continue;
             }
             if (degrees > angleDegrees)
-                problems.push_back({Kind::FarFromShell, card.gridRow, card.elementId, degrees});
+                reportProblem(Kind::FarFromShell, degrees);
         }
         placed.push_back({place, group[place], card.normal});
     }
@@ -389,7 +399,37 @@ std::optional<std::string> temperatureFieldParameterProblem(const input::ModelSn
         {SHELL_TEMPERATURE_FIELD_GRID_POINTS, "it takes the change of each grid point, interpolated over the element"});
 }
 
-ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
+namespace
+{
+
+// The own normals of every element of DIRECTOR_SHELL_CARDS, by card, row and node.
+[[nodiscard]] std::vector<NodeNormal> collectNormals(const SnapshotIndex& index)
+{
+    std::vector<NodeNormal> normals; // bounded by the grid points of the elements
+    collectCornerNormals<ShellQuad4>(index, normals);
+    collectCornerNormals<ShellTria3>(index, normals);
+    collectNodeNormals<SerendipityQuadShape>(index, DIRECTOR_SHELL_CARDS[2].card, normals);
+    collectNodeNormals<QuadraticTriangleShape>(index, DIRECTOR_SHELL_CARDS[3].card, normals);
+    return normals;
+}
+
+} // namespace
+
+std::vector<OwnShellNormal> ownShellNormals(const SnapshotIndex& index)
+{
+    std::vector<OwnShellNormal> own;
+    for (const NodeNormal& node : collectNormals(index))
+        own.push_back({node.gridRow, node.elementId, node.normal, 0});
+    return own;
+}
+
+ShellDirectors ShellDirectors::build(const SnapshotIndex& index, const NeighbourShells& neighbours)
+{
+    return buildOf(index, neighbours, std::nullopt);
+}
+
+ShellDirectors ShellDirectors::buildOf(const SnapshotIndex& index, const NeighbourShells& neighbours,
+                                       std::optional<std::span<const std::int32_t>> elementIds)
 {
     ShellDirectors directors;
     const input::ModelSnapshot& snapshot = index.snapshot();
@@ -409,22 +449,31 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
     const bool sharesNormals = angle > 0.0;
     // every card without an element is applied in its order: where two are within the angle of an element, the last
     // one is kept
-    const std::vector<GivenShellNormal> given = givenShellNormals(index);
+    std::vector<GivenShellNormal> given = neighbours.cards;
+    const std::vector<GivenShellNormal> ownCards = givenShellNormals(index);
+    given.insert(given.end(), ownCards.begin(), ownCards.end());
+    std::stable_sort(given.begin(), given.end(),
+                     [](const GivenShellNormal& a, const GivenShellNormal& b) { return a.gridRow < b.gridRow; });
     const double degrees = sharesNormals ? std::min(angle, 90.0) : DEFAULT_SHELL_NORMAL_ANGLE_DEGREES;
     const double cosine = std::cos(degrees * std::numbers::pi / 180.0);
 
     directors.m_hasOneSmoothSide.assign(static_cast<std::size_t>(snapshot.nodes().rowCount()), 0);
-    std::vector<NodeNormal> normals; // bounded by the grid points of the elements
-    collectCornerNormals<ShellQuad4>(index, normals);
-    collectCornerNormals<ShellTria3>(index, normals);
-    collectNodeNormals<SerendipityQuadShape>(index, DIRECTOR_SHELL_CARDS[2].card, normals);
-    collectNodeNormals<QuadraticTriangleShape>(index, DIRECTOR_SHELL_CARDS[3].card, normals);
+    std::vector<NodeNormal> normals = collectNormals(index);
+    if (elementIds)
+        std::erase_if(normals, [&](const NodeNormal& node)
+                      { return !std::binary_search(elementIds->begin(), elementIds->end(), node.elementId); });
+    for (const OwnShellNormal& other : neighbours.normals)
+        normals.push_back(
+            {other.gridRow, DIRECTOR_SHELL_CARDS.size(), 0, other.normal, other.elementId, other.neighbour});
     // Grid point by grid point, in a fixed order (the stable sort keeps the card, row and node order): the normals
     // do not depend on the threads.
     std::stable_sort(normals.begin(), normals.end(),
                      [](const NodeNormal& a, const NodeNormal& b) { return a.gridRow < b.gridRow; });
-    const auto slotOf = [&](const NodeNormal& node) -> base::Vec3&
-    { return directors.m_normals[node.table][node.slot]; };
+    const auto give = [&](const NodeNormal& node, const base::Vec3& normal)
+    {
+        if (node.table < directors.m_normals.size()) // not an element of a neighbouring model
+            directors.m_normals[node.table][node.slot] = normal;
+    };
     // `normal` on the side of the own normal of `node`.
     const auto onSideOf = [](const NodeNormal& node, const base::Vec3& normal)
     { return base::dot(node.normal, normal) >= 0.0 ? normal : (-1.0) * normal; };
@@ -456,7 +505,7 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
                 if (!shared)
                     continue;
                 for (const std::size_t m : members)
-                    slotOf(atGrid[m]) = onSideOf(atGrid[m], *shared);
+                    give(atGrid[m], onSideOf(atGrid[m], *shared));
             }
         }
         // The normal a ShellNormal card without an element gives this grid point (the last card): the elements whose
@@ -473,9 +522,9 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
                 for (const NodeNormal& node : atGrid)
                 {
                     if (normal == base::Vec3{})
-                        slotOf(node) = base::Vec3{};
+                        give(node, base::Vec3{});
                     else if (std::abs(base::dot(node.normal, normal)) >= cosine)
-                        slotOf(node) = onSideOf(node, normal);
+                        give(node, onSideOf(node, normal));
                 }
             ++nextGiven;
         }
@@ -486,8 +535,8 @@ ShellDirectors ShellDirectors::build(const SnapshotIndex& index)
                 placeSidedCards(atGrid, group, sided, degrees, directors.m_cardProblems);
             for (std::size_t node = 0; node < atGrid.size(); ++node)
                 if (const SidedCard* card = sidedCardOf(placed, atGrid, group, node))
-                    slotOf(atGrid[node]) =
-                        card->normal == base::Vec3{} ? base::Vec3{} : onSideOf(atGrid[node], card->normal);
+                    give(atGrid[node],
+                         card->normal == base::Vec3{} ? base::Vec3{} : onSideOf(atGrid[node], card->normal));
         }
         first = last;
     }
@@ -509,6 +558,47 @@ std::optional<base::Vec3> ShellDirectors::sharedNormal(std::string_view card, st
 const ShellDirectors& shellDirectors(const SnapshotIndex& index)
 {
     return index.computedOnce<ShellDirectors>([&] { return ShellDirectors::build(index); });
+}
+
+const ShellDirectors& shellDirectors(const SnapshotIndex& index, const NeighbourShells& neighbours)
+{
+    return index.computedOnce<ShellDirectors>([&] { return ShellDirectors::build(index, neighbours); });
+}
+
+std::vector<CutShellNormal> cutShellNormals(const SnapshotIndex& index, std::span<const std::int32_t> elementIds,
+                                            std::span<const std::int32_t> gridRows)
+{
+    const ShellDirectors& whole = shellDirectors(index);
+    const ShellDirectors alone = ShellDirectors::buildOf(index, {}, elementIds);
+    std::vector<CutShellNormal> cuts; // bounded by the grid points given
+    std::vector<NodeNormal> normals = collectNormals(index);
+    std::erase_if(normals,
+                  [&](const NodeNormal& node)
+                  {
+                      return !std::binary_search(elementIds.begin(), elementIds.end(), node.elementId) ||
+                             !std::binary_search(gridRows.begin(), gridRows.end(), node.gridRow);
+                  });
+    std::stable_sort(normals.begin(), normals.end(),
+                     [](const NodeNormal& a, const NodeNormal& b) { return a.gridRow < b.gridRow; });
+    for (const NodeNormal& node : normals)
+    {
+        // The zero vector: the element keeps its own normal.
+        const auto normalIn = [&](const ShellDirectors& directors)
+        {
+            const base::Vec3& shared = directors.m_normals[node.table][node.slot];
+            return shared == base::Vec3{} ? node.normal : shared;
+        };
+        const base::Vec3 inWhole = normalIn(whole);
+        const base::Vec3 inPart = normalIn(alone);
+        if (base::norm(base::cross(inWhole, inPart)) <= SAME_SHELL_NORMAL_SINE)
+            continue;
+        const double degrees = degreesBetween(inWhole, inPart);
+        if (cuts.empty() || cuts.back().gridRow != node.gridRow)
+            cuts.push_back({node.gridRow, degrees, inWhole});
+        else if (degrees > cuts.back().degrees)
+            cuts.back() = {node.gridRow, degrees, inWhole};
+    }
+    return cuts;
 }
 
 } // namespace oos::elements

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -116,10 +117,54 @@ struct ShellNormalCardProblem
     double degrees = 0.0;
 };
 
+// A normal that a ShellNormal card gives at a grid point: the row of the grid point, the shell element whose side is
+// meant (0: every shell there), and the normal in the basic system, a unit vector, or the zero vector of a card that
+// gives none.
+struct GivenShellNormal
+{
+    std::int32_t gridRow = 0;
+    std::int32_t elementId = 0;
+    base::Vec3 normal;
+    std::int32_t neighbour = 0; // the model of the card (NeighbourShells): 0 for the model of the directors
+};
+
+// The own normal of an element of DIRECTOR_SHELL_CARDS at one of its grid points (a unit vector in the basic system).
+struct OwnShellNormal
+{
+    std::int32_t gridRow = 0;
+    std::int32_t elementId = 0;
+    base::Vec3 normal;
+    std::int32_t neighbour = 0; // the model of the element (NeighbourShells): 0 for the model of the directors
+};
+
+// What the shells of other models bring to the grid points a model shares with them: the parts of one structure that
+// separate models hold (superelements, solutions/superelements). The normal of a surface at a grid point of the cut is
+// that of the elements on both sides: without those of the other side, each part would lean its directors towards its
+// own elements and the cut would turn as a fold. The grid point rows are those of the model that receives them; each
+// other model has its number (`neighbour`, above 0), since two models may give one ID to two elements.
+struct NeighbourShells
+{
+    std::vector<OwnShellNormal> normals;
+    std::vector<GivenShellNormal> cards;
+
+    [[nodiscard]] bool isEmpty() const noexcept { return normals.empty() && cards.empty(); }
+};
+
+// A grid point where some elements, taken as a model of their own, would have another normal than in the whole model.
+struct CutShellNormal
+{
+    std::int32_t gridRow = 0;
+    double degrees = 0.0; // the largest angle between the two normals of one of these elements
+    base::Vec3 normal;    // the normal of that element in the whole model
+};
+
 class ShellDirectors
 {
 public:
-    [[nodiscard]] static ShellDirectors build(const SnapshotIndex& index);
+    // The directors of the elements of the snapshot of `index`, with the shells of the neighbouring models at the grid
+    // points they share: they count in the groups and in the means as elements of the snapshot, and their ShellNormal
+    // cards as cards of the snapshot (its own come last).
+    [[nodiscard]] static ShellDirectors build(const SnapshotIndex& index, const NeighbourShells& neighbours = {});
 
     // The normal (basic, on the side of the element's own) that grid point `node` (its place in the card) of the
     // element of batch row `row` of `card` (one of DIRECTOR_SHELL_CARDS) shares with its smooth group, or nothing:
@@ -145,6 +190,13 @@ public:
     }
 
 private:
+    friend std::vector<CutShellNormal> cutShellNormals(const SnapshotIndex& index,
+                                                       std::span<const std::int32_t> elementIds,
+                                                       std::span<const std::int32_t> gridRows);
+    // The directors of the elements of `elementIds` alone (sorted), or of every element (nothing).
+    [[nodiscard]] static ShellDirectors buildOf(const SnapshotIndex& index, const NeighbourShells& neighbours,
+                                                std::optional<std::span<const std::int32_t>> elementIds);
+
     // Per card of DIRECTOR_SHELL_CARDS: row · nodes + node; the zero vector: not shared.
     std::array<std::vector<base::Vec3>, DIRECTOR_SHELL_CARDS.size()> m_normals;
     std::vector<std::uint8_t> m_hasOneSmoothSide; // by grid point row
@@ -154,22 +206,26 @@ private:
     TemperatureField m_temperatureField = TemperatureField::Mean;
 };
 
-// A normal that a ShellNormal card gives at a grid point: the row of the grid point, the shell element whose side is
-// meant (0: every shell there), and the normal in the basic system, a unit vector, or the zero vector of a card that
-// gives none.
-struct GivenShellNormal
-{
-    std::int32_t gridRow = 0;
-    std::int32_t elementId = 0;
-    base::Vec3 normal;
-};
-
 // The normals of the ShellNormal cards of the snapshot, sorted by grid point row, the cards of one grid point in
 // their order. A card whose grid point or coordinate system the model does not define gives none.
 [[nodiscard]] std::vector<GivenShellNormal> givenShellNormals(const SnapshotIndex& index);
 
 // The directors of the snapshot of `index`, built on first use and kept by the index (SnapshotIndex::computedOnce).
 [[nodiscard]] const ShellDirectors& shellDirectors(const SnapshotIndex& index);
+// The same, for a model whose surfaces go on in others: to be called before anything reads the directors of `index`,
+// which keeps the first ones built.
+const ShellDirectors& shellDirectors(const SnapshotIndex& index, const NeighbourShells& neighbours);
+
+// The own normals of the elements of DIRECTOR_SHELL_CARDS of the snapshot, by card, row and node. An element whose
+// geometry is refused has none.
+[[nodiscard]] std::vector<OwnShellNormal> ownShellNormals(const SnapshotIndex& index);
+
+// The grid points of `gridRows` where the shells of `elementIds` (both sorted) would have another normal, were these
+// elements a model of their own with the ShellNormal cards of this one: where the surface curves across their contour
+// and no card gives its normal. By increasing row.
+[[nodiscard]] std::vector<CutShellNormal> cutShellNormals(const SnapshotIndex& index,
+                                                          std::span<const std::int32_t> elementIds,
+                                                          std::span<const std::int32_t> gridRows);
 
 // The problem of a model parameter ShellDrillingRule that is not one of its two names, or nothing: the support check
 // says it once, before any element is formed.

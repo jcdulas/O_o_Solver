@@ -8,6 +8,7 @@
 #include "oos/elements/core/ElementRegistry.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
+#include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/output/sections/ZoneContour.hpp"
 #include "oos/reduction/external/ExternalLoadSource.hpp"
 #include "oos/solutions/sol101/StaticLoadCases.hpp"
@@ -49,6 +50,47 @@ std::string idList(const std::vector<std::int32_t>& ids)
     if (ids.size() > NAMED)
         text.append(" and ").append(std::to_string(ids.size() - NAMED)).append(" more");
     return text;
+}
+
+} // namespace
+
+namespace
+{
+
+// The shells of a zone, in a local model of their own, form their normals at the contour without the elements around
+// the zone: where the surface curves across the contour, a K* condensed on such a model joins the rest of the
+// structure as a fold would (a warped plate: 0.5 % of its stresses). The solver sees K* and not the model it comes
+// from: it says where the normals differ, unless ShellNormal cards of this model already give them there.
+void reportCutNormals(const reduction::ExternalUnit& unit, const reduction::ExternalZone& zone,
+                      const assembly::ElementSet& elementSet, const assembly::DofMap& dofMap,
+                      base::DiagnosticSink& sink)
+{
+    if (dofMap.formulation() != nullptr)
+        return; // the mixed formulation has no such normals, nor an edge across a contour (holdReplacedEntities)
+    std::vector<std::int32_t> elementIds(zone.replacedElements.begin(), zone.replacedElements.end());
+    std::sort(elementIds.begin(), elementIds.end());
+    std::vector<std::int32_t> gridRows; // bounded by the contour
+    for (const base::DofIndex dof : zone.contourDofs)
+        gridRows.push_back(dofMap.labelOf(dof).row);
+    std::sort(gridRows.begin(), gridRows.end());
+    gridRows.erase(std::unique(gridRows.begin(), gridRows.end()), gridRows.end());
+    const std::vector<elements::CutShellNormal> cuts =
+        elements::cutShellNormals(elementSet.index(), elementIds, gridRows);
+    if (cuts.empty())
+        return;
+    const elements::CutShellNormal& largest = *std::max_element(
+        cuts.begin(), cuts.end(), [](const auto& a, const auto& b) { return a.degrees < b.degrees; });
+    sink.report(unitProblem(
+        unit, zone.id, base::Severity::Warning, "external-unit-boundary-normals",
+        base::concatenate(
+            {"at ", std::to_string(cuts.size()), " grid points of its contour the shells of the zone alone have "
+             "another normal than in the whole model, by up to ", base::formatReal(largest.degrees),
+             " degrees (grid point ", std::to_string(dofMap.gridId(largest.gridRow)), ", whose normal here is ",
+             base::formatReal(largest.normal[0]), ", ", base::formatReal(largest.normal[1]), ", ",
+             base::formatReal(largest.normal[2]),
+             "): a matrix condensed on a local model without the elements around the zone joins them as a fold would. "
+             "Give the normals of the surface there by ShellNormal cards, in the local model and in this one (which "
+             "ends this message)"})));
 }
 
 } // namespace
@@ -230,6 +272,8 @@ void ExternalUnitPath::resolve(const Inputs& inputs, base::MemoryBudget& budget,
         placed.zoneId = zoneId;
         placed.report = zone.report;
         placed.checks = checks.report();
+        if (checks.isAccepted())
+            reportCutNormals(unit, external, *inputs.elements, dofMap, sink);
         if (checks.isAccepted())
             placed.placement = std::make_shared<reduction::ExternalUnitAssembly>(request.unit, external, budget);
         m_units.push_back(std::move(placed));

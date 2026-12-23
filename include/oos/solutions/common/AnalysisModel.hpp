@@ -12,6 +12,7 @@
 #include "oos/elements/core/ElementRegistry.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
+#include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/reduction/external/ReplacedElements.hpp"
 #include "oos/solutions/common/AnalysisTimings.hpp"
@@ -58,6 +59,10 @@ struct AnalysisModelOptions
     // the model of an element formulation and the kernels of its elements, the costliest part of a model in
     // MixedHybridFormulation); null: a new index. Throws std::invalid_argument when it indexes another snapshot.
     std::shared_ptr<const elements::SnapshotIndex> index;
+    // The shells of the other models of one structure at the grid points this model shares with them, which count in
+    // the normals of its own shells there (elements::NeighbourShells); null: none. Not with `index`, whose directors
+    // may be built already (std::invalid_argument).
+    const elements::NeighbourShells* neighbourShells = nullptr;
     bool usesAeroTransfer = false;
     // Whether the analysis expects to read the results of the elements, asked after checkCases and before the
     // connectivity pass (elements::FormulationModel::expectElementRecovery: what a model keeps when it builds its

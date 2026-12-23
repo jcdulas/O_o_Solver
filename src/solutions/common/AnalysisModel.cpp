@@ -234,8 +234,13 @@ AnalysisModel::AnalysisModel(const input::ModelSnapshot& snapshot, AnalysisKind 
     if (options.index != nullptr && &options.index->snapshot() != &snapshot)
         throw std::invalid_argument(
             "AnalysisModel: the index given indexes another snapshot; give the index of a model of the same snapshot");
+    if (options.index != nullptr && options.neighbourShells != nullptr)
+        throw std::invalid_argument("AnalysisModel: neighbouring shells are given with an index whose directors may be "
+                                    "built already; give one or the other");
     m_index =
         options.index != nullptr ? options.index : std::make_shared<const elements::SnapshotIndex>(snapshot, budget);
+    if (options.neighbourShells != nullptr && !options.neighbourShells->isEmpty())
+        elements::shellDirectors(*m_index, *options.neighbourShells);
     // A formulation with unknowns on edges, faces and interiors: the entities of this kind of analysis, which the
     // element views carry and the DOF map numbers.
     m_layoutKind =

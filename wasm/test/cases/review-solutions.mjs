@@ -104,6 +104,135 @@ test("the residual structure of a superelement run solves subcases that hold dif
   }
 });
 
+// --- 2b. The normals of a curved surface cut between the models of a superelement run ------------------------------
+
+// A warped plate of 6 × 4 cells, clamped at x = 0 and loaded at x = 3, whole (`keeps` every cell) or a part of it. The
+// cells of the last row are cut into triangles. `cards`: ShellNormal cards to add; `isLoaded(j)`: whether the grid
+// point of row j of the edge x = 3 has its force.
+const WARPED = { nx: 6, ny: 4 };
+const warpedNode = (i, j) => 1 + i + 10 * j;
+function warpedPlate(keeps, cards = [], isLoaded = () => true) {
+  const bulk = ["IsoMat;1;70000.;;0.3", "ShellProp;1;1;0.05;1;;1", ...cards];
+  const used = new Set();
+  let id = 0;
+  for (let j = 0; j < WARPED.ny; ++j)
+    for (let i = 0; i < WARPED.nx; ++i) {
+      id += 2;
+      if (!keeps(i, j)) continue;
+      const [a, b, c, d] = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([p, q]) => warpedNode(p, q));
+      for (const node of [a, b, c, d]) used.add(node);
+      if (j === WARPED.ny - 1) bulk.push(`ShellTria3;${id};1;${a};${b};${c}`, `ShellTria3;${id + 1};1;${a};${c};${d}`);
+      else bulk.push(`ShellQuad4;${id};1;${a};${b};${c};${d}`);
+    }
+  for (let j = 0; j <= WARPED.ny; ++j)
+    for (let i = 0; i <= WARPED.nx; ++i) {
+      if (!used.has(warpedNode(i, j))) continue;
+      const [x, y] = [0.5 * i, 0.5 * j];
+      bulk.push(`Node;${warpedNode(i, j)};;${real(x)};${real(y)};${real(0.3 * Math.sin(0.9 * x) * Math.cos(0.6 * y))}`);
+      if (i === 0) bulk.push(`SinglePointConstrList;1;123456;${warpedNode(i, j)}`);
+      if (i === WARPED.nx && isLoaded(j)) bulk.push(`PointForceLoad;2;${warpedNode(i, j)};;1.;0.3;0.2;1.`);
+    }
+  // Every model has the two sets the subcase selects.
+  bulk.push("Node;900;;9.;9.;9.", "SinglePointConstrList;1;123456;900", "PointForceLoad;2;900;;1.;0.;0.;1.");
+  return deckOf(101, ["DisplacementOutput;All", "ElemForceOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1",
+    "StaticLoadSelection;2"], bulk);
+}
+
+// The largest difference of the displacements of `run` from those of `whole`, relative to the largest of `whole`, over
+// the grid points of the plate in each table of each superelement.
+function differenceFrom(whole, run) {
+  const expected = whole.nodalTables.find((table) => table.kind === "displacements");
+  const largest = [0, 3].map((first) => Math.max(...Array.from(expected.values)
+    .filter((_, k) => Math.floor((k % 6) / 3) * 3 === first).map(Math.abs)));
+  let difference = 0;
+  for (const part of run.superelements) {
+    const table = part.nodalTables.find((candidate) => candidate.kind === "displacements");
+    Array.from(table.ids).forEach((id, row) => {
+      if (id >= 900) return;
+      for (let c = 0; c < 6; ++c)
+        difference = Math.max(difference, Math.abs(table.values[6 * row + c]
+          - expected.values[6 * expected.ids.indexOf(id) + c]) / largest[c < 3 ? 0 : 1]);
+    });
+  }
+  return difference;
+}
+
+// The residual structure is the half x < 1.5; the other half is one part, or two that meet it and each other at one
+// grid point. The grid points between the two parts are points of the residual structure too, and boundary points of
+// both.
+function runCutPlate(cards = [], isInTwo = false) {
+  const middle = 3;
+  const halves = isInTwo ? [(j) => j < 2, (j) => j >= 2] : [() => true];
+  // Each force in one model: that of the grid point the two parts share is in the first.
+  const loaded = isInTwo ? [(j) => j <= 2, (j) => j > 2] : [() => true];
+  const boundary = (rows) => rows.map((j) => [warpedNode(middle, j), warpedNode(middle, j)]);
+  const between = [4, 5, 6].map((i) => [warpedNode(i, 2), warpedNode(i, 2)]);
+  const boundaries = isInTwo ? [[...boundary([0, 1, 2]), ...between], [...boundary([2, 3, 4]), ...between]]
+    : [boundary([0, 1, 2, 3, 4])];
+  // The points between the parts, given to the residual structure, which has no element there.
+  const shared = isInTwo ? between.map(([node]) => {
+    const [x, y] = [0.5 * ((node - 1) % 10), 1];
+    return `Node;${node};;${real(x)};${real(y)};${real(0.3 * Math.sin(0.9 * x) * Math.cos(0.6 * y))}`;
+  }) : [];
+  return withModel(warpedPlate((i) => i < middle, [...shared, ...cards]), (residual) => {
+    const runWith = (parts) => {
+      const p = parts.length;
+      if (p === halves.length) return solver.runSuperelements(residual, parts, "statics");
+      return withModel(warpedPlate((i, j) => i >= middle && halves[p](j), [], loaded[p]),
+        (model) => runWith([...parts, { id: p + 1, model, boundary: boundaries[p] }]), {}, `review-part-${p}`);
+    };
+    return runWith([]);
+  }, {}, "review-cut-plate");
+}
+
+test("a curved surface cut into superelements keeps the normals it has uncut", () => {
+  const whole = withModel(warpedPlate(() => true), (model) => solver.run(model, "statics"));
+  const run = runCutPlate();
+  hasNoError(run);
+  assert.ok(differenceFrom(whole, run) < 1e-10, `one part: ${differenceFrom(whole, run)}`);
+});
+
+test("a normal given in the residual structure alone is that of the parts too", () => {
+  const cards = [`ShellNormal;${warpedNode(3, 2)};0;0.1;0.;1.`, `ShellNormal;${warpedNode(3, 1)};0;0.;0.1;1.`];
+  const whole = withModel(warpedPlate(() => true, cards), (model) => solver.run(model, "statics"));
+  const plain = withModel(warpedPlate(() => true), (model) => solver.run(model, "statics"));
+  const run = runCutPlate(cards);
+  hasNoError(run);
+  assert.ok(differenceFrom(whole, run) < 1e-10, `${differenceFrom(whole, run)}`);
+  assert.ok(differenceFrom(plain, run) > 1e-5, "the cards change the result");
+});
+
+test("two superelements that meet the residual structure at one grid point share its normal", () => {
+  const whole = withModel(warpedPlate(() => true), (model) => solver.run(model, "statics"));
+  const run = runCutPlate([], true);
+  hasNoError(run);
+  assert.ok(differenceFrom(whole, run) < 1e-10, `${differenceFrom(whole, run)}`);
+});
+
+// The zone of an external unit: the cells of the free end of the plate, whose matrix (none here: zero) comes from
+// elsewhere. The solver says where the shells of the zone alone have other normals, unless cards give them.
+test("an external unit cut across a curved surface is warned of its normals", () => {
+  const [zone, nodes] = [{ id: 1, name: "tip", elements: [] }, []];
+  for (let j = 0; j < WARPED.ny; ++j)
+    for (const id of j === WARPED.ny - 1 ? [12 * j + 12, 12 * j + 13] : [12 * j + 12]) zone.elements.push(id);
+  for (let j = 0; j <= WARPED.ny; ++j) nodes.push(warpedNode(5, j));
+  zone.boundary = nodes.map((grid) => ({ grid, components: "123456" }));
+  const labels = nodes.flatMap((node) => [1, 2, 3, 4, 5, 6].map((c) => [node, c]));
+  const unit = { zone, labels, stiffness: new Array(labels.length ** 2).fill(0) };
+  const warnings = (cards) => withModel(warpedPlate(() => true, cards, () => false), (model) =>
+    solver.run(model, "statics", { externalUnits: [unit] }).diagnostics
+      .filter((d) => d.code === "external-unit-boundary-normals"));
+  const said = warnings([]);
+  assert.equal(said.length, 1);
+  assert.match(said[0].text, /at 5 grid points/);
+  const given = nodes.map((node) => {
+    const [x, y] = [0.5 * ((node - 1) % 10), 0.5 * Math.floor(node / 10)];
+    return `ShellNormal;${node};0;${real(-0.27 * Math.cos(0.9 * x) * Math.cos(0.6 * y))};` +
+      `${real(0.18 * Math.sin(0.9 * x) * Math.sin(0.6 * y))};1.`;
+  });
+  assert.equal(warnings(given).length, 0);
+});
+
 // --- 3 and 4. The preload and the range of a buckling subcase ------------------------------------------------------
 
 // A column clamped at its foot under its own weight along its axis (the model of static-inputs.mjs): load set 2 is

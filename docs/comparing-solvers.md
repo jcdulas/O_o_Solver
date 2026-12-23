@@ -26,6 +26,8 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | `transverse-shear-negligible` | warning | A shell property whose transverse shear stiffness is under $10^{-7}$ of its in-plane one, but not zero: its shells carry no transverse load, and their bending modes may be missing |
 | `no-normal-mode` | warning, information | A subcase of normal modes without a mode: no element has a mass, or those that have one are held (warning); the range of its method holds no eigenvalue (information) |
 | `shell-warped` | warning | Quadrilateral shells whose corners are far from a plane (more than 30 degrees between the two triangles of a diagonal) |
+| `glue-coarse-secondary` | warning | A glued pair whose secondary surface has much larger elements than the primary one, which gives way between the points that hold it (see [glued meshes](#glued-meshes)) |
+| `negative-load-factor` | warning, information | Buckling: load factors below zero, those of the preload reversed; a warning when no positive factor was found (see [eigenvalues](#eigenvalues)) |
 | `shells-coincident` | information | `ClassicFormulation`: shells on the corner grid points of another one; their stiffnesses and masses add up. `MixedHybridFormulation` refuses them |
 | `solid-numbering-reversed` | warning | Solids whose corners are numbered inside out; they are computed as the same solids in the right order |
 | `solid-faces-not-joined` | warning | Faces of solids that lie on a face of another solid and share some of its grid points only: meshes that do not match, joined at these points and open between them |
@@ -258,6 +260,23 @@ it, continue the shells by one row on the faces of the solids, or join their edg
 the thickness; a hinge that is meant is modelled in the mixed formulation with two grid points at the same place, joined
 in translation.
 
+## Glued meshes
+
+Two bodies joined by a glued contact need not have the same mesh, but the glue holds the primary surface through the
+grid points of the secondary one: a primary surface of much smaller elements gives way between them, and gives way more
+as it is refined. Two plates glued face to face over their whole extent, on their first frequency against the same
+plates glued cell on cell:
+
+| Size of the secondary cells over that of the primary ones | Loss of the first frequency |
+| --- | --- |
+| up to 1.7 | 1 to 2 % |
+| 2 | 4 to 12 % |
+| 3 | 6 to 20 % |
+| 1/3 to 1/2 (the finer surface is the secondary one) | 0 to 3 % |
+
+Above 1.8 the warning `glue-coarse-secondary` gives the two sizes: exchange the two bodies of the pair, or refine the
+secondary one.
+
 ## Eigenvalues
 
 - The twist of `Bar2`: a `Bar2` has no inertia about its own axis, the convention of the input format, so a line of
@@ -274,6 +293,10 @@ in translation.
 - Modes of a rotating structure: the stiffening by the tension and the softening −ω²·M are both taken, unless the same
   parameter is `No`; the gyroscopic forces are not ([preloads](preloads.md#rotating-structures)).
 - Buckling without a load factor: the warning `no-buckling-mode` (an information when the method gives a range).
+- Load factors below zero: without a range, a method takes the factors nearest zero of either sign, and a factor below
+  zero is that of the preload reversed. The message `negative-load-factor` counts them and gives the lowest positive
+  one; it is a warning when the search found no positive one, and an information otherwise (a plate in shear always has
+  factors of both signs). A lower bound of 0 on the method leaves them out.
 - Mass: the classic elements use a lumped mass unless the model sets `Parameter;CoupledMass;1`; consistent and lumped
   masses give frequencies that bracket the converged one differently. The mixed formulation always uses its consistent
   mass (and reports it with an information message when a lumped mass is requested).

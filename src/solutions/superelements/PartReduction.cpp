@@ -71,8 +71,10 @@ PartReduction::PartReduction(const Inputs& inputs, base::MemoryBudget& budget, b
     m_superelementId = part.superelementId;
     m_kernels = inputs.kernels;
     m_cancellation = inputs.cancellation;
+    AnalysisModelOptions modelOptions;
+    modelOptions.neighbourShells = inputs.neighbourShells;
     m_model = std::make_unique<AnalysisModel>(*part.snapshot, inputs.analysis, budget, inputs.pool, inputs.cancellation,
-                                              sink);
+                                              sink, modelOptions);
     selectSubcases(inputs, sink);
     buildConstraints(budget, sink);
     describe(part, sink);

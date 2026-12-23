@@ -70,8 +70,8 @@ elements whose normals there are, in direction, within the angle $\alpha_n$ (20Â
 the side of the own normal; a normal may also be given at a grid, for all its elements or for the side of one of
 them. Section 3 of
 [shell-tria3-formulation.md](shell-tria3-formulation.md) states the rule, which the quadrilaterals and the triangles
-of a model follow together. Everything below holds for any unit directors $\mathbf n_i$; the element of the checks of
-section 14 has its own normals.
+of a model follow together (of all the models of a superelement run, at the grids they share). Everything below holds
+for any unit directors $\mathbf n_i$; the element of the checks of section 14 has its own normals.
 
 $$
 \mathbf X(\xi,\eta,\zeta)=\sum_iN_i\big(\mathbf x_i+\zeta\tfrac{t_i}2\mathbf n_i\big),\qquad

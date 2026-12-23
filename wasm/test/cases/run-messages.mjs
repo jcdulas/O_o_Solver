@@ -157,6 +157,26 @@ test("a buckling analysis without a load factor says so", () => {
     });
 });
 
+test("load factors below zero are said, with the lowest positive one, unless the method has a lower bound", () => {
+  const run = (method, force, direction = "1.;0.;0.") => withModel(
+    deck({ ...BUCKLING, bulk: [`PointForceLoad;2;${TIP};;${force};${direction}`, method] }),
+    (model) => solver.run(model, "buckling"));
+  const said = (result) => result.diagnostics.find((d) => d.code === "negative-load-factor");
+  // In tension every factor is that of the compression, reversed.
+  const pulled = run("LanczosEigenMethod;6;;;2", "1.");
+  assert.ok(pulled.eigenvalues.at(-1).rows.every((row) => row.eigenvalue < 0));
+  assert.equal(said(pulled)?.severity, "warning");
+  assert.match(said(pulled).text, /2 of the 2 load factors.*no positive factor was found/);
+  assert.equal(said(run("LanczosEigenMethod;6;;;2", "-1.")), undefined);
+  // Bent, it buckles sideways under the force of either sign.
+  const bent = run("LanczosEigenMethod;6;;;4", "1.", "0.;0.;1.");
+  const lowest = Math.min(...bent.eigenvalues.at(-1).rows.map((row) => row.eigenvalue).filter((v) => v > 0));
+  assert.equal(said(bent)?.severity, "information");
+  const given = Number(said(bent).text.match(/lowest positive factor found is ([\d.e+]+)\d*\./)[1]);
+  assert.ok(Math.abs(given / lowest - 1) < 1e-4, `${given} for ${lowest}`);
+  assert.equal(said(run("LanczosEigenMethod;6;0.;;2", "1.")), undefined);
+});
+
 test("forces at points of mixed solids are said", () => {
   const records = ["SolidHexa;1;1;1;2;3;4;5;6;7;8", "SolidProp;1;1", "IsoMat;1;1000.;;0.3",
     ...[[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]

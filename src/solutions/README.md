@@ -329,8 +329,9 @@ elements left out of the plans (ESE dropped, with the warning `external-unit-str
 K*·u_a − f* recorded (`StaticResults::externalUnits`) with a GPFORCE row `UNIT` per contour point (−K*·u_a) and the resultant of
 K*·u_a in the SinglePointConstr force resultant. With an element formulation the entities only replaced elements act on
 are held, and a zone whose contour cuts an edge or a face of the formulation is refused
-(`external-unit-formulation-contour`). The condensed path refuses external units; `checkExternalUnits` runs the
-resolution and the checks without an analysis.
+(`external-unit-formulation-contour`). Where the shells of a zone alone would have other normals at the contour than in
+the whole model (`elements::cutShellNormals`), the run says so (`external-unit-boundary-normals`). The condensed path
+refuses external units; `checkExternalUnits` runs the resolution and the checks without an analysis.
 
 ## Superelements written in the deck
 
@@ -349,6 +350,9 @@ superelements of the external matrix file type, one level upstream of the residu
   part recovered and its tables made on its own model in the subcases its SuperelementProcessing selects (`SuperelementOutput`).
   Its static subcases are grouped by constraint set as the static solution groups them (the same MPC set, glued
   contact and constrained DOFs, EnforcedMotionConstr included), its modal subcases by constraints, contact and method.
+  Before any model is assembled it gives each one the normals and the ShellNormal cards of the shells of the others at
+  the grid points they share (`elements::NeighbourShells`), so that the directors are those of the structure in one
+  piece; a model of the mixed formulation takes none (an edge of shells across a cut is refused there).
 
 ## The trim on the condensed path
 

@@ -63,7 +63,7 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Mesh error](../wasm/test/cases/mesh-error.mjs) | The estimate of the mesh error against the error of the stresses of a thick cylinder |
 | [Warping of beams](../wasm/test/cases/beam-warping.mjs) | The twist, the warping torque and the buckling loads of an I section with restrained warping |
 | [Transition solids](../wasm/test/cases/transition-solids.mjs) | The solids with some of their mid-side grid points |
-| [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor |
+| [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor or with factors below zero |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |
 | [Trim design](../wasm/test/cases/trim-design.mjs) | Trims with a weighting of the forces, given pressures, controller vectors (forces on the structure or on the aerodynamic mesh), schedules, thermal loads, enforced displacements and slender bodies below and above Mach 1 (below, also with a weighting of their forces); divergence pressures (analytic spring case and differences); Hessian products of each |
 
@@ -86,7 +86,7 @@ hand. They run in the fast suite with its watchdog.
 | [Expansion of the rigid elements](../wasm/test/cases/rigid-expansion.mjs) | A plate, its stars, bars and interpolation growing freely; held, the condensed path against the full path; the gradients of a design |
 | [Input and assembly](../wasm/test/cases/review-assembly.mjs) | Selected constraint, multipoint constraint, load and temperature sets that no card defines; a pressure written as a line load; the thermal expansion of a rigid element; a non-structural mass by property card; the system of a beam spline |
 | [Elements](../wasm/test/cases/review-elements.mjs) | The transverse shear of a laminate whose plies leave their shear moduli blank, of a `ShellQuad8` without shear material and of a ply |
-| [Solutions](../wasm/test/cases/review-solutions.mjs) | Enforced displacements subcase by subcase on the full path and in a trim, the grouping of the subcases of a superelement run, the default preload of a buckling subcase, a buckling range below zero |
+| [Solutions](../wasm/test/cases/review-solutions.mjs) | Enforced displacements subcase by subcase on the full path and in a trim, the grouping of the subcases of a superelement run, the default preload of a buckling subcase, a buckling range below zero, the normals of a curved surface cut into superelements or by the contour of an external unit |
 | [Condensation](../wasm/test/cases/review-reduction.mjs) | The cache key of a unit whose shells share their normals, the element tables of a model with an external unit |
 | [Design](../wasm/test/cases/review-design.mjs) | The gradients of modes with a selected mass set, differenced Hessian-vector products at bounds, a mass fraction by property, an objective that is one item of its response, refused responses |
 | [JavaScript interface](../wasm/test/cases/review-bindings.mjs) | The grid point forces of a study archive, option objects with a key the interface does not have, a deleted design problem |

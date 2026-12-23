@@ -349,8 +349,12 @@ const auto problem = oos::api::prepareOptimization(deck, design, {.condensation 
 ## Related paths
 
 - **Superelements** (`runSuperelements`): the parts are separate models given by the caller, each reduced on its
-  boundary, the residual structure solved with them, each part recovered.
-- **External units**: a zone of the model replaced by the condensed matrices of a local model the caller gives.
+  boundary, the residual structure solved with them, each part recovered. The shells of `ClassicFormulation` that meet
+  at a boundary point share their normal across the models, as in the structure in one piece; a `ShellNormal` card of
+  any of the models counts for all of them.
+- **External units**: a zone of the model replaced by the condensed matrices of a local model the caller gives. The
+  solver sees these matrices and not the local model: where the surface curves across the contour, the warning
+  `external-unit-boundary-normals` asks for the normals of the surface there, by `ShellNormal` cards in both models.
 - **Multilevel substructuring** (`eigenSolver: "substructuring"`): the modes of a model reduced on the elimination
   tree of the model, without units.
 

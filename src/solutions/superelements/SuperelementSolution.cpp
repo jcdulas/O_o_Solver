@@ -14,9 +14,6 @@
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
-#include "oos/input/tables/ConnectivityView.hpp"
-#include "oos/input/tables/ElementBatch.hpp"
-#include "oos/input/tables/PiercingFootprint.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/eigen/BlockLanczos.hpp"
 #include "oos/linalg/eigen/SparsePencil.hpp"
@@ -48,6 +45,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -305,8 +303,99 @@ void checkResidualSubcases(const Residual& residual, const SuperelementOptions& 
                                        "subcase applies to every superelement"));
 }
 
-// Reduces every superelement and places it on the residual's DOFs.
-void reduceSuperelements(const SuperelementOptions& options, const linalg::DenseKernels& kernels, Residual& residual,
+// The shells of one model of the run at the boundary points of its superelements: their own normals there and the
+// ShellNormal cards of these points, with the residual grid point of each.
+struct BoundaryShells
+{
+    std::vector<std::pair<base::EntityId, elements::OwnShellNormal>> normals;
+    std::vector<std::pair<base::EntityId, elements::GivenShellNormal>> cards;
+};
+
+// `boundary`: the boundary points of the model with the residual grid point of each; `number`: that of the model
+// (elements::OwnShellNormal::neighbour).
+BoundaryShells boundaryShellsOf(const input::ModelSnapshot& snapshot,
+                                std::span<const SuperelementBoundaryPoint> boundary, std::int32_t number,
+                                base::MemoryBudget& budget)
+{
+    BoundaryShells shells;
+    // The elements of the mixed formulation have no such normals (and no edge across a cut: checkFormulationCuts).
+    if (elements::ElementRegistry::forModel(snapshot).isMixedHybrid())
+        return shells;
+    const elements::SnapshotIndex index(snapshot, budget);
+    std::vector<std::pair<std::int32_t, base::EntityId>> rows; // grid row of the model, residual grid point
+    for (const SuperelementBoundaryPoint& point : boundary)
+        if (const std::optional<std::int32_t> row = index.points().findGrid(point.nodeId))
+            rows.emplace_back(*row, point.residualNodeId);
+    std::sort(rows.begin(), rows.end());
+    const auto keep = [&](auto shell, auto& kept)
+    {
+        const auto found = std::lower_bound(rows.begin(), rows.end(), std::pair(shell.gridRow, base::EntityId{0}));
+        if (found == rows.end() || found->first != shell.gridRow)
+            return;
+        shell.neighbour = number;
+        kept.emplace_back(found->second, shell);
+    };
+    for (const elements::OwnShellNormal& normal : elements::ownShellNormals(index))
+        keep(normal, shells.normals);
+    for (const elements::GivenShellNormal& card : elements::givenShellNormals(index))
+        keep(card, shells.cards);
+    return shells;
+}
+
+// What the shells of every other model bring to each model of the run (the residual structure first, then the parts
+// in the order of the options): a surface cut between two of them then has at each grid point of the cut the normal it
+// has uncut, the mean over the elements of both sides (elements::ShellDirectors). An external superelement brings
+// none: only its matrices are known.
+std::vector<elements::NeighbourShells> neighbourShellsOf(const input::ModelSnapshot& residual,
+                                                         const SuperelementOptions& options, base::MemoryBudget& budget)
+{
+    std::vector<const input::ModelSnapshot*> snapshots{&residual};
+    std::vector<std::vector<SuperelementBoundaryPoint>> boundaries(1); // that of the residual: every point of a part
+    for (const SuperelementPart& part : options.parts)
+    {
+        snapshots.push_back(part.snapshot.get());
+        boundaries.push_back(part.boundary);
+        if (part.snapshot)
+            for (const SuperelementBoundaryPoint& point : part.boundary)
+                boundaries.front().push_back({point.residualNodeId, point.residualNodeId});
+    }
+    std::vector<BoundaryShells> shells;
+    for (std::size_t m = 0; m < snapshots.size(); ++m)
+        shells.push_back(snapshots[m] == nullptr ? BoundaryShells{}
+                                                 : boundaryShellsOf(*snapshots[m], boundaries[m],
+                                                                    static_cast<std::int32_t>(m) + 1, budget));
+    std::vector<elements::NeighbourShells> neighbours(snapshots.size());
+    for (std::size_t m = 0; m < snapshots.size(); ++m)
+    {
+        if (snapshots[m] == nullptr)
+            continue;
+        const elements::SnapshotIndex index(*snapshots[m], budget);
+        std::map<base::EntityId, std::int32_t> rowOf; // the row in this model of a residual grid point
+        for (const SuperelementBoundaryPoint& point : boundaries[m])
+            if (const std::optional<std::int32_t> row = index.points().findGrid(point.nodeId))
+                rowOf.emplace(point.residualNodeId, *row);
+        const auto take = [&](const auto& from, auto& to)
+        {
+            for (const auto& [residualId, shell] : from)
+                if (const auto row = rowOf.find(residualId); row != rowOf.end())
+                {
+                    to.push_back(shell);
+                    to.back().gridRow = row->second;
+                }
+        };
+        for (std::size_t other = 0; other < snapshots.size(); ++other)
+            if (other != m)
+            {
+                take(shells[other].normals, neighbours[m].normals);
+                take(shells[other].cards, neighbours[m].cards);
+            }
+    }
+    return neighbours;
+}
+
+// Reduces every superelement and places it on the residual's DOFs. `neighbours`: neighbourShellsOf.
+void reduceSuperelements(const SuperelementOptions& options, const linalg::DenseKernels& kernels,
+                         std::span<const elements::NeighbourShells> neighbours, Residual& residual,
                          SuperelementResults& results, base::MemoryBudget& budget, base::DiagnosticSink& sink)
 {
     const assembly::DofMap& residualDofs = residual.model->dofMap();
@@ -314,8 +403,9 @@ void reduceSuperelements(const SuperelementOptions& options, const linalg::Dense
     for (const SubcaseOfModel& entry : residual.subcases)
         residualLabels.push_back(entry.subcase.label);
     base::ProgressCounter* progress = beginStage(options.monitor, "superelements", options.parts.size());
-    for (const SuperelementPart& part : options.parts)
+    for (std::size_t p = 0; p < options.parts.size(); ++p)
     {
+        const SuperelementPart& part = options.parts[p];
         checkCancelled(options.cancellation);
         SuperelementRecord record;
         record.superelementId = part.superelementId;
@@ -365,6 +455,7 @@ void reduceSuperelements(const SuperelementOptions& options, const linalg::Dense
             inputs.part = &part;
             inputs.analysis = options.analysis;
             inputs.subcases = record.subcases;
+            inputs.neighbourShells = &neighbours[p + 1];
             inputs.kernels = &kernels;
             inputs.pool = options.pool;
             inputs.cancellation = options.cancellation;
@@ -577,109 +668,6 @@ void checkFormulationRotations(const SuperelementOptions& options, const Residua
                                 " of the part there, on which no stiffness of the part acts; join the part through the "
                                 "translations, or put a line element of the part on that grid point"})));
         }
-    }
-}
-
-// The sum of the unit normals of the shells at each grid point row of a model: the own normal of each shell at its
-// corner there (the cross product of the two sides that meet at it), the normal the shells of a smooth surface share
-// at the grid point once normalised (docs/shell-tria3-formulation.md, section 3). Zero at a grid point of no shell.
-std::vector<base::Vec3> shellNormalSums(const AnalysisModel& model)
-{
-    const input::ModelSnapshot& snapshot = model.index().snapshot();
-    const assembly::DofMap& dofMap = model.dofMap();
-    std::vector<base::Vec3> sums(static_cast<std::size_t>(dofMap.gridCount())); // bounded by the grid points
-    for (const std::string_view card : input::PIERCED_SHELL_CARDS)
-    {
-        const input::ElementBatch* batch = snapshot.findElementBatch(card);
-        if (batch == nullptr || !batch->hasNodeRows())
-            continue;
-        const std::size_t corners = card.find("Tria") != std::string_view::npos ? 3 : 4;
-        const input::ConnectivityView rows = batch->nodeRows();
-        for (std::int64_t row = 0; row < rows.size(); ++row)
-        {
-            const std::span<const std::int32_t> nodes = rows[row];
-            if (nodes.size() < corners)
-                continue;
-            for (std::size_t c = 0; c < corners; ++c)
-            {
-                const std::int32_t at = nodes[c];
-                const std::int32_t next = nodes[(c + 1) % corners];
-                const std::int32_t previous = nodes[(c + corners - 1) % corners];
-                if (at < 0 || next < 0 || previous < 0 || at >= dofMap.gridCount())
-                    continue;
-                const base::Vec3 here = dofMap.positionInBasic(at);
-                const base::Vec3 normal =
-                    base::cross(dofMap.positionInBasic(next) - here, dofMap.positionInBasic(previous) - here);
-                const double length = base::norm(normal);
-                if (length > 0.0)
-                    sums[static_cast<std::size_t>(at)] = sums[static_cast<std::size_t>(at)] + normal / length;
-            }
-        }
-    }
-    return sums;
-}
-
-// The angle below which two normals are the same (radians): the rounding of a normalised sum of unit vectors.
-constexpr double SAME_NORMAL_ANGLE = 1.0e-8;
-
-// Each part forms the directors of its shells from its own elements: at a boundary point of a curved surface, the
-// normal its shells share is that of its side, not that of the whole surface the residual structure's shells
-// complete, and the part and the residual structure then turn their boundary as two sides of a fold (a warped plate
-// cut in two: 3e-3 of its forces). Said, naming the first such point; normals given at those points (ShellNormal, in
-// both models) join them as the whole model does.
-void checkBoundaryNormals(const SuperelementOptions& options, const Residual& residual, base::DiagnosticSink& sink)
-{
-    const std::vector<base::Vec3> residualSums = shellNormalSums(*residual.model);
-    const assembly::DofMap& residualDofs = residual.model->dofMap();
-    for (std::size_t p = 0; p < options.parts.size(); ++p)
-    {
-        const PartReduction* part = residual.parts[p].get();
-        if (part == nullptr)
-            continue;
-        const SuperelementPart& definition = options.parts[p];
-        const std::vector<base::Vec3> partSums = shellNormalSums(part->model());
-        const assembly::DofMap& partDofs = part->model().dofMap();
-        // The grid points where the part's model gives the normal (ShellNormal): its directors there are those.
-        std::vector<std::int32_t> given; // bounded by the cards of the part
-        for (const elements::GivenShellNormal& normal : elements::givenShellNormals(part->model().index()))
-            given.push_back(normal.gridRow);
-        std::size_t count = 0;
-        base::EntityId first = 0;
-        double firstDegrees = 0.0;
-        for (const SuperelementBoundaryPoint& point : definition.boundary)
-        {
-            const std::optional<std::int32_t> partRow = partDofs.points().findGrid(point.nodeId);
-            const std::optional<std::int32_t> residualRow = residualDofs.points().findGrid(point.residualNodeId);
-            if (!partRow || !residualRow || std::find(given.begin(), given.end(), *partRow) != given.end())
-                continue;
-            const base::Vec3 own = partSums[static_cast<std::size_t>(*partRow)];
-            const base::Vec3 other = residualSums[static_cast<std::size_t>(*residualRow)];
-            if (!(base::norm(own) > 0.0) || !(base::norm(other) > 0.0))
-                continue;
-            const base::Vec3 whole = own + other;
-            const double cosine = base::dot(own, whole) / (base::norm(own) * base::norm(whole));
-            const double angle = std::acos(std::clamp(cosine, -1.0, 1.0));
-            if (!(angle > SAME_NORMAL_ANGLE))
-                continue;
-            if (count++ == 0)
-            {
-                first = point.residualNodeId;
-                firstDegrees = angle * 180.0 / std::acos(-1.0);
-            }
-        }
-        if (count == 0)
-            continue;
-        sink.report(runProblem(
-            "superelement-boundary-normals", "BEGIN SUPER", definition.superelementId,
-            base::concatenate(
-                {"the shells of superelement ", std::to_string(definition.superelementId), " meet those of the "
-                 "residual structure at ", std::to_string(count), " boundary grid points where their own normals "
-                 "differ from those of the whole surface (grid point ", std::to_string(first), ", by ",
-                 base::formatReal(firstDegrees), " degrees): each part forms the directors of its shells from its "
-                 "own elements, and the boundary turns as a fold would; give the normals of the surface there "
-                 "(ShellNormal cards in the part and in the residual structure) to join them as the whole model "
-                 "does"}),
-            base::Severity::Warning));
     }
 }
 
@@ -1375,26 +1363,28 @@ SuperelementResults SuperelementSolution::run(base::MemoryBudget& budget) const
     const linalg::DenseKernels kernels(m_options.kernel, linalg::DenseKernelOptions{m_options.pool});
     results.kernel = std::string(linalg::kernelName(m_options.kernel));
 
-    Residual residual;
-    residual.model = std::make_unique<AnalysisModel>(*m_residual, m_options.analysis, budget, m_options.pool,
-                                                     m_options.cancellation, sink);
-    results.residualGSetSize = residual.model->dofMap().gSetSize();
-    residual.subcases =
-        subcasesOf(*m_residual, labelsSelecting(m_options.subcases, RESIDUAL_STRUCTURE), m_options.analysis, sink);
-    checkResidualSubcases(residual, m_options, sink);
     for (const SuperelementPart& part : m_options.parts)
         if (!part.snapshot && !part.external)
             throw std::invalid_argument(
                 base::concatenate({"SuperelementSolution: superelement ", std::to_string(part.superelementId),
                                    " has neither a snapshot (a part) nor matrices (an external superelement); give "
                                    "one of them"}));
+    const std::vector<elements::NeighbourShells> neighbours = neighbourShellsOf(*m_residual, m_options, budget);
+    Residual residual;
+    AnalysisModelOptions modelOptions;
+    modelOptions.neighbourShells = &neighbours.front();
+    residual.model = std::make_unique<AnalysisModel>(*m_residual, m_options.analysis, budget, m_options.pool,
+                                                     m_options.cancellation, sink, modelOptions);
+    results.residualGSetSize = residual.model->dofMap().gSetSize();
+    residual.subcases =
+        subcasesOf(*m_residual, labelsSelecting(m_options.subcases, RESIDUAL_STRUCTURE), m_options.analysis, sink);
+    checkResidualSubcases(residual, m_options, sink);
     stopOnErrors(sink, "the analysis of the superelements");
 
     checkFormulationCuts(m_options, *residual.model, budget, sink);
     stopOnErrors(sink, "the analysis of the superelements");
-    reduceSuperelements(m_options, kernels, residual, results, budget, sink);
+    reduceSuperelements(m_options, kernels, neighbours, residual, results, budget, sink);
     checkFormulationRotations(m_options, residual, sink);
-    checkBoundaryNormals(m_options, residual, sink);
     stopOnErrors(sink, "the analysis of the residual structure");
     results.reductionSeconds = watch.lap();
     if (m_options.analysis == AnalysisKind::Statics)

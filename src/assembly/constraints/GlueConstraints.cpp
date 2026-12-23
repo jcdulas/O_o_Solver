@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -385,6 +386,76 @@ bool readShellFace(GlueRecord& record, const GlueFace& face, FaceCoordinates at,
     return true;
 }
 
+// The mean of the distances from the points of the faces to the nearest point of the same face.
+double faceSpacing(std::span<const GlueFace> faces)
+{
+    double total = 0.0;
+    std::size_t count = 0;
+    for (const GlueFace& face : faces)
+        for (std::size_t a = 0; a < static_cast<std::size_t>(face.pointCount); ++a)
+        {
+            double nearest = std::numeric_limits<double>::infinity();
+            for (std::size_t b = 0; b < static_cast<std::size_t>(face.pointCount); ++b)
+                if (a != b && face.gridIds[a] != 0 && face.gridIds[b] != 0)
+                    nearest = std::min(nearest, base::norm(face.positions[a] - face.positions[b]));
+            if (std::isfinite(nearest))
+            {
+                total += nearest;
+                ++count;
+            }
+        }
+    return count > 0 ? total / static_cast<double>(count) : 0.0;
+}
+
+// GluedPairReport::secondarySpacing of every pair. `surfaceOf`: the pair (its index + 1) of each grid point of a glued
+// surface.
+void measureSecondarySpacing(const input::ModelSnapshot& snapshot, const DofMap& dofMap,
+                             std::span<const std::int32_t> surfaceOf, std::vector<GluedPairReport>& pairs,
+                             base::MemoryBudget& budget)
+{
+    base::BudgetedBuffer<double> nearest(budget, surfaceOf.size(), "glue: spacing of the secondary points");
+    std::fill_n(nearest.data(), nearest.size(), std::numeric_limits<double>::infinity());
+    for (const input::ElementBatch& batch : snapshot.elementBatches())
+    {
+        if (!batch.hasNodeRows())
+            continue;
+        const input::ConnectivityView rows = batch.nodeRows();
+        for (std::int64_t row = 0; row < rows.size(); ++row)
+        {
+            const std::span<const std::int32_t> nodes = rows[row];
+            for (std::size_t a = 0; a < nodes.size(); ++a)
+            {
+                const auto first = static_cast<std::size_t>(nodes[a]);
+                if (nodes[a] < 0 || first >= surfaceOf.size() || surfaceOf[first] == 0)
+                    continue;
+                for (std::size_t b = a + 1; b < nodes.size(); ++b)
+                {
+                    const auto second = static_cast<std::size_t>(nodes[b]);
+                    if (nodes[b] < 0 || second >= surfaceOf.size() || surfaceOf[second] != surfaceOf[first])
+                        continue;
+                    const double distance =
+                        base::norm(dofMap.positionInBasic(nodes[a]) - dofMap.positionInBasic(nodes[b]));
+                    if (!(distance > 0.0))
+                        continue; // the two points of a spring at one place
+                    nearest[first] = std::min(nearest[first], distance);
+                    nearest[second] = std::min(nearest[second], distance);
+                }
+            }
+        }
+    }
+    std::vector<std::int64_t> counts(pairs.size(), 0); // bounded by the pairs of one contact table
+    for (std::size_t g = 0; g < surfaceOf.size(); ++g)
+        if (std::isfinite(nearest[g]))
+        {
+            const auto p = static_cast<std::size_t>(surfaceOf[g] - 1);
+            pairs[p].secondarySpacing += nearest[g];
+            ++counts[p];
+        }
+    for (std::size_t p = 0; p < pairs.size(); ++p)
+        if (counts[p] > 0)
+            pairs[p].secondarySpacing /= static_cast<double>(counts[p]);
+}
+
 // The diagnostics of one pair once its points are processed. The glue fields are named by their keywords (`names`);
 // the fields of a contact table stand for those of every card that sets them.
 void reportPair(const GluedPairReport& report, const PairTally& tally, base::EntityId subcase,
@@ -487,6 +558,17 @@ void reportPair(const GluedPairReport& report, const PairTally& tally, base::Ent
                                "), on faces that have no rotation (solids); O_o_Solver never moves a grid point, so "
                                "the gap is kept: a rigid rotation of the bodies strains the glue by the rotation "
                                "times the gap"})));
+    if (report.primarySpacing > 0.0 &&
+        report.secondarySpacing > GlueConstraints::COARSE_SECONDARY_RATIO * report.primarySpacing)
+        sink.report(pairDiagnostic(
+            base::Severity::Warning, "glue-coarse-secondary", pair,
+            base::concatenate({pairName(pair), ": the grid points of the secondary surface are ",
+                               base::formatReal(report.secondarySpacing), " apart, ",
+                               base::formatReal(report.secondarySpacing / report.primarySpacing),
+                               " times those of the primary surface (", base::formatReal(report.primarySpacing),
+                               "): the glue holds the primary surface at the secondary points only and gives way "
+                               "between them (two plates glued face to face lose up to 12 % of their first frequency "
+                               "at a ratio of 2, 20 % at 3); make the body of the finer mesh the secondary one"})));
     if (report.tiedPointCount > 0 && report.tiedPointCount <= 2 && report.rotationTiedPointCount == 0)
         sink.report(pairDiagnostic(
             base::Severity::Warning, "glued-pair-hinge", pair,
@@ -853,6 +935,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         const std::span<const GlueFace> pairFaces(faces.data() + faceBegin[p], faceBegin[p + 1] - faceBegin[p]);
         report.primaryFaceCount = static_cast<std::int64_t>(pairFaces.size());
         report.typicalElementSize = typicalElementSize(pairFaces);
+        report.primarySpacing = faceSpacing(pairFaces);
         report.inPlaneTolerance = DEFAULT_TOLERANCE_FRACTION * report.typicalElementSize;
         report.positionTolerance = report.pair.errorTolerance && *report.pair.errorTolerance > 0.0
                                        ? *report.pair.errorTolerance
@@ -1083,6 +1166,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             ++m_pairs[static_cast<std::size_t>(record.pairIndex)].faceCornerCount;
         }
     }
+    measureSecondarySpacing(snapshot, dofMap, surfaceOf.span(), m_pairs, budget);
     for (std::size_t p = 0; p < m_pairs.size(); ++p)
         reportPair(m_pairs[p], tallies[p], subcase, sink);
 

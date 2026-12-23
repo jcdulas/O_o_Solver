@@ -267,6 +267,42 @@ test("two sheets laid on one another are glued with the default tolerance", () =
   within(deflection(""), deflection("0.061"), 1e-9, "default tolerance against one above the distance of the middles");
 });
 
+// The glue holds the primary surface at the secondary grid points only: a secondary mesh much coarser than the primary
+// one gives way between them. Two plates of 2 × 1, 6 × 3 cells glued face to face, one way and the other.
+test("a glued pair whose secondary mesh is much coarser than the primary one is warned", () => {
+  const plate = (offset, element, property, z, nx, ny) => {
+    const node = (i, j) => offset + 1 + i + (nx + 1) * j;
+    const records = [];
+    for (let j = 0; j <= ny; ++j)
+      for (let i = 0; i <= nx; ++i) records.push(`Node;${node(i, j)};;${real(2 * i / nx)};${real(j / ny)};${real(z)}`);
+    const ids = [];
+    for (let j = 0; j < ny; ++j)
+      for (let i = 0; i < nx; ++i) {
+        ids.push(element + ids.length);
+        const corners = [node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)];
+        records.push(`ShellQuad4;${ids.at(-1)};${property};${corners.join(";")}`);
+      }
+    return { records, ids, edge: Array.from({ length: ny + 1 }, (_, j) => node(0, j)), tip: node(nx, 0) };
+  };
+  const said = (primary, secondary) => {
+    const lower = plate(0, 1, 1, 0, ...primary);
+    const upper = plate(1000, 1001, 1, 0.1, ...secondary);
+    const result = run("statics", [...lower.records, ...upper.records, "IsoMat;1;70000.;;0.3", "ShellProp;1;1;0.1;1;;1",
+      `ContactElemSurface;11;${lower.ids.join(";")}`, `ContactElemSurface;12;${upper.ids.join(";")}`,
+      "ContactBody;1;ThreeDimensional;Deformable;11", "ContactBody;2;ThreeDimensional;Deformable;12",
+      "ContactTable;5;;;1;;;Secondary;2;0.12;;;;1;Primary;1",
+      `SinglePointConstrList;1;123456;${lower.edge.join(";")}`, `PointForceLoad;2;${lower.tip};;1.;0.;0.;1.`],
+    ["SinglePointConstrSelection;1", "ContactSelection;5", "SubcaseStart;1", "StaticLoadSelection;2"]);
+    assert.ok(result.diagnostics.some((d) => d.code === "glued-pair"), "the pair is glued");
+    return result.diagnostics.filter((d) => d.code === "glue-coarse-secondary");
+  };
+  const [warning] = said([6, 3], [2, 1]);
+  assert.equal(warning?.severity, "warning");
+  assert.match(warning.text, /3 times those of the primary surface/);
+  assert.equal(said([2, 1], [6, 3]).length, 0, "the finer surface secondary");
+  assert.equal(said([6, 3], [4, 2]).length, 0, "a ratio of 1.5");
+});
+
 // Tsai-Wu: an interaction term F12 above √(F11 F22) opens the envelope. Along a stress the criterion never reaches, the
 // strength ratio is that of no failure (1e20), not 1/b, and the model is warned of the term.
 test("the strength ratio of a stress an open Tsai-Wu envelope never reaches is that of no failure", () => {
