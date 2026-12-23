@@ -1682,7 +1682,9 @@ test("a Fastener from a bent strip of ShellQuad4 in MixedHybridFormulation reads
     BENT_STRIP_ROTATION);
 });
 
-const GLUE_RECORDS = ["ContactBody;1;ThreeDimensional;Deformable;1", "ContactBody;2;ThreeDimensional;Deformable;2",
+// The point tie, which is not the default of the formulation: the interface layer has cases of its own (glue-layer).
+const GLUE_RECORDS = ["Parameter;GlueMethod;PointTie", "ContactBody;1;ThreeDimensional;Deformable;1",
+  "ContactBody;2;ThreeDimensional;Deformable;2",
   "ContactTable;1;;;;;;Secondary;2;;;;;1;;;;;;;;;;;;;;;;;;;;;;;;;Primary;1;1"];
 const withContact = (text) => text.replace("[case]\n", "[case]\nContactSelection;1\n");
 

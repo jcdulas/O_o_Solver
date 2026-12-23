@@ -737,6 +737,53 @@ with tempfile.TemporaryDirectory() as temporary:
         np.testing.assert_allclose(gradients[response][0], terms / terms.sum() * (-tips / np.asarray(areas)), rtol=1e-8)
     del point
 
+# Two bodies glued by an elastic layer between them (the model parameter GlueMethod), which reads the surfaces of the
+# bodies: a cube of two cells per side pulled by the top of another one of one cell. The bar of both, u = F L / (E A).
+def glued_cubes(*extra):
+    deck = oo_model.create_model()
+    deck.set_solution("Statics")
+    deck.set_case_control([{"name": "SinglePointConstrSelection", "fields": ["1"]},
+                           {"name": "StaticLoadSelection", "fields": ["2"]},
+                           {"name": "ContactSelection", "fields": ["5"]},
+                           {"name": "DisplacementOutput", "fields": ["All"]}])
+    deck.add_card("IsoMat", [1, 1000.0, None, 0.0, 1.0])
+    deck.add_card("SolidProp", [1, 1])
+    for body, (first, cells) in enumerate(((0, 2), (100, 1)), start=1):
+        side, step = cells + 1, 1.0 / cells
+        for n in range(side**3):
+            i, j, k = n % side, n // side % side, n // side**2
+            deck.add_card("Node", [first + 1 + n, None, i * step, j * step, body - 1 + k * step])
+        for n in range(cells**3):
+            i, j, k = n % cells, n // cells % cells, n // cells**2
+            low = first + 1 + i + side * (j + side * k)
+            face = [low, low + 1, low + side + 1, low + side]
+            deck.add_card("SolidHexa", [first + 1 + n, 1, *face, *(g + side**2 for g in face)])
+        deck.add_card("ContactElemSurface", [10 + body, *range(first + 1, first + 1 + cells**3)])
+        deck.add_card("ContactBody", [body, "ThreeDimensional", "Deformable", 10 + body])
+    deck.add_card("ContactTable", [5, None, None, 1, None, None, "Secondary", 2, 0.01, None, None, None, 1,
+                                   "Primary", 1])
+    deck.add_card("SinglePointConstrList", [1, 123, *range(1, 10)])
+    for grid in range(105, 109):
+        deck.add_card("PointForceLoad", [2, grid, 0, 2.5, 0.0, 0.0, 1.0])
+    for name, fields in extra:
+        deck.add_card(name, fields)
+    deck.apply_defaults()
+    return deck
+
+
+layered = glued_cubes(("Parameter", ["GlueMethod", "InterfaceLayer"]))
+run = oo_solver.model_from_reader(layered).run("statics")
+assert any(d["code"] == "glued-pair" and "interface layer" in d["message"] for d in run["diagnostics"])
+table = run["nodal_tables"][0]
+tops = np.isin(table["ids"], range(105, 109))
+# the layer adds its compliance, GLUE_LAYER_SOLID_SHARE of a cell on each side
+np.testing.assert_allclose(np.asarray(table["values"])[tops, 2], 0.01 * (2.0 + 0.05 * (1.0 + 0.5)), rtol=1e-9)
+layered.add_card("DesignVar", [1, "E", 1.0, 0.5, 2.0])
+layered.add_card("DesignMatRelationLinear", [1, "IsoMat", 1, "youngsModulus", None, None, None, 1, 1000.0])
+layered.add_card("DesignRespStructural", [10, "TOP", "Displacement", None, None, 3, None, 105])
+with np.testing.assert_raises_regex(RuntimeError, "interface layer"):
+    oo_solver.prepare_optimization(layered).evaluate([1.0]).gradients()
+
 # The offset of a curved shell, and the parameter of the model that says where its mass is. A quarter of a cylinder of
 # radius 100 offset by -2 along the normals given has the frequencies of that of radius 98 when its mass is there too.
 def quarter(radius, offset=0.0, definition=None):

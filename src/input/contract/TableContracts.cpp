@@ -510,6 +510,13 @@ TableContract contractOf(TableRole role)
         // "ContactPair 3": the `table` text of contactNodePairs), null for a table with no pair left.
         return tableOf(role, {required("tableId", INT32), ColumnContract{"tableCard", TEXTS, false, {UTF8}},
                               ColumnContract{"pairCard", UTF8, false, {TEXTS}}});
+    case TableRole::ContactFaces:
+        // O_o_Model contactFacesTable: one row per face of the surface of each contact body a pair names; face as the
+        // primaryFace of contactNodePairs, a solid face turning its normal outward; halfThickness and offset (from the
+        // grid points to the middle surface, along the normal of the face) those of a shell, 0 for a solid.
+        return tableOf(role,
+                       {required("body", INT32), required("elementId", INT32), required("face", INT32_LIST),
+                        required("isShell", BOOL), required("halfThickness", FLOAT64), required("offset", FLOAT64)});
     case TableRole::Spiders:
         // O_o_Model spiders(contact="merge") (contract 34): one row per RigidBodyStar and RigidInterpolation, by
         // elementId; componentId the component of its legs (null when they are on several components or one on none);

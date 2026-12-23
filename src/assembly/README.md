@@ -49,7 +49,7 @@ folders in that order, which is the order in which the pieces depend on one anot
   line of glued points then carries a moment); on the face of a solid they are warned. Grid points are never moved
   (CalculiX's ADJUST=NO; its default, moving them onto the face, is not done: the snapshot geometry is immutable),
   a gap kept on the face of a solid is warned. Exact elimination only (no penalty); the weights are those
-  at the tied point within the face (`constraints/FaceShapeFunctions`: linear or quadratic, quadrilateral or
+  at the tied point within the face (`input/tables/FaceShapeFunctions`: linear or quadratic, quadrilateral or
   triangular faces, absent mid-side points; `clampToFace`). `constraints/GluedContactPairs` selects the pairs of the
   subcase's BCONTACT, refuses touching contact (IGLUE 0) and a model without the columns the glue reads
   (ContractError). A component an SinglePointConstr holds or another relation makes dependent keeps it (never a glue through an
@@ -62,7 +62,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   their unknowns is a function of the motion of the points of the edge or face (FormulationModel::boundaryTraces), made
   that function of the motion of the face under it (with IGLUE 3 and 4 the rotation of an edge of shells about
   itself too); these rows (`boundaryRow`) are relations of the formulation, which FormulationConstraints takes.
-  Handed to RigidElimination after the MPCs.
+  Handed to RigidElimination after the MPCs. With the model parameter GlueMethod = InterfaceLayer (the default in
+  MixedHybridFormulation) there is no such row: the elements of the layer (`elements/glue`) hold the pairs, and this
+  class reports them alone.
 - `constraints/FormulationConstraints`: what an element formulation with unknowns outside the grid points adds to a
   constraint set (the mixed hybrid formulation, docs/mixed-hybrid-formulation-spec.md sections 5.4 to 5.6): its ties,
   the edges and faces that follow the grid components a relation of the model makes dependent (as they follow a

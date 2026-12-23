@@ -208,6 +208,9 @@ def model_from_reader(deck, *, formulation=None, formulation_geometry=None, cond
         builder.table("contactNodePairs", deck.query("contactNodePairs", rule="components"))
         builder.table("contactPairsTable", deck.query("contactPairsTable", rule="components"))
         builder.table("contactTablesTable", deck.query("contactTablesTable"))
+        # the whole surfaces of the bodies, for the glue by an interface layer (GlueMethod) alone
+        if builder.needs_contact_faces():
+            builder.table("contactFacesTable", deck.query("contactFacesTable"))
     if any(counts.get(c) for c in ("AeroLiftingPanel", "AeroBody", "AeroMachBoxPanel", "AeroStripPanel", "AeroPistonPanel")):
         for name in ("aeroReferenceTable", "aeroPanelsTable", "aeroBoxesTable", "controlSurfacesTable",
                      "aeroTrimCasesTable", "splinesTable", "splineNodes"):

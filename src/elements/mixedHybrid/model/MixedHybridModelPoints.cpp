@@ -1,5 +1,6 @@
 #include "oos/elements/mixedHybrid/geometry/ReferenceShapes.hpp"
 #include "oos/elements/mixedHybrid/model/MixedHybridModel.hpp"
+#include "oos/elements/mixedHybrid/solid/FaceClosestPoint.hpp"
 #include "oos/elements/mixedHybrid/solid/VolumeShape.hpp"
 
 #include <algorithm>
@@ -73,6 +74,62 @@ std::optional<ReferencePoint> shellReferencePoint(const MixedShell& shell, std::
     return ReferencePoint{point[0] / total, point[1] / total};
 }
 
+// The coordinates (faceWeights) of the point of a face of `corners` corners given by the shape functions `shapeValues`
+// of its card (`gridRows`, −1 for an absent mid-side point): Σ N_j c_j / Σ N_j, c_j the corner of a corner grid point,
+// the middle of its side of a mid-side one.
+std::optional<std::array<double, 2>> faceCoordinates(std::size_t corners, std::span<const std::int32_t> gridRows,
+                                                     std::span<const double> shapeValues)
+{
+    constexpr std::array<std::array<double, 2>, 4> QUADRILATERAL{{{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}}};
+    constexpr std::array<std::array<double, 2>, 3> TRIANGLE{{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}}};
+    const auto cornerOf = [&](std::size_t k) { return corners == 3 ? TRIANGLE[k % 3] : QUADRILATERAL[k % 4]; };
+    std::array<double, 2> c{};
+    double total = 0.0;
+    for (std::size_t j = 0; j < gridRows.size(); ++j)
+    {
+        if (gridRows[j] < 0)
+            continue;
+        const std::array<double, 2> first = cornerOf(j < corners ? j : j - corners);
+        const std::array<double, 2> last = j < corners ? first : cornerOf(j - corners + 1);
+        for (std::size_t a = 0; a < 2; ++a)
+            c[a] += shapeValues[j] * 0.5 * (first[a] + last[a]);
+        total += shapeValues[j];
+    }
+    if (!(total > 0.0))
+        return std::nullopt;
+    return std::array<double, 2>{c[0] / total, c[1] / total};
+}
+
+// How far beyond a face its own fields are read, in the coordinates of the face. A point that the facets of the cards
+// give to one element may lie across a curved line of its mesh, in the next element: the functions of the first,
+// carried on by that sagitta, still give a rigid motion and a uniform strain exactly, where the closest point of its
+// edge would move the point.
+constexpr double FACE_OVERRUN = 0.25;
+
+// The unit normal of a face of a solid at coordinates of the face.
+base::Vec3 faceNormal(const VolumeGeometry& geometry, std::span<const std::size_t> corners,
+                      const std::array<double, 2>& c)
+{
+    constexpr double STEP = 1.0e-6; // of the coordinates: the tangents by central differences
+    const auto pointAt = [&](double first, double second)
+    {
+        const SolidPoint x = geometry.at(facePoint(geometry.shape, corners, std::array<double, 2>{first, second}));
+        return base::Vec3{x[0], x[1], x[2]};
+    };
+    const base::Vec3 along = pointAt(c[0] + STEP, c[1]) - pointAt(c[0] - STEP, c[1]);
+    const base::Vec3 across = pointAt(c[0], c[1] + STEP) - pointAt(c[0], c[1] - STEP);
+    return base::normalized(base::cross(along, across));
+}
+
+// The coordinates of a face kept within FACE_OVERRUN of it.
+std::array<double, 2> nearFace(std::size_t corners, std::array<double, 2> c)
+{
+    c = {std::clamp(c[0], -FACE_OVERRUN, 1.0 + FACE_OVERRUN), std::clamp(c[1], -FACE_OVERRUN, 1.0 + FACE_OVERRUN)};
+    if (const double beyond = c[0] + c[1] - (1.0 + FACE_OVERRUN); corners == 3 && beyond > 0.0)
+        c = {c[0] - 0.5 * beyond, c[1] - 0.5 * beyond};
+    return c;
+}
+
 } // namespace
 
 std::optional<FormulationModel::PointMotion> MixedHybridModel::shellPointMotion(
@@ -123,7 +180,8 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::shellPointMotion(
 }
 
 std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
-    std::span<const std::int32_t> faceGridRows, std::span<const double> shapeValues) const
+    std::span<const std::int32_t> faceGridRows, std::span<const double> shapeValues, const base::Vec3& point,
+    FaceRotation rotation) const
 {
     const std::size_t count = faceGridRows.size();
     if ((count != 3 && count != 4 && count != 6 && count != 8) || shapeValues.size() != count)
@@ -147,38 +205,34 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
     }
     else if (const MixedSolid* solid = solidOf(face->card, face->batchRow))
     {
-        // The point of the reference shape: Σ N_j r_j / Σ N_j over the vertices of the corners and the middles of the
-        // edges of the mid-side points.
-        const VolumeShape shape = m_solidPart->shapeOf(solid->partIndex);
-        const std::span<const SolidPoint> vertices = shapeVertices(shape);
-        const std::span<const ShapeEdge> edges = shapeEdges(shape);
-        SolidPoint r{};
-        double total = 0.0;
-        for (std::size_t j = 0; j < count; ++j)
+        // The corners of the face among those of the solid, in the order of the face.
+        std::array<std::size_t, 4> vertices{};
+        for (std::size_t k = 0; k < corners; ++k)
         {
-            if (faceGridRows[j] < 0)
-                continue;
-            std::optional<SolidPoint> at;
-            const std::int32_t grid = gridIndexOfRow(faceGridRows[j]);
-            for (std::size_t k = 0; k < solid->part.corners.size() && !at; ++k)
-                if (grid >= 0 && solid->part.corners[k] == static_cast<std::size_t>(grid))
-                    at = vertices[k];
-            for (std::size_t e = 0; e < solid->midRows.size() && e < edges.size() && !at; ++e)
-                if (solid->midRows[e] == faceGridRows[j])
-                    at = scl3(add3(vertices[edges[e][0]], vertices[edges[e][1]]), 0.5);
-            if (!at)
+            const auto grid = static_cast<std::size_t>(gridIndexOfRow(faceGridRows[k])); // one of the solid's (faceOf)
+            const auto found = std::find(solid->part.corners.begin(), solid->part.corners.end(), grid);
+            if (found == solid->part.corners.end())
                 return std::nullopt;
-            r = add3(r, scl3(*at, shapeValues[j]));
-            total += shapeValues[j];
+            vertices[k] = static_cast<std::size_t>(found - solid->part.corners.begin());
         }
-        if (!(total > 0.0))
+        const std::span<const std::size_t> onSolid{vertices.data(), corners};
+        std::optional<std::array<double, 2>> c = faceCoordinates(corners, faceGridRows, shapeValues);
+        if (!c)
             return std::nullopt;
-        r = scl3(r, 1.0 / total);
         std::variant<SolidPart::SharedKernel, std::string> kernel =
             m_solidPart->kernelOf(solid->partIndex, EntityLayout::Kind::Static, SolidPart::SolidKernelRequest{});
         if (!std::holds_alternative<SolidPart::SharedKernel>(kernel))
             return std::nullopt; // a refused solid: its family reports it
-        const std::vector<double> functions = std::get<SolidPart::SharedKernel>(kernel)->functionsAt(r);
+        const VolumeGeometry& geometry = std::get<SolidPart::SharedKernel>(kernel)->geometry();
+        // On a face with a curve the coordinates of the card are not those of the element (its lines bend between the
+        // grid points): the point of its own surface closest to `point`, or the coordinates of the card when there is
+        // none near the face.
+        if (geometry.curved())
+            if (const std::optional<ClosestFacePoint> closest =
+                    closestFacePoint(geometry, onSolid, {point[0], point[1], point[2]}, *c, 0.0))
+                c = nearFace(corners, closest->coordinates);
+        const SolidPoint at = facePoint(geometry.shape, onSolid, *c);
+        const std::vector<double> functions = geometry.functions(at);
         const std::vector<SolidLocalUnknown> local =
             m_solidPart->localUnknowns(solid->partIndex, EntityLayout::Kind::Static);
         // u_c = Σ_j N_j q_{3j+c} (the interior fields of a modal analysis vanish on the faces)
@@ -189,6 +243,25 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
                 if (functions[j] != 0.0)
                     terms.push_back({local[3 * j + c], functions[j]});
             appendSolidTerms(terms, 1.0, motion.rows[c]);
+        }
+        if (rotation == FaceRotation::OfSurface)
+        {
+            const std::vector<SolidPoint> gradients = std::get<SolidPart::SharedKernel>(kernel)->gradients(at);
+            const base::Vec3 n = faceNormal(geometry, onSolid, *c);
+            for (std::size_t r = 0; r < 3; ++r)
+            {
+                std::vector<SolidTerm> terms;
+                for (std::size_t j = 0; j < gradients.size() && 3 * j + 2 < local.size(); ++j)
+                {
+                    const base::Vec3 turn = base::cross(n, {gradients[j][0], gradients[j][1], gradients[j][2]});
+                    for (std::size_t axis = 0; axis < 3; ++axis)
+                        if (const double value = 0.5 * n[r] * turn[axis] - turn[r] * n[axis]; value != 0.0)
+                            terms.push_back({local[3 * j + axis], value});
+                }
+                appendSolidTerms(terms, 1.0, motion.rows[3 + r]);
+            }
+            const SolidPoint x = geometry.at(at);
+            motion.point = base::Vec3{x[0], x[1], x[2]};
         }
     }
     else

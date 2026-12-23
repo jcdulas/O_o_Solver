@@ -6,7 +6,7 @@ Element formulations: one folder per element type, with the same files in each.
 
 It may use `base`, `linalg`, `input`.
 
-Folders: `core/`, `springs/`, `masses/`, `rods/`, `bars_beams/`, `fasteners/`, `shells/`, `solids/`, `planes/`.
+Folders: `core/`, `springs/`, `masses/`, `rods/`, `bars_beams/`, `fasteners/`, `glue/`, `shells/`, `solids/`, `planes/`.
 
 The strain energy of an element (ESE) and its grid point forces come from its stiffness matrix, for every family
 with the Stiffness facet (`output/arrays/StiffnessRecovery`): no family writes them itself.
@@ -37,8 +37,8 @@ For each batch the caller (the assemblers of `assembly`):
    strains of the subcase (`ElementTemperatures`: the grid point and element temperatures of the load set and of the
    initial set, and the element deformations of its AxialDeformationLoad, the free strain D/L the rods, bars and beams add to their
    α ΔT; without TEMPERATURE(LOAD) no family takes a thermal strain);
-   the families without thermal expansion (springs, bushes, fasteners, masses, shear panels: `isThermallyInert`) take
-   none, a family with expansion that does not override the facet is refused; the recovery reads the same temperatures
+   the families without thermal expansion (springs, bushes, fasteners, glue layers, masses, shear panels:
+   `isThermallyInert`) take none, a family with expansion that does not override the facet is refused; the recovery reads the same temperatures
    from `NodalDisplacements::temperatures` and subtracts the thermal strains;
 7. for the laminated shells, `recoverLayers` (`LayerOutput`: the ply stresses, strains and failure indices) in the
    tables of `layerResultElementType()` ("ShellQuad4Composite");
@@ -335,7 +335,7 @@ buckling problem is (K + λ K_d) φ = 0.
 | `SolidHexa`, `SolidPenta`, `SolidTetra`, `SolidPyramid` | the initial-stress stiffness ∫ ∇Nᵀ·σ·∇N dV, σ the stress at each point of the mass rule: that of the recovery at the corners interpolated between them (the 8-node hexahedron with its incompatible modes, the reduced 20-node one), or that of the displacements at the point | `solids/SolidIsoparametric` (`buildInitialStressStiffness`), `SolidElementKernel`, `<card>Differential.cpp` |
 | the pressures of the preload on shells and solids | the load stiffness −∂f/∂u of a pressure that stays normal to its surface, its symmetric part: 3·EI/R³ for a ring | `core/FollowerPressure`, `ElementFamily::pressureSurfaceOf`, `computeFollowerStiffness` |
 | the centrifugal forces of the preload on every element with a mass | −½ (M·A + Aᵀ·M), A the gradient of the acceleration field on the displacements: −ω²·M across the axis of a rotation | `core/CentrifugalStiffness`, `ElementFamily::computeCentrifugalStiffness` |
-| `CELASi`, `Bushing`, `Bushing1D`, `Gap2`, `Fastener`, `Weld`, masses | none (`isDifferentiallyInert`: scalar or local springs whose force does not turn; no stiffness) | `core/ElementFamily` |
+| `CELASi`, `Bushing`, `Bushing1D`, `Gap2`, `Fastener`, `Weld`, `GlueLayer`, masses | none (`isDifferentiallyInert`: scalar or local springs whose force does not turn; no stiffness) | `core/ElementFamily` |
 
 A family with stiffness and without the facet is refused by the default `checkDifferentialStiffness`
 (`unsupported-card`). The shells leave out the terms of their bending moments and of their transverse shear forces: a

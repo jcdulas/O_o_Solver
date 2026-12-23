@@ -17,6 +17,7 @@
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/sparse/OriginalMatrix.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
+#include "oos/solutions/common/GlueLayerScope.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,9 @@ namespace oos::design
 
 namespace
 {
+
+// What an interface layer of a glued contact refuses here (solutions::refuseGlueLayerOn).
+constexpr std::string_view SENSITIVITY_PATH = "design sensitivities";
 
 // The error of the problems of the model the system meets (the analysis of the same design point met them first).
 void stopOnErrors(const base::DiagnosticSink& sink)
@@ -228,6 +232,7 @@ SensitivitySystem::SensitivitySystem(std::shared_ptr<const solutions::Factorised
 {
     if (!m_kept)
         throw std::invalid_argument("SensitivitySystem: expected a kept constraint set, found none");
+    solutions::refuseGlueLayerOn(m_kept->index().snapshot(), SENSITIVITY_PATH);
     base::DiagnosticSink sink;
     refuseUnsupported(m_subcases, paramsOf(m_kept->index().snapshot()), sink, ReliefSource::Kept, m_kept->relief());
     for (const solutions::StaticSubcase& subcase : m_subcases)
@@ -250,6 +255,7 @@ SensitivitySystem::SensitivitySystem(const assembly::ElementSet& elementSet, con
     : m_dofMap(&dofMap), m_budget(&budget), m_subcases(std::move(subcases))
 {
     const input::ModelSnapshot& snapshot = elementSet.index().snapshot();
+    solutions::refuseGlueLayerOn(snapshot, SENSITIVITY_PATH);
     const input::ParamTable* params = paramsOf(snapshot);
     base::DiagnosticSink sink;
     refuseUnsupported(m_subcases, params, sink, ReliefSource::OwnFactor, nullptr);

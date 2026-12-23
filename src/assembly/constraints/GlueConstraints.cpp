@@ -1,6 +1,5 @@
 #include "oos/assembly/constraints/GlueConstraints.hpp"
 
-#include "oos/assembly/constraints/FaceShapeFunctions.hpp"
 #include "oos/assembly/constraints/GlueSearch.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/math/Mat3.hpp"
@@ -226,7 +225,7 @@ std::variant<GlueFace, std::string> glueFaceOf(const FaceKey& key, const DofMap&
         return base::concatenate(
             {"expected a face of 3, 4, 6 or 8 grid points, found ", std::to_string(key.pointCount)});
     const std::span<const std::int32_t> grids(key.gridIds.data(), static_cast<std::size_t>(key.pointCount));
-    if (const auto shape = faceShapeFunctions(grids, 0.0, 0.0); std::holds_alternative<std::string>(shape))
+    if (const auto shape = input::faceShapeFunctions(grids, 0.0, 0.0); std::holds_alternative<std::string>(shape))
         return std::get<std::string>(shape);
     GlueFace face;
     face.pointCount = key.pointCount;
@@ -363,7 +362,7 @@ double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tol
 // tangents are parallel there (no normal).
 bool readShellFace(GlueRecord& record, const GlueFace& face, FaceCoordinates at, base::Vec3 secondaryPoint)
 {
-    const FaceShapeDerivatives d = faceShapeDerivatives(face.grids(), at.xi, at.eta);
+    const input::FaceShapeDerivatives d = input::faceShapeDerivatives(face.grids(), at.xi, at.eta);
     base::Vec3 alongXi;
     base::Vec3 alongEta;
     for (std::size_t k = 0; k < static_cast<std::size_t>(face.pointCount); ++k)
@@ -562,13 +561,15 @@ void reportPair(const GluedPairReport& report, const PairTally& tally, base::Ent
         report.secondarySpacing > GlueConstraints::COARSE_SECONDARY_RATIO * report.primarySpacing)
         sink.report(pairDiagnostic(
             base::Severity::Warning, "glue-coarse-secondary", pair,
-            base::concatenate({pairName(pair), ": the grid points of the secondary surface are ",
-                               base::formatReal(report.secondarySpacing), " apart, ",
-                               base::formatReal(report.secondarySpacing / report.primarySpacing),
-                               " times those of the primary surface (", base::formatReal(report.primarySpacing),
-                               "): the glue holds the primary surface at the secondary points only and gives way "
-                               "between them (two plates glued face to face lose up to 12 % of their first frequency "
-                               "at a ratio of 2, 20 % at 3); make the body of the finer mesh the secondary one"})));
+            base::concatenate(
+                {pairName(pair), ": the grid points of the secondary surface are ",
+                 base::formatReal(report.secondarySpacing), " apart, ",
+                 base::formatReal(report.secondarySpacing / report.primarySpacing),
+                 " times those of the primary surface (", base::formatReal(report.primarySpacing),
+                 "): the glue holds the primary surface at the secondary points only and gives way "
+                 "between them (two plates glued face to face lose up to 17 % of their first frequency "
+                 "at a ratio of 2, 26 % at 3, a stack of three plates more); make the body of the finer "
+                 "mesh the secondary one, or glue by an interface layer (GlueMethod = InterfaceLayer)"})));
     if (report.tiedPointCount > 0 && report.tiedPointCount <= 2 && report.rotationTiedPointCount == 0)
         sink.report(pairDiagnostic(
             base::Severity::Warning, "glued-pair-hinge", pair,
@@ -697,7 +698,8 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
             for (std::size_t k = 0; k < count; ++k)
                 faceRows[k] = face.gridIds[k] == 0 ? -1 : *dofMap.points().findGrid(face.gridIds[k]);
             std::optional<elements::FormulationModel::PointMotion> motion =
-                context.formulation->facePointMotion({faceRows.data(), count}, {projection.shape.values.data(), count});
+                context.formulation->facePointMotion({faceRows.data(), count}, {projection.shape.values.data(), count},
+                                                     point, elements::FormulationModel::FaceRotation::OfShellsOnly);
             if (!motion)
                 break;
             hasRotation = hasRotation && motion->point.has_value();
@@ -767,6 +769,60 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
     }
 }
 
+// What the interface layer of a model holds, pair by pair, and what it cannot: it is a part of the stiffness, one for
+// every subcase, so each subcase must select the contact it was made for.
+void reportLayer(const input::GlueLayerTable& layer, const std::vector<GluedPairReport>& pairs,
+                 std::optional<base::EntityId> contactId, base::EntityId subcase, base::DiagnosticSink& sink)
+{
+    if (layer.pairs().empty() && pairs.empty())
+        return; // nothing is glued, whatever contact each subcase selects
+    if (layer.contactId() && contactId != layer.contactId())
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.severity = base::Severity::Error;
+        diagnostic.code = "glue-layer-one-contact";
+        diagnostic.card = "ContactSelection";
+        diagnostic.id = *layer.contactId();
+        diagnostic.message = base::concatenate(
+            {"the interface layer of the glued contact (", input::GLUE_METHOD_PARAMETER, " = ",
+             input::GLUE_METHOD_INTERFACE_LAYER,
+             ") belongs to the structure, the same in every subcase: expected subcase ",
+             std::to_string(subcase), " to select ContactSelection = ", std::to_string(*layer.contactId()),
+             " as the first subcase with a contact does, found ",
+             contactId ? std::to_string(*contactId) : std::string("none"),
+             "; select one contact for the whole model, or give the model parameter ", input::GLUE_METHOD_PARAMETER,
+             " = ", input::GLUE_METHOD_POINT_TIE});
+        sink.report(std::move(diagnostic));
+        return;
+    }
+    for (const GluedPairReport& report : pairs)
+        for (const input::GlueLayerPair& pair : layer.pairs())
+        {
+            if (pair.pairRow != report.pair.pairRow)
+                continue;
+            if (pair.contactCount == 0)
+            {
+                sink.report(pairDiagnostic(
+                    base::Severity::Warning, "glued-pair-ties-nothing", report.pair,
+                    base::concatenate({pairName(report.pair), " in subcase ", std::to_string(subcase),
+                                       ": no face nor free edge of one body lies within the position tolerance ",
+                                       base::formatReal(pair.tolerances.position),
+                                       " of a face of the other; nothing is glued: check the bodies, or give the "
+                                       "pair a larger ContactDistanceTolerance"})));
+                continue;
+            }
+            sink.report(pairDiagnostic(
+                base::Severity::Information, "glued-pair", report.pair,
+                base::concatenate(
+                    {pairName(report.pair), " in subcase ", std::to_string(subcase),
+                     ", held by an interface layer, position tolerance ", base::formatReal(pair.tolerances.position),
+                     ": ", std::to_string(pair.contactCount), " pairs of faces that meet, over an area of ",
+                     base::formatReal(pair.faceArea), " between faces and ", base::formatReal(pair.edgeArea),
+                     " under edges of shells; mean side of the faces ", base::formatReal(pair.cellSizes[0]),
+                     " (secondary) and ", base::formatReal(pair.cellSizes[1]), " (primary)"})));
+        }
+}
+
 } // namespace
 
 GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::optional<base::EntityId> contactId,
@@ -778,6 +834,13 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         GluedPairReport report;
         report.pair = std::move(pair);
         m_pairs.push_back(std::move(report));
+    }
+    if (const input::GlueLayerTable* layer = snapshot.glueLayer())
+    {
+        // The interface layer holds the pairs by its elements: nothing is tied here.
+        reportLayer(*layer, m_pairs, contactId, subcase, sink);
+        m_pairs.clear();
+        return;
     }
     if (m_pairs.empty())
         return;
@@ -1000,7 +1063,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                  {
                      const auto count = static_cast<std::size_t>(candidate.facePointCount);
                      const auto motion = context.formulation->facePointMotion(
-                         {candidate.faceRows.data(), count}, {candidate.shapeValues.data(), count});
+                         {candidate.faceRows.data(), count}, {candidate.shapeValues.data(), count}, position,
+                         elements::FormulationModel::FaceRotation::OfShellsOnly);
                      return motion && motion->point.has_value();
                  }());
             const double gap = base::norm(position - face.pointAt(projection.coordinates));
@@ -1181,8 +1245,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         if (context.formulation == nullptr)
             return std::nullopt;
         const auto count = static_cast<std::size_t>(record.facePointCount);
-        return context.formulation->facePointMotion({record.faceRows.data(), count},
-                                                    {record.shapeValues.data(), count});
+        return context.formulation->facePointMotion({record.faceRows.data(), count}, {record.shapeValues.data(), count},
+                                                    dofMap.positionInBasic(record.pointRow),
+                                                    elements::FormulationModel::FaceRotation::OfShellsOnly);
     };
     const auto forEachTerm = [&](const GlueRecord& record,
                                  const std::optional<elements::FormulationModel::PointMotion>& motion, int component,

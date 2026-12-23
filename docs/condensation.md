@@ -71,11 +71,12 @@ The solver decides which elements make each unit. The model library then says wh
 connections whose points are all in it), its boundary and its revision stamp, so that both libraries agree and a
 [condensation cache](#reanalysis-the-condensation-cache) recognises a unit that has not changed.
 
-**Components.** The units are the components of the model: the sets of elements joined through shared grid points,
-with the rigid elements, interpolation elements, multipoint constraints, fasteners, springs and glued contacts
-between them as connections. This suits an assembly whose parts are the natural units (a part that changes alone, a
-part whose results are asked alone). A model of one component and no connection has one unit, and takes the full
-path.
+**Components.** The units are the components of the model: the sets of elements joined through shared grid points, with
+the rigid elements, interpolation elements, multipoint constraints, fasteners, springs and glued contacts between them
+as connections (a contact glued by an [interface layer](comparing-solvers.md#the-interface-layer), the default in
+`MixedHybridFormulation`, is refused: give `Parameter;GlueMethod;PointTie`). This suits an assembly whose parts are the
+natural units (a part that changes alone, a part whose results are asked alone). A model of one component and no
+connection has one unit, and takes the full path.
 
 Whatever the units, an analysis says which of them it condenses: all, those the plan recommends, or a list. The
 model lists what each unit is made of, its elements and the grid points of its boundary, for a program that shows
@@ -178,12 +179,13 @@ time of the full path and 0.64 times its memory; at 95 256, the panels as units 
 point) takes 4.3 s and 4.0 GiB on the full path, 6.9 s and 5.1 GiB cut into 28 units (which takes 1.9 s more, when
 the model is read), 9.8 s and 2.2 GiB with those units recovered in sequence (`"low_memory"`).
 
-In the mixed hybrid formulation, whose elements cost more to build, a stiffened cylindrical panel (a skin, 7 frames
-and 14 stringers glued to it, 2 532 quadrilaterals of degree 4, 230 602 unknowns, its weight, the displacements of
-every grid point) takes 1.7 s on the full path and 2.3 s cut by the solver into its 27 units (measured natively on the
-same machine, 12 threads, the sources that follow version 0.2.10); on six threads 2.0 s and 2.6 s in 13 units; on one
-thread 6.6 s on the full path, 7.9 s in 23 units of 40 MB, and 7.3 s with the units left to the solver, which makes
-one unit there and takes the full path. The displacements of the two paths differ by 2e-8 of the largest one.
+In the mixed hybrid formulation, whose elements cost more to build, a stiffened cylindrical panel (a skin, 7 frames and
+14 stringers glued to it by `PointTie`, 2 532 quadrilaterals of degree 4, 230 602 unknowns, its weight, the
+displacements of every grid point) takes 1.7 s on the full path and 2.3 s cut by the solver into its 27 units (measured
+natively on the same machine, 12 threads, the sources that follow version 0.2.10); on six threads 2.0 s and 2.6 s in 13
+units; on one thread 6.6 s on the full path, 7.9 s in 23 units of 40 MB, and 7.3 s with the units left to the solver,
+which makes one unit there and takes the full path. The displacements of the two paths differ by 2e-8 of the largest
+one.
 
 What the measurements say:
 

@@ -33,7 +33,10 @@ have their full names in `paramsTable`, such as `WeightToMass` and `ShellQuad4Fo
   the pierced one, up to two rings of elements away, with the shape functions of those elements there),
   `ContactTable`
   (glued contact: the node pairs, read as the two surfaces near each other, the glue parameters, the pairs a BCONTACT
-  selects), `CoordinateSystemTable`; the normals the ShellNormal cards give at grid points (`shellNormals`, read
+  selects), `GlueLayerTable` (the interface layer of a glued contact, when the model is glued by one: the pairs of faces
+  of the two bodies that meet, found from their whole surfaces, `contactFacesTable`, and the points of each, computed by
+  `GlueLayerGeometry`; `SnapshotBuilder` makes of them an element batch of its own, `GlueLayer`),
+  `CoordinateSystemTable`; the normals the ShellNormal cards give at grid points (`shellNormals`, read
   through its contract by the ShellQuad4, ShellTria3, ShellQuad8 and ShellTria6, and by the model of the mixed hybrid
   formulation as the declared normals of its surface); the output stations the
   Bar2Stations cards give to bars (`barStations`, read through its contract by the Bar2); the geometry declarations
@@ -57,7 +60,8 @@ Optional tables and columns. Some tables are read only when the snapshot was tak
 (`inertialLoadsTable`), the unexpanded LoadCombination combinations (`loadCombinationsTable`, with the load tables taken with
 `expandCombinations=False`), the compact pressure rows (`pressureFields`), the FreeBodySupport points (`dofSetsTable`), the
 connection system (`componentNodes`, `connectionList`, `spiders`, `connectionSharing`), the contact tables
-(`contactNodePairs`, `contactPairsTable`, `contactTablesTable`) and the aeroelastic model. Several columns are
+(`contactNodePairs`, `contactPairsTable`, `contactTablesTable`, and `contactFacesTable` for a model glued by an
+interface layer: `SnapshotBuilder::needsContactFaces`) and the aeroelastic model. Several columns are
 optional in their contract, such as the SUBCOM columns of `subcasesTable` (`combinedSubcases`, `coefficients`) and its
 `bcontact` and `deform` columns, or the glue columns of the contact tables: without the glue columns, a model with
 contact pairs is refused by the assembly (`assembly::requireGlueContract`) rather than guessed. Three more say what a

@@ -43,6 +43,11 @@ public:
     // Throws std::invalid_argument when the role was already given, ContractError when the table carries a contract
     // version that is not accepted or differs from that of the tables given before.
     void setTable(TableRole role, base::ImportedTable table);
+    // Whether the glued contacts of the model are made by an interface layer (glueMethodOf), which reads the table
+    // ContactFaces: the program that builds the snapshot then takes it from O_o_Model, whose whole surfaces of the
+    // contact bodies serve nothing else. To be asked once the formulation (setModelFormulation) and the model
+    // parameters (the table Params) are given: both decide.
+    [[nodiscard]] bool needsContactFaces() const;
     void setCdRotations(BorrowedArray<double> rotations);
     // The model's ModelParams OffsetDefinition (ModelSnapshot::offsetDefinition); ElemOffsetsOnly, the default, without
     // this call.
@@ -130,6 +135,7 @@ private:
     std::string m_modelFormulation;
     std::optional<FormulationGeometry> m_formulationGeometry;
     std::map<TableRole, base::ImportedTable> m_tables;
+    std::optional<ParamTable> m_params; // the table Params, read as it is given (needsContactFaces)
     BorrowedArray<double> m_cdRotations;
     std::vector<CardEntry> m_elementTables;
     std::vector<CardEntry> m_propertyTables;

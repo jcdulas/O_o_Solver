@@ -9,6 +9,7 @@
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/ConstraintTable.hpp"
 #include "oos/input/tables/ParamTable.hpp"
+#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/common/MaterialTemperatures.hpp"
 #include "oos/solutions/sol101/EigenPreloads.hpp"
 
@@ -146,12 +147,12 @@ constexpr std::array<IgnoredParameter, 9> IGNORED_PARAMETERS{{
 
 // Every parameter an analysis of the solver reads, by its neutral name. A name missing here is told to the user as not
 // read (reportUnreadParameters): add the name of a parameter with the code that reads it.
-constexpr std::array<std::string_view, 30> READ_PARAMETERS{
+constexpr std::array<std::string_view, 31> READ_PARAMETERS{
     "AccelUnitsFactor", "AutoSingularityConstr", "Bar2TorsionalInertia", "CoupledMass", "DofSetPrint",
     "ElementFormulation", "FastenerAuxiliaryPoints", "FastenerSheetRotation", "FollowerStiffness",
-    "GeometryDeclarations", "InertiaRelief", "LaminateTransverseShear", "MaxDiagonalRatio", "MixedHybridDegree",
-    "MixedHybridDegreeAdaptation", "NoCompositeStress", "PivotZeroThreshold", "PrintSingularities", "ShellDrillingRule",
-    "ShellDrillingStiffness", "ShellNormalAngle", "ShellTemperatureField", "SingularityBailOut",
+    "GeometryDeclarations", "GlueMethod", "InertiaRelief", "LaminateTransverseShear", "MaxDiagonalRatio",
+    "MixedHybridDegree", "MixedHybridDegreeAdaptation", "NoCompositeStress", "PivotZeroThreshold", "PrintSingularities",
+    "ShellDrillingRule", "ShellDrillingStiffness", "ShellNormalAngle", "ShellTemperatureField", "SingularityBailOut",
     "StrengthRatioCompositeStress", "TrimRedundantRule", "WeightReferenceNode", "WeightToMass",
     // The requests of result files, which the programs that write them read.
     "PostprocessorVersion", "PostprocessorPlus", "GeometryUnit"};
@@ -557,6 +558,15 @@ base::SupportReport checkSupport(const input::ModelSnapshot& snapshot, const ele
         base::Diagnostic diagnostic;
         diagnostic.code = "invalid-parameter";
         diagnostic.field = std::string(input::SHEET_ROTATION_PARAMETER);
+        diagnostic.message = std::move(*problem);
+        refusals.push_back(std::move(diagnostic));
+    }
+    // The same for how the glued contact is made.
+    if (std::optional<std::string> problem = glueMethodProblem(snapshot))
+    {
+        base::Diagnostic diagnostic;
+        diagnostic.code = "invalid-parameter";
+        diagnostic.field = std::string(input::GLUE_METHOD_PARAMETER);
         diagnostic.message = std::move(*problem);
         refusals.push_back(std::move(diagnostic));
     }

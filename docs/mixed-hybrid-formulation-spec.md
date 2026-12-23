@@ -402,12 +402,12 @@ These are properties of the formulation; the port reproduces them and does not t
   - the section law of a curved shell reads the curvature of its elements (section 3.7), and that of a distorted
     mesh: the thick twisted beam (t = 0.32) under a force across the plane of its tip loses 0.4 % on 12 × 2 elements
     distorted by 0.2 (0.9940 of the beam value, which is itself 0.2 to 0.3 % above the converged shells);
-  - a shell glued to another is tied over every DOF of the element it lies on at the points of its edges and faces
-    (section 5.10): its relations and their elimination cost most of the analysis (two plates of 20 × 16 cells glued
-    face to face: 5.7 s for their modes, 0.86 s for one plate; 9.6 s for a plate of 20 × 16 cells on one of 12 × 10,
-    whose cells do not lie on one another; 24.7 s while the zeros of these relations were kept, more than 8 minutes
-    before the elimination took the blocks of the matrix once per pair of nodes and the faces were found by their grid
-    points through an index);
+  - with `GlueMethod` = `PointTie`, a shell glued to another is tied over every DOF of the element it lies on at the
+    points of its edges and faces (section 5.10): its relations and their elimination cost most of the analysis (two
+    plates of 20 × 16 cells glued face to face: 5.7 s for their modes, 0.86 s for one plate; 9.6 s for a plate of 20 ×
+    16 cells on one of 12 × 10, whose cells do not lie on one another; 24.7 s while the zeros of these relations were
+    kept, more than 8 minutes before the elimination took the blocks of the matrix once per pair of nodes and the faces
+    were found by their grid points through an index);
   - an inertia, a spring or a moment at a grid point of shells acts on their mean rotation there: the answer to a
     concentrated moment is 1 to 2.5 % softer or stiffer than a fine `ClassicFormulation` model, whose own answer
     depends on its mesh;
@@ -1376,13 +1376,22 @@ welds, glue) know the pierced element by its ID or its face, not by a batch row:
   of the grid points, by the shape functions) and the rotation of the sheet in its plane (from the translations of
   the corners). On the same plates its compliance is 1.39 and 1.23 (×10⁻³) on 8 cells of 15 mm, 1.44 and 1.49 on
   32 cells, 1.68 and 1.59 on 128 cells of 0.9 mm.
-- `FormulationModel::facePointMotion(faceGridRows, shapeValues)`: the motion of a point of a face of a shell or of a
-  solid (the primary face of a glued contact), placed the same way on the shell or on the reference shape of the
-  solid (the functions of its kernel at that point; the interior fields of a modal analysis vanish on a face). A
-  solid gives its translations. A shell gives its translations, its rotation (θ = ν × β + ω ν) and the point X of
-  its surface there: a point glued at S, off the surface, moves by u(X) + θ × (S − X), so that the glue follows a
-  rigid motion whatever the gap between the two mid-surfaces (two plates glued 4 mm apart: 2e-13 of the largest
-  translation, against 0.97 % with the translations of the surface alone). At a point of an edge of the shell the
+- `FormulationModel::facePointMotion(faceGridRows, shapeValues, point, rotation)`: the motion of a point of a face of
+  a shell or of a solid (the primary face of a glued contact), placed the same way on the shell or on the reference
+  shape of the solid (the functions of its kernel at that point; the interior fields of a modal analysis vanish on a
+  face). A solid whose lines or faces are curved (section 3) is read at the point of its own face closest to `point`,
+  the point in space that is tied there: between the grid points its lines leave the facet of the card, and the
+  coordinates of a point of the facet are those of another point of the face. Read there, a flat joint whose mesh
+  lines are kinked, or two rings of solids one in the other, resisted three of the six rigid motions. A point the
+  facets give to one element may lie across a curved line, in the next one: the functions of the first are carried on
+  past its side, by a quarter of the face at most, and a rigid motion or a uniform strain stays exact. Two curved
+  surfaces of different cells do not coincide; the gap between them stays in the tie (`glue-gap-kept`), and with it
+  a small resistance to the rigid rotations (7 and 10 Hz on two half rings of 60 × 40 × 10 mm of 3 × 6 and 2 × 4
+  cells, whose first other mode is at 13.8 kHz). A solid gives its translations, and the rotation of its surface when
+  `rotation` asks for it (the interface layer below). A shell gives its translations, its rotation (θ = ν × β + ω ν)
+  and the point X of its surface there: a point glued at S, off the surface, moves by u(X) + θ × (S − X), so that
+  the glue follows a rigid motion whatever the gap between the two mid-surfaces (two plates glued 4 mm apart: 2e-13 of
+  the largest translation, against 0.97 % with the translations of the surface alone). At a point of an edge of the shell the
   rotation about the edge is that of the edge, its rotation unknowns a(s) = Σ_l a_l P_l(2s − 1) over W² |X_s|, in
   place of that of the displacement of the element (`ShellPart::pointRowsOnEdges`; at a corner, the rotation about
   the two edges of the shell there): the unknowns of the edge are the rotation about it in this formulation, one
@@ -1404,22 +1413,22 @@ welds, glue) know the pierced element by its ID or its face, not by a batch row:
     Σ_p b(m, p) (u(c_p) − Σ_i φ_i(c_p) u_i − Σ_kn φ_kn(c_p) q_kn), what its grid points and its edges carry taken
     out. An edge or a face that follows a shell or a line (section 3.4) is left to its tie.
 
-The glue of the edges and faces. A glued contact ties grid points, and the elements of this formulation have
-unknowns along their edges and over their faces that the grid points do not hold. An edge of shells between two
-grid points of the glued surface that lie on a face (tied, or left to a support that holds them) is therefore tied
-along its length: each of its displacement unknowns is made the same moment of the motion of the face under the
-edge, Σ_g w_g (u(X_g) + θ(X_g) × (S_g − X_g)), every point S_g of the rule of the edge projected on the primary faces
-as a grid point is and read by `facePointMotion`; with GlueOption 3 or 4, on the face of a shell, its rotation
-unknowns are made the moments of the rotation of the face, Σ_g w_g θ(X_g), so that a single line of tied grid points
-carries a moment (the rotation of the edges along the line is that of the face). An edge one of whose points no
+The glue of the edges and faces (`GlueMethod` = `PointTie`). This contact ties grid points, and the elements of this
+formulation have unknowns along their edges and over their faces that the grid points do not hold. An edge of shells
+between two grid points of the glued surface that lie on a face (tied, or left to a support that holds them) is
+therefore tied along its length: each of its displacement unknowns is made the same moment of the motion of the face
+under the edge, Σ_g w_g (u(X_g) + θ(X_g) × (S_g − X_g)), every point S_g of the rule of the edge projected on the
+primary faces as a grid point is and read by `facePointMotion`; with GlueOption 3 or 4, on the face of a shell, its
+rotation unknowns are made the moments of the rotation of the face, Σ_g w_g θ(X_g), so that a single line of tied grid
+points carries a moment (the rotation of the edges along the line is that of the face). An edge one of whose points no
 face takes keeps its own unknowns, as an unknown a support or a tie holds keeps to that. `assembly/GlueConstraints`
-computes these rows (`boundaryRow`) and `assembly/FormulationConstraints` takes them as relations of the formulation,
-in the place of the edges that follow a relation of the model: the condensed path, the design sensitivities and
-the elimination see them as they see those. The edges and the faces of the skin of glued solids are tied the same
-way: each of their functions is made the projection above of the motion of the face under it (a solid has no
-rotation unknown). The interior displacement unknowns of a glued shell whose corners are all on the glued surface
-follow the face too, by the projection above: the whole displacement of the glued sheet is then that of the face
-under it, and only its shear and rotation unknowns stay its own.
+computes these rows (`boundaryRow`) and `assembly/FormulationConstraints` takes them as relations of the formulation, in
+the place of the edges that follow a relation of the model: the condensed path, the design sensitivities and the
+elimination see them as they see those. The edges and the faces of the skin of glued solids are tied the same way: each
+of their functions is made the projection above of the motion of the face under it (a solid has no rotation unknown).
+The interior displacement unknowns of a glued shell whose corners are all on the glued surface follow the face too, by
+the projection above: the whole displacement of the glued sheet is then that of the face under it, and only its shear
+and rotation unknowns stay its own.
 
 Measured against closed forms on strips of 200 × 40 × 2 mm glued face to face, ten cells of 20 mm under twelve of
 16.7 mm (`wasm/test/validation/glue.test.mjs`, section 5; the ratio to the closed form, `ClassicFormulation` then
@@ -1486,6 +1495,20 @@ A force at a grid point dents a sheet in its plane around the point, and these e
 grid point forces at the end of a strip moves 0.045 where the bar gives 0.020 over the last cell (the splice of the
 table is read one cell before its loaded end). The rotations of a glued grid point are not tied themselves: the
 elements of this formulation do not read them.
+
+The interface layer. This formulation makes its glued contacts by it, unless the model parameter `GlueMethod` is
+`PointTie`, which gives the ties above. The layer (`InterfaceLayer`) ties nothing: it is elastic, joins the two surfaces
+over their common area (`elements/glue/GlueLayerElement.hpp`), and `facePointMotion` gives the motion of both of them at
+each of its points, u(X) + θ(X) × (x − X), x the same point of space for the two: a rigid motion opens no gap. The
+edges, the faces and the interiors of the elements then keep their own unknowns. The rotation of the surface of a solid
+is θ = −Σ_j (n × ∇N_j)(n · u_j) + n Σ_j ½ (n × ∇N_j) · u_j, N_j the functions of its kernel and n the normal of the
+face. The layer needs neither body to have the finer mesh, and the two half rings above have their six rigid body modes.
+`wasm/test/validation/glue.test.mjs` holds the joints of the table with it (section 6) and compares both ways on plates
+of different cells (section 7). It is the default here because the elements are accurate on cells so large that the
+error of the point tie between two meshes, 17 to 48 % of a first frequency, was the largest of the model ([interface
+layer](comparing-solvers.md#the-interface-layer)). The condensed path, the superelements, the external units, the design
+sensitivities and the optimization do not carry it yet: they refuse the model and ask for `PointTie`, rather than tie
+the points by themselves and give another answer than the full path.
 
 The fastener elements (`elements/fasteners/FastenerConnection`, through `resolveSideMotion`), the rows of the GA and
 GB grid points (`assembly/FastenerConstraints`) and the glue (`assembly/GlueConstraints`) use them when the
@@ -1799,9 +1822,9 @@ computation changing (the default `FieldUse`).
     (`api::KeptPlanner`). A complete static run without inertia relief nor cache assembles no mass for its units
     (`reduction::UnitModel::assemblesMass`), the plan makes the symbolic analyses its caller reads alone, and on
     several threads the solver cuts two units a thread where the model allows (`api::automaticUnitBytes`). Measured
-    natively on a stiffened cylindrical panel (a skin, 7 frames and 14 stringers glued to it, 2 532 quadrilaterals of
-    degree 4, 230 602 unknowns, its weight, the displacements of every grid point; the reference PC of the table
-    above):
+    natively on a stiffened cylindrical panel (a skin, 7 frames and 14 stringers glued to it by `PointTie`, 2 532
+    quadrilaterals of degree 4, 230 602 unknowns, its weight, the displacements of every grid point; the reference
+    PC of the table above):
 
     | Path | 12 threads, before | 12 threads, now | 1 thread, before | 1 thread, now |
     |---|---|---|---|---|

@@ -11,6 +11,7 @@
 #include "oos/elements/shells/ShellDirectors.hpp"
 #include "oos/output/sections/ZoneContour.hpp"
 #include "oos/reduction/external/ExternalLoadSource.hpp"
+#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/sol101/StaticLoadCases.hpp"
 
 #include <algorithm>
@@ -100,6 +101,7 @@ ExternalUnitPath::ExternalUnitPath(const Inputs& inputs, base::MemoryBudget& bud
 {
     if (inputs.snapshot == nullptr || inputs.elements == nullptr || inputs.dofMap == nullptr)
         throw std::invalid_argument("ExternalUnitPath: expected the snapshot, the element set and the DOF map");
+    refuseGlueLayerOn(*inputs.snapshot, "an analysis with external units");
     for (const ExternalUnitRequest& request : inputs.requests)
         if (!request.unit)
             throw std::invalid_argument(

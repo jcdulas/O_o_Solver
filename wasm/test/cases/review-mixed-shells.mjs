@@ -356,7 +356,8 @@ for (const n of [2, 4])
       } finally { deck.delete(); }
     });
 
-// Two plates 100 × 80 of [0/90] glued face to face, free, meshed alike (M7 of the report of 19 December 2026).
+// Two plates 100 × 80 of [0/90] glued face to face by the point tie, free, meshed alike (M7 of the report of
+// 19 December 2026).
 // The relations of the edges and of the inside of the glued cells are sums over the points of a rule, and where the
 // cells face each other most of their terms are zero, computed as rounding errors. Kept, they coupled every dependent
 // DOF to hundreds of others, and their elimination filled the matrices: the memory of the normal modes was 5.0 times
@@ -382,7 +383,8 @@ function stackedPlatesMemory(nx, ny, isGlued) {
     "CompProp;1;;;;;0.;;;1;0.5;0.;Yes;1;0.5;90.;Yes", "CompProp;2;;;;;0.;;;1;0.5;90.;Yes;1;0.5;0.;Yes",
     `ContactElemSurface;11;${lower.join(";")}`, `ContactElemSurface;12;${upper.join(";")}`,
     "ContactBody;1;ThreeDimensional;Deformable;11", "ContactBody;2;ThreeDimensional;Deformable;12",
-    "ContactTable;5;;;1;;;Secondary;2;1.05;;;;1;Primary;1", "LanczosEigenMethod;3;;;3");
+    "ContactTable;5;;;1;;;Secondary;2;1.05;;;;1;Primary;1", "LanczosEigenMethod;3;;;3",
+    "Parameter;GlueMethod;PointTie");
   const result = run("modes", records, [...(isGlued ? ["ContactSelection;5"] : []), "EigenMethodSelection;3"]);
   if (isGlued)
     assert.ok(result.diagnostics.some((d) => d.code === "glued-pair"), "the pair is glued");

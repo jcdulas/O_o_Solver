@@ -482,6 +482,10 @@ export class OosSolver {
         if (hasQuery("contactTablesTable")) {
           putTable("contactTablesTable", packageOf(query("contactTablesTable")));
         }
+        // The whole surfaces of the bodies: read by the glue by an interface layer (GlueMethod) alone.
+        if (input.needsContactFaces() && hasQuery("contactFacesTable")) {
+          putTable("contactFacesTable", packageOf(query("contactFacesTable")));
+        }
       }
 
       // The component tables of a condensed analysis.

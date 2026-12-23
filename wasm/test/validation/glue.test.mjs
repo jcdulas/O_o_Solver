@@ -9,7 +9,7 @@
 // tied along their length the same way (their displacement, and with GlueOption 3 or 4 their rotation about
 // themselves), and so are the interiors of the glued shells and the edges and the faces of the skin of glued solids.
 //
-// What is checked:
+// What is checked, 1 to 5 by the point tie (the model parameter GlueMethod = PointTie):
 //   1. two plates glued face to face with a gap between their mid-surfaces follow a rigid motion (both formulations);
 //   2. a strip made of two parts glued end to end by their rotations is the strip in one piece (both formulations);
 //   3. a web glued on a skin by its rotations is the web meshed with the skin (both formulations);
@@ -17,7 +17,12 @@
 //   5. small glued joints against their closed forms, in both formulations: a beam of two glued layers (with and
 //      without a gap between them), a lap splice in bending and in tension, a web glued on a rigid skin, the first
 //      frequency of a beam of two layers, a plate glued on a solid under a uniform strain, two blocks of solids
-//      glued end to end.
+//      glued end to end;
+//   6. the same joints held by an interface layer (GlueMethod = InterfaceLayer), against the same
+//      closed forms, and the rigid motion of 1;
+//   7. two plates of coarse and fine cells glued face to face, on their first frequency against the plate in one piece:
+//      what the point tie loses between its points and the layer does not;
+//   8. blocks of solids whose glued faces have curved mesh lines keep their six rigid body modes.
 //
 // A case that a formulation does not hold within its criterion keeps the criterion and is marked "todo" with what is
 // measured.
@@ -36,6 +41,14 @@ const add = (a, b) => a.map((value, i) => value + b[i]);
 const scale = (factor, a) => a.map((value) => factor * value);
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => Math.hypot(...a);
+
+// How the decks glue: by the point tie, or by an interface layer (byLayer). Always said, the default being that of the
+// formulation.
+let glueMethod = "PointTie";
+function byLayer(make) {
+  glueMethod = "InterfaceLayer";
+  try { return make(); } finally { glueMethod = "PointTie"; }
+}
 
 // The cards of a model and the positions of its grid points.
 class Deck {
@@ -74,13 +87,13 @@ class Deck {
 
   // A box of nx × ny × nz SolidHexa from x0 to x1 along X, `width` along Y and `height` along Z, its grid points and
   // elements numbered after `first`. Returns node(i, j, k), the elements, the grid points of the section i (face) and
-  // the edges of the mesh along the twelve edges of the box (sharp).
-  box({ first, x0, x1, width, height, nx, ny, nz, property }) {
+  // the edges of the mesh along the twelve edges of the box (sharp). `place` moves the grid points of the box.
+  box({ first, x0, x1, width, height, nx, ny, nz, property, place = (x) => x }) {
     const node = (i, j, k) => first + 1 + i + (nx + 1) * (j + (ny + 1) * k);
     for (let k = 0; k <= nz; ++k)
       for (let j = 0; j <= ny; ++j)
         for (let i = 0; i <= nx; ++i)
-          this.node(node(i, j, k), [x0 + (x1 - x0) * i / nx, width * j / ny, height * k / nz]);
+          this.node(node(i, j, k), place([x0 + (x1 - x0) * i / nx, width * j / ny, height * k / nz]));
     const elements = [];
     for (let k = 0; k < nz; ++k)
       for (let j = 0; j < ny; ++j)
@@ -117,6 +130,7 @@ class Deck {
     this.add("ContactBody", 1, "ThreeDimensional", "Deformable", 1);
     this.add("ContactBody", 2, "ThreeDimensional", "Deformable", 2);
     this.add(`ContactTable;1;;;;;;Secondary;2;${distance};;;;${option};;;;;;;;;;;;;;;;;;;;;;;;;Primary;1;1`);
+    this.add("Parameter", "GlueMethod", glueMethod);
     this.isGlued = true;
   }
 
@@ -564,3 +578,124 @@ for (const [primarySection, gluedSection] of [[[1, 2], [2, 2]], [[2, 2], [3, 3]]
       t.diagnostic(`${value.toExponential(5)} for ${theory.toExponential(5)}: ratio ${(value / theory).toFixed(4)}`);
       assert.ok(Math.abs(value / theory - 1) <= 0.01, `${value} for ${theory}`);
     });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 6. The joints of section 5 held by an interface layer
+//
+// The layer (elements/glue/GlueLayerElement) is stiff but elastic, and holds the two surfaces over their common area:
+// the same closed forms, within the same criteria but for two cases. GlueOption has no part in it: a web is held over
+// the section of its edge.
+//   - Case 2, the lower layer alone clamped: the closed form is that of the two layers clamped, which the point tie
+//     nearly gives (the glued points beside the clamp hold the upper layer as the clamp would). Half of the root is
+//     free: solids of degree four over the two layers (10 × 4 and 14 × 6 cells along and through them, refined at the
+//     root) give 1.942e-4 and 1.944e-4 where both clamped they give the closed form, 1.786e-4. The layer is held
+//     against the solids. Measured: 1.0040 and 1.0241 of it.
+//   - Case 6: the web moves by the compliance of the layer under its edge too (1.0050 and 1.0054).
+
+const HALF_CLAMPED_DEFLECTION = 1.944e-4;
+const LAYER_CASES = {
+  2: { theory: HALF_CLAMPED_DEFLECTION, limit: DEFLECTION },
+  6: { limit: 0.01 },
+};
+
+for (const theoryCase of THEORY_CASES)
+  for (const { name, options } of FORMULATIONS)
+    test(`6.${theoryCase.name}, by an interface layer (${name})`, (t) => {
+      const own = LAYER_CASES[theoryCase.name[0]];
+      const [value, theory] = [byLayer(() => theoryCase.value(options)), own?.theory ?? theoryCase.theory()];
+      const limit = own?.limit ?? theoryCase.criterion[name].limit;
+      t.diagnostic(`${value.toExponential(5)} for ${theory.toExponential(5)}: ratio ${(value / theory).toFixed(4)}`);
+      assert.ok(Math.abs(value / theory - 1) <= limit, `${value} for ${theory}`);
+    });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 7. Meshes of different cells
+//
+// Two free plates of 100 × 80 × 1 mm glued face to face, 12 × 10 cells under 6 × 5, against the plate of 2 mm in one
+// piece of 24 × 20 cells: their first bending frequency. The point tie holds the fine plate at the coarse grid points
+// only; the layer holds it over its area, whichever plate is named first.
+
+// The frequencies (Hz) of a deck without supports: the largest of its six rigid body modes, and the first other one.
+function freeModes(deck, options) {
+  const text = deck.modes(7).replace("SinglePointConstrSelection;1\n", "");
+  const cycles = runModel(text, options, "modes").eigenvalues[0].rows
+    .map((row) => Math.sqrt(Math.abs(row.eigenvalue)) / (2 * Math.PI));
+  return { largestRigid: Math.max(...cycles.slice(0, 6)), first: cycles[6] };
+}
+
+function platesFrequency(options, { isWhole = false, isSwapped = false } = {}) {
+  const deck = new Deck();
+  const plate = (first, nx, ny, z) => deck.plate({ first, nx, ny, origin: [0, 0, z], alongX: [0.1 / nx, 0, 0],
+    alongY: [0, 0.08 / ny, 0], property: 1 });
+  shellCards(deck, [1], isWhole ? 0.002 : 0.001);
+  if (isWhole) plate(0, 24, 20, 0);
+  else {
+    const bodies = [plate(0, 12, 10, 0).elements, plate(1000, 6, 5, 0.001).elements];
+    if (isSwapped) bodies.reverse();
+    deck.glue(...bodies, 1, q(0.00105));
+  }
+  const { largestRigid, first } = freeModes(deck, options);
+  assert.ok(largestRigid <= 1e-3 * first, `six rigid body modes, the largest at ${largestRigid} Hz`);
+  return first;
+}
+
+for (const { name, options } of FORMULATIONS)
+  test(`7. a coarse plate glued on a fine one by an interface layer bends as one plate (${name})`, (t) => {
+    const whole = platesFrequency(options, { isWhole: true });
+    const tied = platesFrequency(options) / whole;
+    const held = byLayer(() => platesFrequency(options)) / whole;
+    const swapped = byLayer(() => platesFrequency(options, { isSwapped: true })) / whole;
+    t.diagnostic(`first frequency over that of the plate in one piece: point tie ${tied.toFixed(4)}, interface layer ` +
+      `${held.toFixed(4)}, ${swapped.toFixed(4)} with the two bodies exchanged`);
+    assert.ok(Math.abs(held - 1) <= 0.05, `${held}`);
+    assert.ok(Math.abs(swapped / held - 1) <= 1e-6, `${swapped} for ${held}`);
+  });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 8. Solids whose glued faces have curved mesh lines
+//
+// The MixedHybridFormulation bends the lines of a mesh between its grid points where the surface or the lines turn, and
+// a point of a facet of the model file is then another point of the element. The glue takes the point of the element's
+// own face closest to it (elements/mixedHybrid/solid/FaceClosestPoint): read at the shape functions of the facet, the
+// glue resisted three of the six rigid motions of the two joints below (817 and 26 Hz), without a word.
+//   - two blocks end to end whose joint is flat, the mesh lines of the second kinked in it;
+//   - two half rings one in the other, glued on their common cylinder, of the same cells.
+
+const CURVED_JOINTS = [
+  { name: "a flat joint with kinked mesh lines", deck: () => {
+    const deck = new Deck();
+    const [length, width, height, kink] = [0.1, 0.04, 0.02, 0.003];
+    const first = deck.box({ first: 0, x0: 0, x1: length, width, height, nx: 1, ny: 3, nz: 2, property: 3 });
+    deck.box({ first: 1000, x0: length, x1: 2 * length, width, height, nx: 1, ny: 3, nz: 2, property: 4,
+      place: ([x, y, z]) => {
+        const across = Math.sin(Math.PI * z / height);
+        return [x, y + kink * Math.sin(Math.PI * y / width) * across,
+          z + 0.6 * kink * Math.sin(2 * Math.PI * y / width) * across];
+      } });
+    deck.glue({ property: 4 }, first.elements, 1, q(1e-4));
+    return { deck };
+  } },
+  { name: "two half rings one in the other", deck: () => {
+    const deck = new Deck();
+    const place = ([x, y, z]) => [x, (0.05 + z) * Math.sin(y / 0.04), (0.05 + z) * Math.cos(y / 0.04)];
+    const ring = (first, property, bottom) => deck.box({ first, x0: 0, x1: 0.06, width: 0.04, height: 0.01, nx: 2,
+      ny: 4, nz: 1, property, place: ([x, y, z]) => place([x, y, z + bottom]) });
+    ring(0, 3, 0);
+    const outer = ring(1000, 4, 0.01);
+    deck.glue({ property: 3 }, outer.elements, 1, q(1e-3));
+    return { deck };
+  } },
+];
+
+for (const joint of CURVED_JOINTS)
+  for (const { name, options } of FORMULATIONS)
+    for (const [method, make] of [["the point tie", (f) => f()], ["an interface layer", byLayer]])
+      test(`8. ${joint.name}: six rigid body modes by ${method} (${name})`, (t) => {
+        const { deck } = make(joint.deck);
+        for (const property of [3, 4]) deck.add("SolidProp", property, 1);
+        deck.add("IsoMat", 1, q(ALUMINIUM.young), "", q(ALUMINIUM.poisson), q(ALUMINIUM.density));
+        const { largestRigid, first } = freeModes(deck, options);
+        t.diagnostic(`rigid body modes up to ${largestRigid.toExponential(2)} Hz, the next mode at ` +
+          `${first.toFixed(1)} Hz`);
+        assert.ok(largestRigid <= 1e-4 * first, `${largestRigid} for ${first}`);
+      });

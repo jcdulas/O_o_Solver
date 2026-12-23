@@ -8,6 +8,7 @@
 #include "oos/elements/core/ElementFormulation.hpp"
 #include "oos/elements/fasteners/fastener/FastenerElement.hpp"
 #include "oos/elements/fasteners/weld/WeldElement.hpp"
+#include "oos/elements/glue/GlueLayerElement.hpp"
 #include "oos/elements/masses/massDof/MassDofElement.hpp"
 #include "oos/elements/masses/massDofInline/MassDofInlineElement.hpp"
 #include "oos/elements/masses/massScalar/MassScalarElement.hpp"
@@ -107,6 +108,8 @@ ElementRegistry ElementRegistry::standard()
     // Fasteners.
     registry.add(std::make_unique<FastenerElement>());
     registry.add(std::make_unique<WeldElement>());
+    // The interface layer of a glued contact.
+    registry.add(std::make_unique<GlueLayerElement>());
     // Shells.
     registry.add(std::make_unique<ShellQuad4Element>());
     registry.add(std::make_unique<ShellTria3Element>());

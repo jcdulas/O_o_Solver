@@ -291,7 +291,7 @@ struct ElementFormulations
     std::vector<std::string> formulations;
 };
 
-// Every element card the solver computes, with its formulations, in the order of the element library.
+// Every element card of a deck the solver computes, with its formulations, in the order of the element library.
 [[nodiscard]] std::vector<ElementFormulations> elementFormulations();
 
 // What the solver refuses of the model for the analysis, without running it: the cards, fields and selections it does

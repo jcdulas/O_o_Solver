@@ -175,6 +175,8 @@ std::shared_ptr<const input::ModelSnapshot> modelFromDeck(const std::shared_ptr<
         query("contactNodePairs", R"({"rule":"components"})");
         query("contactPairsTable", R"({"rule":"components"})");
         query("contactTablesTable");
+        if (builder.needsContactFaces()) // the glue by an interface layer (GlueMethod) alone
+            query("contactFacesTable");
     }
     if (options.condensation)
     {

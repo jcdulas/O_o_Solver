@@ -782,6 +782,7 @@ PYBIND11_MODULE(_native, m)
                      throw py::value_error("Unknown table role: " + role);
                  b.setTable(*id, importTable(t));
              })
+        .def("needs_contact_faces", &input::SnapshotBuilder::needsContactFaces)
         .def("card",
              [](input::SnapshotBuilder& b, const std::string& group, const std::string& name, const py::object& t)
              {

@@ -33,18 +33,6 @@ enum class FailureTheoryCode : std::uint8_t
     HashinFabricFailure = 7
 };
 
-// Whether the model is computed in the mixed hybrid formulation: the choice of the program that built the snapshot,
-// else the model parameter (ElementRegistry::readModelFormulation, which also reports a wrong choice).
-[[nodiscard]] bool isMixedHybridModel(const input::ModelSnapshot& snapshot)
-{
-    if (!snapshot.modelFormulation().empty())
-        return snapshot.modelFormulation() == MIXED_HYBRID_FORMULATION;
-    if (!snapshot.hasTable(input::TableRole::Params))
-        return false;
-    const std::optional<input::ParamValue> value = snapshot.params().find(MODEL_FORMULATION_PARAMETER);
-    return value && value->kind == input::ParamValue::Kind::Text && value->text == MIXED_HYBRID_FORMULATION;
-}
-
 // The model parameter LaminateTransverseShear as the snapshot gives it: nothing when the model does not give it.
 [[nodiscard]] std::optional<input::ParamValue> laminateShearParameter(const input::ModelSnapshot& snapshot)
 {
@@ -294,7 +282,7 @@ LaminateColumns::LaminateColumns(const ElementBatchView& view) : materials(view)
     if (snapshot.hasTable(input::TableRole::LaminateSummary))
         summary = &snapshot.laminateSummary();
     anisotropicPlyShear =
-        isMixedHybridModel(snapshot) ? AnisotropicPlyShear::InPlaneShearModulus : AnisotropicPlyShear::Rigid;
+        snapshot.isMixedHybrid() ? AnisotropicPlyShear::InPlaneShearModulus : AnisotropicPlyShear::Rigid;
     shearConvention = laminateShearConventionOf(snapshot);
     if (std::optional<std::string> problem = laminateShearParameterProblem(snapshot))
         shearConventionProblem = std::move(*problem);

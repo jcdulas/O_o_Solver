@@ -51,6 +51,7 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | Temperature of a shell | One temperature change per element, the mean of its grid points, or the change of each grid point interpolated over the element | `Parameter;ShellTemperatureField;Mean` (default) or `GridPoints`, for `ShellQuad4` and `ShellTria3` in `ClassicFormulation`. It shows where the temperature varies over an element: at a held edge beside a heated zone, the reactions of the mean are several times those of the grid points |
 | Rotation about the normal of a shell | A stabilising energy integrated over the element, or read at its corners, each against its own grid point (four times stiffer for a parallelogram, six times for a triangle) | `Parameter;ShellDrillingRule;Integrated` (default) or `GridPoints`, for `ShellQuad4` and `ShellTria3` in `ClassicFormulation`; `Parameter;ShellDrillingStiffness` scales both. It shows in the moments about the normal at held grid points, in a load put on that rotation, and in the rotations themselves |
 | Rotation of a fastener end | The rotations of the grid points of the shell it pierces, or the slopes of the translations of the shell under it | `Parameter;FastenerSheetRotation;GridRotations` (default) or `Slopes`, for the Fastener and Weld sides tied to a shell in `ClassicFormulation` (`elements/fasteners/PiercingInterpolation.hpp` says what each gives, and measures the difference on a bolted flange) |
+| Glued contact | The grid points of one surface tied to the other surface, or an elastic layer between the two | `Parameter;GlueMethod;PointTie` (default in `ClassicFormulation`) or `InterfaceLayer` (default in `MixedHybridFormulation`) ([glued meshes](#glued-meshes)) |
 | Auxiliary points of a fastener | Eliminated in the element, or listed in the nodal tables | `Parameter;FastenerAuxiliaryPoints;<ID of the first>` (0 or absent: none, the default): the piercing points A and B and the four corners of each side's footprint, ten IDs per Fastener in the order of their element IDs, appended to every nodal table of every point (`src/api/FastenerAuxiliaryPoints.hpp`) |
 | Redundant control surfaces of a trim | The smallest deflections, each over its largest allowed one, within the limits; or every free surface along the square of its largest deflection times its roll moment coefficient | `Parameter;TrimRedundantRule;LeastDeflection` (default) or `RollMoment` ([static aeroelasticity](static-aeroelasticity.md#redundant-control-surfaces)). The two agree only when the roll moment coefficients of the surfaces are in the ratio of their lift coefficients |
 | Temperature of the materials | The temperature each element has, or one temperature for the model | `IsoMatTemperature` with `TableMaterial`, `TableMaterialShifted`, `TableMaterialScaled` or `TableMaterialPolynomial`, evaluated at the temperature of `TemperatureSelection;<set>;MaterialTemperature` (in linear statics, of the thermal load when the subcase gives none), each element at its own temperature, the mean of its grid points (or that of its `PlateTemperatureLoad` or `LineElemTemperatureLoad`): the subcases must come to one set, and the set must give every grid point a temperature; otherwise the run is refused, said (`material-temperature`). `materials-at-temperature` (information) says the temperatures taken (`solutions/common/MaterialTemperatures.hpp`) |
@@ -270,12 +271,52 @@ plates glued cell on cell:
 | Size of the secondary cells over that of the primary ones | Loss of the first frequency |
 | --- | --- |
 | up to 1.7 | 1 to 2 % |
-| 2 | 4 to 12 % |
-| 3 | 6 to 20 % |
+| 2 | 4 to 17 % |
+| 3 | 6 to 26 % |
 | 1/3 to 1/2 (the finer surface is the secondary one) | 0 to 3 % |
 
-Above 1.8 the warning `glue-coarse-secondary` gives the two sizes: exchange the two bodies of the pair, or refine the
-secondary one.
+The two-ply laminates lose the least and the isotropic plates the most. A coarse plate on each side of a fine one, a
+stack of three, loses up to 36 % at 2 and 48 % at 3. Above 1.8 the warning `glue-coarse-secondary` gives the two sizes:
+exchange the two bodies of the pair, refine the secondary one, or glue by an interface layer.
+
+### The interface layer
+
+A model in `MixedHybridFormulation` makes its glued contacts another way, and a classic one does with
+`Parameter;GlueMethod;InterfaceLayer`: an elastic layer without thickness between the two surfaces, integrated over
+their common area (`elements/glue/GlueLayerElement.hpp` gives its formulas). `Parameter;GlueMethod;PointTie` ties the
+points in any formulation. Neither body is the master, so the order of the pair and the mesh ratio no longer matter, and
+a rigid motion of the bodies meets no force. The layer is much stiffer than the material beside it, not rigid. Free
+plates of 100 × 80 mm in sheets of 1 mm, their first frequency against the plate in one piece (24 × 20 cells):
+
+| Sheets, and their cells | `ClassicFormulation`, point tie | with the layer | `MixedHybridFormulation`, point tie | with the layer |
+| --- | --- | --- | --- | --- |
+| two, 12 × 10 and 12 × 10 | −3.2 % | −2.2 % | −0.2 % | −0.1 % |
+| two, 12 × 10 and 8 × 7 | −4.3 % | −3.2 % | −2.6 % | −0.1 % |
+| two, 12 × 10 and 6 × 5 | −18.3 % | −4.7 % | −17.4 % | −0.1 % |
+| two, 18 × 15 and 6 × 5 | −18.2 % | −4.2 % | −25.9 % | −0.1 % |
+| three, 6 × 5, 12 × 10 and 6 × 5 | −38.4 % | −7.7 % | −36.5 % | −0.5 % |
+| three, 6 × 5, 18 × 15 and 6 × 5 | −37.3 % | −6.6 % | −48.2 % | −0.4 % |
+
+In `ClassicFormulation` what remains is mostly the error of the coarse plate itself. `GlueOption` has no part in the
+layer: a shell that ends on the other body, by its edge, is held over the section of that edge, moment included.
+
+- It runs in linear statics, normal modes and buckling on the full path, in both formulations. The condensed path, the
+  superelements, the units computed elsewhere, the sensitivities and the optimization refuse it, and
+  `condensation: "automatic"` takes the full path. A glued model in `MixedHybridFormulation` asks for
+  `Parameter;GlueMethod;PointTie` to run there; give it to the other analyses of a study too, whose results are then
+  those of the same joint.
+- It is a part of the structure: every subcase selects the same contact (`glue-layer-one-contact`), where the point tie
+  takes one contact per subcase.
+- It is an element of the results: `GlueLayer`, with IDs after those of the model, has rows in the grid point forces
+  and in the strain energies. Its share of the energy says how much the joints give; its tractions are not listed.
+- It asks for the whole surfaces of the bodies (`contactFacesTable` of O_o_Model, in the versions after 0.7.2).
+- Two coarse plates side by side on a finer one still lose up to 13 % on a mode that bends the finer one along their
+  common edge; coarse flat elements of `ClassicFormulation` on a curved skin are closer to it than their thickness,
+  and lose as much.
+- Its cost against the point tie depends on the meshes. Two plates glued over their whole area, in modes: the same
+  time in `ClassicFormulation` (80 × 80 cells on 60 × 60); in `MixedHybridFormulation`, 0.7 to 0.9 times the memory
+  and a third of the time where the cells of the two have about the same size (24 × 24 on 22 × 22 to 32 × 32 on
+  24 × 24), 1.6 to 2.1 times the memory and about the same time where one mesh is two or three times coarser.
 
 ## Eigenvalues
 

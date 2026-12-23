@@ -54,6 +54,7 @@ enum class TableRole
     ContactNodePairs,   // contactNodePairs: the grid points of glued contact
     ContactPairs,       // contactPairsTable: the pairs of contact bodies and their glue parameters
     ContactTables,      // contactTablesTable: the pairs each BCONTACT ID selects (optional)
+    ContactFaces,       // contactFacesTable: the whole surfaces of the contact bodies (for the interface layer)
     // spiders: the RigidBodyStar and RigidInterpolation as spiders of a component, their eligibility (contract 34)
     Spiders,
     ConnectionSharing,  // connectionSharing: per grid point, the connections that touch it (contract 34)
@@ -72,7 +73,7 @@ enum class TableRole
     MonitorPoints,      // aeroMonitorPointsTable: the monitor points with the boxes, grid points and elements they sum
 };
 
-inline constexpr std::array<TableRole, 51> ALL_TABLE_ROLES{TableRole::Nodes,
+inline constexpr std::array<TableRole, 52> ALL_TABLE_ROLES{TableRole::Nodes,
                                                            TableRole::ScalarPoints,
                                                            TableRole::Materials,
                                                            TableRole::Spc,
@@ -111,6 +112,7 @@ inline constexpr std::array<TableRole, 51> ALL_TABLE_ROLES{TableRole::Nodes,
                                                            TableRole::ContactNodePairs,
                                                            TableRole::ContactPairs,
                                                            TableRole::ContactTables,
+                                                           TableRole::ContactFaces,
                                                            TableRole::Spiders,
                                                            TableRole::ConnectionSharing,
                                                            TableRole::AeroReference,

@@ -286,9 +286,13 @@ public:
     // The motion of a point of a face of a shell or of a solid of the formulation (faceOf: the face of its
     // corners), placed by the shape functions of the face: of the shell at its reference point (its translations,
     // its rotation and the point of its surface, ShellPart::pointRowsOnEdges), of the solid at the point of its
-    // reference shape (its translations: the functions of its kernel there; its interior fields vanish on a face).
+    // reference shape (its translations: the functions of its kernel there; its interior fields vanish on a face), or,
+    // when its lines or faces are curved, at the point of its own surface closest to `point` (closestFacePoint).
+    // With `rotation` OfSurface, the rotation of the surface of the solid comes from the gradients of its functions.
     [[nodiscard]] std::optional<PointMotion> facePointMotion(std::span<const std::int32_t> faceGridRows,
-                                                             std::span<const double> shapeValues) const override;
+                                                             std::span<const double> shapeValues,
+                                                             const base::Vec3& point,
+                                                             FaceRotation rotation) const override;
     // The edges of the shells between two of the grid points `gridRows`, each with the points of its rule and its
     // displacement and rotation unknowns as moments of the motion of those points (ShellPart::edgeMoments); then
     // the edges and faces of the skin of the solids whose grid points are all among them, each with the points of

@@ -118,7 +118,7 @@ ModelBodies::ModelBodies(const SnapshotIndex& index)
         if (batch.rowCount() == 0 || isOneOf(card, MASS_CARDS) || isOneOf(card, SCALAR_POINT_CARDS) ||
             card.starts_with(RIGID_CARD_PREFIX))
             continue;
-        if (isOneOf(card, PIERCING_CARDS))
+        if (isOneOf(card, PIERCING_CARDS) || card == input::GLUE_LAYER_CARD)
         {
             joinsEachBody = true;
             continue;

@@ -1,12 +1,15 @@
 #include "oos/input/snapshot/SnapshotBuilder.hpp"
 
+#include "oos/base/arrow/IntegerTable.hpp"
 #include "oos/base/errors/ContractError.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/input/contract/ContractVersion.hpp"
 #include "oos/input/contract/TableContracts.hpp"
+#include "oos/input/tables/ModelFormulation.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -70,6 +73,24 @@ void requireOwnEnforcedRows(const ConstraintTable& constraints)
 constexpr std::string_view MATERIAL_ID_COLUMN = "id";
 constexpr std::string_view LOAD_SET_ID_COLUMN = "id";
 
+// The batch of the elements of an interface layer: their IDs, after the largest one of the model.
+ElementBatch glueLayerBatch(std::size_t count, std::span<const ElementBatch> batches)
+{
+    std::int32_t last = 0;
+    for (const ElementBatch& batch : batches)
+        for (const std::int32_t id : batch.ids())
+            last = std::max(last, id);
+    if (count > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max() - last))
+        throw base::ContractError(base::concatenate({"model snapshot: expected ", std::to_string(count),
+                                                     " element IDs free after ", std::to_string(last),
+                                                     " for the interface layer of the glued contact, found fewer; give "
+                                                     "the elements of the model smaller IDs"}));
+    std::vector<std::int32_t> ids(count);
+    for (std::size_t k = 0; k < count; ++k)
+        ids[k] = last + 1 + static_cast<std::int32_t>(k);
+    return {std::string(GLUE_LAYER_CARD), base::integerTable("id", std::move(ids))};
+}
+
 } // namespace
 
 void SnapshotBuilder::setVersions(std::int64_t structureVersion, std::int64_t contentVersion)
@@ -93,11 +114,20 @@ void SnapshotBuilder::checkVersion(const base::ImportedTable& table, const std::
 
 void SnapshotBuilder::setTable(TableRole role, base::ImportedTable table)
 {
-    if (m_tables.contains(role))
+    if (m_tables.contains(role) || (role == TableRole::Params && m_params))
         throw std::invalid_argument(base::concatenate(
             {"SnapshotBuilder: the table '", tableName(role), "' was already given; give each table once"}));
     checkVersion(table, std::string(tableName(role)));
-    m_tables.emplace(role, std::move(table));
+    if (role == TableRole::Params)
+        m_params.emplace(std::move(table));
+    else
+        m_tables.emplace(role, std::move(table));
+}
+
+bool SnapshotBuilder::needsContactFaces() const
+{
+    const ParamTable* params = m_params ? &*m_params : nullptr;
+    return glueMethodOf(params, isMixedHybridChosen(m_modelFormulation, params)) == GlueMethod::InterfaceLayer;
 }
 
 void SnapshotBuilder::setOffsetDefinitionValue(std::string_view value)
@@ -347,6 +377,10 @@ void SnapshotBuilder::checkPresence() const
         throw base::ContractError(
             "model snapshot: the table 'contactTablesTable' was given without the contact pairs "
             "(contactNodePairs, contactPairsTable); give them together");
+    if (m_tables.contains(TableRole::ContactFaces) && !m_tables.contains(TableRole::ContactPairs))
+        throw base::ContractError(
+            "model snapshot: the table 'contactFacesTable' was given without the contact pairs "
+            "(contactNodePairs, contactPairsTable); give them together");
 }
 
 std::optional<std::vector<base::ImportedTable>> SnapshotBuilder::takeGroup(std::initializer_list<TableRole> roles)
@@ -422,8 +456,7 @@ ModelSnapshot SnapshotBuilder::takeAll()
         requireOwnEnforcedRows(*parts.constraints);
     if (auto subcases = take(TableRole::Subcases))
         parts.subcases.emplace(std::move(*subcases));
-    if (auto params = take(TableRole::Params))
-        parts.params.emplace(std::move(*params));
+    parts.params = std::move(m_params);
     if (auto units = takeGroup({TableRole::Components, TableRole::ComponentElements}))
         parts.units.emplace(std::move((*units)[0]), std::move((*units)[1]), take(TableRole::Boundaries),
                             take(TableRole::LoadGroups));
@@ -477,6 +510,20 @@ ModelSnapshot SnapshotBuilder::takeAll()
             parts.aero[i].emplace(readTable(AERO_TABLE_ROLES[i], std::move(*table)));
     if (auto contact = takeGroup({TableRole::ContactNodePairs, TableRole::ContactPairs}))
         parts.contact.emplace(std::move((*contact)[0]), std::move((*contact)[1]), take(TableRole::ContactTables));
+    if (auto faces = take(TableRole::ContactFaces))
+    {
+        parts.contactFaces.emplace(readTable(TableRole::ContactFaces, std::move(*faces)));
+        // A value of the parameter that is not one of its names is refused by the support check.
+        const ParamTable* params = parts.params ? &*parts.params : nullptr;
+        if (parts.contact &&
+            glueMethodOf(params, isMixedHybridChosen(parts.modelFormulation, params)) == GlueMethod::InterfaceLayer)
+        {
+            parts.glueLayer.emplace(*parts.contactFaces, *parts.contact, parts.subcases ? &*parts.subcases : nullptr,
+                                    *parts.nodes, parts.elementBatches);
+            if (const std::size_t count = parts.glueLayer->contacts().size(); count > 0)
+                parts.elementBatches.push_back(glueLayerBatch(count, parts.elementBatches));
+        }
+    }
     return ModelSnapshot(std::move(parts));
 }
 

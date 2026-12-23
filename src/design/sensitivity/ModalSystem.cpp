@@ -2,6 +2,7 @@
 
 #include "oos/assembly/assemble/DifferentialStiffnessAssembler.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
+#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
 #include <algorithm>
@@ -56,6 +57,7 @@ std::optional<std::size_t> modalNormalisationPivot(const solutions::EigenMethod&
 ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t subcase, base::MemoryBudget& budget,
                          base::ThreadPool* pool, bool needsMass, const assembly::PreloadState& constantPreload)
 {
+    solutions::refuseGlueLayerOn(model.snapshot(), "design sensitivities");
     base::DiagnosticSink sink; // the analysis of the subcase reported the problems of its selections and parameters
     const auto subcases = solutions::staticSubcasesOf(model.snapshot(), {subcase}, sink);
     const auto& selected = subcases.front();

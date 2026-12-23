@@ -6,6 +6,7 @@
 #include "oos/elements/mixedHybrid/model/ShellPart.hpp"
 #include "oos/elements/mixedHybrid/model/SolidPart.hpp"
 #include "oos/elements/mixedHybrid/model/SolidPartProjections.hpp"
+#include "oos/elements/mixedHybrid/solid/FaceClosestPoint.hpp"
 #include "oos/elements/mixedHybrid/solid/VolumeShape.hpp"
 
 #include <algorithm>
@@ -68,12 +69,8 @@ constexpr double FIBRE_ON_SKIN_TOLERANCE = 1.0e-6;
 // The points read must span at least this fraction of the thickness (their variance against that of the whole
 // fibre), or the slope of the displacement along the fibre is not read.
 constexpr double FIBRE_MIN_SPAN = 0.25;
-// The closest point of a face: the steps of its Gauss-Newton iteration, the step of the differences that give the
-// tangents of the face, the step below which it has converged, the margin of the face coordinates, and the margin
-// within which the coordinates on the face of straight sides must be for the point to be sought on the face itself.
-constexpr std::size_t CLOSEST_POINT_STEPS = 30;
-constexpr double FACE_TANGENT_STEP = 1.0e-6;
-constexpr double CLOSEST_POINT_CONVERGED = 1.0e-13;
+// The closest point of a face (FaceClosestPoint.hpp): the margin of the face coordinates, and the margin within which
+// the coordinates on the face of straight sides must be for the point to be sought on the face itself.
 constexpr double FACE_COORDINATE_MARGIN = 1.0e-9;
 constexpr double STRAIGHT_FACE_MARGIN = 0.1;
 // The sphere about the corners of a face of the skin, enlarged by this factor, holds the face (a curved face leaves
@@ -371,22 +368,6 @@ private:
                    add3(scl3(sub3(x[3], x[0]), 1.0 - s), scl3(sub3(x[2], x[1]), s))};
     }
 
-    // One Gauss-Newton step towards the point of a surface closest to p: (Jᵀ J) δ = −Jᵀ r, r the residual and J the
-    // two tangents; empty when the tangents do not span a plane.
-    [[nodiscard]] static std::optional<std::array<double, 2>> closestPointStep(const SolidPoint& residual,
-                                                                               const std::array<SolidPoint, 2>& tangent)
-    {
-        const double a00 = dot3(tangent[0], tangent[0]);
-        const double a01 = dot3(tangent[0], tangent[1]);
-        const double a11 = dot3(tangent[1], tangent[1]);
-        const double b0 = -dot3(tangent[0], residual);
-        const double b1 = -dot3(tangent[1], residual);
-        const double determinant = a00 * a11 - a01 * a01;
-        if (!(determinant > 0.0))
-            return std::nullopt;
-        return std::array<double, 2>{(a11 * b0 - a01 * b1) / determinant, (a00 * b1 - a01 * b0) / determinant};
-    }
-
     // The coordinates of the point closest to p on the face of straight sides through the corners of `face`; empty
     // when the iteration leaves the face far behind or the face is degenerate.
     [[nodiscard]] static std::optional<std::array<double, 2>> straightCoordinates(const Face& face, const SolidPoint& p)
@@ -412,58 +393,17 @@ private:
 
     // The values of the functions of the solid at the point of its face closest to p, when that point is inside the
     // face and within `tolerance` of p. The coordinates `guess` of the face of straight sides are those of the face
-    // itself when it is straight (the functions are then evaluated once); on a curved face a Gauss-Newton iteration
-    // follows, X(c) the point of the element at the coordinates c of the face and its tangents by differences.
-    [[nodiscard]] std::optional<std::vector<double>> functionsAt(const Solid& solid, const Face& face,
-                                                                 const SolidPoint& p,
-                                                                 const std::array<double, 2>& guess,
-                                                                 double tolerance) const
+    // itself when it is straight.
+    [[nodiscard]] static std::optional<std::vector<double>> functionsAt(const Solid& solid, const Face& face,
+                                                                        const SolidPoint& p,
+                                                                        const std::array<double, 2>& guess,
+                                                                        double tolerance)
     {
-        const VolumeShape shape = m_part->shapeOf(face.solid);
-        const VolumeGeometry& geometry = solid.kernel->geometry();
-        const std::span<const std::size_t> corners = face.corners.cornerSpan();
-        const auto functionsOf = [&](const std::array<double, 2>& c)
-        { return geometry.functions(facePoint(shape, corners, c)); };
-        const auto localTarget = sub3(p, geometry.corners.front());
-        const auto positionOf = [&](const std::vector<double>& functions)
-        {
-            SolidPoint x{};
-            for (std::size_t j = 0; j < functions.size(); ++j)
-                for (std::size_t m = 0; m < COMPONENTS; ++m)
-                    x[m] += functions[j] * geometry.localCoordinate(j, m);
-            return x;
-        };
-        std::array<double, 2> c = guess;
-        std::vector<double> functions = functionsOf(c);
-        for (std::size_t step = 0; step < CLOSEST_POINT_STEPS; ++step)
-        {
-            const SolidPoint residual = sub3(positionOf(functions), localTarget);
-            if (norm3(residual) <= FUNCTION_ROUND_OFF * tolerance)
-                break; // on the face: the straight face is the face
-            std::array<SolidPoint, 2> tangent;
-            for (std::size_t a = 0; a < 2; ++a)
-            {
-                std::array<double, 2> forward = c;
-                std::array<double, 2> backward = c;
-                forward[a] += FACE_TANGENT_STEP;
-                backward[a] -= FACE_TANGENT_STEP;
-                tangent[a] = scl3(sub3(positionOf(functionsOf(forward)), positionOf(functionsOf(backward))),
-                                  0.5 / FACE_TANGENT_STEP);
-            }
-            const std::optional<std::array<double, 2>> delta = closestPointStep(residual, tangent);
-            if (!delta)
-                return std::nullopt;
-            c = {c[0] + (*delta)[0], c[1] + (*delta)[1]};
-            // a point far outside the face is not on it: its coordinates are not followed further
-            if (std::fabs(c[0]) > 2.0 || std::fabs(c[1]) > 2.0)
-                return std::nullopt;
-            functions = functionsOf(c);
-            if (std::fabs((*delta)[0]) + std::fabs((*delta)[1]) < CLOSEST_POINT_CONVERGED)
-                break;
-        }
-        if (!isInside(face, c, FACE_COORDINATE_MARGIN) || norm3(sub3(positionOf(functions), localTarget)) > tolerance)
+        std::optional<ClosestFacePoint> at = closestFacePoint(solid.kernel->geometry(), face.corners.cornerSpan(), p,
+                                                              guess, FUNCTION_ROUND_OFF * tolerance);
+        if (!at || !isInside(face, at->coordinates, FACE_COORDINATE_MARGIN) || norm3(at->residual) > tolerance)
             return std::nullopt;
-        return functions;
+        return std::move(at->functions);
     }
 
     const SolidPart* m_part;

@@ -7,7 +7,7 @@
 #include <string>
 #include <variant>
 
-namespace oos::assembly
+namespace oos::input
 {
 
 // The values of the shape functions of a face at one point, one per point of the face (in the face's order), the
@@ -68,4 +68,4 @@ struct FaceShapeDerivatives
 // coordinates are returned as they are.
 [[nodiscard]] FaceCoordinates clampToFace(std::size_t pointCount, FaceCoordinates coordinates) noexcept;
 
-} // namespace oos::assembly
+} // namespace oos::input

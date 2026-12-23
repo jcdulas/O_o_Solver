@@ -7,6 +7,7 @@
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/NestedListView.hpp"
 #include "oos/reduction/units/UnitSet.hpp"
+#include "oos/solutions/common/GlueLayerScope.hpp"
 
 #include <algorithm>
 #include <array>
@@ -764,6 +765,7 @@ FieldTargets::FieldTargets(const DesignModel& model, const input::ModelSnapshot&
                            std::shared_ptr<const SectionLibrary> sections, const reduction::UnitSet* units)
     : m_sections(std::move(sections))
 {
+    solutions::refuseGlueLayerOn(snapshot, "an optimisation or its sensitivities");
     Binder binder(model, snapshot, units);
     binder.bind(m_targets, m_unitIds, m_derivedProperties);
     binder.bindShapes(m_shapeTargets, m_movedRows, m_basePositions, m_unitIds.size(), m_derived);

@@ -143,9 +143,9 @@ struct GluedPairReport
 //   secondary one only (its edges and faces too with such a formulation): between points far apart, a primary surface
 //   of smaller elements gives way, and the more it is refined the more it does. Two plates of two plies each, glued
 //   face to face over their whole extent, lose this share of the first frequency of the plates glued cell on cell, by
-//   the ratio of the size of the secondary cells to that of the primary ones: 1 to 2 % up to 1.7, 4 to 12 % at 2, 6
-//   to 20 % at 3; with the two bodies exchanged, 0 to 3 %. A pair whose ratio is above COARSE_SECONDARY_RATIO is
-//   warned ("glue-coarse-secondary").
+//   the ratio of the size of the secondary cells to that of the primary ones: 1 to 2 % up to 1.7, 4 to 17 % at 2, 6
+//   to 26 % at 3; with the two bodies exchanged, 0 to 3 %. A stack of three plates loses more, up to 36 and 48 %. A
+//   pair whose ratio is above COARSE_SECONDARY_RATIO is warned ("glue-coarse-secondary").
 // - The grid points are not moved. The manual moves a tied slave node onto the master surface by default
 //   (ADJUST=YES), but the model snapshot and its geometry are shared and immutable here, so the tie is that of
 //   ADJUST=NO; a pair whose tied points lie off the faces of solids is reported with the largest distance kept
@@ -167,6 +167,11 @@ struct GluedPairReport
 // ("glued-pair-hinge"; the singularity processor reports the mechanism, never hidden by a stiffness). A face that
 // cannot interpolate (a SlidelineSegments segment, a point the model does not define, coincident corners) is an error
 // "invalid-contact-face" (the first one of each pair, with the count).
+//
+// With the model parameter GlueMethod = InterfaceLayer, the default in MixedHybridFormulation, the snapshot has an
+// interface layer (input::GlueLayerTable), whose elements hold the pairs instead: there is then no row here, and the
+// pairs are only reported (the area glued; the warning "glued-pair-ties-nothing"; the error "glue-layer-one-contact"
+// for a subcase that selects another contact than the layer was made for).
 //
 // Every glued pair is reported by an Information diagnostic "glued-pair" (the run report and the model check list
 // them). The glue forces are the MPC forces of these rows (RigidElimination::computeMpcForces).

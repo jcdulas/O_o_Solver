@@ -1,9 +1,9 @@
 #pragma once
 
-#include "oos/assembly/constraints/FaceShapeFunctions.hpp"
 #include "oos/base/math/Vec3.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
+#include "oos/input/tables/GlueFace.hpp"
 
 #include <array>
 #include <cstdint>
@@ -13,29 +13,10 @@
 namespace oos::assembly
 {
 
-// The largest number of grid points of a face: a quadrilateral with its four mid-side points.
-inline constexpr std::size_t MAX_GLUE_FACE_POINTS = 8;
-
-// One face of the primary (master) surface of a tie: its grid points in the element's order (the corners, then the
-// mid-side points of its edges, 0 for an absent one, as FaceShapeFunctions reads them) and their positions in the basic
-// system (zero for an absent mid-side point). Trivially copyable: kept in budgeted arrays.
-struct GlueFace
-{
-    std::array<std::int32_t, MAX_GLUE_FACE_POINTS> gridIds{};
-    std::array<base::Vec3, MAX_GLUE_FACE_POINTS> positions{};
-    std::int32_t pointCount = 0; // 3, 4, 6 or 8
-    // Half the thickness of the shell whose face it is (0 for the face of a solid): its surface is that far from the
-    // reference surface the grid points describe.
-    double halfThickness = 0.0;
-
-    [[nodiscard]] std::span<const std::int32_t> grids() const noexcept
-    {
-        return {gridIds.data(), static_cast<std::size_t>(pointCount)};
-    }
-    [[nodiscard]] std::size_t cornerCount() const noexcept { return pointCount == 3 || pointCount == 6 ? 3 : 4; }
-    // The point of the face at local coordinates (ξ, η): Σ N_i(ξ, η)·x_i. Precondition: a valid face.
-    [[nodiscard]] base::Vec3 pointAt(FaceCoordinates at) const;
-};
+using input::FaceCoordinates;
+using input::FaceShapeValues;
+using input::GlueFace;
+using input::MAX_GLUE_FACE_POINTS;
 
 // The two distances of the tie of a secondary grid point (CalculiX *TIE, see GlueSearch).
 struct GlueTolerances

@@ -1,8 +1,8 @@
-// The checks of the derivatives of the shape functions of a face (assembly::faceShapeDerivatives), which the glued
+// The checks of the derivatives of the shape functions of a face (input::faceShapeDerivatives), which the glued
 // contact reads the tangents of a face and the rotation of a shell in its plane from.
 
 #include "CheckRunner.hpp"
-#include "oos/assembly/constraints/FaceShapeFunctions.hpp"
+#include "oos/input/tables/FaceShapeFunctions.hpp"
 
 #include <array>
 #include <cmath>
@@ -13,8 +13,8 @@
 #include <variant>
 #include <vector>
 
-using oos::assembly::FaceShapeDerivatives;
-using oos::assembly::FaceShapeValues;
+using oos::input::FaceShapeDerivatives;
+using oos::input::FaceShapeValues;
 
 namespace
 {
@@ -24,7 +24,7 @@ constexpr double STEP = 1.0e-4;
 // The values of the shape functions of `face` at (ξ, η).
 FaceShapeValues valuesAt(std::span<const std::int32_t> face, double xi, double eta)
 {
-    return std::get<FaceShapeValues>(oos::assembly::faceShapeFunctions(face, xi, eta));
+    return std::get<FaceShapeValues>(oos::input::faceShapeFunctions(face, xi, eta));
 }
 
 } // namespace
@@ -44,7 +44,7 @@ CHECK_CASE("assembly: the derivatives of the shape functions of a face are those
         const bool isTriangle = face.size() == 3 || face.size() == 6;
         for (const std::array<double, 2>& at : isTriangle ? trianglePoints : quadPoints)
         {
-            const FaceShapeDerivatives d = oos::assembly::faceShapeDerivatives(face, at[0], at[1]);
+            const FaceShapeDerivatives d = oos::input::faceShapeDerivatives(face, at[0], at[1]);
             // The functions are polynomials of degree two in each coordinate: a central difference is exact to the
             // rounding of the values.
             const FaceShapeValues xiPlus = valuesAt(face, at[0] + STEP, at[1]);

@@ -77,6 +77,10 @@ public:
 
     // The name of one parameter of the model's ModelParams cards: a run names those it does not read.
     void addModelParameterName(const std::string& name);
+    // Whether the glued contacts of the model are made by an interface layer, by the formulation chosen and the
+    // parameters given (the table paramsTable), both to be given before: the table contactFacesTable is then to be
+    // given too (input::SnapshotBuilder::needsContactFaces).
+    [[nodiscard]] bool needsContactFaces() const { return m_builder.needsContactFaces(); }
 
     // The formulation of every element of one card type ("ShellQuad4", "ClassicFormulation"; elementFormulations()
     // lists them), before the model's <Card>Formulation parameter; a second call for the same card replaces the first.

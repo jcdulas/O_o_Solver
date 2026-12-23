@@ -362,6 +362,13 @@ public:
         // (facePointMotion of a shell: what is carried from it follows its rotation).
         std::optional<base::Vec3> point;
     };
+    // Whether facePointMotion gives a solid the rotation of its surface: a tie reads its translations alone, an
+    // interface layer carries them over the gap between two surfaces.
+    enum class FaceRotation : std::uint8_t
+    {
+        OfShellsOnly,
+        OfSurface
+    };
     // One point of a shell that a fastener or a weld reads: the shell (its ID), the weight of the point, and what
     // places the point on the shell, as the fastener piercing table gives it: grid points of its card (`gridRows`,
     // node table rows) and their shape functions at the point.
@@ -389,15 +396,23 @@ public:
     }
     // The motion of a point of a face of an element of the formulation (a shell, or a face of a solid) given by the
     // grid points of the face (node table rows: its corners, then its mid-side points, −1 for an absent one) and
-    // their shape functions at the point: the primary face of a glued contact. A shell gives its translations (rows
+    // their shape functions at the point: the primary face of a glued contact. `point` is the point (basic) that is
+    // tied there: an element whose own face is not the one those shape functions describe (the mesh lines it curves
+    // between the grid points) is read at the point of its face closest to it. A shell gives its translations (rows
     // 0 to 2), its rotation (rows 3 to 5; at a point of an edge of the shell, the rotation about the edge is that
     // the formulation gives the edge) and the point of its surface there; a solid its translations alone (the
-    // rotations empty, no point). Empty when no element of the formulation has that face. None by default.
+    // rotations empty, no point), or with `rotation` OfSurface the rotation of its surface and the point too:
+    // θ = −Σ (n × ∇N_j)(n·u_j) + n Σ ½ (n × ∇N_j)·u_j, N_j the functions of the element and n the normal of the face.
+    // Empty when no element of the formulation has that face. None by default.
     [[nodiscard]] virtual std::optional<PointMotion> facePointMotion(std::span<const std::int32_t> faceGridRows,
-                                                                     std::span<const double> shapeValues) const
+                                                                     std::span<const double> shapeValues,
+                                                                     const base::Vec3& point,
+                                                                     FaceRotation rotation) const
     {
         static_cast<void>(faceGridRows);
         static_cast<void>(shapeValues);
+        static_cast<void>(point);
+        static_cast<void>(rotation);
         return std::nullopt;
     }
     // An unknown of an edge or of a face of the formulation as a function of the motion of the points of that edge

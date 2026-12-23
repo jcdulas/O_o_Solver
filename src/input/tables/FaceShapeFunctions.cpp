@@ -1,4 +1,4 @@
-#include "oos/assembly/constraints/FaceShapeFunctions.hpp"
+#include "oos/input/tables/FaceShapeFunctions.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
 
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <string>
 
-namespace oos::assembly
+namespace oos::input
 {
 
 namespace
@@ -165,4 +165,4 @@ FaceCoordinates clampToFace(std::size_t pointCount, FaceCoordinates coordinates)
     return {l2, l3};
 }
 
-} // namespace oos::assembly
+} // namespace oos::input

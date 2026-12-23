@@ -644,6 +644,8 @@ std::vector<ElementFormulations> elementFormulations()
     std::vector<ElementFormulations> list;
     for (const elements::ElementFamily* family : registry.families())
     {
+        if (family->card() == input::GLUE_LAYER_CARD) // no deck holds it: the solver makes it from the glued contacts
+            continue;
         ElementFormulations entry;
         entry.card = std::string(family->card());
         for (const std::string_view name : registry.formulationsOf(family->card()))

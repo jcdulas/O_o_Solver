@@ -1,5 +1,7 @@
 #pragma once
 
+#include "oos/input/tables/ModelFormulation.hpp"
+
 #include <string>
 #include <string_view>
 
@@ -37,8 +39,8 @@ inline constexpr std::string_view CLASSIC_FORMULATION = "ClassicFormulation";
 // Under it every card of MIXED_HYBRID_CARDS takes the formulation; a per-card choice of it is refused
 // (formulation-per-card), and so is a per-card choice of another formulation for one of those cards
 // (formulation-mix). The cards of MIXED_HYBRID_REFUSED_CARDS have no counterpart and are refused.
-inline constexpr std::string_view MIXED_HYBRID_FORMULATION = "MixedHybridFormulation";
-inline constexpr std::string_view MODEL_FORMULATION_PARAMETER = "ElementFormulation";
+using input::MIXED_HYBRID_FORMULATION;
+using input::MODEL_FORMULATION_PARAMETER;
 
 inline constexpr std::string_view MIXED_HYBRID_CARDS[] = {"ShellQuad4",
                                                           "ShellTria3",

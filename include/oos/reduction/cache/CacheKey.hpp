@@ -35,13 +35,22 @@ struct CacheParameter
 // unknowns), LaminateTransverseShear (the transverse shear stiffness of the laminates: elements::Laminate),
 // Bar2TorsionalInertia (the mass of the bars), ShellDrillingRule and ShellTemperatureField (where the ShellQuad4 and
 // ShellTria3 read their drilling term and their temperatures), FastenerSheetRotation (the interpolation of the
-// fasteners).
+// fasteners), GlueMethod (whether glue equations join the units).
 // MaxDiagonalRatio and SingularityBailOut only test the pivots (the same bits when the factorisation goes through)
 // and stay out. By their neutral names (the names of the params table).
-inline constexpr std::array<std::string_view, 12> MATRIX_PARAMETERS{
-    "AutoSingularityConstr",   "Bar2TorsionalInertia", "CoupledMass",           "FastenerSheetRotation",
-    "LaminateTransverseShear", "MixedHybridDegree",    "PivotZeroThreshold",    "ShellDrillingRule",
-    "ShellDrillingStiffness",  "ShellNormalAngle",     "ShellTemperatureField", "WeightToMass"};
+inline constexpr std::array<std::string_view, 13> MATRIX_PARAMETERS{"AutoSingularityConstr",
+                                                                    "Bar2TorsionalInertia",
+                                                                    "CoupledMass",
+                                                                    "FastenerSheetRotation",
+                                                                    "GlueMethod",
+                                                                    "LaminateTransverseShear",
+                                                                    "MixedHybridDegree",
+                                                                    "PivotZeroThreshold",
+                                                                    "ShellDrillingRule",
+                                                                    "ShellDrillingStiffness",
+                                                                    "ShellNormalAngle",
+                                                                    "ShellTemperatureField",
+                                                                    "WeightToMass"};
 
 // The model parameter beside them, under this name in CacheKey::parameters with the value
 // input::offsetDefinitionName gives: ModelParams OffsetDefinition, where the mass of the offset elements is (the

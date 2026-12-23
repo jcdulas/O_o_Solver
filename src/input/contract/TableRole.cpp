@@ -85,6 +85,8 @@ std::string_view tableName(TableRole role) noexcept
         return "contactPairsTable";
     case TableRole::ContactTables:
         return "contactTablesTable";
+    case TableRole::ContactFaces:
+        return "contactFacesTable";
     case TableRole::Spiders:
         return "spiders";
     case TableRole::ConnectionSharing:
@@ -163,6 +165,8 @@ std::string_view prerequisiteOf(TableRole role) noexcept
     case TableRole::ContactPairs:
     case TableRole::ContactTables:
         return "glued contact";
+    case TableRole::ContactFaces:
+        return "the surfaces of the contact bodies, read by the interface layer (GlueMethod)";
     case TableRole::Spiders:
     case TableRole::ConnectionSharing:
         return "spiders and connection sharing";

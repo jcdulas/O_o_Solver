@@ -89,18 +89,6 @@ constexpr std::string_view GRID_POINT_STRESSES = "NodeStressOutput";
 constexpr std::string_view GRID_POINT_DISCONTINUITIES = "NodeStressDiscontinuityOutput";
 constexpr std::string_view ELEMENT_DISCONTINUITIES = "ElemStressDiscontinuityOutput";
 
-// Whether the model is computed in MixedHybridFormulation: the choice of the program that built the snapshot, else
-// the model parameter (elements::ElementRegistry reads it the same way, and reports a wrong choice).
-bool isMixedHybridModel(const input::ModelSnapshot& snapshot)
-{
-    if (!snapshot.modelFormulation().empty())
-        return snapshot.modelFormulation() == elements::MIXED_HYBRID_FORMULATION;
-    if (!snapshot.hasTable(input::TableRole::Params))
-        return false;
-    const std::optional<input::ParamValue> value = snapshot.params().find(elements::MODEL_FORMULATION_PARAMETER);
-    return value && value->kind == input::ParamValue::Kind::Text && value->text == elements::MIXED_HYBRID_FORMULATION;
-}
-
 // The Case Control request MEFFMASS and its reference point describer GRID = gid (a describer O_o_Model keeps as the
 // deck writes it, with its value).
 constexpr std::string_view MODAL_EFFECTIVE_MASS = "ModalEffectiveMassOutput";
@@ -480,7 +468,7 @@ OutputPlan OutputPlan::forSubcase(const input::ModelSnapshot& snapshot, std::int
     // the degree of the model, so that the centre of an element tells little of the stresses at its edges. The
     // caller of the analysis has the last word.
     const bool isCorner =
-        cornerResults ? *cornerResults : isCornerWritten || (!isCentreWritten && isMixedHybridModel(snapshot));
+        cornerResults ? *cornerResults : isCornerWritten || (!isCentreWritten && snapshot.isMixedHybrid());
     for (const OutputKind kind : ELEMENT_KINDS)
         plan.m_requests[static_cast<std::size_t>(kind)].isCorner = isCorner;
     return plan;

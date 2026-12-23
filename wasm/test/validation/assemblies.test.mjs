@@ -484,6 +484,15 @@ function compareRuns(reference, other, map = {}) {
     const match = other.elementTables.find((t) => sameTable(t, table));
     if (!match) { note(Infinity, `${tableName(table)} is missing`); continue; }
     const width = table.components.length;
+    if (table.elementType === "GlueLayer") {
+      // The solver numbers the elements of an interface layer itself: their totals are compared.
+      const totals = [table, match].map(({ ids, values }) => Array.from(ids)
+        .reduce((sum, id, row) => sum + (id === SUBTOTAL_ID ? 0 : values[row * width]), 0));
+      const expected = totals[0] * lengthScale ** componentClass(table, table.components[0]).exponent;
+      note(Math.abs(totals[1] - expected) / Math.max(expected, Number.MIN_VALUE),
+        `${tableName(table)}, the total: ${totals[1]} for ${expected}`);
+      continue;
+    }
     if (match.components.join() !== table.components.join()) {
       note(Infinity, `${tableName(table)}: other columns`);
       continue;
@@ -911,9 +920,10 @@ const BRACKET = { cell: [0.05, 0.04, 0.03], flange: 0.06, flangeThickness: 0.004
   gluedThickness: 0.002, bulge: 0.002, bar: { area: 2.0e-5, i: 4.0e-11, j: 6.0e-11 } };
 
 // `midSide`: "none", "straight" (the mid-side nodes in the middle of their edges) or "curved" (two of them off);
-// `refine` > 1: every cell cut into refine³ SolidHexa (the yardstick mesh of the classic formulation).
+// `refine` > 1: every cell cut into refine³ SolidHexa (the yardstick mesh of the classic formulation); `glueMethod`:
+// how the third plate is glued, by default as the formulation does.
 function bracketAssembly({ variant = {}, refine = 1, analysis = "statics", midSide = "curved", modes = 4,
-  without = [], coverCells = 2 } = {}) {
+  without = [], coverCells = 2, glueMethod = "" } = {}) {
   const model = new Assembly(variant);
   const has = (feature) => !without.includes(feature);
   model.name = `bracket${refine > 1 ? ` x${refine}` : ""}${midSide === "curved" ? "" : ` mid-side ${midSide}`}`;
@@ -1077,6 +1087,7 @@ function bracketAssembly({ variant = {}, refine = 1, analysis = "statics", midSi
       }
     shellIds.push(...gluedShells);
     model.mass += ALUMINIUM.density * BRACKET.gluedThickness * (glued.x1 - glued.x0) * (glued.y1 - glued.y0);
+    if (glueMethod) model.add("Parameter", "GlueMethod", glueMethod);
     model.add("ContactPropertyRegion", 1, 21);
     model.add("ContactElemSurface", 2, ...gluedShells.map(element));
     model.add("ContactBody", 1, "ThreeDimensional", "Deformable", 1);
@@ -1339,8 +1350,11 @@ const ASSEMBLIES = {
     exact: { shape: "cylinder", without: ["web", "offset"] }, triplets: [1, 3, 4],
     yardstick: { without: ["offset", "shellInertia"] }, refinements: [3, 6], bucklingRefinements: [6, 10],
     keys: ["tipA", "tipB", "spider", "apex", "frame"], rotationKeys: ["spider", "apex", "frame"] },
-  bracket: { make: bracketAssembly, base: {}, paths: {}, exact: { midSide: "straight" },
-    triplets: [1, 3], yardstick: { midSide: "none", coverCells: 3 }, refinements: [2, 4], staticRefinements: [2, 4, 8], bucklingRefinements: [2, 4],
+  // The condensed path carries the point tie alone. The yardstick is glued the same way in both formulations: a force
+  // acts on a corner of the glued plate, whose displacement is that of its joint.
+  bracket: { make: bracketAssembly, base: {}, paths: { glueMethod: "PointTie" }, exact: { midSide: "straight" },
+    triplets: [1, 3], yardstick: { midSide: "none", coverCells: 3, glueMethod: "InterfaceLayer" },
+    refinements: [2, 4], staticRefinements: [2, 4, 8], bucklingRefinements: [2, 4],
     keys: ["flangeTip", "blockTip", "blockTop", "plateCorner", "glued"], rotationKeys: [] },
   wing: { make: wingAssembly, base: {}, paths: { joints: "elastic" }, exact: null, triplets: [1, 3, 4],
     yardstick: { without: ["offset"] }, refinements: [3, 6], bucklingRefinements: [6, 10],
@@ -1402,7 +1416,8 @@ for (const [name, spec] of Object.entries(ASSEMBLIES)) {
           check(`1 equilibrium of the tables in moment, subcase ${subcase}`, moment, SAME);
           // The forces of the multipoint constraints and rigid elements are internal: they sum to zero.
           const internal = resultant(assembly, nodalTable(run, "multiPointConstrForces", subcase));
-          const scaleOf = Math.max(internal.largestForce, Number.MIN_VALUE);
+          const scaleOf = internal.largestForce;
+          if (scaleOf === 0) continue; // a model without a relation that carries a force
           check(`1 multipoint constraint forces sum to zero, subcase ${subcase}`,
             Math.max(norm(internal.total.slice(0, 3)) / scaleOf,
               norm(internal.total.slice(3)) / Math.max(internal.largestMoment, scaleOf * assembly.size)), SAME);
@@ -1605,12 +1620,14 @@ for (const name of Object.keys(ASSEMBLIES)) {
 
   test(`${title}: the condensed path takes the whole assembly (rigid elements, bars alone, fasteners, glue)`, () => {
     const spec = ASSEMBLIES[name];
-    const assembly = spec.make(spec.base);
+    const { glueMethod } = spec.paths;
+    const assembly = spec.make({ ...spec.base, glueMethod });
     dumping(`condensed whole ${name}`, assembly, MIXED_NAME, { condensation: true }, () => {
+      const full = glueMethod ? runAssembly(assembly) : baseRun(name);
       const run = runAssembly(assembly, MIXED_NAME, "statics", { subcases: SUBSET, condensation: "all" },
         { condensation: true });
       assert.ok(run.condensation.condensedUnits.length >= 1, `units condensed: ${JSON.stringify(run.condensation)}`);
-      const worst = compareRuns(run, baseRun(name), { size: assembly.size, forceFloor: floorOf(assembly) });
+      const worst = compareRuns(run, full, { size: assembly.size, forceFloor: floorOf(assembly) });
       expectWithin("2 condensed path of the whole assembly against the full path", assembly.name, worst.difference,
         SAME, worst.what);
     });

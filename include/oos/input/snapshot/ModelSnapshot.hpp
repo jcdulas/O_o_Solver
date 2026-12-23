@@ -11,6 +11,7 @@
 #include "oos/input/tables/CoordinateSystemTable.hpp"
 #include "oos/input/tables/ElementBatch.hpp"
 #include "oos/input/tables/FastenerPiercingTable.hpp"
+#include "oos/input/tables/GlueLayerTable.hpp"
 #include "oos/input/tables/LoadTable.hpp"
 #include "oos/input/tables/MassTable.hpp"
 #include "oos/input/tables/MaterialTable.hpp"
@@ -171,6 +172,9 @@ public:
     // the model's ElementFormulation parameter and the per-card choices decide). The element layer reads it
     // (elements::ElementRegistry::forModel).
     [[nodiscard]] const std::string& modelFormulation() const noexcept { return m_modelFormulation; }
+    // Whether the model is computed in MixedHybridFormulation, by that choice or by the model parameter
+    // (isMixedHybridChosen).
+    [[nodiscard]] bool isMixedHybrid() const;
     // The geometry declarations of the program (FormulationGeometry); empty when the program gave none, which the
     // formulation that needs them refuses.
     [[nodiscard]] const std::optional<FormulationGeometry>& formulationGeometry() const noexcept
@@ -286,6 +290,9 @@ public:
     // The contact between bodies (contactNodePairs, contactPairsTable and, when given, contactTablesTable),
     // read by the glued contact of the assembly.
     [[nodiscard]] const ContactTable& contact() const;
+    // The interface layer of a model glued with the InterfaceLayer method, or null: the elements of its batch
+    // GLUE_LAYER_CARD, which SnapshotBuilder makes.
+    [[nodiscard]] const GlueLayerTable* glueLayer() const noexcept { return m_glueLayer ? &*m_glueLayer : nullptr; }
     // The spiders of the components and the connections that touch each grid point (spiders,
     // connectionSharing), read through their contracts by the spider absorption of the reduction module.
     [[nodiscard]] const base::ContractReader& spiders() const;
@@ -357,6 +364,8 @@ private:
         std::optional<base::ContractReader> connectionNodes;
         std::optional<base::ContractReader> connectionClusters;
         std::optional<ContactTable> contact;
+        std::optional<base::ContractReader> contactFaces;
+        std::optional<GlueLayerTable> glueLayer;
         std::optional<base::ContractReader> spiders;
         std::optional<base::ContractReader> connectionSharing;
         std::optional<base::ContractReader> deformations;
@@ -407,6 +416,8 @@ private:
     std::optional<base::ContractReader> m_connectionNodes;
     std::optional<base::ContractReader> m_connectionClusters;
     std::optional<ContactTable> m_contact;
+    std::optional<base::ContractReader> m_contactFaces;
+    std::optional<GlueLayerTable> m_glueLayer;
     std::optional<base::ContractReader> m_spiders;
     std::optional<base::ContractReader> m_connectionSharing;
     std::optional<base::ContractReader> m_deformations;

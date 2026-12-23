@@ -2,6 +2,7 @@
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/input/contract/TableContracts.hpp"
+#include "oos/input/tables/ModelFormulation.hpp"
 
 #include <atomic>
 #include <stdexcept>
@@ -100,6 +101,8 @@ ModelSnapshot::ModelSnapshot(Parts parts)
       m_connectionNodes(std::move(parts.connectionNodes)),
       m_connectionClusters(std::move(parts.connectionClusters)),
       m_contact(std::move(parts.contact)),
+      m_contactFaces(std::move(parts.contactFaces)),
+      m_glueLayer(std::move(parts.glueLayer)),
       m_spiders(std::move(parts.spiders)),
       m_connectionSharing(std::move(parts.connectionSharing)),
       m_deformations(std::move(parts.deformations)),
@@ -130,6 +133,11 @@ const CardTable* ModelSnapshot::findMaterialCardTable(std::string_view card) con
 const CardTable* ModelSnapshot::findAeroCardTable(std::string_view card) const noexcept
 {
     return findCard(m_aeroCardTables, card);
+}
+
+bool ModelSnapshot::isMixedHybrid() const
+{
+    return isMixedHybridChosen(m_modelFormulation, m_params ? &*m_params : nullptr);
 }
 
 bool ModelSnapshot::hasTable(TableRole role) const noexcept
@@ -206,6 +214,8 @@ bool ModelSnapshot::hasTable(TableRole role) const noexcept
         return m_contact.has_value();
     case TableRole::ContactTables:
         return m_contact && m_contact->hasContactTables();
+    case TableRole::ContactFaces:
+        return m_contactFaces.has_value();
     case TableRole::Spiders:
         return m_spiders.has_value();
     case TableRole::ConnectionSharing:
@@ -455,6 +465,8 @@ const base::ContractReader* ModelSnapshot::findTable(std::string_view name) cons
         return &m_contact->pairReader();
     case TableRole::ContactTables:
         return m_contact->tableReader();
+    case TableRole::ContactFaces:
+        return &*m_contactFaces;
     case TableRole::Spiders:
         return &*m_spiders;
     case TableRole::ConnectionSharing:

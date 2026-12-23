@@ -9,66 +9,6 @@
 namespace oos::assembly
 {
 
-namespace
-{
-
-// The shape functions of a valid face (its point count and corners checked by the caller).
-FaceShapeValues shapeOf(const GlueFace& face, FaceCoordinates at)
-{
-    return std::get<FaceShapeValues>(faceShapeFunctions(face.grids(), at.xi, at.eta));
-}
-
-// The local coordinates of the centre of a face: the start of the projection.
-FaceCoordinates centreOf(const GlueFace& face)
-{
-    constexpr double TRIANGLE_CENTRE = 1.0 / 3.0;
-    return face.cornerCount() == 3 ? FaceCoordinates{TRIANGLE_CENTRE, TRIANGLE_CENTRE} : FaceCoordinates{0.0, 0.0};
-}
-
-// The local coordinates of the foot of `target` on the surface of a face, x(ξ, η) = Σ N_i(ξ, η)·x_i: Gauss-Newton on
-// |target − x(ξ, η)|², the tangents by central differences of the map (exact for the bilinear and linear maps, O(h²)
-// for the quadratic ones, which changes the iterations only, not the point they converge to). Nothing when the
-// iterations leave the finite numbers (a degenerate face).
-std::optional<FaceCoordinates> footOnFace(const GlueFace& face, base::Vec3 target)
-{
-    constexpr int MAX_ITERATIONS = 30;
-    constexpr double STEP = 1.0e-4;            // of the local coordinates, which span 2 (or 1 on a triangle)
-    constexpr double CONVERGED_STEP = 1.0e-13; // of the local coordinates: round-off
-    FaceCoordinates c = centreOf(face);
-    for (int iteration = 0; iteration < MAX_ITERATIONS; ++iteration)
-    {
-        const base::Vec3 r = target - face.pointAt(c);
-        const base::Vec3 a = (face.pointAt({c.xi + STEP, c.eta}) - face.pointAt({c.xi - STEP, c.eta})) / (2.0 * STEP);
-        const base::Vec3 b = (face.pointAt({c.xi, c.eta + STEP}) - face.pointAt({c.xi, c.eta - STEP})) / (2.0 * STEP);
-        const double aa = base::dot(a, a);
-        const double ab = base::dot(a, b);
-        const double bb = base::dot(b, b);
-        const double determinant = aa * bb - ab * ab;
-        if (!(determinant > 0.0))
-            return std::nullopt;
-        const double dXi = (bb * base::dot(a, r) - ab * base::dot(b, r)) / determinant;
-        const double dEta = (aa * base::dot(b, r) - ab * base::dot(a, r)) / determinant;
-        c.xi += dXi;
-        c.eta += dEta;
-        if (!std::isfinite(c.xi) || !std::isfinite(c.eta))
-            return std::nullopt;
-        if (std::abs(dXi) + std::abs(dEta) < CONVERGED_STEP)
-            break;
-    }
-    return c;
-}
-
-} // namespace
-
-base::Vec3 GlueFace::pointAt(FaceCoordinates at) const
-{
-    const FaceShapeValues shape = shapeOf(*this, at);
-    base::Vec3 x{};
-    for (std::size_t k = 0; k < shape.count; ++k)
-        x = x + shape.values[k] * positions[k];
-    return x;
-}
-
 double typicalElementSize(std::span<const GlueFace> faces)
 {
     double total = 0.0;
@@ -181,7 +121,7 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
     for (const CellEntry* entry = first; entry != m_entries.data() + m_entries.size() && entry->cell == cell; ++entry)
     {
         const GlueFace& face = m_faces[static_cast<std::size_t>(entry->face)];
-        const std::optional<FaceCoordinates> foot = footOnFace(face, point);
+        const std::optional<FaceCoordinates> foot = face.footOf(point);
         if (!foot)
             continue;
         const FaceCoordinates onFace = clampToFace(static_cast<std::size_t>(face.pointCount), *foot);
@@ -198,7 +138,7 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
         bestDistance = distance;
         best.face = entry->face;
         best.coordinates = onFace;
-        best.shape = shapeOf(face, onFace);
+        best.shape = face.shapeAt(onFace);
         best.normalDistance = normalDistance;
         best.inPlaneDistance = inPlaneDistance;
     }
