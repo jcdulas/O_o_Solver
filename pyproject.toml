@@ -4,13 +4,13 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "oo-solver"
-version = "0.10.5"
+version = "0.11.0"
 description = "Linear finite element solver: statics, normal modes, buckling and aeroelastic trim, laminated shells, direct and adjoint design sensitivities, a multithreaded sparse direct solver. Native Python interface to a C++20 library, also for JavaScript/WebAssembly."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-dependencies = ["oo-model>=0.7.0,<0.8", "numpy>=1.23"]
+dependencies = ["oo-model>=0.7.3,<0.8", "numpy>=1.23"]
 keywords = ["finite element", "FEA", "structural analysis", "linear statics", "modal analysis", "buckling",
             "aeroelasticity", "composites", "laminated shells", "sensitivity analysis", "adjoint", "optimization",
             "sparse direct solver", "static condensation", "substructuring", "Craig-Bampton", "multithreading",

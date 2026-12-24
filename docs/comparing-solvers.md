@@ -309,7 +309,7 @@ layer: a shell that ends on the other body, by its edge, is held over the sectio
   takes one contact per subcase.
 - It is an element of the results: `GlueLayer`, with IDs after those of the model, has rows in the grid point forces
   and in the strain energies. Its share of the energy says how much the joints give; its tractions are not listed.
-- It asks for the whole surfaces of the bodies (`contactFacesTable` of O_o_Model, in the versions after 0.7.2).
+- It asks for the whole surfaces of the bodies (`contactFacesTable` of O_o_Model, from version 0.7.3 on).
 - Two coarse plates side by side on a finer one still lose up to 13 % on a mode that bends the finer one along their
   common edge; coarse flat elements of `ClassicFormulation` on a curved skin are closer to it than their thickness,
   and lose as much.
