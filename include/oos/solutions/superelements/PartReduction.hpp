@@ -149,7 +149,7 @@ public:
 
 private:
     void selectSubcases(const Inputs& inputs, base::DiagnosticSink& sink);
-    void buildConstraints(base::MemoryBudget& budget, base::DiagnosticSink& sink);
+    void buildConstraints(const Inputs& inputs, base::MemoryBudget& budget, base::DiagnosticSink& sink);
     void describe(const SuperelementPart& part, base::DiagnosticSink& sink);
     void checkBoundaryRoles(base::DiagnosticSink& sink);
     void buildLoads(const Inputs& inputs, base::MemoryBudget& budget, base::DiagnosticSink& sink);

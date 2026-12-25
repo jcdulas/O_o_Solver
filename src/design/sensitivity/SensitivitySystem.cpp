@@ -277,8 +277,8 @@ SensitivitySystem::SensitivitySystem(const assembly::ElementSet& elementSet, con
         assembly::SpcSet(constraints, snapshot.findLoads(), dofMap, first.spc, first.load, budget, sink), dofMap,
         formulation, dofMap.layoutKind(), budget, sink));
     // The glued contact of the subcases (StaticSolution groups them by BCONTACT; the design subcases share one).
-    const assembly::GlueContext glueContext{rigidElements,   m_mpc.get(),     m_fasteners.get(),
-                                            m_spc->sbDofs(), m_spc->sgDofs(), formulation};
+    const assembly::GlueContext glueContext{rigidElements,   m_mpc.get(), m_fasteners.get(),   m_spc->sbDofs(),
+                                            m_spc->sgDofs(), formulation, &elementSet.index(), pool};
     m_glue = std::make_unique<assembly::GlueConstraints>(snapshot, first.contact, first.label, dofMap, glueContext,
                                                          budget, sink);
     m_gm = std::make_unique<assembly::RigidElimination>(rigidElements, m_mpc.get(), dofMap, budget, sink,

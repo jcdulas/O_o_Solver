@@ -7,6 +7,8 @@
 #include "oos/base/ids/EntityId.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
+#include "oos/base/threading/ThreadPool.hpp"
+#include "oos/elements/core/SnapshotIndex.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
 
@@ -71,7 +73,8 @@ struct CommonConstraints
     [[nodiscard]] static CommonConstraints of(
         const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap, std::span<const StaticSubcase> subcases,
         base::MemoryBudget& budget, base::DiagnosticSink& sink, std::span<const std::uint8_t> stiffenedComponents = {},
-        assembly::SupportReading reading = assembly::SupportReading::PointsWhenDeterminate);
+        assembly::SupportReading reading = assembly::SupportReading::PointsWhenDeterminate,
+        const elements::SnapshotIndex* index = nullptr, base::ThreadPool* pool = nullptr);
 };
 
 } // namespace oos::solutions

@@ -76,7 +76,7 @@ PartReduction::PartReduction(const Inputs& inputs, base::MemoryBudget& budget, b
     m_model = std::make_unique<AnalysisModel>(*part.snapshot, inputs.analysis, budget, inputs.pool, inputs.cancellation,
                                               sink, modelOptions);
     selectSubcases(inputs, sink);
-    buildConstraints(budget, sink);
+    buildConstraints(inputs, budget, sink);
     describe(part, sink);
     stopOnErrors(sink, base::concatenate({"the reduction of ", partName(m_superelementId)}));
 
@@ -158,7 +158,7 @@ void PartReduction::selectSubcases(const Inputs& inputs, base::DiagnosticSink& s
     }
 }
 
-void PartReduction::buildConstraints(base::MemoryBudget& budget, base::DiagnosticSink& sink)
+void PartReduction::buildConstraints(const Inputs& inputs, base::MemoryBudget& budget, base::DiagnosticSink& sink)
 {
     const input::ModelSnapshot& snapshot = m_model->snapshot();
     const assembly::DofMap& dofMap = m_model->dofMap();
@@ -167,7 +167,7 @@ void PartReduction::buildConstraints(base::MemoryBudget& budget, base::Diagnosti
     // docs/mixed-hybrid-formulation-spec.md section 5.11).
     const CommonConstraints common =
         CommonConstraints::of(snapshot, dofMap, m_subcases, budget, sink, m_model->connectivity().usedComponents(),
-                              assembly::SupportReading::AlongEdges);
+                              assembly::SupportReading::AlongEdges, &m_model->index(), inputs.pool);
     m_formulationExcluded = common.formulationExcluded;
     // One reduction serves every subcase of the part: its constraints must not vary between them.
     std::int64_t varying = 0;

@@ -740,7 +740,8 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
     for (const std::size_t s : inputs.solved)
         solvedSubcases.push_back(inputs.subcases[s]);
     units.common = std::make_unique<CommonConstraints>(CommonConstraints::of(
-        snapshot, dofMap, solvedSubcases, budget, sink, model.connectivity().usedComponents()));
+        snapshot, dofMap, solvedSubcases, budget, sink, model.connectivity().usedComponents(),
+        assembly::SupportReading::PointsWhenDeterminate, &model.index(), inputs.pool));
     const CommonConstraints& common = *units.common;
     units.isHeldEverywhere = base::BudgetedBuffer<std::uint8_t>(budget, gSize, "condensed DOFs held everywhere");
     for (std::size_t dof = 0; dof < gSize; ++dof)
@@ -762,7 +763,8 @@ void CondensedStatics::condenseUnits(const Inputs& inputs, base::MemoryBudget& b
         if (units.isHeldEverywhere[dof] != 0)
             heldEverywhere.push_back(static_cast<base::DofIndex>(dof));
     const assembly::GlueContext glueContext{
-        rigidElements, units.commonMpc.get(), units.fasteners.get(), heldEverywhere, {}, formulation};
+        rigidElements, units.commonMpc.get(), units.fasteners.get(), heldEverywhere, {}, formulation,
+        &model.index(), inputs.pool};
     units.commonGlue = std::make_unique<assembly::GlueConstraints>(
         snapshot, common.commonContact, solvedSubcases.empty() ? 1 : solvedSubcases.front().label, dofMap, glueContext,
         budget, sink);
@@ -2910,7 +2912,8 @@ void CondensedStatics::makeRigidGrowths(base::MemoryBudget& budget)
         const assembly::SpcSet& spc = inputs.spcSets[inputs.solved[c]];
         const assembly::MpcEquations mpc(constraints, dofMap, subcase.mpc, budget, ignored);
         const assembly::GlueContext glueContext{&rigidElements, &mpc,         fasteners,
-                                                spc.sbDofs(),   spc.sgDofs(), dofMap.formulation()};
+                                                spc.sbDofs(),   spc.sgDofs(), dofMap.formulation(),
+                                                &model.index(), inputs.pool};
         const assembly::GlueConstraints glue(snapshot, subcase.contact, subcase.label, dofMap, glueContext, budget,
                                              ignored);
         const std::unique_ptr<assembly::FormulationConstraints> formulation =
@@ -2954,7 +2957,8 @@ std::string CondensedStatics::solveGroup(const GroupInputs& group, const CaseVis
     const assembly::MpcEquations mpc(constraints, dofMap, group.selection.mpc, budget, sink);
     const elements::FormulationModel* formulation = dofMap.formulation();
     const assembly::GlueContext glueContext{rigidElements, &mpc,         units.fasteners.get(),
-                                            spc.sbDofs(),  spc.sgDofs(), formulation};
+                                            spc.sbDofs(),  spc.sgDofs(), formulation,
+                                            &model.index(), inputs.pool};
     const assembly::GlueConstraints glue(snapshot, group.selection.contact, group.selection.subcase, dofMap,
                                          glueContext, budget, sink);
     // The element formulation's constraints of the set, as the full path makes them (shared with a kept set).
@@ -5239,7 +5243,8 @@ CondensedStatics::EigenGroup CondensedStatics::solveEigenGroup(const EigenGroupI
         snapshot.hasTable(input::TableRole::RigidElements) ? &snapshot.rigidElements() : nullptr;
     const assembly::MpcEquations mpc(constraints, dofMap, group.selection.mpc, budget, sink);
     const assembly::GlueContext glueContext{rigidElements, &mpc,         units.fasteners.get(),
-                                            spc.sbDofs(),  spc.sgDofs(), dofMap.formulation()};
+                                            spc.sbDofs(),  spc.sgDofs(), dofMap.formulation(),
+                                            &model.index(), in.pool};
     const assembly::GlueConstraints glue(snapshot, group.selection.contact, group.selection.subcase, dofMap,
                                          glueContext, budget, sink);
     // The element formulation's constraints of the set (its relations, the excluded DOFs filled in the eigenvectors).
@@ -5590,7 +5595,8 @@ CondensedStatics::LoadGroup CondensedStatics::prepareLoadGroup(const GroupInputs
     held->supports = group.supports;
     held->mpc = std::make_unique<assembly::MpcEquations>(constraints, dofMap, group.selection.mpc, budget, sink);
     held->glueContext = assembly::GlueContext{rigidElements, held->mpc.get(), units.fasteners.get(),
-                                              spc.sbDofs(),  spc.sgDofs(),    dofMap.formulation()};
+                                              spc.sbDofs(),  spc.sgDofs(),    dofMap.formulation(),
+                                              &model.index(), in.pool};
     held->glue = std::make_unique<assembly::GlueConstraints>(snapshot, group.selection.contact, group.selection.subcase,
                                                              dofMap, held->glueContext, budget, sink);
     // The element formulation's constraints of the set (its relations, the excluded DOFs filled by solveLoads).

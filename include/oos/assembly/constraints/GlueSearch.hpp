@@ -86,11 +86,19 @@ private:
         std::int32_t face = 0;
     };
 
+    // The box of a face: that of its grid points, grown by the search radius (and the bulge of a quadratic face).
+    struct Box
+    {
+        base::Vec3 low;
+        base::Vec3 high;
+    };
+
     [[nodiscard]] std::array<std::int64_t, 3> cellOf(base::Vec3 point) const;
     [[nodiscard]] std::int64_t keyOf(const std::array<std::int64_t, 3>& index) const noexcept;
 
     std::span<const GlueFace> m_faces;
     base::BudgetedBuffer<CellEntry> m_entries; // sorted by cell, then face
+    base::BudgetedBuffer<Box> m_boxes;         // of each face
     base::Vec3 m_origin{};
     double m_cellSize = 1.0;
     std::array<std::int64_t, 3> m_cellCounts{1, 1, 1};

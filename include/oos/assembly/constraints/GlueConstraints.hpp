@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oos/assembly/constraints/FastenerConstraints.hpp"
+#include "oos/assembly/constraints/GlueBoundaryRows.hpp"
 #include "oos/assembly/constraints/GluedContactPairs.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/constraints/RigidElementEquations.hpp"
@@ -9,10 +10,13 @@
 #include "oos/base/ids/EntityId.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
+#include "oos/base/threading/ThreadPool.hpp"
+#include "oos/elements/core/SnapshotIndex.hpp"
 #include "oos/input/snapshot/ModelSnapshot.hpp"
 #include "oos/input/tables/RigidTable.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -31,6 +35,10 @@ struct GlueContext
     // The element formulation with unknowns besides the grid points (null: none): a primary face of one of its
     // elements gives the translations of the tied point over the DOFs of that element.
     const elements::FormulationModel* formulation = nullptr;
+    // The index of the snapshot, which keeps the rows of the edges and faces for the other sets of constraints of the
+    // model (GlueBoundaryRows); null: a set apart (a perturbed model), which makes its own.
+    const elements::SnapshotIndex* index = nullptr;
+    base::ThreadPool* pool = nullptr; // the search and the rows, the same bits for any number of threads; null: one
 };
 
 // What the glue did with one glued pair: its tolerances, the grid points it ties and those it does not.
@@ -190,7 +198,8 @@ struct GluedPairReport
 // Every glued pair is reported by an Information diagnostic "glued-pair" (the run report and the model check list
 // them). The glue forces are the MPC forces of these rows (RigidElimination::computeMpcForces).
 //
-// Thread-safety: immutable; concurrent reads are safe. Ownership: owns its rows (budgeted); the budget must outlive it.
+// Thread-safety: immutable; concurrent reads are safe. Ownership: owns its rows (budgeted) and shares those of the
+// edges and faces; the budget must outlive it.
 class GlueConstraints
 {
 public:
@@ -229,21 +238,32 @@ public:
     // the unknown each makes dependent and its terms on the DOFs of the faces (and on what the unknown is taken
     // from), by increasing DOF. None without an element formulation.
     [[nodiscard]] std::size_t boundaryRowCount() const noexcept { return m_boundaryRowCount; }
-    [[nodiscard]] base::DofIndex boundaryDependentDof(std::size_t i) const noexcept { return m_boundaryDependents[i]; }
+    [[nodiscard]] base::DofIndex boundaryDependentDof(std::size_t i) const noexcept
+    {
+        return m_boundaries->dependentDof(static_cast<std::size_t>(m_boundaryRows[i]));
+    }
     [[nodiscard]] std::span<const ConstraintTerm> boundaryRow(std::size_t i) const noexcept
     {
-        return {m_boundaryTerms.data() + m_boundaryOffsets[i],
-                static_cast<std::size_t>(m_boundaryOffsets[i + 1] - m_boundaryOffsets[i])};
+        return m_boundaries->row(static_cast<std::size_t>(m_boundaryRows[i]));
     }
     // The unknowns of every edge and face of the formulation whose grid points are grid points of a glued surface
     // that lie on a face (FormulationModel::boundaryTraces), tied by a row above or left to themselves, increasing:
     // the formulation does not make these follow their grid points (FormulationConstraints).
-    [[nodiscard]] std::span<const base::DofIndex> boundaryDofs() const noexcept { return m_boundaryDofs.span(); }
+    [[nodiscard]] std::span<const base::DofIndex> boundaryDofs() const noexcept
+    {
+        return m_boundaries != nullptr ? m_boundaries->unknowns() : std::span<const base::DofIndex>();
+    }
 
     // The glued pairs of the subcase, in the order of contactPairsTable.
     [[nodiscard]] const std::vector<GluedPairReport>& pairs() const noexcept { return m_pairs; }
 
 private:
+    // The rows of m_boundaries whose unknown is free (`states`: what the other constraints do to each DOF), counted in
+    // the reports of the pairs; marks in `turnsWithFace` the grid points at the ends of the edges tied by their
+    // rotation.
+    void takeBoundaryRows(std::span<const std::uint8_t> states, std::span<std::uint8_t> turnsWithFace,
+                          base::MemoryBudget& budget);
+
     std::vector<GluedPairReport> m_pairs; // bounded by the pairs of one contact table
     base::BudgetedBuffer<base::DofIndex> m_dependents;
     base::BudgetedBuffer<std::int64_t> m_offsets;
@@ -252,11 +272,9 @@ private:
     base::BudgetedBuffer<base::EntityId> m_sourceIds;
     std::size_t m_rowCount = 0;
     std::int64_t m_termCount = 0;
-    base::BudgetedBuffer<base::DofIndex> m_boundaryDependents;
-    base::BudgetedBuffer<std::int64_t> m_boundaryOffsets;
-    base::BudgetedBuffer<ConstraintTerm> m_boundaryTerms;
+    std::shared_ptr<const GlueBoundaryRows> m_boundaries; // of the glued surfaces, shared; null without a formulation
+    base::BudgetedBuffer<std::int64_t> m_boundaryRows;    // those taken, m_boundaryRowCount of them
     std::size_t m_boundaryRowCount = 0;
-    base::BudgetedBuffer<base::DofIndex> m_boundaryDofs;
 };
 
 } // namespace oos::assembly

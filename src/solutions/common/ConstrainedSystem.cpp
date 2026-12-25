@@ -51,8 +51,8 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
         m_spc = m_ownSpc.get();
     }
     // The glue leaves out the grid points the other constraints hold or make dependent: built after them.
-    const assembly::GlueContext glueContext{rigidElements,   m_mpc.get(),     m_fasteners.get(),
-                                            m_spc->sbDofs(), m_spc->sgDofs(), model.formulation()};
+    const assembly::GlueContext glueContext{rigidElements,   m_mpc.get(),         m_fasteners.get(), m_spc->sbDofs(),
+                                            m_spc->sgDofs(), model.formulation(), &model.index(),    pool};
     m_glue = std::make_unique<assembly::GlueConstraints>(snapshot, selection.contact, selection.subcase, dofMap,
                                                          glueContext, budget, sink);
     // With an element formulation that has relations of its own, the model's relations are eliminated a first time

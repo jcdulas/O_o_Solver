@@ -66,6 +66,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   their unknowns is a function of the motion of the points of the edge or face (FormulationModel::boundaryTraces), made
   that function of the motion of the face under it (with IGLUE 3 and 4 the rotation of an edge of shells about
   itself too); these rows (`boundaryRow`) are relations of the formulation, which FormulationConstraints takes.
+  They are most of the cost of a glue and depend on the surfaces alone, not on the supports: `constraints/GlueBoundaryRows`
+  holds them for every unknown, made on the pool (`GlueBoundaryTies.cpp`) and kept by the index of the model
+  (`GlueContext::index`), so that the constraint sets of a run share them, each taking the rows of its free unknowns.
   Handed to RigidElimination after the MPCs. With the model parameter GlueMethod = InterfaceLayer (the default in
   MixedHybridFormulation) there is no such row: the elements of the layer (`elements/glue`) hold the pairs, and this
   class reports them alone.

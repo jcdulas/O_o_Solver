@@ -29,7 +29,8 @@ using RelationTerms = std::vector<std::pair<base::DofIndex, std::uint64_t>>;
 // glue), then FormulationConstraints. Its relations and excluded DOFs are added to `relations` and `excluded`.
 void addFormulationConstraints(const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap,
                                const StaticSubcase* subcase, const assembly::SpcSet& spc,
-                               std::span<const std::uint8_t> stiffenedComponents, base::MemoryBudget& budget,
+                               std::span<const std::uint8_t> stiffenedComponents, const elements::SnapshotIndex* index,
+                               base::ThreadPool* pool, base::MemoryBudget& budget,
                                std::map<base::DofIndex, RelationTerms>& relations,
                                std::vector<base::DofIndex>& excluded)
 {
@@ -45,7 +46,8 @@ void addFormulationConstraints(const input::ModelSnapshot& snapshot, const assem
     const std::optional<base::EntityId> mpcSet = subcase != nullptr ? subcase->mpc : std::nullopt;
     const assembly::MpcEquations mpc(constraints, dofMap, mpcSet, budget, quiet);
     const assembly::FastenerConstraints fasteners(piercings, dofMap, budget, quiet, &formulation);
-    const assembly::GlueContext glueContext{rigidElements, &mpc, &fasteners, spc.sbDofs(), spc.sgDofs(), &formulation};
+    const assembly::GlueContext glueContext{rigidElements, &mpc,         &fasteners, spc.sbDofs(),
+                                            spc.sgDofs(),  &formulation, index,      pool};
     const assembly::GlueConstraints glue(snapshot, subcase != nullptr ? subcase->contact : std::nullopt,
                                          subcase != nullptr ? subcase->label : 1, dofMap, glueContext, budget, quiet);
     const assembly::RigidElimination userRelations(rigidElements, &mpc, dofMap, budget, quiet, &fasteners, &glue);
@@ -87,7 +89,8 @@ void addNodesOf(const assembly::DofMap& dofMap, base::DofIndex dependent, const 
 CommonConstraints CommonConstraints::of(const input::ModelSnapshot& snapshot, const assembly::DofMap& dofMap,
                                         std::span<const StaticSubcase> subcases, base::MemoryBudget& budget,
                                         base::DiagnosticSink& sink, std::span<const std::uint8_t> stiffenedComponents,
-                                        assembly::SupportReading reading)
+                                        assembly::SupportReading reading, const elements::SnapshotIndex* index,
+                                        base::ThreadPool* pool)
 {
     const elements::FormulationModel* formulation = dofMap.formulation();
     // The formulation's constraints of the subcases of distinct constraint selections (SPC set, load set for the
@@ -109,8 +112,8 @@ CommonConstraints CommonConstraints::of(const input::ModelSnapshot& snapshot, co
             subcase != nullptr ? Selection{subcase->spc, subcase->load, subcase->mpc, subcase->contact} : Selection{};
         FormulationPart& part = formulationParts[selection];
         if (part.subcaseCount++ == 0)
-            addFormulationConstraints(snapshot, dofMap, subcase, spc, stiffenedComponents, budget, part.relations,
-                                      part.excluded);
+            addFormulationConstraints(snapshot, dofMap, subcase, spc, stiffenedComponents, index, pool, budget,
+                                      part.relations, part.excluded);
     };
     const input::ConstraintTable* constraints =
         snapshot.hasTable(input::TableRole::Spc) ? &snapshot.constraints() : nullptr;

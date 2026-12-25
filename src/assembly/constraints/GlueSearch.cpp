@@ -19,6 +19,10 @@ namespace
 // a curved solid moved by 1e-6 of themselves, and a support force by 1e-3, for an offset changed by 1e-14 of itself.
 constexpr double SAME_DISTANCE_SHARE = 1.0e-9;
 
+// How far a quadratic face may pass the box of its grid points, as a share of the cells of the search: between a
+// corner and the middle of a doubly curved face, as much as its mid-side points already rise over its corners.
+constexpr double QUADRATIC_BULGE = 0.25;
+
 } // namespace
 
 double typicalElementSize(std::span<const GlueFace> faces)
@@ -98,6 +102,19 @@ GlueSearch::GlueSearch(std::span<const GlueFace> faces, double searchRadius, bas
         forEachCell(faces[f], [&](std::int64_t cell) { m_entries[next++] = {cell, static_cast<std::int32_t>(f)}; });
     std::sort(m_entries.data(), m_entries.data() + entryCount, [](const CellEntry& a, const CellEntry& b)
               { return a.cell != b.cell ? a.cell < b.cell : a.face < b.face; });
+
+    m_boxes = base::BudgetedBuffer<Box>(budget, faces.size(), "glue: search boxes");
+    for (std::size_t f = 0; f < faces.size(); ++f)
+    {
+        auto [faceLow, faceHigh] = boxOf(faces[f]);
+        if (faces[f].cornerCount() != static_cast<std::size_t>(faces[f].pointCount))
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                faceLow[axis] -= QUADRATIC_BULGE * m_cellSize;
+                faceHigh[axis] += QUADRATIC_BULGE * m_cellSize;
+            }
+        m_boxes[f] = {faceLow, faceHigh};
+    }
 }
 
 std::array<std::int64_t, 3> GlueSearch::cellOf(base::Vec3 point) const
@@ -132,12 +149,16 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
     double bestDistance = std::numeric_limits<double>::infinity();
     // Of the faces at the same distance, the first one (SAME_DISTANCE_SHARE).
     const double sameDistance = SAME_DISTANCE_SHARE * m_cellSize;
-    for (const CellEntry* entry = first; entry != m_entries.data() + m_entries.size() && entry->cell == cell; ++entry)
+    // The faces whose box holds the point first: no other can take it. The others are looked at only when none does,
+    // for the distance of the nearest one, which the report of the points left untied gives. PERFORMANCE: a cell is as
+    // large as the largest face, so tens of faces are registered in it, and the projection on a face is iterative: on
+    // every one of them, it took most of the time of the ties of a glued shell of the mixed hybrid formulation.
+    const auto look = [&](const CellEntry* entry)
     {
         const GlueFace& face = m_faces[static_cast<std::size_t>(entry->face)];
         const std::optional<FaceCoordinates> foot = face.footOf(point);
         if (!foot)
-            continue;
+            return;
         const FaceCoordinates onFace = clampToFace(static_cast<std::size_t>(face.pointCount), *foot);
         const base::Vec3 footPoint = face.pointAt(*foot);
         const base::Vec3 tiedPoint = face.pointAt(onFace);
@@ -152,14 +173,32 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
             base::norm(overFace - footPoint) - face.halfThickness - tolerances.pointHalfThickness;
         if (surfaceDistance > tolerances.position || inPlaneDistance > tolerances.inPlane ||
             !(distance < bestDistance - sameDistance))
-            continue;
+            return;
         bestDistance = distance;
         best.face = entry->face;
         best.coordinates = onFace;
         best.shape = face.shapeAt(onFace);
         best.normalDistance = normalDistance;
         best.inPlaneDistance = inPlaneDistance;
-    }
+    };
+    const auto isInBox = [&](std::int32_t face)
+    {
+        const Box& box = m_boxes[static_cast<std::size_t>(face)];
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            if (point[axis] < box.low[axis] || point[axis] > box.high[axis])
+                return false;
+        return true;
+    };
+    const CellEntry* last = first;
+    while (last != m_entries.data() + m_entries.size() && last->cell == cell)
+        ++last;
+    for (const CellEntry* entry = first; entry != last; ++entry)
+        if (isInBox(entry->face))
+            look(entry);
+    if (best.face < 0)
+        for (const CellEntry* entry = first; entry != last; ++entry)
+            if (!isInBox(entry->face))
+                look(entry);
     return best;
 }
 

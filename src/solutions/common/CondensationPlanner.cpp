@@ -218,7 +218,8 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
     // selects and those that vary, one contact table for every subcase (TODO: the glue rows of subcases selecting
     // different tables in the connection system, as the varying MPC sets).
     CommonConstraints common =
-        CommonConstraints::of(snapshot, dofMap, subcases, budget, sink, m_model->connectivity().usedComponents());
+        CommonConstraints::of(snapshot, dofMap, subcases, budget, sink, m_model->connectivity().usedComponents(),
+                              assembly::SupportReading::PointsWhenDeterminate, &m_model->index(), pool);
     const std::optional<base::EntityId> commonContact = common.commonContact;
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     const base::BudgetedBuffer<std::int32_t>& constrainedCount = common.constrainedCount;
@@ -252,7 +253,8 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
     for (std::size_t dof = 0; dof < gSize; ++dof)
         if (constrainedCount[dof] == subcaseCount)
             heldEverywhere[nextHeld++] = static_cast<base::DofIndex>(dof);
-    const assembly::GlueContext glueContext{rigidElements, &mpc, &fasteners, heldEverywhere.span(), {}, formulation};
+    const assembly::GlueContext glueContext{rigidElements,     &mpc, &fasteners, heldEverywhere.span(), {}, formulation,
+                                            &m_model->index(), pool};
     m_glue = std::make_unique<assembly::GlueConstraints>(
         snapshot, commonContact, subcases.empty() ? 1 : subcases.front().label, dofMap, glueContext, budget, sink);
     // With the element formulation, its relations every subcase has (CommonConstraints).
