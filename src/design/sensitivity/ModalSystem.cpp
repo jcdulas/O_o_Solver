@@ -84,7 +84,7 @@ ModalSystem::ModalSystem(const solutions::AnalysisModel& model, std::int32_t sub
         // of one solve select the same set): without it K − λ·M would not be the pencil of the modes.
         m_shares.emplace(model.elementSet(), m_selectedMass, budget, sink);
         assembly::MassAssembler(model.elementSet(), model.dofMap(), *m_shares, m_massOptions).assemble(mgg, pool);
-        m_mass.emplace(toAnalysisSet(std::move(mgg)));
+        m_mass.emplace(toAnalysisSet(std::move(mgg), budget, pool));
         m_massProduct.emplace(*m_mass, m_ordering->selection(), budget);
     }
 }
@@ -99,10 +99,11 @@ void ModalSystem::multiplyMass(std::span<const double> x, std::span<double> y) c
     m_massProduct->multiply(x, y);
 }
 
-linalg::BlockSparseMatrix ModalSystem::toAnalysisSet(linalg::BlockSparseMatrix gg) const
+linalg::BlockSparseMatrix ModalSystem::toAnalysisSet(linalg::BlockSparseMatrix gg, base::MemoryBudget& budget,
+                                                     base::ThreadPool* pool) const
 {
     // In place: the g-set matrix is not read again (nothing changes without dependent DOFs).
-    m_constraints->reduce(gg);
+    m_constraints->reduce(gg, budget, pool);
     return gg;
 }
 

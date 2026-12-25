@@ -187,12 +187,12 @@ public:
     }
 
     // Brings a g-set matrix assembled on pattern() to the n set, in place (MsetElimination::reduce): the matrix is
-    // the n-set one on return. Nothing without an m set.
-    void reduce(linalg::BlockSparseMatrix& matrix) const;
+    // the n-set one on return. Nothing without an m set. `pool` may be null. Throws MemoryBudgetError.
+    void reduce(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget, base::ThreadPool* pool) const;
     // The same, the blocks the reduction changes saved before it (none without an m set): the g-set matrix is then
     // read as linalg::OriginalMatrix(matrix, the saved blocks). Throws MemoryBudgetError.
     [[nodiscard]] linalg::SavedBlocks reduceSaving(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget,
-                                                   const char* label) const;
+                                                   const char* label, base::ThreadPool* pool) const;
 
 private:
     const AnalysisModel* m_model;

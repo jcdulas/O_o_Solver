@@ -318,7 +318,7 @@ SensitivitySystem::SensitivitySystem(const assembly::ElementSet& elementSet, con
     assembly::StiffnessAssembler(elementSet, dofMap).assemble(*m_stiffness, pool, nullptr);
     // Knn over Kgg, the blocks the elimination changes saved first, as solutions::ConstrainedSystem holds them.
     m_savedStiffness = assembly::MsetElimination::reduceSaving(
-        *m_stiffness, *m_graph, *m_gm, dofMap, budget, "sensitivity stiffness Kgg (blocks the elimination changed)");
+        *m_stiffness, *m_graph, *m_gm, budget, "sensitivity stiffness Kgg (blocks the elimination changed)", pool);
     m_kggView.emplace(*m_stiffness, m_savedStiffness);
     const assembly::NodeDiagonalBlockSet diagonalBlocks(*m_stiffness, dofMap, budget);
     const assembly::GridPointSingularities singularities(

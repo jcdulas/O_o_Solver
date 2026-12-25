@@ -269,7 +269,7 @@ void EigenItems::prepareBucklingShapes(linalg::KernelKind kernel, bool hasTrim)
             linalg::BlockSparseMatrix gg(pencil.constraints().pattern(), budget, "buckling shape geometric stiffness");
             assembly::DifferentialStiffnessAssembler(model.elementSet(), model.dofMap())
                 .assemble(preloadState(solve.preloadSubcase), gg, m_in.pool);
-            return pencil.toAnalysisSet(std::move(gg));
+            return pencil.toAnalysisSet(std::move(gg), budget, m_in.pool);
         }();
         const linalg::BlockProduct geometricProduct(geometric, selection, budget);
         for (auto& [mode, items] : requested)

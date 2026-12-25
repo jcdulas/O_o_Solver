@@ -147,7 +147,7 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
             options.addStiffness(*m_stiffness);
         // Knn over Kgg; without an m set the two are one matrix and nothing is saved.
         m_savedStiffness = std::make_shared<const linalg::SavedBlocks>(
-            reduceSaving(*m_stiffness, budget, "stiffness Kgg (blocks the elimination changed)"));
+            reduceSaving(*m_stiffness, budget, "stiffness Kgg (blocks the elimination changed)", pool));
         m_timings.stiffness = watch.lap();
     }
 
@@ -199,16 +199,16 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
     m_timings.singularities = watch.lap();
 }
 
-void ConstrainedSystem::reduce(linalg::BlockSparseMatrix& matrix) const
+void ConstrainedSystem::reduce(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget,
+                               base::ThreadPool* pool) const
 {
-    if (hasMset())
-        assembly::MsetElimination::reduce(matrix, *m_graph, *m_gm, m_model->dofMap());
+    assembly::MsetElimination::reduce(matrix, *m_graph, *m_gm, budget, pool);
 }
 
 linalg::SavedBlocks ConstrainedSystem::reduceSaving(linalg::BlockSparseMatrix& matrix, base::MemoryBudget& budget,
-                                                    const char* label) const
+                                                    const char* label, base::ThreadPool* pool) const
 {
-    return assembly::MsetElimination::reduceSaving(matrix, *m_graph, *m_gm, m_model->dofMap(), budget, label);
+    return assembly::MsetElimination::reduceSaving(matrix, *m_graph, *m_gm, budget, label, pool);
 }
 
 } // namespace oos::solutions

@@ -1157,7 +1157,7 @@ void solveModes(const SuperelementOptions& options, const linalg::DenseKernels& 
                 placed->addMassTo(mnn, dofMap);
         }
         const linalg::SavedBlocks savedMass =
-            system.reduceSaving(mnn, budget, "residual mass Mgg (blocks the elimination changed)");
+            system.reduceSaving(mnn, budget, "residual mass Mgg (blocks the elimination changed)", options.pool);
         const linalg::OriginalMatrix mgg(mnn, savedMass);
         const FsetOrdering ordering(system.graph(), dofMap, system.solveSets(), assembly::DofSet::F,
                                     linalg::OrderingMethod::Automatic, budget, options.pool, options.cancellation);

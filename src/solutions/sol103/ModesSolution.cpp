@@ -1061,7 +1061,7 @@ ModesResults ModesSolution::run(base::MemoryBudget& budget) const
         std::optional<linalg::OriginalMatrix> mgg;
         if (mass)
         {
-            savedMass = system.reduceSaving(*mass, budget, "mass Mgg (blocks the elimination changed)");
+            savedMass = system.reduceSaving(*mass, budget, "mass Mgg (blocks the elimination changed)", pool);
             mgg.emplace(*mass, savedMass);
         }
         // multilevel substructuring orders with supernodes of at most 256 columns (its separators' dense pencils): an

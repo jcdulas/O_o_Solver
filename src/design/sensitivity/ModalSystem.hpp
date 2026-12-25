@@ -78,7 +78,8 @@ public:
     void multiplyMass(std::span<const double> x, std::span<double> y) const;
     // A matrix of the g set assembled on the pattern of the system (a differential stiffness), brought to the n set
     // in place: itself when the model has no dependent DOF.
-    [[nodiscard]] linalg::BlockSparseMatrix toAnalysisSet(linalg::BlockSparseMatrix gg) const;
+    [[nodiscard]] linalg::BlockSparseMatrix toAnalysisSet(linalg::BlockSparseMatrix gg, base::MemoryBudget& budget,
+                                                          base::ThreadPool* pool) const;
     [[nodiscard]] const assembly::MassAssemblyOptions& massOptions() const noexcept { return m_massOptions; }
     // The non-structural mass set the subcase selects, or nothing.
     [[nodiscard]] std::optional<base::EntityId> selectedNonStructuralMass() const noexcept { return m_selectedMass; }

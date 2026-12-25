@@ -665,7 +665,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
             // of a buckling shape are those of Kgg·φ alone), so no block of it is saved.
             kdnn.emplace(system.pattern(), budget, "differential stiffness");
             differential.assemble(preload.state(), *kdnn, pool, cancellation);
-            system.reduce(*kdnn);
+            system.reduce(*kdnn, budget, pool);
         }
         // multilevel substructuring orders with supernodes of at most 256 columns (its separators' dense pencils): an
         // ordering of its own.
@@ -734,7 +734,7 @@ BucklingResults BucklingSolution::run(base::MemoryBudget& budget) const
                                         assembly::MassAssemblyOptions::fromParams(model.params(), subcase.label, sink))
                     .assemble(mnn, pool, cancellation);
             }
-            system.reduce(mnn);
+            system.reduce(mnn, budget, pool);
             mass.emplace(linalg::SymmetricCsc::fromBlocks(mnn, dofs, budget, pool));
             const std::span<const double> values = mass->values();
             if (std::all_of(values.begin(), values.end(), [](double value) { return value == 0.0; }))

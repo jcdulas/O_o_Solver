@@ -115,7 +115,7 @@ std::uint64_t relationDofsOf(const reduction::PlanGraph& plan, std::span<const s
 }
 
 // A bound of what linalg::SavedBlocks holds of a matrix on the g set: the blocks the elimination of the dependent
-// DOFs changes (assembly::MsetElimination::changedBlocks), their values and, per block, its index and the place of
+// DOFs changes (assembly::MsetProducts::changedBlocks), their values and, per block, its index and the place of
 // its values. For a node D with dependent DOFs, T(D) the nodes its relations read: the blocks of T(D) with D, with
 // the nodes coupled to D, with T(D) and with T(E) for each node E coupled to D. A block several nodes change is
 // counted for each of them, a block of two nodes of T for both: the bound is at most the matrix with an entry per
