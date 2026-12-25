@@ -197,13 +197,14 @@ The pieces between the condensed units and the static solution. In the order the
   inside a unit (`reachedPoints`, e.g. the grid points of a fastener's pierced element missing from the connection
   tables) is put on the unit's boundary, as `BoundaryPromotion` does for relations.
 - `condense/LocalRelations` (the linear elimination `Knn = K̄nn + K̄nm·Gm + Gmᵀ·K̄mn + Gmᵀ·K̄mm·Gm` on a local block
-  pattern; `reduce` P_n += Gmᵀ·P_m, `expand` u_m = Gm·u_n) and `condense/SymmetricBlockAccess` (the 6 × 6 blocks of a
-  local pattern; a caller that visits the terms pair of nodes after pair of nodes keeps a `BlockCursor`, one search
-  a pair in the place of three a term; the numbering may give a node more DOFs than the pattern stores, the others
-  reading 0 and taking no value): shared by `UnitSystem` and the interface problem. `UnitSystem` now also decides
-  the AutoSingularityConstr of its
-  interior points (3 × 3 blocks of its raw stiffness, `assembly::SingularBlock`; a singular leg of an absorbed spider
-  is refused) and keeps its raw boundary blocks for the interface's check and its held couplings for its SinglePointConstr forces.
+  pattern, in two products, Y = K̄(:, m)·Gm then Gmᵀ·Y, a node at a time; on the diagonal blocks alone for the
+  singularity check of the interface; `reduce` P_n += Gmᵀ·P_m, `expand` u_m = Gm·u_n) and
+  `condense/SymmetricBlockAccess` (the 6 × 6 blocks of a local pattern; a caller that visits the terms pair of nodes
+  after pair of nodes keeps a `BlockCursor`, one search a pair in the place of three a term; the numbering may give a
+  node more DOFs than the pattern stores, the others reading 0 and taking no value): shared by `UnitSystem` and the
+  interface problem. `UnitSystem` now also decides the AutoSingularityConstr of its interior points (3 × 3 blocks of
+  its raw stiffness, `assembly::SingularBlock`; a singular leg of an absorbed spider is refused) and keeps its raw
+  boundary blocks for the interface's check and its held couplings for its SinglePointConstr forces.
 - `interface/InterfaceProblem`: one node-block system per group of subcases: its points (every model point not
   interior to a condensed unit, the generated fastener points; six local DOFs a grid point, of which its matrices
   store the three translations when nothing acts on its rotations), `K*` of each condensed unit added on its labels, the

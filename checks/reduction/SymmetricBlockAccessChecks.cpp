@@ -2,7 +2,8 @@
 // the numbering gives a node more DOFs than the pattern stores for it: the interface problem numbers six DOFs a grid
 // point and stores the three translations of a grid point of solids. The terms stored are those of the matrix stored
 // whole, the others read 0 and take no value, and the elimination of a relation (reduction::LocalRelations) gives the
-// terms it gives on the matrix stored whole.
+// terms it gives on the matrix stored whole. The elimination of relations whose dependent DOFs are coupled to one
+// another gives Tᵀ·K·T, made here on dense matrices.
 
 #include "CheckRunner.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
@@ -14,7 +15,9 @@
 #include "oos/reduction/condense/LocalRelations.hpp"
 #include "oos/reduction/condense/SymmetricBlockAccess.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -25,6 +28,7 @@ using oos::linalg::BlockSparseMatrix;
 using oos::linalg::NodeGraph;
 using oos::linalg::NodeGroupList;
 using oos::linalg::SparsePattern;
+using oos::reduction::EliminatedBlocks;
 using oos::reduction::LocalRelations;
 using oos::reduction::LocalTerm;
 using oos::reduction::SymmetricBlockAccess;
@@ -176,4 +180,91 @@ CHECK_CASE("block access: a relation eliminated on the narrow storage gives the 
         }
     runner.expect(isChanged, "the elimination changes the matrix of the check");
     runner.expect(isSame, "every term is that of the matrix stored whole");
+}
+
+CHECK_CASE("local relations: dependent DOFs coupled to one another are eliminated as by the dense product")
+{
+    // Five nodes of six DOFs coupled to one another. Three dependent DOFs on node 1, one on node 2 and one on node 4;
+    // the terms of two rows are given out of order, and two rows share a DOF.
+    constexpr std::size_t COUPLED_NODES = 5;
+    constexpr std::size_t DOFS = 30;
+    constexpr std::array<std::int64_t, COUPLED_NODES + 1> OFFSETS{0, 6, 12, 18, 24, 30};
+    constexpr std::array<std::uint8_t, COUPLED_NODES> COUNTS{6, 6, 6, 6, 6};
+    constexpr std::array<std::int64_t, 2> ONE_GROUP{0, 5};
+    constexpr std::array<std::int32_t, COUPLED_NODES> ALL_NODES{0, 1, 2, 3, 4};
+    struct Row
+    {
+        std::int64_t dependent;
+        std::vector<LocalTerm> terms;
+    };
+    const std::vector<Row> rows{{6, {{14, 0.5}, {18, 0.25}}},
+                                {7, {{19, 1.0}, {9, -0.75}}},
+                                {8, {{0, 0.2}, {18, -0.4}, {29, 3.0}}},
+                                {13, {{24, 0.6}, {2, 1.5}}},
+                                {28, {{27, -2.0}}}};
+    using Dense = std::vector<double>; // DOFS × DOFS, by row
+    const auto at = [](std::size_t i, std::size_t j) { return i * DOFS + j; };
+    Dense k(DOFS * DOFS);
+    for (std::size_t i = 0; i < DOFS; ++i)
+        for (std::size_t j = 0; j <= i; ++j)
+            k[at(i, j)] = k[at(j, i)] = std::sin(1.0 + 7.0 * static_cast<double>(i) + 3.0 * static_cast<double>(j));
+    // u = T·u_n: the identity on the independent DOFs, Gm on the rows of the others.
+    Dense t(DOFS * DOFS, 0.0);
+    std::vector<bool> isDependent(DOFS, false);
+    std::size_t termCount = 0;
+    for (std::size_t i = 0; i < DOFS; ++i)
+        t[at(i, i)] = 1.0;
+    for (const Row& row : rows)
+    {
+        const auto d = static_cast<std::size_t>(row.dependent);
+        isDependent[d] = true;
+        t[at(d, d)] = 0.0;
+        for (const LocalTerm& term : row.terms)
+            t[at(d, static_cast<std::size_t>(term.dof))] = term.coefficient;
+        termCount += row.terms.size();
+    }
+    Dense kt(DOFS * DOFS, 0.0);
+    Dense expected(DOFS * DOFS, 0.0);
+    for (std::size_t i = 0; i < DOFS; ++i)
+        for (std::size_t l = 0; l < DOFS; ++l)
+            for (std::size_t j = 0; j < DOFS; ++j)
+                kt[at(i, j)] += k[at(i, l)] * t[at(l, j)];
+    for (std::size_t l = 0; l < DOFS; ++l)
+        for (std::size_t i = 0; i < DOFS; ++i)
+            for (std::size_t j = 0; j < DOFS; ++j)
+                expected[at(i, j)] += t[at(l, i)] * kt[at(l, j)];
+
+    oos::base::MemoryBudget budget(BUDGET_BYTES);
+    const std::vector<NodeGroupList> lists{{ONE_GROUP, ALL_NODES}};
+    const NodeGraph graph(static_cast<std::int32_t>(COUPLED_NODES), lists, budget, nullptr);
+    const SparsePattern pattern(graph, COUNTS, budget);
+    LocalRelations relations(rows.size(), termCount, budget, "check: relations");
+    for (const Row& row : rows)
+    {
+        relations.appendRow(row.dependent);
+        for (const LocalTerm& term : row.terms)
+            relations.appendTerm(term);
+    }
+    for (const EliminatedBlocks blocks : {EliminatedBlocks::All, EliminatedBlocks::Diagonal})
+    {
+        BlockSparseMatrix matrix(pattern, budget, "check: coupled dependents");
+        const SymmetricBlockAccess access(pattern, OFFSETS, matrix.values());
+        for (std::size_t i = 0; i < DOFS; ++i)
+            for (std::size_t j = 0; j < DOFS; ++j)
+                access.add(static_cast<std::int64_t>(i), static_cast<std::int64_t>(j), k[at(i, j)]);
+        relations.eliminate(pattern, OFFSETS, graph, matrix.values(), budget, blocks);
+        double error = 0.0;
+        for (std::size_t i = 0; i < DOFS; ++i)
+            for (std::size_t j = 0; j < DOFS; ++j)
+            {
+                if (isDependent[i] || isDependent[j] || (blocks == EliminatedBlocks::Diagonal && i / 6 != j / 6))
+                    continue;
+                const double value = access.read(static_cast<std::int64_t>(i), static_cast<std::int64_t>(j));
+                error = std::max(error, std::abs(value - expected[at(i, j)]));
+            }
+        // The terms of the check are of order 1 to 10.
+        runner.expect(error < 1e-13, std::string("the terms of the independent DOFs are those of Tᵀ·K·T, ") +
+                                         (blocks == EliminatedBlocks::All ? "all blocks" : "diagonal blocks") +
+                                         ": error " + std::to_string(error));
+    }
 }

@@ -1207,7 +1207,8 @@ void InterfaceProblem::checkSingularities(const InterfaceInputs& inputs, base::M
             for (std::size_t i = 0; i < locals.size(); ++i)
                 access.add(locals[i], locals[j], stiffness(i, j));
     }
-    m_relations.eliminate(*m_pattern, m_firstDof.span(), m_graph, raw.values(), budget);
+    // The check reads the diagonal blocks only.
+    m_relations.eliminate(*m_pattern, m_firstDof.span(), m_graph, raw.values(), budget, EliminatedBlocks::Diagonal);
 
     // The grid point singularity processor on the diagonal blocks (GridPointSingularities' rules), on the full path's
     // f set.
