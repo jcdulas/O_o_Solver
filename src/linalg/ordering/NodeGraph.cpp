@@ -89,10 +89,10 @@ public:
         }
     }
 
-    // Writes into `scratch` the sorted distinct neighbours of `node` through its groups.
-    void gatherNeighbours(std::int32_t node, std::vector<std::int32_t>& scratch) const
+    // Calls visit(nodes) with the nodes of each group that holds `node`, once per group.
+    template <typename Visit>
+    void forEachGroup(std::int32_t node, Visit visit) const
     {
-        scratch.clear();
         const auto begin = static_cast<std::size_t>(m_offsets[static_cast<std::size_t>(node)]);
         const auto end = static_cast<std::size_t>(m_offsets[static_cast<std::size_t>(node) + 1]);
         std::int64_t previousGroup = -1;
@@ -104,15 +104,8 @@ public:
             previousGroup = globalGroup;
             const auto list = static_cast<std::size_t>(
                 std::upper_bound(m_listStart.begin(), m_listStart.end(), globalGroup) - m_listStart.begin() - 1);
-            for (const std::int32_t other :
-                 m_lists[list].group(static_cast<std::size_t>(globalGroup - m_listStart[list])))
-            {
-                if (other != node)
-                    scratch.push_back(other);
-            }
+            visit(m_lists[list].group(static_cast<std::size_t>(globalGroup - m_listStart[list])));
         }
-        std::sort(scratch.begin(), scratch.end());
-        scratch.erase(std::unique(scratch.begin(), scratch.end()), scratch.end());
     }
 
 private:
@@ -120,6 +113,74 @@ private:
     std::vector<std::int64_t> m_listStart; // one entry per list, plus one: bounded by the caller's lists
     base::BudgetedBuffer<std::int64_t> m_offsets;
     base::BudgetedBuffer<std::int64_t> m_groups;
+};
+
+// The nodes gathered for one node, repeats included, above which the repeats are dropped as they come, by a mark on
+// each node seen. The marks take the memory of one integer per node of the model for each running piece: the elements
+// around a grid point, a few hundred nodes at most, do without them.
+constexpr std::size_t LONG_LIST = 2048;
+
+// Gathers the neighbours of nodes, one after the other.
+// PERFORMANCE: the groups of the interface of a condensed model are pairs of points extended with the points of their
+// relations. With the relations of a glued shell of the mixed hybrid formulation, a node met each of its neighbours
+// hundreds of times: sorting these lists took about 10 s of the 15 s of a static analysis of 42 342 DOFs, which takes
+// 5.5 s with the marks (12 threads).
+//
+// Thread-safety: one per thread. Ownership: borrows the incidence and the budget.
+class NeighbourGatherer
+{
+public:
+    NeighbourGatherer(std::int32_t nodeCount, const GroupIncidence& incidence, base::MemoryBudget& budget)
+        : m_nodeCount(static_cast<std::size_t>(nodeCount)), m_incidence(&incidence), m_budget(&budget)
+    {
+    }
+
+    // The sorted distinct neighbours of `node` through its groups, valid until the next call.
+    [[nodiscard]] const std::vector<std::int32_t>& neighboursOf(std::int32_t node)
+    {
+        m_found.clear();
+        bool isMarking = false;
+        m_incidence->forEachGroup(node,
+                                  [&](std::span<const std::int32_t> group)
+                                  {
+                                      for (const std::int32_t other : group)
+                                          if (other != node && (!isMarking || mark(other, node)))
+                                              m_found.push_back(other);
+                                      if (!isMarking && m_found.size() > LONG_LIST)
+                                      {
+                                          isMarking = true;
+                                          startMarking(node);
+                                      }
+                                  });
+        std::sort(m_found.begin(), m_found.end());
+        if (!isMarking)
+            m_found.erase(std::unique(m_found.begin(), m_found.end()), m_found.end());
+        return m_found;
+    }
+
+private:
+    // Marks a node as seen from `node`; whether it was not yet.
+    bool mark(std::int32_t other, std::int32_t node)
+    {
+        std::int32_t& seenFrom = m_seenFrom[static_cast<std::size_t>(other)];
+        if (seenFrom == node + 1)
+            return false;
+        seenFrom = node + 1;
+        return true;
+    }
+    // Drops the repeats of the nodes gathered so far, each marked.
+    void startMarking(std::int32_t node)
+    {
+        if (m_seenFrom.empty())
+            m_seenFrom = base::BudgetedBuffer<std::int32_t>(*m_budget, m_nodeCount, "node graph build: nodes seen");
+        std::erase_if(m_found, [&](std::int32_t other) { return !mark(other, node); });
+    }
+
+    std::size_t m_nodeCount;
+    const GroupIncidence* m_incidence;
+    base::MemoryBudget* m_budget;
+    std::vector<std::int32_t> m_found;
+    base::BudgetedBuffer<std::int32_t> m_seenFrom; // the last node each was seen from, plus one; made when needed
 };
 
 void requireNodeCount(std::int32_t nodeCount)
@@ -148,11 +209,11 @@ NodeGraph::NodeGraph(std::int32_t nodeCount, std::span<const NodeGroupList> grou
         pool, count, NODES_PER_PIECE,
         [&](std::size_t begin, std::size_t end)
         {
-            std::vector<std::int32_t> scratch;
+            NeighbourGatherer gatherer(nodeCount, incidence, budget);
             for (std::size_t i = begin; i < end; ++i)
             {
-                incidence.gatherNeighbours(static_cast<std::int32_t>(i), scratch);
-                m_offsets[i + 1] = static_cast<std::int64_t>(scratch.size());
+                m_offsets[i + 1] =
+                    static_cast<std::int64_t>(gatherer.neighboursOf(static_cast<std::int32_t>(i)).size());
             }
         },
         control.cancellation);
@@ -164,11 +225,11 @@ NodeGraph::NodeGraph(std::int32_t nodeCount, std::span<const NodeGroupList> grou
         pool, count, NODES_PER_PIECE,
         [&](std::size_t begin, std::size_t end)
         {
-            std::vector<std::int32_t> scratch;
+            NeighbourGatherer gatherer(nodeCount, incidence, budget);
             for (std::size_t i = begin; i < end; ++i)
             {
-                incidence.gatherNeighbours(static_cast<std::int32_t>(i), scratch);
-                std::copy(scratch.begin(), scratch.end(), m_neighbours.data() + static_cast<std::size_t>(m_offsets[i]));
+                const std::vector<std::int32_t>& found = gatherer.neighboursOf(static_cast<std::int32_t>(i));
+                std::copy(found.begin(), found.end(), m_neighbours.data() + static_cast<std::size_t>(m_offsets[i]));
             }
             control.advance(end - begin);
         },
