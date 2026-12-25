@@ -25,6 +25,7 @@
 #include "oos/base/math/Mat3.hpp"
 #include "oos/elements/core/DesignFieldUse.hpp"
 #include "oos/elements/shells/Laminate.hpp"
+#include "oos/elements/shells/ShellSection.hpp"
 
 #include <array>
 #include <optional>
@@ -52,6 +53,12 @@ struct LaminateRate
 // Whether a designed field is the thickness of a ply of a CompProp or CompPropGlobal ("ply_thickness", the item the
 // card's ply from 0) named by its PID.
 [[nodiscard]] bool isPlyThickness(const DesignedField& field) noexcept;
+
+// Whether `field` moves the middle surface of a section off, or along, the normal of its reference surface: a ply
+// thickness of a laminate whose bottomOffset is given (its middle is at bottomOffset + T/2; a blank one is centred
+// whatever the plies). True too where the middle is on the reference surface at the design point: its rate is not zero
+// there, and a closed form that takes a centred laminate leaves it out.
+[[nodiscard]] bool movesMiddleOf(const ShellSection& section, const DesignedField& field) noexcept;
 
 // The rate of `laminate` along the ply thickness `field`, or nothing when the field is not one of this laminate's
 // card plies (another card type or PID, an item out of range).

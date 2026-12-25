@@ -161,9 +161,16 @@ and the analysis keeps the g-set displacements of its subcases; the systems solv
 derived supports (`SensitivitySystem`: the excluded DOFs filled by `fromEquations`, their weights moved by
 `toEquations` and `AdjointColumns::reduceToEquations`); a shape reaches the elements that read its grid points'
 positions (`ShapeElements`: `readGridRows`), and the derivatives of the formulation's relations and excluded fill with
-respect to the positions are formed by differences of their rows on the perturbation's sides (`FormulationShape`,
-`SensitivityComputation::addFormulationShapeTerms` for the static items, `EigenItems::addFormulationShapeTerms` for the
-roots).
+respect to the positions are formed by differences of their rows on the perturbation's sides (`FormulationShape`:
+`MovingRelations`; `SensitivityComputation::addFormulationShapeTerms` for the static items,
+`EigenItems::addMovingRelationTerms` for the roots). A support force takes the shares of the supports along the edges
+and faces that are carried to its grid point (`SensitivityComputation::carriedSupportsOf`).
+
+A field that moves the middle surface of a shell off its grid points (the offset of an element, a ply of a laminate
+whose `bottomOffset` is given) changes the relations of a contact glued by the point tie, in both formulations: the tie
+holds the middle surface (`assembly::GlueConstraints`). Their derivative goes the same way, the glue built again on the
+sides of the perturbation (`glueSidesOf`, `SensitivityComputation::addGlueTerms`). Refused with the responses of a trim,
+the fields of a mode, the zone forces and the external units.
 
 `DesignProblem`: a `DesignModel` bound to a shared snapshot (`FieldTargets`), giving design points, their overlaid
 snapshots and the static analysis on them. The caller gathers the deck's design model and its own declarations

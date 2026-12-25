@@ -77,7 +77,9 @@ struct GluedPairReport
 // - The search (GlueSearch): every candidate point is projected on the primary faces near it; it is tied to the face
 //   whose nearest point is nearest, when its orthogonal distance to that face is at most the position tolerance and
 //   its projection lies within the face or no farther outside, parallel to the face, than the default tolerance (the
-//   manual's rule). A point no face takes is not tied ("glue-points-outside-tolerance").
+//   manual's rule). The orthogonal distance is that between the surfaces of the shells on either side: their
+//   thicknesses, their offsets and those of their laminates counted (GlueSearch.hpp). A point no face takes is not tied
+//   ("glue-points-outside-tolerance").
 // - The tolerances. The default tolerance is DEFAULT_TOLERANCE_FRACTION (2.5 %, the manual's default) of the typical
 //   element size, which the manual does not define further: here the mean length of the corner-to-corner edges of the
 //   pair's primary faces (this project's choice). The position tolerance is the pair's ERROR when the deck gives one
@@ -102,6 +104,17 @@ struct GluedPairReport
 //   gap: two sheets glued face to face have their mid-surfaces half the sum of their thicknesses apart. This is the
 //   tie of every glue option. The faces of the shells are those of the elements of the shell cards
 //   (input::PIERCED_SHELL_CARDS) that contactNodePairs names as the element of the face.
+// - An offset shell glued on a shell: its grid points are off its material, and the point tied
+//   is that of its middle surface, on its own fibre. With o the way from the grid point to that surface,
+//       u_s = R_sᵀ·(u_P + θ_P × (d + o) − (R_s·θ_s) × o):
+//   the joint is the one the shell has without an offset, wherever its grid points are. Tied by its grid points, it
+//   slips by (θ_s − θ_P) × o, the difference of the rotations of the two sheets times the offset. A point whose
+//   rotations another relation makes dependent is tied by itself: it slips, and the pair is warned when the point is
+//   farther from the glued surface than the middle of its shell ("glue-offset-secondary"). IGLUE 3 and 4, which tie
+//   the rotations, have no such slip. The shells of a formulation with unknowns besides the grid points do not read
+//   their rotations: θ_s is then the rotation of their own fibre (FormulationModel::fibreRotationAt), whatever IGLUE;
+//   on the face of a solid too, u_s = R_sᵀ·(u(P) + θ_s × (S − P)), S the grid point: the shell stands half its
+//   thickness off that face.
 // - The rotations. IGLUE 1 and 2 tie the translations of the secondary grid point: its rotations are left free (its
 //   own shells hold them), a shell edge tied along one line is a hinge about that line, and a moment passes only
 //   through tie forces at points apart (an overlap of two rows of tied points or more). IGLUE 3 and 4 ask for a glue
@@ -113,8 +126,8 @@ struct GluedPairReport
 //   the motion of that element at the point the shape functions place on it, over its DOFs
 //   (FormulationModel::facePointMotion, docs/mixed-hybrid-formulation-spec.md section 5.10): u_s = R_sᵀ·(u(P) +
 //   θ(P) × d) for a shell (its own rotation field, d from the point of its surface), u_s = R_sᵀ·u(P) for a solid.
-//   The rotations of the secondary grid point are not tied there (the elements of such a formulation do not read
-//   the rotations of the grid points). A term of these rows, and of those of the edges and faces below, under
+//   The rotations of the secondary grid point are neither tied nor read there (the elements of such a formulation do
+//   not read them). A term of these rows, and of those of the edges and faces below, under
 //   ROUND_OFF_SHARE of the largest of its row is dropped: most are the rounding errors of sums whose exact value is
 //   zero, and none weighs more than that share in its relation (GlueConstraints.cpp;
 //   docs/mixed-hybrid-formulation-spec.md section 5.10).
@@ -130,10 +143,11 @@ struct GluedPairReport
 //       q = Σ_g w_g·(u(P_g) + θ(P_g) × d_g) + terms   for a displacement unknown,
 //       q = Σ_g w_g·θ(P_g)                           for the rotation of an edge of shells about itself (IGLUE 3
 //                                                    and 4, on the face of a shell),
-//   P_g the point of the face under the point g and d_g the arm between them. An edge or a face one of whose
-//   points no face takes keeps its own unknowns, as does an unknown a support holds. These rows are not rows of
-//   this glue for RigidElimination: they are relations of the formulation, as the edges that follow a support are
-//   (boundaryRowCount; FormulationConstraints takes them). With them a single line of tied grid points of shells
+//   P_g the point of the face under the point g and d_g the arm between them; under an offset shell, or a shell on a
+//   solid, the points move with their own fibre as the grid points above do (BoundaryTrace::fibres). An edge or a face
+//   one of whose points no face takes keeps its own unknowns, as does an unknown a support holds. These rows are not
+//   rows of this glue for RigidElimination: they are relations of the formulation, as the edges that follow a support
+//   are (boundaryRowCount; FormulationConstraints takes them). With them a single line of tied grid points of shells
 //   carries a moment under IGLUE 3 and 4: the rotation of the edges along the line is that of the face.
 // - The translation tie of the manual, for solids: it ties the displacements of three-dimensional elements only,
 //   shells and beams being expanded into them (section 7.132, first paragraph), and "the connection between 3D

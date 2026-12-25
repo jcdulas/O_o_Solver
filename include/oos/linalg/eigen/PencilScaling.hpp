@@ -36,6 +36,15 @@ namespace oos::linalg
 [[nodiscard]] base::BudgetedBuffer<double> pencilScaleOf(std::span<const double> stiffnessDiagonal,
                                                          base::MemoryBudget& budget);
 
+// min K_ii / M_ii over M_ii > 0 and K_ii > 0: a bound of the lowest eigenvalue of K − λM from its diagonals (the
+// Rayleigh quotients of the unit vectors), infinite when no equation has both. Throws SolverError when a mass is not
+// finite or negative, but for a rounding: the elimination of dependent DOFs subtracts masses, and a sum that is zero
+// (the inertia about a grid point of a shell tied by its middle surface) may come out a rounding below it. A negative
+// M_ii is one when it weighs nothing beside the stiffness of its own equation at that bound, |M_ii|·bound ≤
+// ROUNDED_MASS_SHARE·K_ii, whatever the units.
+inline constexpr double ROUNDED_MASS_SHARE = 1.0e-10;
+[[nodiscard]] double vibrationBoundOf(std::span<const double> stiffnessDiagonal, std::span<const double> massDiagonal);
+
 // Each row i of the block multiplied by scale[i].
 void scaleRows(DenseMatrixView block, std::span<const double> scale);
 

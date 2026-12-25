@@ -18,14 +18,15 @@ using input::FaceShapeValues;
 using input::GlueFace;
 using input::MAX_GLUE_FACE_POINTS;
 
-// The two distances of the tie of a secondary grid point (CalculiX *TIE, see GlueSearch).
+// The two distances of the tie of a secondary point (CalculiX *TIE, see GlueSearch).
 struct GlueTolerances
 {
     double position = 0.0; // the largest orthogonal distance from the point to the face
     double inPlane = 0.0;  // the largest distance, parallel to the face, of the projection outside the face
-    // Half the thickness of the shell of the secondary point (0 for a point of a solid). The orthogonal distance
-    // measured against `position` is that between the surfaces: from the point to the face, less this and the half
-    // thickness of the face (GlueFace::halfThickness), as the contact search of the model measures it.
+    // Half the thickness of the shell of the secondary point (0 for a point of a solid), which is a point of the middle
+    // surface of that shell. The orthogonal distance measured against `position` is that between the surfaces: from the
+    // point to the middle surface of the face (GlueFace::offset), less this and the half thickness of the face, as the
+    // contact search of the model measures it.
     double pointHalfThickness = 0.0;
 };
 
@@ -38,8 +39,8 @@ struct GlueProjection
     FaceShapeValues shape;
     double normalDistance = 0.0;   // from the point to its foot on the face's surface
     double inPlaneDistance = 0.0;  // from the foot to the face (0 for a foot inside the face)
-    // The distance from the point to the nearest point of the nearest face looked at, tied or not (infinity when no
-    // face was near enough to be looked at): how far a point left untied is.
+    // The distance from the point to the nearest point of the nearest face looked at, tied or not, from middle surface
+    // to middle surface (infinity when no face was near enough to be looked at): how far a point left untied is.
     double nearestDistance = std::numeric_limits<double>::infinity();
 };
 
@@ -48,13 +49,14 @@ struct GlueProjection
 [[nodiscard]] double typicalElementSize(std::span<const GlueFace> faces);
 
 // The node-to-surface search of the tie of the open-source solver CalculiX (G. Dhondt, CalculiX CrunchiX User's Manual,
-// version 2.21, 2023, section 7.132 *TIE, "tied contact"): a secondary (slave) grid point is tied to a face of the
-// primary (master) surface when its orthogonal distance to the face, less the half thicknesses of the shells on either
-// side (two sheets laid on one another touch with their mid-surfaces that far apart), is at most the position
-// tolerance and its
-// projection lies within the face or, measured parallel to the face, no farther from it than the default tolerance
-// (2.5 % of the typical element size). Of the faces that qualify, the one whose nearest point is nearest the grid point
-// is taken (the lowest face index between equal distances: the result does not depend on the order of the cells).
+// version 2.21, 2023, section 7.132 *TIE, "tied contact"): a secondary (slave) point is tied to a face of the primary
+// (master) surface when its orthogonal distance to the face is at most the position tolerance and its projection lies
+// within the face or, measured parallel to the face, no farther from it than the default tolerance (2.5 % of the
+// typical element size). The orthogonal distance is that of the surfaces of the shells on either side: with h the
+// height of the point over the face, along its normal, and o the offset of the face, the middle surfaces are |h − o|
+// apart, and two sheets laid on one another touch when that is the sum of their half thicknesses. Of the faces that
+// qualify, the one whose nearest point is nearest the point, their middle surfaces compared, is taken (the lowest face
+// index between distances equal to the rounding: the result does not depend on the order of the cells).
 //
 // The projection: the foot of the point on the surface of the face, x(ξ, η) = Σ N_i(ξ, η)·x_i, by Gauss-Newton on the
 // squared distance (exact in one step on a flat parallelogram; a few steps on a warped or quadratic face), the normal
@@ -70,9 +72,10 @@ class GlueSearch
 {
 public:
     // `searchRadius`: the largest distance from a point to the nearest point of a face that may qualify (the position
-    // tolerance plus the in-plane tolerance). Throws MemoryBudgetError.
+    // and in-plane tolerances, the half thicknesses and the offsets). Throws MemoryBudgetError.
     GlueSearch(std::span<const GlueFace> faces, double searchRadius, base::MemoryBudget& budget);
 
+    // `point`: the secondary grid point, moved to the middle surface of its shell when that is offset.
     [[nodiscard]] GlueProjection project(base::Vec3 point, const GlueTolerances& tolerances) const;
 
 private:

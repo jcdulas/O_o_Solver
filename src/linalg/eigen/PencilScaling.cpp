@@ -1,7 +1,13 @@
 #include "oos/linalg/eigen/PencilScaling.hpp"
 
+#include "oos/base/errors/ErrorMessage.hpp"
+#include "oos/base/errors/SolverError.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <string>
 
 namespace oos::linalg
 {
@@ -75,6 +81,27 @@ base::BudgetedBuffer<double> pencilScaleOf(const SymmetricCsc& stiffness, base::
         scale[j] = scaleOfDiagonalTerm(hasDiagonal ? values[first] : 0.0);
     }
     return scale;
+}
+
+double vibrationBoundOf(std::span<const double> stiffnessDiagonal, std::span<const double> massDiagonal)
+{
+    double bound = std::numeric_limits<double>::infinity();
+    for (std::size_t j = 0; j < massDiagonal.size(); ++j)
+        if (massDiagonal[j] > 0.0 && stiffnessDiagonal[j] > 0.0)
+            bound = std::min(bound, stiffnessDiagonal[j] / massDiagonal[j]);
+    for (std::size_t j = 0; j < massDiagonal.size(); ++j)
+    {
+        const double m = massDiagonal[j];
+        const bool isRounding = std::isfinite(bound) && -m * bound <= ROUNDED_MASS_SHARE * stiffnessDiagonal[j];
+        if (std::isfinite(m) && (m >= 0.0 || isRounding))
+            continue;
+        throw base::SolverError(base::concatenate(
+            {"eigenvalue analysis: the mass matrix has the diagonal term ", base::formatReal(m), " at equation ",
+             std::to_string(j),
+             "; the Lanczos method needs a positive semi-definite mass matrix (no negative or infinite mass): "
+             "check the masses and densities of the model"}));
+    }
+    return bound;
 }
 
 void scaleRows(DenseMatrixView block, std::span<const double> scale)

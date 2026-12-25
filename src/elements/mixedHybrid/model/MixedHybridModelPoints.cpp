@@ -202,6 +202,14 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
         for (std::size_t r = 0; r < 6; ++r)
             appendPartTerms(rows.rows[r], 1.0, motion.rows[r]);
         motion.point = base::Vec3{rows.point[0], rows.point[1], rows.point[2]};
+        if (rotation == FaceRotation::OfShellsAndSurface)
+        {
+            motion.surface = SurfaceMotion{*motion.point, {}};
+            const std::array<std::vector<ShellPartTerm>, 3> turn =
+                m_shellPart->surfaceRotationRows(shell->partIndex, (*at)[0], (*at)[1]);
+            for (std::size_t r = 0; r < 3; ++r)
+                appendPartTerms(turn[r], 1.0, motion.surface->rotation[r]);
+        }
     }
     else if (const MixedSolid* solid = solidOf(face->card, face->batchRow))
     {
@@ -244,8 +252,9 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
                     terms.push_back({local[3 * j + c], functions[j]});
             appendSolidTerms(terms, 1.0, motion.rows[c]);
         }
-        if (rotation == FaceRotation::OfSurface)
+        if (rotation != FaceRotation::OfShellsOnly)
         {
+            SurfaceMotion surface;
             const std::vector<SolidPoint> gradients = std::get<SolidPart::SharedKernel>(kernel)->gradients(at);
             const base::Vec3 n = faceNormal(geometry, onSolid, *c);
             for (std::size_t r = 0; r < 3; ++r)
@@ -258,10 +267,18 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
                         if (const double value = 0.5 * n[r] * turn[axis] - turn[r] * n[axis]; value != 0.0)
                             terms.push_back({local[3 * j + axis], value});
                 }
-                appendSolidTerms(terms, 1.0, motion.rows[3 + r]);
+                appendSolidTerms(terms, 1.0, surface.rotation[r]);
             }
             const SolidPoint x = geometry.at(at);
-            motion.point = base::Vec3{x[0], x[1], x[2]};
+            surface.point = base::Vec3{x[0], x[1], x[2]};
+            if (rotation == FaceRotation::OfSurface)
+            {
+                for (std::size_t r = 0; r < 3; ++r)
+                    motion.rows[3 + r] = std::move(surface.rotation[r]);
+                motion.point = surface.point;
+            }
+            else
+                motion.surface = std::move(surface);
         }
     }
     else
@@ -270,10 +287,94 @@ std::optional<FormulationModel::PointMotion> MixedHybridModel::facePointMotion(
     }
     for (std::vector<FormulationRelationTerm>& row : motion.rows)
         mergeTerms(row);
+    if (motion.surface)
+        for (std::vector<FormulationRelationTerm>& row : motion.surface->rotation)
+            mergeTerms(row);
     return motion;
 }
 
-void MixedHybridModel::boundaryTraces(std::span<const std::int32_t> gridRows,
+FormulationModel::FibreRotation MixedHybridModel::fibreRotationOf(std::size_t shell, const ReferencePoint& at) const
+{
+    FibreRotation fibre;
+    if (!m_shellPart->carriesMoments(shell))
+        return fibre;
+    const ShellPart::FibreRotationRows rows = m_shellPart->fibreRotationRows(shell, at[0], at[1]);
+    for (std::size_t r = 0; r < 3; ++r)
+    {
+        appendPartTerms(rows.rows[r], 1.0, fibre.rows[r]);
+        mergeTerms(fibre.rows[r]);
+        for (std::size_t c = 0; c < 3; ++c)
+            fibre.followed(r, c) = rows.followed[r][c];
+    }
+    return fibre;
+}
+
+std::optional<FormulationModel::FibreRotation> MixedHybridModel::fibreRotationAt(std::int32_t gridRow,
+                                                                                 const base::Vec3& across) const
+{
+    const std::int32_t grid = gridIndexOfRow(gridRow);
+    const double length = base::norm(across);
+    if (m_shellPart == nullptr || !m_shellPart->usable() || grid < 0 || !(length > 0.0))
+        return std::nullopt;
+    // The shells of the grid point, with where it is on each: a corner, or the middle of an edge.
+    struct ShellPoint
+    {
+        std::size_t shell = 0;
+        ReferencePoint at{};
+    };
+    std::vector<ShellPoint> points;
+    for (const auto& [shell, corner] : m_shellPart->shellsAt(static_cast<std::size_t>(grid)))
+        points.push_back({shell, referenceCorner(m_shells[shell].cornerCount, corner)});
+    if (points.empty())
+        for (const MixedShell& shell : m_shells)
+            for (std::size_t k = 0; k < shell.cornerCount; ++k)
+                if (shell.midRows[k] == gridRow)
+                    points.push_back(
+                        {shell.partIndex, referenceEdgePointAndDirection(shell.cornerCount, k, 0.5).first});
+    if (points.empty())
+        return std::nullopt;
+
+    std::vector<double> weights;
+    double total = 0.0;
+    for (const ShellPoint& point : points)
+    {
+        const SpaceVector normal = m_shellPart->normalAt(point.shell, point.at);
+        const double cosine = (normal[0] * across[0] + normal[1] * across[1] + normal[2] * across[2]) / length;
+        weights.push_back(cosine * cosine);
+        total += weights.back();
+    }
+    // A shell that stands on the other surface, by its edge: none is across it, all count alike.
+    constexpr double SMALLEST_WEIGHT = 1.0e-6;
+    if (total < SMALLEST_WEIGHT)
+    {
+        std::fill(weights.begin(), weights.end(), 1.0);
+        total = static_cast<double>(weights.size());
+    }
+    FibreRotation mean;
+    mean.followed = base::Mat3{};
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const FibreRotation fibre = fibreRotationOf(points[i].shell, points[i].at);
+        const double weight = weights[i] / total;
+        if (weight == 0.0)
+            continue;
+        for (std::size_t r = 0; r < 3; ++r)
+        {
+            for (FormulationRelationTerm term : fibre.rows[r])
+            {
+                term.coefficient *= weight;
+                mean.rows[r].push_back(term);
+            }
+            for (std::size_t c = 0; c < 3; ++c)
+                mean.followed(r, c) += weight * fibre.followed(r, c);
+        }
+    }
+    for (std::vector<FormulationRelationTerm>& row : mean.rows)
+        mergeTerms(row);
+    return mean;
+}
+
+void MixedHybridModel::boundaryTraces(std::span<const std::int32_t> gridRows, bool withFibres,
                                       std::vector<BoundaryTrace>& traces) const
 {
     solidBoundaryTraces(gridRows, traces);
@@ -315,6 +416,9 @@ void MixedHybridModel::boundaryTraces(std::span<const std::int32_t> gridRows,
                 moment.weights.push_back(base::Vec3{weight[0], weight[1], weight[2]});
             trace.unknowns.push_back(std::move(moment));
         }
+        if (withFibres)
+            for (const ReferencePoint& at : moments.referencePoints)
+                trace.fibres.push_back(fibreRotationOf(moments.shell, at));
         traces.push_back(std::move(trace));
     }
     // The interiors of the shells whose corners are all given: their displacement unknowns as the projection of the
@@ -340,6 +444,9 @@ void MixedHybridModel::boundaryTraces(std::span<const std::int32_t> gridRows,
             appendPartTerms(moments.terms[i], 1.0, unknown.terms);
             trace.unknowns.push_back(std::move(unknown));
         }
+        if (withFibres)
+            for (const ReferencePoint& at : moments.referencePoints)
+                trace.fibres.push_back(fibreRotationOf(shell.partIndex, at));
         traces.push_back(std::move(trace));
     }
 }

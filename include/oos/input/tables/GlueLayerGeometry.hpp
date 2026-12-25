@@ -35,13 +35,10 @@ struct GlueLayerFace : GlueFace
     std::int32_t batch = -1;    // of the element, among the element batches of the snapshot
     std::int64_t batchRow = -1; // and its row there
     bool isShell = false;
-    double offset = 0.0; // of a shell: from its grid points to its middle surface, along its normal
     // Of a shell: bit k is set when no other shell of the body has its edge from corner k to corner k + 1.
     std::uint8_t freeEdges = 0;
 
     [[nodiscard]] bool isFreeEdge(std::size_t edge) const noexcept { return ((freeEdges >> edge) & 1U) != 0; }
-    // The unit normal at local coordinates (zero where the tangents are parallel).
-    [[nodiscard]] base::Vec3 normalAt(FaceCoordinates at) const;
     [[nodiscard]] FaceCoordinates centre() const noexcept;
     // The local coordinates of the point at the fraction u of an edge, from its first corner.
     [[nodiscard]] FaceCoordinates onEdge(std::size_t edge, double u) const noexcept;

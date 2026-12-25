@@ -416,7 +416,8 @@ EigenItems::SolveConstraints& EigenItems::constraintsOf(std::size_t solveIndex)
         throw base::OptimisationError(
             base::concatenate({"the sensitivities of the eigenvalues of subcase ", std::to_string(solve.subcase),
                                " under a shape: the subcase is not found again in the model"}));
-    const solutions::StaticSubcase& subcase = subcases.front();
+    made.subcase = subcases.front();
+    const solutions::StaticSubcase& subcase = made.subcase;
     const assembly::DofMap& dofMap = made.model->dofMap();
     const assembly::DifferentialStiffnessAssembler differential(made.model->elementSet(), dofMap);
     // K with the differential stiffness of the constant preload, as the solution assembles it.
@@ -501,26 +502,33 @@ void EigenItems::addRigidShapeTerms(std::size_t quantity, std::span<const assemb
     }
 }
 
-void EigenItems::addFormulationShapeTerms(std::size_t quantity, const FieldPerturbation& perturbation,
-                                          const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>& models)
+void EigenItems::addMovingRelationTerms(std::size_t quantity, const FieldPerturbation& perturbation,
+                                        const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>& models,
+                                        bool movesGlue)
 {
     for (Cluster& cluster : m_clusters)
     {
         SolveConstraints& made = constraintsOf(cluster.solve);
-        if (!made.system || !made.system->formulationConstraints() || made.system->formulationConstraints()->relations().empty())
+        if (!made.system)
+            continue;
+        std::optional<GlueSides> glue;
+        if (movesGlue)
+        {
+            glue = glueSidesOf(*m_in.snapshot, made.model->dofMap(), made.subcase, perturbation, models, *m_in.budget);
+            if (!glue)
+                continue;
+        }
+        const MovingRelations relations(made.system->gm(), made.system->formulationConstraints(), models,
+                                        glue ? &*glue : nullptr, perturbation);
+        if (relations.empty())
             continue;
         const Solve& solve = m_solves[cluster.solve];
-        const assembly::FormulationConstraints& formulation = *made.system->formulationConstraints();
-        base::DiagnosticSink sink;
-        const std::array<assembly::FormulationRelations, FIELD_SIDE_COUNT> sides =
-            sideRelations(formulation, models, sink);
         const std::size_t m = cluster.modes.size();
         std::vector<std::vector<double>> derivatives; // D_a, one per mode of the cluster
         std::vector<std::vector<double>> residuals;   // R_a
         for (const std::size_t mode : cluster.modes)
         {
-            derivatives.push_back(
-                dependentDerivative(made.system->gm(), formulation, sides, perturbation, normalisedShape(solve, mode)));
+            derivatives.push_back(relations.dependentDerivative(normalisedShape(solve, mode)));
             const auto& [stiffness, other] = made.products.at(mode);
             // (K − λ·M)·φ or (K + λ·K_d)·φ.
             const double factor = solve.isBuckling ? cluster.root : -cluster.root;

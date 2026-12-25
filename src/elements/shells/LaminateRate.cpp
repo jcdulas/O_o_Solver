@@ -99,6 +99,11 @@ bool isPlyThickness(const DesignedField& field) noexcept
            field.id > 0 && field.item >= 0;
 }
 
+bool movesMiddleOf(const ShellSection& section, const DesignedField& field) noexcept
+{
+    return section.isLaminate() && !section.laminate->isZ0Blank && isPlyThickness(field);
+}
+
 std::optional<LaminateRate> laminateThicknessRate(const Laminate& laminate, const DesignedField& field)
 {
     if (!isPlyThickness(field) || field.id != laminate.propId ||

@@ -16,6 +16,7 @@
 #include "oos/assembly/constraints/RigidElementEquations.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
+#include "oos/assembly/dofs/EntityForceCarry.hpp"
 #include "oos/assembly/loads/LoadVectorBuilder.hpp"
 #include "oos/assembly/loads/TemperatureField.hpp"
 #include "oos/assembly/relief/InertiaRelief.hpp"
@@ -1250,25 +1251,29 @@ protected:
     [[nodiscard]] SubcaseState& stateOf(std::int32_t subcase) { return m_subcases[m_subcaseIndex.at(subcase)]; }
     // A shape that moves the elements of an element formulation (MixedHybridFormulation): its relations (ties and
     // observer relations, u_m = Σ c_mj(v)·u_j: C(v)·u = 0) and the fill of its excluded DOFs (u_x = W(v)·u) are
-    // functions of the positions. With K·u + Cᵀ·μ = P (μ = −λ, λ the forces of the relations, RigidElimination) their
-    // derivative at fixed u_n gives, per subcase s (docs/mixed-hybrid-formulation-spec.md section 5.15):
+    // functions of the positions. So are the relations of a glued contact of a field that moves the middle surface of
+    // a glued shell off its grid points. With K·u + Cᵀ·μ = P (μ = −λ, λ the forces of the relations, RigidElimination)
+    // their derivative at fixed u_n gives, per subcase s (docs/mixed-hybrid-formulation-spec.md section 5.15):
     // - D_s = ∂u/∂v at fixed u_n: on a dependent DOF D_m = Σ (∂c_mj/∂v)·u_j + Σ c_mj·D_j (the chains of the relations
     //   followed to their end), on an excluded DOF D_x = W·D + (∂W/∂v)·u, zero elsewhere;
     // - the pseudo-load −K·D_s − (∂C/∂v)ᵀ·μ = −K·D_s − Σ_m λ_m·(∂c_mj/∂v) at the DOFs j (PseudoLoads::
     //   addConstraintLoad): the reduced equations of du_n are Tᵀ·K·T·du_n = Tᵀ·(q − K·D − ∂Cᵀ·μ), du = T·du_n + D;
     // - the explicit part w·D_s of every item of the subcase (its weights before the excluded ones are moved);
-    // - for an SPC force item, whose explicit part reads the pseudo-load (−w·q), its share of the term above given
-    //   back; for a compliance (weights scale·K·u, not scale·P), −scale·(K·u − P)·D_s.
-    // The derivatives by differences over the perturbation's sides, each side's formulation model giving the rows
-    // (FormulationConstraints::relationsOn, fillExcludedOn).
-    // What a shape adds in one subcase through the relations of an element formulation (addFormulationShapeTerms):
-    // D_s = ∂u/∂v at fixed u_n, the pseudo-load L_s = −K·D_s − (∂C/∂v)ᵀ·μ, and K·u − P; g-set vectors.
+    // - for an SPC force item r = w(v)ᵀ·(K·u − P), whose explicit part reads the pseudo-load (−w·q), the share −K·D_s
+    //   of the term above given back; the other one stays, (∂w/∂v)ᵀ·(K·u − P): w holds a column of the relations;
+    // - for a compliance (weights scale·K·u, not scale·P), −scale·(K·u − P)·D_s.
+    // The derivatives by differences over the perturbation's sides, each side's formulation model and glued contact
+    // giving the rows (MovingRelations, FormulationConstraints::fillExcludedOn).
+    // What a quantity adds in one subcase through these relations: D_s = ∂u/∂v at fixed u_n, the pseudo-load
+    // L_s = −K·D_s − (∂C/∂v)ᵀ·μ with its first part −K·D_s alone, and K·u − P; g-set vectors.
     struct FormulationShapeTerms
     {
         std::vector<double> d;
         std::vector<double> load;
+        std::vector<double> stiffnessLoad;
         std::vector<double> residual;
     };
+    using FormulationModels = std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>;
 
     void addFormulationShapeTerms(std::size_t q, const FieldValue& quantity, const LazyFieldPerturbation& lazy,
                                   const std::vector<ElementRef>& reached)
@@ -1278,20 +1283,78 @@ protected:
                         { return m_set.batches()[element.batch].view.formulation() != nullptr; });
         if (!reachesFormulation)
             return;
-        const auto& perturbation = lazy.get();
-        const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT> models =
-            sideFormulationModels(perturbation);
+        const FieldPerturbation& perturbation = lazy.get();
+        const FormulationModels models = sideFormulationModels(perturbation);
         if (m_eigen)
-            m_eigen->addFormulationShapeTerms(q, perturbation, models);
+            m_eigen->addMovingRelationTerms(q, perturbation, models, false);
         addConstraintShapeTerms(
             q, quantity,
             [&](const SubcaseState& state, const SensitivitySystem& system, const input::ParamTable* params)
             {
-                const auto* formulation = system.formulation();
+                const assembly::FormulationConstraints* formulation = system.formulation();
                 if (formulation == nullptr || (formulation->relations().empty() && formulation->excludedDofs().empty()))
                     return FormulationShapeTerms{};
-                return formulationTermsOf(state, system, *formulation, perturbation, models, params);
+                return formulationTermsOf(state, system, models, nullptr, perturbation, params);
             });
+    }
+
+    // Whether the grid points of the shells a field gives an offset to may be glued: a contact in some subcase, and a
+    // field that is the offset of a shell or one of a laminate (a blank bottomOffset follows its plies: only its
+    // perturbation tells, movesMiddleSurface).
+    [[nodiscard]] bool mayMoveGlue(std::size_t relation) const
+    {
+        if (!m_in.overlaid->hasTable(input::TableRole::ContactPairs))
+            return false;
+        const std::optional<std::size_t> group = m_in.targets->derivedProperties().groupOf(relation);
+        return (group && m_in.targets->derivedProperties().isLaminate(*group)) ||
+               m_in.model->relations().all()[relation].field == "offset";
+    }
+
+    // A field that moves the middle surface of a glued shell off its grid points: the glued contact ties the middle
+    // surface, so that its relations change with the field as those of a shape do.
+    void addGlueTerms(std::size_t q, const FieldValue& quantity, const LazyFieldPerturbation& lazy,
+                      const std::vector<ElementRef>& reached, const std::string& label)
+    {
+        if (!mayMoveGlue(q) || !movesMiddleSurface(lazy.get(), reached))
+            return;
+        const FieldPerturbation& perturbation = lazy.get();
+        const FormulationModels models =
+            m_dofMap.formulation() != nullptr ? sideFormulationModels(perturbation) : FormulationModels{};
+        refuseGlueTerms(perturbation, models, label);
+        if (m_eigen)
+            m_eigen->addMovingRelationTerms(q, perturbation, models, true);
+        std::map<std::size_t, std::optional<GlueSides>> glueOf; // by constraint set; bounded by them
+        addConstraintShapeTerms(
+            q, quantity,
+            [&](const SubcaseState& state, const SensitivitySystem& system, const input::ParamTable* params)
+            {
+                if (glueOf.count(state.group) == 0)
+                    glueOf.emplace(state.group, glueSidesOf(*m_in.overlaid, m_dofMap, state.subcase, perturbation,
+                                                            models, m_budget));
+                const std::optional<GlueSides>& glue = glueOf.at(state.group);
+                if (!glue)
+                    return FormulationShapeTerms{};
+                return formulationTermsOf(state, system, models, &*glue, perturbation, params);
+            });
+    }
+
+    // What takes no derivative of the glued contact: refused when a subcase has a glue that the field moves.
+    void refuseGlueTerms(const FieldPerturbation& perturbation, const FormulationModels& models,
+                         const std::string& label) const
+    {
+        const bool isAvailable = (!m_trim || m_trim->isEmpty()) && (!m_modal || m_modal->isEmpty()) &&
+                                 m_zoneItems.empty() && !hasExternalUnits();
+        if (isAvailable)
+            return;
+        base::DiagnosticSink reported; // the analysis reported the problems of the subcases
+        for (const solutions::StaticSubcase& subcase : solutions::staticSubcasesOf(*m_in.overlaid, {}, reported))
+            if (glueSidesOf(*m_in.overlaid, m_dofMap, subcase, perturbation, models, m_budget))
+                throw base::OptimisationError(base::concatenate(
+                    {"the sensitivities of ", label,
+                     ": it moves the middle surface of a glued shell off its grid points, and the derivative of the "
+                     "glued contact with it is unavailable for the responses of a trim, the fields of a mode, the "
+                     "forces of a zone and external units; leave the bottomOffset of the laminate blank, or keep the "
+                     "variable out of these gradients"}));
     }
 
     template <class MakeTerms>
@@ -1318,12 +1381,15 @@ protected:
                 if (terms[term].d.empty())
                     continue;
                 if (terms[s].d.empty())
-                    terms[s] = FormulationShapeTerms{std::vector<double>(size, 0.0), std::vector<double>(size, 0.0),
-                                                     std::vector<double>(size, 0.0)};
+                {
+                    const std::vector<double> zero(size, 0.0);
+                    terms[s] = FormulationShapeTerms{zero, zero, zero, zero};
+                }
                 for (std::size_t g = 0; g < size; ++g)
                 {
                     terms[s].d[g] += coefficient * terms[term].d[g];
                     terms[s].load[g] += coefficient * terms[term].load[g];
+                    terms[s].stiffnessLoad[g] += coefficient * terms[term].stiffnessLoad[g];
                     terms[s].residual[g] += coefficient * terms[term].residual[g];
                 }
             }
@@ -1346,7 +1412,7 @@ protected:
                 }
             for (const SpcItem& item : m_spcItems)
                 if (item.subcase == s)
-                    addExplicit(item.key, quantity, dotSparse(item.w, made.load));
+                    addExplicit(item.key, quantity, dotSparse(item.w, made.stiffnessLoad));
             for (const SelfAdjointItem& item : m_selfAdjointItems)
                 if (item.subcase == s)
                 {
@@ -1358,63 +1424,41 @@ protected:
         }
     }
 
-    // addFormulationShapeTerms for one subcase that is no SUBCOM: D_s, the pseudo-load L_s = −K·D_s + E_s and
-    // K·u − P.
-    FormulationShapeTerms formulationTermsOf(
-        const SubcaseState& state, const SensitivitySystem& system, const assembly::FormulationConstraints& formulation,
-        const FieldPerturbation& perturbation,
-        const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>& models, const input::ParamTable* params)
+    // The terms of one subcase that is no SUBCOM: D_s, the pseudo-load L_s = −K·D_s + E_s and K·u − P. `glue`: the
+    // glued contact on the sides of the perturbation, null when the quantity does not move it.
+    FormulationShapeTerms formulationTermsOf(const SubcaseState& state, const SensitivitySystem& system,
+                                             const FormulationModels& models, const GlueSides* glue,
+                                             const FieldPerturbation& perturbation, const input::ParamTable* params)
     {
         const std::size_t size = gSize();
         const std::span<const double> u = state.displacements.span();
-        const assembly::RigidElimination& gm = system.gm();
-        base::DiagnosticSink sink;
-        const std::array<assembly::FormulationRelations, FIELD_SIDE_COUNT> sides =
-            sideRelations(formulation, models, sink);
-        const assembly::FormulationRelations& base = formulation.relations();
+        const assembly::FormulationConstraints* formulation = system.formulation();
+        const MovingRelations relations(system.gm(), formulation, models, glue, perturbation);
         // D on the dependent DOFs.
-        FormulationShapeTerms made{dependentDerivative(gm, formulation, sides, perturbation, u),
-                                   std::vector<double>(size, 0.0), std::vector<double>(size, 0.0)};
-        std::vector<double>& d = made.d;
-        std::vector<std::size_t> rowOf(base.rowCount(), SIZE_MAX); // the row of Gm of each formulation row
-        for (std::size_t k = 0; k < base.rowCount(); ++k)
-            if (const std::optional<std::size_t> row = gm.findRow(base.dependentDof(k)))
-                rowOf[k] = *row;
+        const std::vector<double> zero(size, 0.0);
+        FormulationShapeTerms made{relations.dependentDerivative(u), zero, zero, zero};
         // D on the excluded DOFs: W·D + (∂W/∂v)·u.
-        const std::span<const base::DofIndex> excluded = formulation.excludedDofs();
-        if (!excluded.empty())
+        if (formulation != nullptr && !formulation->excludedDofs().empty())
         {
+            std::vector<double>& d = made.d;
             std::vector<double> filled = d;
-            formulation.fillExcluded(filled);
+            formulation->fillExcluded(filled);
             std::array<std::vector<double>, FIELD_SIDE_COUNT> fills;
             for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
             {
                 fills[side].assign(u.begin(), u.end());
-                formulation.fillExcludedOn(*models[side], fills[side]);
+                formulation->fillExcludedOn(*models[side], fills[side]);
             }
-            for (const base::DofIndex dof : excluded)
+            for (const base::DofIndex dof : formulation->excludedDofs())
             {
                 const auto x = static_cast<std::size_t>(dof);
                 d[x] = filled[x] + perturbation.derivative(fills[0][x], fills[1][x], fills[2][x], fills[3][x]);
             }
         }
+        // E = −Σ_m λ_m·∂c_mj/∂v at the DOFs j.
         return completeConstraintTerms(state, system, std::move(made), params,
                                        [&](const std::vector<double>& multipliers, std::vector<double>& load)
-                                       {
-                                           // E = −Σ_m λ_m·∂c_mj/∂v at the DOFs j, by differences of the sides' −Σ_m
-                                           // λ_m·c_mj.
-                                           std::array<std::vector<double>, FIELD_SIDE_COUNT> forces;
-                                           for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
-                                           {
-                                               forces[side].assign(size, 0.0);
-                                               for (std::size_t k = 0; k < base.rowCount(); ++k)
-                                                   if (rowOf[k] != SIZE_MAX)
-                                                       for (const assembly::ConstraintTerm& term : sides[side].row(k))
-                                                           forces[side][static_cast<std::size_t>(term.dof)] -=
-                                                               multipliers[rowOf[k]] * term.coefficient;
-                                           }
-                                           perturbation.derivatives(forces[0], forces[1], forces[2], forces[3], load);
-                                       });
+                                       { relations.forceRate(multipliers, load); });
     }
 
     template <class ForceRate>
@@ -1463,7 +1507,10 @@ protected:
         std::vector<double> kd(size, 0.0);
         system.kgg().multiply(made.d, kd);
         for (std::size_t g = 0; g < size; ++g)
+        {
+            made.stiffnessLoad[g] = -kd[g];
             made.load[g] -= kd[g];
+        }
         if (sink.hasErrors())
             throw base::OptimisationError(base::concatenate(
                 {"the sensitivities of a shape in subcase ", std::to_string(state.subcase.label),
@@ -1666,8 +1713,32 @@ protected:
                 }
     }
 
+    // The supports along the edges and faces of an element formulation by the grid DOF their reaction is carried to
+    // (EntityForceCarry), with their shares; bounded by the supports of the constraint set, made at the first use.
+    using CarriedSupports = std::map<base::DofIndex, std::vector<std::pair<base::DofIndex, double>>>;
+    [[nodiscard]] const CarriedSupports& carriedSupportsOf(const SensitivitySystem& system)
+    {
+        const auto [found, isNew] = m_carriedSupports.try_emplace(&system);
+        if (!isNew)
+            return found->second;
+        const assembly::EntityForceCarry carry(m_dofMap);
+        if (!carry.hasEntities())
+            return found->second;
+        for (std::size_t g = 0; g < gSize(); ++g)
+        {
+            const auto entityDof = static_cast<base::DofIndex>(g);
+            if (!system.isConstrained(entityDof) || m_dofMap.labelOf(entityDof).kind != input::PointKind::Entity)
+                continue;
+            for (const assembly::ConstraintTerm& term : carry.termsOf(entityDof))
+                found->second[term.dof].emplace_back(entityDof, term.coefficient);
+        }
+        return found->second;
+    }
+
     // An SPC force r = wᵀ·(Kgg·u − P), w = e_d + Σ_i Gm(i, d)·e_m(i) (RigidElimination::computeMpcForces: the force of
-    // constraint at d is the element force minus the load minus the MPC force there, q_n = −Gmᵀ·q_m); c = Kgg·w.
+    // constraint at d is the element force minus the load minus the MPC force there, q_n = −Gmᵀ·q_m); c = Kgg·w. With
+    // an element formulation the force of a grid point also has the shares of the supports along its edges and faces,
+    // carried to it (EntityForceCarry, as the solution reports them): w then takes the same terms for each of them.
     void lineariseSpcForce(const ItemKey& key, const ResponseItem& label)
     {
         const std::optional<base::DofIndex> dof = m_dofMap.findDof(label.entity, label.component);
@@ -1675,12 +1746,17 @@ protected:
         const SensitivitySystem& system = systemOf(state);
         if (!dof || !system.isConstrained(*dof))
             return; // no force of constraint there: the value is 0 whatever the design
-        SparseVector w{{*dof, 1.0}};
+        std::map<base::DofIndex, double> shares{{*dof, 1.0}}; // of each support in the force; bounded by the supports
+        const CarriedSupports& carried = carriedSupportsOf(system);
+        if (const auto found = carried.find(*dof); found != carried.end())
+            for (const auto& [support, share] : found->second)
+                shares[support] += share;
+        SparseVector w(shares.begin(), shares.end());
         const assembly::RigidElimination& gm = system.gm();
         for (std::size_t r = 0; r < gm.rowCount(); ++r)
             for (const assembly::ConstraintTerm& term : gm.row(r))
-                if (term.dof == *dof)
-                    w.emplace_back(gm.mDofs()[r], term.coefficient);
+                if (const auto found = shares.find(term.dof); found != shares.end())
+                    w.emplace_back(gm.mDofs()[r], found->second * term.coefficient);
         compressSparse(w);
         base::BudgetedBuffer<double> dense(m_budget, gSize(), "SPC force weights");
         std::fill(dense.data(), dense.data() + gSize(), 0.0);
@@ -2993,7 +3069,8 @@ protected:
     // are disjoint from those of the batch, placed greedily in relation order, so that each batch's members come in
     // the order the relations are differenced (its sides made at its first member, dropped after its last: the
     // batches are not interleaved). Only where every computation on a perturbation reads the elements the field
-    // reaches and nothing else: no shape variable, no designed laminate or section (their derived cells), and none
+    // reaches and nothing else: no shape variable, no designed laminate or section (their derived cells), no
+    // offset of a shell that may be glued (the ties of the glue are those of the whole model), and none
     // of the items whose differences read the model around the elements (the deflection over thickness, the section,
     // cut and zone items, the ESE percentages, the eigenvalue and trim items, the external units). Elsewhere every
     // field has its own sides, as before.
@@ -3029,7 +3106,8 @@ protected:
             const std::vector<ElementRef>& reached = affected.of(r);
             if (fields[r].gradient.empty() || reached.empty())
                 continue;
-            if (m_in.targets->derivedProperties().groupOf(r).has_value() || m_in.targets->hasDerivedMaterial(r))
+            if (m_in.targets->derivedProperties().groupOf(r).has_value() || m_in.targets->hasDerivedMaterial(r) ||
+                mayMoveGlue(r))
             {
                 close();
                 continue;
@@ -3117,8 +3195,8 @@ protected:
                 const auto& gm = system.gm();
                 const auto u = state.displacements.span();
                 const auto size = u.size();
-                FormulationShapeTerms made{std::vector<double>(size), std::vector<double>(size),
-                                           std::vector<double>(size)};
+                const std::vector<double> zero(size, 0.0);
+                FormulationShapeTerms made{zero, zero, zero, zero};
                 for (const auto& spider : rates)
                     for (std::size_t i = 0; i < spider.size(); ++i)
                     {
@@ -3345,8 +3423,11 @@ protected:
             }
         }
         // A shape that moves the relations and the excluded DOFs of an element formulation.
+        // Or a field that moves a glued shell off its grid points.
         if (isShape)
             addFormulationShapeTerms(q, quantity, perturbation, elements);
+        else
+            addGlueTerms(q, quantity, perturbation, elements, label);
         m_pseudoLoads->finish(q);
         // The SUBCOMs' pseudo-loads: their stiffness terms (above) and their terms' load parts.
         for (std::size_t s = 0; s < m_subcases.size(); ++s)
@@ -4878,8 +4959,9 @@ protected:
     std::vector<std::unique_ptr<InertialRate>> m_inertialRates; // per subcase, made at first use
     std::unique_ptr<PseudoLoads> m_pseudoLoads;
     std::vector<ElementJob> m_jobs;
-    std::vector<std::pair<ElementRef, std::size_t>> m_jobsByElement; // (element, job index), sorted by element
-    std::vector<std::size_t> m_percentJobs;                          // the jobs with an ESE percentage, in order
+    std::vector<std::pair<ElementRef, std::size_t>> m_jobsByElement;       // (element, job index), sorted by element
+    std::vector<std::size_t> m_percentJobs;                                // the jobs with an ESE percentage, in order
+    std::map<const SensitivitySystem*, CarriedSupports> m_carriedSupports; // carriedSupportsOf
     std::vector<SpcItem> m_spcItems;
     std::vector<MassItem> m_massItems;
     std::vector<SelfAdjointItem> m_selfAdjointItems;   // compliance, mean displacement

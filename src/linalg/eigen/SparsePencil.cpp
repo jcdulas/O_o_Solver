@@ -2,8 +2,8 @@
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/InternalError.hpp"
-#include "oos/base/errors/SolverError.hpp"
 #include "oos/base/threading/ThreadPool.hpp"
+#include "oos/linalg/eigen/PencilScaling.hpp"
 #include "oos/linalg/eigen/ShiftedMatrixSource.hpp"
 #include "oos/linalg/supernodal/BlockFrontSource.hpp"
 #include "oos/linalg/supernodal/FactorSolve.hpp"
@@ -37,26 +37,6 @@ base::BudgetedBuffer<double> diagonalOf(const LeadingBlock& matrix, base::Memory
                 break;
             }
     return diagonal;
-}
-
-// min K_ii / M_ii over M_ii > 0 and K_ii > 0, after checking that the mass diagonal is finite and not negative.
-double diagonalRayleighBoundOf(std::span<const double> stiffness, std::span<const double> mass)
-{
-    double bound = std::numeric_limits<double>::infinity();
-    for (std::size_t j = 0; j < mass.size(); ++j)
-    {
-        const double m = mass[j];
-        if (!std::isfinite(m) || m < 0.0)
-            throw base::SolverError(base::concatenate(
-                {"eigenvalue analysis: the mass matrix has the diagonal term ", std::to_string(m), " at equation ",
-                 std::to_string(j),
-                 "; the Lanczos method needs a positive semi-definite mass matrix (no negative or infinite mass): "
-                 "check the masses and densities of the model"}));
-        const double k = stiffness[j];
-        if (m > 0.0 && k > 0.0)
-            bound = std::min(bound, k / m);
-    }
-    return bound;
 }
 
 // Whether every off-diagonal term of a scalar matrix is zero.
@@ -135,7 +115,7 @@ SparsePencil::SparsePencil(const SymbolicFactor& symbolic, const LeadingBlock& s
     base::BudgetedBuffer<double> massDiagonal = diagonalOf(mass, budget);
     {
         const base::BudgetedBuffer<double> stiffnessDiagonal = diagonalOf(stiffness, budget);
-        m_diagonalRayleighBound = diagonalRayleighBoundOf(stiffnessDiagonal.span(), massDiagonal.span());
+        m_diagonalRayleighBound = vibrationBoundOf(stiffnessDiagonal.span(), massDiagonal.span());
         m_scale = pencilScaleOf(stiffnessDiagonal.span(), budget);
     }
     // PERFORMANCE: a lumped mass is stored on the pattern of K (one structure for both, so that K − σM is read term
@@ -172,7 +152,7 @@ SparsePencil::SparsePencil(const SymbolicFactor& symbolic, const BlockSparseMatr
     base::BudgetedBuffer<double> massDiagonal = m_blocks->diagonalOf(mass, budget);
     {
         const base::BudgetedBuffer<double> stiffnessDiagonal = m_blocks->diagonalOf(stiffness, budget);
-        m_diagonalRayleighBound = diagonalRayleighBoundOf(stiffnessDiagonal.span(), massDiagonal.span());
+        m_diagonalRayleighBound = vibrationBoundOf(stiffnessDiagonal.span(), massDiagonal.span());
         m_scale = pencilScaleOf(stiffnessDiagonal.span(), budget);
     }
     if (isDiagonal(mass, *m_blocks))

@@ -1388,8 +1388,8 @@ welds, glue) know the pierced element by its ID or its face, not by a batch row:
   surfaces of different cells do not coincide; the gap between them stays in the tie (`glue-gap-kept`), and with it
   a small resistance to the rigid rotations (7 and 10 Hz on two half rings of 60 × 40 × 10 mm of 3 × 6 and 2 × 4
   cells, whose first other mode is at 13.8 kHz). A solid gives its translations, and the rotation of its surface when
-  `rotation` asks for it (the interface layer below). A shell gives its translations, its rotation (θ = ν × β + ω ν)
-  and the point X of its surface there: a point glued at S, off the surface, moves by u(X) + θ × (S − X), so that
+  `rotation` asks for it (the interface layer and the offset shells below). A shell gives its translations, its rotation
+  (θ = ν × β + ω ν) and the point X of its surface there: a point glued at S, off the surface, moves by u(X) + θ × (S − X), so that
   the glue follows a rigid motion whatever the gap between the two mid-surfaces (two plates glued 4 mm apart: 2e-13 of
   the largest translation, against 0.97 % with the translations of the surface alone). At a point of an edge of the shell the
   rotation about the edge is that of the edge, its rotation unknowns a(s) = Σ_l a_l P_l(2s − 1) over W² |X_s|, in
@@ -1494,7 +1494,42 @@ face of the other block is held at the grid points of the glued one only.
 A force at a grid point dents a sheet in its plane around the point, and these elements resolve the dent: a line of
 grid point forces at the end of a strip moves 0.045 where the bar gives 0.020 over the last cell (the splice of the
 table is read one cell before its loaded end). The rotations of a glued grid point are not tied themselves: the
-elements of this formulation do not read them.
+elements of this formulation do not read them, and neither does the glue.
+
+An offset shell is glued where its surface is: every point, of a grid point or of the rule of an edge or of an interior,
+is moved by the offset to the middle surface before it is projected on the primary faces. What is tied there is the
+middle surface of the shell, on its own fibre. With o the way from a point S of the reference surface to the middle one,
+the unknowns, which are those of the reference surface, follow
+
+    u(S) = u(X) + θ(X) × (S + o − X) − θ_s × o,
+
+θ_s the rotation of the fibre of the glued shell itself. A shell glued on the face of a solid is tied by the point X of
+that face, half its thickness and its offset away: u(S) = u(X) + θ_s × (S − X), a solid having no rotation of its own to
+carry the point with. Tied by its reference surface, a shell slipped on a shell by the difference of the two rotations
+times o, and kept a lever arm on a solid.
+
+θ_s has to be read from unknowns that the glue does not make dependent, while the displacement of the glued shell is what
+it determines. The fibre is therefore written on its own unknowns and on the rotation Ω of the surface under it
+(`FormulationModel::fibreRotationAt`, `BoundaryTrace::fibres`):
+
+    θ_s = Ω + θ_γ + Σ_i d_i (r_i − t_i · (Ω + θ_γ)),
+
+θ_γ the part of the rotation that the shear unknowns of the element give, r_i the rotation unknown of each edge the
+point lies on about its direction t_i, and d_i the vectors with d_i · t_j = δ_ij (one edge at a point along it, two at a
+corner, none inside): about its edges the fibre turns as they do, elsewhere as the surface plus the shear. Ω is the
+rotation of the surface of the primary face, from its displacement alone (n × ∇u and the rotation in its plane): the two
+surfaces are one at the joint, and their fibres differ by their shears. In the place of t_i the rows take what r_i reads
+of a rigid rotation at the point: t_i itself from the degree 3 on, and at the degree 2, whose edge rotations hold that of
+a curved edge by its moments alone, the value that keeps r_i − t_i · Ω at zero (with t_i, a sheet offset by twice its
+thickness on a cylinder had two rigid body modes at 2 and 11 Hz for a first frequency of 4 684 Hz). No system is solved,
+no unknown of the glued shell follows itself, and a rigid motion is exact. At a grid point the rotation is the mean over its glued shells,
+weighted by the square of the cosine between their normal and the arm.
+
+Two sheets of 0.06 glued over a cantilever of length 1 deflect within 1e-3 of the joint without offset, for an offset of
+up to four thicknesses away from the joint and for an isotropic sheet as for a laminate soft in transverse shear (up to
+1.4 and 2.5 times before the fibre was read). Free shells of different cells glued on one another or on a solid, flat or
+on a cylinder, keep their six rigid body modes and, on flat meshes, their first frequency within 2e-3
+(`wasm/test/validation/offset-glue.test.mjs`).
 
 The interface layer. This formulation makes its glued contacts by it, unless the model parameter `GlueMethod` is
 `PointTie`, which gives the ties above. The layer (`InterfaceLayer`) ties nothing: it is elastic, joins the two surfaces
@@ -1663,17 +1698,19 @@ computation changing (the default `FieldUse`).
 - A shape reaches the elements whose geometry reads the grid points it moves (`FormulationModel::readGridRows`: the
   two rings of describeSurroundings), not only those that have them.
 - A shape also moves the formulation's relations, u_m = Σ c_mj(v)·u_j (ties, observer relations), and the fill of its
-  excluded DOFs, u_x = W(v)·u: u = T(v)·u_n. Their rows on each side of the perturbation come from that side's
-  formulation model (`FormulationConstraints::relationsOn`, `fillExcludedOn`), and differences give, per subcase
-  (`SensitivityComputation::addFormulationShapeTerms`, `FormulationShape`):
+  excluded DOFs, u_x = W(v)·u: u = T(v)·u_n. So does a field that moves the middle surface of a shell glued by the
+  point tie off its grid points (its offset, a ply of a laminate whose bottomOffset is given), by the rows of the glue.
+  Their rows on each side of the perturbation come from that side's formulation model and glued contact
+  (`FormulationConstraints::relationsOn`, `withGlue`, `fillExcludedOn`), and differences give, per subcase
+  (`SensitivityComputation::addFormulationShapeTerms` and `addGlueTerms`, `MovingRelations`):
   - D = ∂u/∂v at fixed u_n: D_m = Σ (∂c_mj/∂v)·u_j + Σ c_mj·D_j on the dependent DOFs (the chains of the relations
     followed), D_x = W·D + (∂W/∂v)·u on the excluded ones;
   - the pseudo-load −K·D − (∂C/∂v)ᵀ·μ = −K·D − Σ_m λ_m·∂c_mj/∂v, λ the forces of the relations (K·u − P on their
     dependent DOFs, through the chains), so that Tᵀ·K·T·du_n = Tᵀ·(q − K·D − ∂Cᵀ·μ) and du = T·du_n + D;
   - the explicit part w·D of every item (its weights before the excluded ones are moved), the SPC force items given
-    back their share of that pseudo-load (their explicit part reads it), a compliance −scale·(K·u − P)·D (its weights
+    back the share −K·D of that pseudo-load (their explicit part reads it), a compliance −scale·(K·u − P)·D (its weights
     are scale·K·u, not scale·P).
-  The roots take the same derivative of the reduced problem (`EigenItems::addFormulationShapeTerms`): with D_a the
+  The roots take the same derivative of the reduced problem (`EigenItems::addMovingRelationTerms`): with D_a the
   derivative of mode a at fixed φ_a,n, a cluster's projection along the shape takes D_aᵀ·R_b + D_bᵀ·R_a, R = (K − λ·M)·φ
   in vibration and (K + λ·K_d)·φ in buckling (the force of the relations on the mode); the constraints, Kgg, Mgg or
   K_d of each solve are made once.

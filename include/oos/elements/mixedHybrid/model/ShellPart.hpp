@@ -818,6 +818,25 @@ public:
     // element across a clamped edge is not zero at a point of it). At a corner the rotation about the two edges of
     // the shell there. The other components stay those of the element.
     [[nodiscard]] PointRows pointRowsOnEdges(std::size_t shell, double xi, double eta) const;
+    // The rotation of the surface of shell `shell` at (ξ, η), basic: that of its displacement alone, the transverse
+    // shear left out (the rotation of a fibre that stays normal to the surface).
+    [[nodiscard]] std::array<std::vector<ShellPartTerm>, 3> surfaceRotationRows(std::size_t shell, double xi,
+                                                                                double eta) const;
+    // The rotation of the fibre of shell `shell` at (ξ, η) for a surface that follows another one, whose rotation Ω is
+    // known (FormulationModel::FibreRotation): with θ_γ the part of the transverse shear, r_i the rotation unknown of
+    // each edge the point lies on (one, two at a corner, none inside), t_i its tangent and d_i the direction that
+    // carries it (edgeCarriersAt),
+    //     θ = Ω + θ_γ + Σ_i d_i·(r_i − t_i·(Ω + θ_γ)) = rows + followed·Ω,   followed = I − Σ_i d_i·t_iᵀ:
+    // pointRowsOnEdges with Ω in place of the rotation of the element's own displacement. The rows read no displacement
+    // unknown: a displacement may be made to depend on them.
+    struct FibreRotationRows
+    {
+        std::array<std::vector<ShellPartTerm>, 3> rows;
+        std::array<SpaceVector, 3> followed{}; // by row
+    };
+    [[nodiscard]] FibreRotationRows fibreRotationRows(std::size_t shell, double xi, double eta) const;
+    // The unit normal of the surface of shell `shell` at a reference point.
+    [[nodiscard]] SpaceVector normalAt(std::size_t shell, const ReferencePoint& at) const;
     // The unknowns of edge `edge` of the topology as moments of a motion along the edge, at the points of the edge
     // rule (a glued contact ties them to the motion of the face under the edge, FormulationModel::boundaryTraces; the
     // moments are those of the supports along an edge, supportsOf):
@@ -831,6 +850,9 @@ public:
     {
         std::vector<SpaceVector> points;
         std::vector<double> parameters; // s of each point
+        // The first shell of the edge, and each point in it.
+        std::size_t shell = 0;
+        std::vector<ReferencePoint> referencePoints;
         std::vector<std::size_t> displacementUnknowns; // (l, c) at 3 l + c
         std::vector<std::vector<double>> displacementWeights;
         std::vector<std::size_t> rotationUnknowns;
@@ -847,6 +869,7 @@ public:
     struct InteriorMoments
     {
         std::vector<SpaceVector> points;
+        std::vector<ReferencePoint> referencePoints; // of the points, in the shell
         std::vector<std::size_t> unknowns;
         std::vector<std::vector<double>> weights;
         std::vector<std::vector<ShellPartTerm>> terms;
@@ -884,6 +907,38 @@ private:
         std::size_t localEdge = 0;
         bool forward = true;
     };
+
+    // An edge of a shell that a point of it lies on: the edge of the topology, the parameter of the point from its
+    // lower grid, and the direction d_i that carries the rotation r_i about the edge there, θ = θ_element + Σ_i
+    // d_i·(r_i − t_i·θ_element). One edge: d = t, its unit tangent. Two (a corner): the vectors of their plane with
+    // d_i·t_j = δ_ij, so that θ·t_i = r_i for both; edges that run on (no corner between them) carry nothing more than
+    // one does.
+    // `rigid`: what r_i reads there of a unit rotation about each basic axis, which takes the place of t_i in the rows.
+    // It is t_i when the unknowns of the edge hold W² X_s, a polynomial of degree 2 on an arc: from the degree 3 of the
+    // shell on. At the degree 2 they hold its moments up to the degree 1 alone, and r_i − t_i·θ at a point of a curved
+    // edge would not vanish in a rigid rotation.
+    struct EdgeCarrier
+    {
+        std::size_t edge = 0;
+        double s = 0.0;
+        ShellEdgeRotationFrame frame;
+        SpaceVector rigid{};
+        SpaceVector carrier{};
+    };
+    // The edges of shell `shell` that the point (ξ, η) lies on: none, one, or two at a corner.
+    [[nodiscard]] std::vector<EdgeCarrier> edgeCarriersAt(std::size_t shell, double xi, double eta) const;
+    // The rows `ofElement` of a rotation, by unknown, with the rotation about each edge of `carriers` replaced by that
+    // of the unknowns of the edge.
+    [[nodiscard]] std::array<std::map<std::size_t, double>, 3> withEdgeRotations(
+        std::span<const EdgeCarrier> carriers, const std::array<std::map<std::size_t, double>, 3>& ofElement) const;
+    // The rows of the rotation of a shell (rotationRowsOf) on its displacement unknowns or on its shear unknowns.
+    enum class RotationPart : std::uint8_t
+    {
+        OfDisplacement,
+        OfShear
+    };
+    [[nodiscard]] std::array<std::map<std::size_t, double>, 3> rotationPart(std::size_t shell, double xi, double eta,
+                                                                            RotationPart part) const;
 
     // The structural checks of the input (indices, corners); false when the mesh cannot be read.
     bool checkInput();

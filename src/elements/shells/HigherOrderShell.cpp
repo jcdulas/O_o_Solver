@@ -759,7 +759,7 @@ bool higherOrderShellDifferentialRate(const ElementBatchView& view, std::int64_t
     const HigherOrderShellColumns columns(view);
     const HigherOrderShellData<Shape> data = resolveHigherOrderShell<Shape>(view, columns, row).required();
     // A laminate off its reference surface: the middle surface its forces turn moves with its plies (differenced).
-    if (data.atMiddle)
+    if (data.atMiddle || movesMiddleOf(data.section, field))
         return false;
     const std::optional<ShellSectionRate> rate = mindlinSectionRate(data, field);
     if (!rate)

@@ -3,6 +3,7 @@
 // unscaled problem, and its solves are those of the matrix itself.
 
 #include "CheckRunner.hpp"
+#include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/MemoryBudget.hpp"
 #include "oos/linalg/dense/DenseKernels.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
@@ -159,4 +160,22 @@ CHECK_CASE("pencil scaling: equations of units a thousand apart are factorised w
     {
         runner.expect(false, std::string("the check threw: ") + error.what());
     }
+
+    // A mass that the elimination of dependent DOFs left a rounding below zero is a zero; a negative one is refused.
+    const std::vector<double> stiffness{4.0e6, 2.0e3};
+    const auto isRefused = [&](double mass)
+    {
+        try
+        {
+            const double bound = oos::linalg::vibrationBoundOf(stiffness, std::vector<double>{2.0, mass});
+            runner.expect(bound == 2.0e6, "the bound is that of the equation with a mass");
+            return false;
+        }
+        catch (const oos::base::SolverError&)
+        {
+            return true;
+        }
+    };
+    runner.expect(!isRefused(0.0) && !isRefused(-1.0e-20), "a zero mass, exact or rounded, is taken");
+    runner.expect(isRefused(-1.0e-9), "a negative mass is refused");
 }

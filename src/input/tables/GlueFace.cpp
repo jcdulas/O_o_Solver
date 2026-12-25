@@ -32,6 +32,14 @@ std::array<base::Vec3, 2> GlueFace::tangentsAt(FaceCoordinates at) const
     return tangents;
 }
 
+base::Vec3 GlueFace::normalAt(FaceCoordinates at) const
+{
+    const std::array<base::Vec3, 2> tangents = tangentsAt(at);
+    const base::Vec3 n = base::cross(tangents[0], tangents[1]);
+    const double area = base::norm(n);
+    return area > 0.0 ? n / area : base::Vec3{};
+}
+
 // The tangents by central differences of the map (exact for the bilinear and linear maps, O(h²) for the quadratic ones,
 // which changes the iterations only, not the point they converge to).
 std::optional<FaceCoordinates> GlueFace::footOf(base::Vec3 target) const

@@ -18,14 +18,14 @@ function within(actual, expected, tolerance, what) {
   assert.ok(Math.abs(actual - expected) <= tolerance * Math.abs(expected), `${what}: ${actual}, expected ${expected}`);
 }
 
-function run(analysis, records, control) {
+function run(analysis, records, control, options = {}) {
   const solution = { statics: 101, modes: 103, buckling: 105 }[analysis];
   oor.writeFile("/work/review-shells.oos", ["[executive]", `SolutionSequence;${solution}`, "[case]", ...control,
     "[model]", ...records, ""].join("\n"));
   const deck = oor.readModel("/work/review-shells.oos", { strict: true });
   let model;
   try {
-    model = solver.modelFromReader(oor, deck);
+    model = solver.modelFromReader(oor, deck, options);
     return solver.run(model, analysis);
   } finally { model?.delete(); deck.delete(); }
 }
@@ -265,6 +265,102 @@ test("two sheets laid on one another are glued with the default tolerance", () =
     return table.values[6 * table.ids.indexOf(node(4, 1)) + 2];
   };
   within(deflection(""), deflection("0.061"), 1e-9, "default tolerance against one above the distance of the middles");
+});
+
+// Two sheets of 0.06 laid on one another (their middle surfaces at z = 0 and 0.06), clamped at x = 0 and loaded at the
+// other end. The grid points of each sheet stand at the height `lower.z` or `upper.z`; `offset` (of the elements),
+// `bottom` (of the laminate) and `isTurned` (the normal down) say where the material is from there.
+function laidSheets({ lower, upper, order = [2, 1], options = {}, extra = [] }) {
+  const records = [...extra], bodies = [];
+  const node = (sheet, i, j) => 1000 * sheet + 1 + i + 5 * j;
+  [lower, upper].forEach(({ z, offset = "", bottom = "", isTurned = false }, sheet) => {
+    const ids = [];
+    for (let j = 0; j <= 2; ++j)
+      for (let i = 0; i <= 4; ++i)
+        records.push(`Node;${node(sheet, i, j)};;${real(0.25 * i)};${real(0.25 * j)};${real(z)}`);
+    for (let j = 0; j < 2; ++j)
+      for (let i = 0; i < 4; ++i) {
+        ids.push(1000 * sheet + 1 + ids.length);
+        const corners = [node(sheet, i, j), node(sheet, i + 1, j), node(sheet, i + 1, j + 1), node(sheet, i, j + 1)];
+        if (isTurned) corners.reverse();
+        records.push(`ShellQuad4;${ids.at(-1)};${sheet + 1};${corners.join(";")};;;`
+          + (offset === "" ? "" : real(offset)));
+      }
+    records.push(`CompProp;${sheet + 1};${bottom === "" ? "" : real(bottom)};;;;;;;1;0.06;0.`);
+    bodies.push(`ContactElemSurface;${11 + sheet};${ids.join(";")}`,
+      `ContactBody;${sheet + 1};ThreeDimensional;Deformable;${11 + sheet}`);
+  });
+  const clamped = [0, 1].flatMap((sheet) => [0, 1, 2].map((j) => node(sheet, 0, j)));
+  records.push(...bodies, "OrthoMat2D;1;140000.;10000.;0.3;5000.;5000.;3000.", "Parameter;GlueMethod;PointTie",
+    `ContactTable;5;;;1;;;Secondary;${order[0]};;;;;1;Primary;${order[1]}`,
+    `SinglePointConstrList;1;123456;${clamped.join(";")}`);
+  for (let j = 0; j <= 2; ++j) records.push(`PointForceLoad;2;${node(0, 4, j)};;0.01;0.;0.;1.`);
+  const result = run("statics", records, ["SinglePointConstrSelection;1", "ContactSelection;5", "SubcaseStart;1",
+    "StaticLoadSelection;2", "DisplacementOutput;All"], options);
+  const table = result.nodalTables.find((t) => t.kind === "displacements");
+  const pair = result.diagnostics.find((d) => d.code === "glued-pair");
+  return { deflections: [0, 1].map((sheet) => table.values[6 * table.ids.indexOf(node(sheet, 4, 1)) + 2]),
+    tied: Number(/: (\d+) grid points tied/.exec(pair.text)[1]), diagnostics: result.diagnostics };
+}
+
+const LAID_SHEETS = [
+  ["elements offset towards one another", { lower: { z: -0.2, offset: 0.2 }, upper: { z: 0.31, offset: -0.25 } }],
+  ["elements offset the same way", { lower: { z: -0.2, offset: 0.2 }, upper: { z: -0.14, offset: 0.2 } }],
+  ["an offset along a normal that points down",
+    { lower: { z: -0.2, offset: -0.2, isTurned: true }, upper: { z: 0.06 } }],
+  ["laminates that stand on their grid points",
+    { lower: { z: 0.03, bottom: -0.06 }, upper: { z: 0.03, bottom: 0 } }],
+  ["a laminate off its grid points in an offset element",
+    { lower: { z: 0 }, upper: { z: 0.4, offset: -0.4, bottom: 0.03 } }]];
+
+const offsetWarnings = (joint) => joint.diagnostics.filter((d) => d.code === "glue-offset-secondary");
+
+test("two sheets laid on one another are glued wherever their grid points are across them", () => {
+  const reference = laidSheets({ lower: { z: 0 }, upper: { z: 0.06 } });
+  assert.equal(reference.tied, 12);
+  for (const [name, sheets] of LAID_SHEETS)
+    for (const order of [[2, 1], [1, 2]]) {
+      const joint = laidSheets({ ...sheets, order });
+      assert.equal(joint.tied, reference.tied, `${name}: the grid points tied`);
+      assert.equal(offsetWarnings(joint).length, 0, name);
+      joint.deflections.forEach((value, sheet) => within(value, reference.deflections[sheet], 1e-6,
+        `${name}, body ${order[0]} secondary, sheet ${sheet + 1}`));
+    }
+});
+
+// The elements of this formulation do not read the rotations of the grid points: the tie takes the rotation of the
+// normal fibre of the offset sheet from their own unknowns. Tied by its grid points alone, a sheet whose grid points
+// are 0.25 from its middle surface slipped on the other one (2.5 times the deflection).
+for (const [name, sheets] of LAID_SHEETS)
+  test(`offset sheets are glued by their surfaces, MixedHybridFormulation: ${name}`, () => {
+    const options = { elementFormulation: "MixedHybridFormulation", formulationGeometry: {} };
+    const reference = laidSheets({ lower: { z: 0 }, upper: { z: 0.06 }, options });
+    const joint = laidSheets({ ...sheets, options });
+    assert.equal(joint.tied, reference.tied, "the grid points tied");
+    assert.equal(offsetWarnings(joint).length, 0);
+    joint.deflections.forEach((value, sheet) =>
+      within(value, reference.deflections[sheet], 2e-3, `the deflection of sheet ${sheet + 1}`));
+  });
+
+// In ClassicFormulation the tie reads the rotations of the grid points: where a rigid element makes them dependent, it
+// holds the grid points instead, and the sheet slips when they are outside of it.
+test("an offset sheet whose rotations another relation makes dependent is warned", () => {
+  const rotationsHeld = [];
+  for (let j = 0; j <= 2; ++j)
+    for (let i = 1; i <= 4; ++i)
+      rotationsHeld.push(`RigidBodyMulti;${9000 + i + 5 * j};1;${1 + i + 5 * j};123456;DependentDofs;1;` +
+        `${1001 + i + 5 * j};456`);
+  const upper = { z: 0.31, offset: -0.25 };
+  const [warning] = offsetWarnings(laidSheets({ lower: { z: 0 }, upper, extra: rotationsHeld }));
+  assert.equal(warning?.severity, "warning");
+  assert.match(warning.text, /12 tied grid points of offset shells/);
+  assert.equal(offsetWarnings(laidSheets({ lower: { z: 0 }, upper: { z: 0.06 }, extra: rotationsHeld })).length, 0);
+});
+
+test("two sheets apart are not glued because their grid points are near one another", () => {
+  const joint = laidSheets({ lower: { z: 0, offset: -0.1 }, upper: { z: 0.06, offset: 0.1 } });
+  assert.equal(joint.tied, 0);
+  assert.ok(Math.abs(joint.deflections[1]) < 1e-9 * Math.abs(joint.deflections[0]), "the upper sheet is not carried");
 });
 
 // The glue holds the primary surface at the secondary grid points only: a secondary mesh much coarser than the primary

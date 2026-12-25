@@ -1,8 +1,8 @@
 #include "oos/linalg/eigen/OutOfCorePencil.hpp"
 
 #include "oos/base/errors/ErrorMessage.hpp"
-#include "oos/base/errors/SolverError.hpp"
 #include "oos/base/memory/BudgetedBuffer.hpp"
+#include "oos/linalg/eigen/PencilScaling.hpp"
 #include "oos/linalg/eigen/ShiftedMatrixSource.hpp"
 
 #include <algorithm>
@@ -55,24 +55,12 @@ OutOfCorePencil::OutOfCorePencil(const SymbolicFactor& symbolic, PencilSource& s
     base::BudgetedBuffer<double> rightHand(budget, n, "out-of-core pencil: right-hand diagonal");
     source.diagonals(stiffness.span(), rightHand.span());
     double bound = std::numeric_limits<double>::infinity();
-    for (std::size_t j = 0; j < n; ++j)
-    {
-        const double k = stiffness[j];
-        const double b = rightHand[j];
-        if (transform == SpectralTransform::Vibration)
-        {
-            if (!std::isfinite(b) || b < 0.0)
-                throw base::SolverError(base::concatenate(
-                    {"eigenvalue analysis: the mass matrix has the diagonal term ", std::to_string(b), " at equation ",
-                     std::to_string(j),
-                     "; the Lanczos method needs a positive semi-definite mass matrix (no negative or infinite mass): "
-                     "check the masses and densities of the model"}));
-            if (b > 0.0 && k > 0.0)
-                bound = std::min(bound, k / b);
-        }
-        else if (b != 0.0 && std::isfinite(b) && k > 0.0)
-            bound = std::min(bound, k / std::abs(b));
-    }
+    if (transform == SpectralTransform::Vibration)
+        bound = vibrationBoundOf(stiffness.span(), rightHand.span());
+    else
+        for (std::size_t j = 0; j < n; ++j)
+            if (rightHand[j] != 0.0 && std::isfinite(rightHand[j]) && stiffness[j] > 0.0)
+                bound = std::min(bound, stiffness[j] / std::abs(rightHand[j]));
     m_sourceRayleighBound = bound;
     m_scale = pencilScaleOf(std::span<const double>(stiffness.data(), n), budget);
 }

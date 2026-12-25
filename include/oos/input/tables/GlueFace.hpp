@@ -26,6 +26,9 @@ struct GlueFace
     // Half the thickness of the shell whose face it is (0 for the face of a solid): its surface is that far from the
     // reference surface the grid points describe.
     double halfThickness = 0.0;
+    // Of a shell: the distance from its reference surface to its middle surface along the normal of the face (the
+    // offset of the element, and that of a laminate that is not centred on its reference surface).
+    double offset = 0.0;
 
     [[nodiscard]] std::span<const std::int32_t> grids() const noexcept
     {
@@ -39,6 +42,8 @@ struct GlueFace
     [[nodiscard]] base::Vec3 pointAt(FaceCoordinates at) const;
     // Its two tangents there, x_,ξ and x_,η.
     [[nodiscard]] std::array<base::Vec3, 2> tangentsAt(FaceCoordinates at) const;
+    // The unit normal there, x_,ξ × x_,η (zero where the tangents are parallel).
+    [[nodiscard]] base::Vec3 normalAt(FaceCoordinates at) const;
     // The local coordinates of the foot of `target` on the surface of the face, by Gauss-Newton on
     // |target − x(ξ, η)|²: outside the face when the foot is. Nothing when the iterations leave the finite numbers (a
     // degenerate face).

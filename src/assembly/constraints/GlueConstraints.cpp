@@ -81,12 +81,17 @@ struct GlueRecord
     // tied point (GlueConstraints.hpp, "the tie"), with:
     std::uint8_t readsShell = 0;
     base::Vec3 normal; // n, the unit normal of the face at the tied point
-    base::Vec3 arm;    // from the tied point of the face to the secondary point
+    base::Vec3 arm;    // from the tied point of the face to the secondary point (to the middle surface of its shell
+                       // when the point reads its own rotation)
     // w_i: the rotation of the sheet in its plane at the tied point, ω = Σ w_i·u_i (u_i in the basic system)
     std::array<base::Vec3, MAX_GLUE_FACE_POINTS> turn{};
-    // The secondary point is a grid point of a shell of the ClassicFormulation, tied to a face that has no rotation
-    // (that of a solid): the fibre of its shell meets the face, u_s − θ_s × d = u_P, with the arm d of `arm`.
+    // The secondary point is a grid point of a shell, and the point tied is one of the fibre of that shell: its motion
+    // is u_s − θ_s × ownArm, ownArm the way from it to the grid point. On a face that has no rotation (that of a solid)
+    // it is the point that lies on the face; on the face of a shell, the point of the middle surface of an offset
+    // shell. θ_s is the rotation of the grid point in the ClassicFormulation, that of the fibre of the shell in a
+    // formulation with unknowns besides its grid points (FormulationModel::fibreRotationAt).
     std::uint8_t readsOwnRotation = 0;
+    base::Vec3 ownArm;
 };
 
 // One face of a row of contactNodePairs, keyed by its pair (sorted, then made distinct).
@@ -133,6 +138,9 @@ struct PairTally
     double largestGap = 0.0;           // the largest distance from a tied point to its face
     std::int32_t largestGapPoint = 0;
     std::int64_t gapFollowedCount = 0; // tied points off their faces that follow the rotation of a shell
+    std::int64_t offsetSlipCount = 0;  // tied points of offset shells that slip ("glue-offset-secondary")
+    double largestOffset = 0.0;        // of these points
+    std::int32_t largestOffsetPoint = 0;
 
     void leaveOut(LeftOut reason, std::int32_t nodeId)
     {
@@ -264,30 +272,101 @@ base::BudgetedBuffer<std::int32_t> shellElementIds(const input::ModelSnapshot& s
     return ids;
 }
 
-// Half the thickness of the shells of the model (PIERCED_SHELL_CARDS), by element and by grid point: a shell's surface
-// is that far from the reference surface its grid points describe, and two sheets laid on one another touch with their
-// mid-surfaces the sum of their half thicknesses apart (the distance the contact search of the model measures).
-struct ShellHalfThicknesses
+// Where the material of a shell is across it: half its thickness, and the distance from the reference surface its grid
+// points describe to its middle surface, along its normal (the offset of the element plus that of its laminate).
+struct ShellSkin
 {
-    std::vector<std::pair<std::int32_t, double>> byElement; // sorted by element ID; bounded by the shells
-    std::vector<double> byGridRow;                          // the largest of the shells at each grid point
-    double largestByGrid = 0.0;
-
-    [[nodiscard]] double ofElement(std::int32_t elementId) const
-    {
-        const auto found = std::lower_bound(byElement.begin(), byElement.end(), elementId,
-                                            [](const auto& entry, std::int32_t id) { return entry.first < id; });
-        return found != byElement.end() && found->first == elementId ? found->second : 0.0;
-    }
+    std::int32_t elementId = 0;
+    double halfThickness = 0.0;
+    double offset = 0.0;
 };
 
-// The thickness of a shell: the mean of its corners (a corner as given, a fraction of T under TFLAG 1, T when blank)
-// where its card gives them, else T; nothing for a shell whose section the element itself refuses (it reports why).
-ShellHalfThicknesses shellHalfThicknessesOf(const input::ModelSnapshot& snapshot, std::size_t gridCount,
-                                            base::MemoryBudget& budget)
+// The skins of the shells of the model (PIERCED_SHELL_CARDS), by element and by grid point: two sheets laid on one
+// another touch with their middle surfaces the sum of their half thicknesses apart (the distance the contact search of
+// the model measures).
+struct ShellSkins
 {
-    ShellHalfThicknesses result;
-    result.byGridRow.assign(gridCount, 0.0);
+    std::vector<ShellSkin> byElement;        // sorted by element ID; bounded by the shells
+    std::vector<double> halfThicknessByGrid; // the largest of the shells at each grid point, by grid row
+    // The way from each grid point to the middle surface of its shells, in the basic system: the mean of theirs by
+    // their areas, as the contact search of the model takes it. Empty when no shell has an offset.
+    std::vector<base::Vec3> offsetByGrid;
+    double largestHalfThickness = 0.0; // of halfThicknessByGrid
+    double largestOffset = 0.0;        // the largest length of offsetByGrid
+
+    [[nodiscard]] ShellSkin ofElement(std::int32_t elementId) const
+    {
+        const auto found = std::lower_bound(byElement.begin(), byElement.end(), elementId,
+                                            [](const ShellSkin& skin, std::int32_t id) { return skin.elementId < id; });
+        return found != byElement.end() && found->elementId == elementId ? *found : ShellSkin{};
+    }
+    [[nodiscard]] base::Vec3 offsetAt(std::int32_t gridRow) const
+    {
+        return offsetByGrid.empty() ? base::Vec3{} : offsetByGrid[static_cast<std::size_t>(gridRow)];
+    }
+    // How far from its grid point the surface of a shell may be.
+    [[nodiscard]] double reach() const noexcept { return largestHalfThickness + largestOffset; }
+};
+
+// Fills ShellSkins::offsetByGrid from the skins of the elements.
+void averageOffsetsByGrid(const input::ModelSnapshot& snapshot, const DofMap& dofMap, ShellSkins& skins)
+{
+    const auto gridCount = static_cast<std::size_t>(dofMap.gridCount());
+    skins.offsetByGrid.assign(gridCount, base::Vec3{});
+    std::vector<double> areas(gridCount, 0.0);
+    for (const std::string_view card : input::PIERCED_SHELL_CARDS)
+    {
+        const input::ElementBatch* batch = snapshot.findElementBatch(card);
+        if (batch == nullptr || !batch->hasNodeRows())
+            continue;
+        const input::ConnectivityView nodeRows = batch->nodeRows();
+        for (std::int64_t row = 0; row < batch->rowCount(); ++row)
+        {
+            const std::span<const std::int32_t> nodes = nodeRows[row];
+            const std::size_t corners = nodes.size() == 3 || nodes.size() == 6 ? 3 : 4;
+            const auto isAbsent = [&](std::int32_t node)
+            { return node < 0 || static_cast<std::size_t>(node) >= gridCount; };
+            if (nodes.size() < corners || std::any_of(nodes.begin(), nodes.begin() + corners, isAbsent))
+                continue;
+            const auto position = [&](std::size_t corner) { return dofMap.positionInBasic(nodes[corner]); };
+            // The normal times the area: half the product of two sides of a triangle, of the diagonals of a
+            // quadrilateral.
+            const base::Vec3 normalByArea =
+                corners == 3 ? 0.5 * base::cross(position(1) - position(0), position(2) - position(0))
+                             : 0.5 * base::cross(position(2) - position(0), position(3) - position(1));
+            const double area = base::norm(normalByArea);
+            const double offset = skins.ofElement(batch->ids()[static_cast<std::size_t>(row)]).offset;
+            for (const std::int32_t node : nodes)
+            {
+                if (isAbsent(node))
+                    continue; // a mid-side point left out
+                skins.offsetByGrid[static_cast<std::size_t>(node)] =
+                    skins.offsetByGrid[static_cast<std::size_t>(node)] + offset * normalByArea;
+                areas[static_cast<std::size_t>(node)] += area;
+            }
+        }
+    }
+    for (std::size_t g = 0; g < gridCount; ++g)
+        if (areas[g] > 0.0)
+        {
+            skins.offsetByGrid[g] = skins.offsetByGrid[g] / areas[g];
+            skins.largestOffset = std::max(skins.largestOffset, base::norm(skins.offsetByGrid[g]));
+        }
+}
+
+// The offset of a shell under this share of its thickness is the rounding of the sum of its plies: a laminate centred on
+// its grid points is glued as one that has no offset.
+constexpr double ROUNDED_OFFSET_SHARE = 1.0e-12;
+
+// The skins of the shells. The thickness of a shell is the mean of its corners (a corner as given, a fraction of T
+// under TFLAG 1, T when blank) where its card gives them, else T; nothing for a shell whose section the element itself
+// refuses (it reports why).
+ShellSkins shellSkinsOf(const input::ModelSnapshot& snapshot, const DofMap& dofMap, base::MemoryBudget& budget)
+{
+    ShellSkins result;
+    const auto gridCount = static_cast<std::size_t>(dofMap.gridCount());
+    result.halfThicknessByGrid.assign(gridCount, 0.0);
+    bool hasOffset = false;
     const elements::SnapshotIndex index(snapshot, budget);
     for (const std::string_view card : input::PIERCED_SHELL_CARDS)
     {
@@ -302,6 +381,8 @@ ShellHalfThicknesses shellHalfThicknessesOf(const input::ModelSnapshot& snapshot
             hasCorners ? reader.values<std::int32_t>("thicknessFlag") : std::span<const std::int32_t>();
         const base::FixedListView<double> corners =
             hasCorners ? reader.fixedLists<double>("cornerThickness") : base::FixedListView<double>();
+        const std::span<const double> offsets = reader.values<double>("offset", base::NullPolicy::Allow);
+        const base::ValidityView isOffsetGiven = reader.validity("offset");
         const std::span<const std::int32_t> ids = batch->ids();
         const bool hasNodeRows = batch->hasNodeRows();
         const input::ConnectivityView nodeRows = hasNodeRows ? batch->nodeRows() : input::ConnectivityView();
@@ -329,30 +410,67 @@ ShellHalfThicknesses shellHalfThicknessesOf(const input::ModelSnapshot& snapshot
             if (!(thickness > 0.0))
                 continue;
             const double half = 0.5 * thickness;
-            result.byElement.emplace_back(ids[static_cast<std::size_t>(row)], half);
+            const double elementOffset = isOffsetGiven.isValid(row) ? offsets[static_cast<std::size_t>(row)] : 0.0;
+            const double sum = elementOffset + section.required().middleOffset();
+            const double offset = std::fabs(sum) > ROUNDED_OFFSET_SHARE * thickness ? sum : 0.0;
+            hasOffset = hasOffset || offset != 0.0;
+            result.byElement.push_back({ids[static_cast<std::size_t>(row)], half, offset});
             if (!hasNodeRows)
                 continue;
             for (const std::int32_t gridRow : nodeRows[row])
                 if (gridRow >= 0 && static_cast<std::size_t>(gridRow) < gridCount)
                 {
-                    double& atGrid = result.byGridRow[static_cast<std::size_t>(gridRow)];
+                    double& atGrid = result.halfThicknessByGrid[static_cast<std::size_t>(gridRow)];
                     atGrid = std::max(atGrid, half);
-                    result.largestByGrid = std::max(result.largestByGrid, atGrid);
+                    result.largestHalfThickness = std::max(result.largestHalfThickness, atGrid);
                 }
         }
     }
-    std::sort(result.byElement.begin(), result.byElement.end());
+    std::sort(result.byElement.begin(), result.byElement.end(),
+              [](const ShellSkin& a, const ShellSkin& b) { return a.elementId < b.elementId; });
+    if (hasOffset)
+        averageOffsetsByGrid(snapshot, dofMap, result);
     return result;
 }
 
-// How far from a face a point may be and still be tied: the tolerances, and the half thicknesses of the shells on
-// either side, the largest of the faces and that of the points.
-double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tolerances)
+// How far from a face a point may be and still be tied: the tolerances, and how far the surfaces of the shells on
+// either side are from their grid points.
+double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tolerances, const ShellSkins& skins)
 {
-    double faceHalfThickness = 0.0;
+    double faceReach = 0.0;
     for (const GlueFace& face : faces)
-        faceHalfThickness = std::max(faceHalfThickness, face.halfThickness);
-    return tolerances.position + tolerances.inPlane + faceHalfThickness + tolerances.pointHalfThickness;
+        faceReach = std::max(faceReach, face.halfThickness + std::fabs(face.offset));
+    return tolerances.position + tolerances.inPlane + faceReach + skins.reach();
+}
+
+// What a tie reads of the motion of a primary face of a formulation with unknowns besides its grid points: that of its
+// surface too under a point that may be off its shell (an offset shell, a shell on the face of a solid).
+elements::FormulationModel::FaceRotation rotationToRead(bool isOfShell, const GlueFace& face, base::Vec3 offset)
+{
+    using Rotation = elements::FormulationModel::FaceRotation;
+    const bool isOnSolid = face.halfThickness == 0.0;
+    return isOfShell && (isOnSolid || base::norm(offset) > 0.0) ? Rotation::OfShellsAndSurface : Rotation::OfShellsOnly;
+}
+
+// The way from the point of a shell that a face holds to the reference point `position` of the shell, when they are
+// apart (zero otherwise): on the face of a shell that point is on the middle surface of the shell, `offset` away; on
+// the face of a solid, which has no rotation to carry a point off it, it is the one on the face.
+base::Vec3 ownArmOf(const elements::FormulationModel::PointMotion& motion, base::Vec3 position, base::Vec3 offset,
+                    double tolerance)
+{
+    if (!motion.surface)
+        return {};
+    const base::Vec3 arm = motion.point ? (-1.0) * offset : position - motion.surface->point;
+    return base::norm(arm) > tolerance ? arm : base::Vec3{};
+}
+
+// Whether the grid point of an offset shell is farther from the surface its shell is glued by than its middle surface
+// is. `offset`: from the grid point to the middle surface; `toFace`: from there to the middle surface of the face.
+bool isBeyondSkin(base::Vec3 offset, double halfThickness, base::Vec3 toFace, double tolerance)
+{
+    const double distance = base::norm(toFace);
+    const base::Vec3 toSkin = distance > 0.0 ? (halfThickness / distance) * toFace : base::Vec3{};
+    return base::norm(offset + toSkin) > halfThickness + tolerance;
 }
 
 // Fills what a record reads of a shell face at its tied point (GlueRecord): the normal n = x_,ξ × x_,η, the arm to
@@ -557,6 +675,19 @@ void reportPair(const GluedPairReport& report, const PairTally& tally, base::Ent
                                "), on faces that have no rotation (solids); O_o_Solver never moves a grid point, so "
                                "the gap is kept: a rigid rotation of the bodies strains the glue by the rotation "
                                "times the gap"})));
+    if (tally.offsetSlipCount > 0)
+        sink.report(pairDiagnostic(
+            base::Severity::Warning, "glue-offset-secondary", pair,
+            base::concatenate({pairName(pair), ": ", std::to_string(tally.offsetSlipCount),
+                               " tied grid points of offset shells are farther from the glued surface than the middle "
+                               "of their shell (the largest offset, ",
+                               base::formatReal(tally.largestOffset), ", at grid point ",
+                               std::to_string(tally.largestOffsetPoint),
+                               "), and another relation of the model makes their rotations dependent (a rigid element, "
+                               "a multipoint constraint), so that the tie holds these grid points instead of the "
+                               "middle of the shell: it slips on the other surface by the offset times the difference "
+                               "of their rotations, and the joint is too soft; free these rotations, make the other "
+                               "body the secondary one, or give the shell grid points on its middle surface"})));
     if (report.primarySpacing > 0.0 &&
         report.secondarySpacing > GlueConstraints::COARSE_SECONDARY_RATIO * report.primarySpacing)
         sink.report(pairDiagnostic(
@@ -649,13 +780,13 @@ void reportPair(const GluedPairReport& report, const PairTally& tally, base::Ent
 // "the edges and faces of such a formulation"): appended to `dependents`, `offsets` and `terms`. Counts them in the
 // report of the pair and marks in `turnsWithFace` the grid points at the ends of the edges tied by their rotation.
 void tieBoundaries(GluedPairReport& report, std::span<const elements::FormulationModel::BoundaryTrace* const> traces,
-                   std::span<const GlueFace> faces, double pointHalfThickness, const DofMap& dofMap,
+                   std::span<const GlueFace> faces, const ShellSkins& skins, const DofMap& dofMap,
                    const GlueContext& context, std::span<const std::uint8_t> states, base::MemoryBudget& budget,
                    std::vector<base::DofIndex>& dependents, std::vector<std::int64_t>& offsets,
                    std::vector<ConstraintTerm>& terms, std::span<std::uint8_t> turnsWithFace)
 {
-    const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, pointHalfThickness};
-    const GlueSearch search(faces, searchRadiusOf(faces, tolerances), budget);
+    const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, skins.largestHalfThickness};
+    const GlueSearch search(faces, searchRadiusOf(faces, tolerances, skins), budget);
     // A row is summed over the g set: the sums, and the DOFs it reaches.
     const auto gSize = static_cast<std::size_t>(dofMap.gSetSize());
     base::BudgetedBuffer<double> sums(budget, gSize, "glue: row of a glued edge");
@@ -678,7 +809,10 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
     };
 
     std::vector<elements::FormulationModel::PointMotion> motions; // of the points of one edge
-    std::vector<base::Mat3> carries;                              // u(P) + carry·θ(P) at each of them
+    // The motion of the reference surface of the shell there: u(P) + carry·θ(P) + ownCarry·θ_s, θ_s the rotation of the
+    // fibre of the shell (zero ownCarry: its reference point is the one the face holds).
+    std::vector<base::Mat3> carries;
+    std::vector<base::Mat3> ownCarries;
     for (const elements::FormulationModel::BoundaryTrace* const edge : traces)
     {
         const elements::FormulationModel::BoundaryTrace& trace = *edge;
@@ -686,10 +820,15 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
         // or lies on a face no element of the formulation has, keeps its own unknowns.
         motions.clear();
         carries.clear();
+        ownCarries.clear();
         bool hasRotation = true;
+        // the offset of the shells along the edge or face: the mean of those at its grid points
+        base::Vec3 offset{};
+        for (const std::int32_t gridRow : trace.gridRows)
+            offset = offset + skins.offsetAt(gridRow) / static_cast<double>(trace.gridRows.size());
         for (const base::Vec3& point : trace.points)
         {
-            const GlueProjection projection = search.project(point, tolerances);
+            const GlueProjection projection = search.project(point + offset, tolerances);
             if (projection.face < 0)
                 break;
             const GlueFace& face = faces[static_cast<std::size_t>(projection.face)];
@@ -699,12 +838,15 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
                 faceRows[k] = face.gridIds[k] == 0 ? -1 : *dofMap.points().findGrid(face.gridIds[k]);
             std::optional<elements::FormulationModel::PointMotion> motion =
                 context.formulation->facePointMotion({faceRows.data(), count}, {projection.shape.values.data(), count},
-                                                     point, elements::FormulationModel::FaceRotation::OfShellsOnly);
+                                                     point, rotationToRead(!trace.fibres.empty(), face, offset));
             if (!motion)
                 break;
             hasRotation = hasRotation && motion->point.has_value();
-            carries.push_back(motion->point ? (-1.0) * elements::crossProductMatrix(point - *motion->point)
+            const base::Vec3 ownArm =
+                ownArmOf(*motion, point, offset, GlueConstraints::GLUE_GAP_TOLERANCE * report.typicalElementSize);
+            carries.push_back(motion->point ? (-1.0) * elements::crossProductMatrix(point - ownArm - *motion->point)
                                             : base::Mat3{});
+            ownCarries.push_back((-1.0) * elements::crossProductMatrix(ownArm));
             motions.push_back(std::move(*motion));
         }
         if (motions.size() != trace.points.size())
@@ -737,6 +879,16 @@ void tieBoundaries(GluedPairReport& report, std::span<const elements::Formulatio
                 for (std::size_t e = 0; e < 3; ++e)
                     add(motions[g].rows[3 + e],
                         weight[0] * carries[g](0, e) + weight[1] * carries[g](1, e) + weight[2] * carries[g](2, e));
+                // w·ownCarry·θ_s, θ_s = rows + followed·Ω
+                if (!motions[g].surface)
+                    continue;
+                const base::Vec3 onFibre = ownCarries[g].transposed() * weight;
+                const base::Vec3 onSurface = trace.fibres[g].followed.transposed() * onFibre;
+                for (std::size_t e = 0; e < 3; ++e)
+                {
+                    add(trace.fibres[g].rows[e], onFibre[e]);
+                    add(motions[g].surface->rotation[e], onSurface[e]);
+                }
             }
             // what the grid points and the edges of a face of solids carry, taken out
             add(moment.terms, 1.0);
@@ -895,8 +1047,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
     // is marked: a point tied to it follows the rotation of the shell (an element of a formulation with entities
     // gives its own motion, FormulationModel::facePointMotion).
     const base::BudgetedBuffer<std::int32_t> shellIds = shellElementIds(snapshot, budget);
-    const ShellHalfThicknesses halves =
-        shellHalfThicknessesOf(snapshot, static_cast<std::size_t>(dofMap.gridCount()), budget);
+    const ShellSkins skins = shellSkinsOf(snapshot, dofMap, budget);
     const auto isClassicShell = [&](std::int32_t elementId)
     {
         return context.formulation == nullptr && elementId != 0 &&
@@ -938,7 +1089,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         }
         faceIsShell[faceCount] = isClassicShell(key.elementId) ? 1 : 0;
         faces[faceCount] = std::get<GlueFace>(face);
-        faces[faceCount++].halfThickness = halves.ofElement(key.elementId);
+        const ShellSkin skin = skins.ofElement(key.elementId);
+        faces[faceCount].halfThickness = skin.halfThickness;
+        faces[faceCount++].offset = skin.offset;
         faceBegin[static_cast<std::size_t>(key.pairIndex) + 1] = faceCount;
     }
     for (std::size_t p = 1; p <= m_pairs.size(); ++p)
@@ -1003,8 +1156,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         report.positionTolerance = report.pair.errorTolerance && *report.pair.errorTolerance > 0.0
                                        ? *report.pair.errorTolerance
                                        : report.inPlaneTolerance;
-        GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, halves.largestByGrid};
-        const GlueSearch search(pairFaces, searchRadiusOf(pairFaces, tolerances), budget);
+        GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, 0.0};
+        const GlueSearch search(pairFaces, searchRadiusOf(pairFaces, tolerances, skins), budget);
         // The grid points of the primary faces, sorted: a candidate among them is shared by the bodies.
         std::size_t primaryGridCount = 0;
         for (const GlueFace& face : pairFaces)
@@ -1032,8 +1185,10 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (isPrimaryGrid(nodeId))
                 continue; // the bodies share the point: nothing to tie
             const base::Vec3 position = dofMap.positionInBasic(*pointRow);
-            tolerances.pointHalfThickness = halves.byGridRow[static_cast<std::size_t>(*pointRow)];
-            const GlueProjection projection = search.project(position, tolerances);
+            tolerances.pointHalfThickness = skins.halfThicknessByGrid[static_cast<std::size_t>(*pointRow)];
+            // from the grid point to the middle surface of its shell, whose point is the one projected
+            const base::Vec3 offset = skins.offsetAt(*pointRow);
+            const GlueProjection projection = search.project(position + offset, tolerances);
             if (projection.face < 0)
             {
                 if (report.outsidePointCount++ == 0)
@@ -1055,33 +1210,67 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             }
             // A shell face: the point follows the normal fibre of the shell, gap included. An element of a
             // formulation with entities that gives its rotation there does too (forEachTerm).
+            std::optional<elements::FormulationModel::PointMotion> motion; // of an element of such a formulation
+            if (context.formulation != nullptr)
+            {
+                const auto count = static_cast<std::size_t>(candidate.facePointCount);
+                motion = context.formulation->facePointMotion(
+                    {candidate.faceRows.data(), count}, {candidate.shapeValues.data(), count}, position,
+                    rotationToRead(true, face, offset));
+            }
             const bool followsRotation =
                 (faceIsShell[faceBegin[p] + static_cast<std::size_t>(projection.face)] != 0 &&
                  readShellFace(candidate, face, projection.coordinates, position)) ||
-                (context.formulation != nullptr &&
-                 [&]
-                 {
-                     const auto count = static_cast<std::size_t>(candidate.facePointCount);
-                     const auto motion = context.formulation->facePointMotion(
-                         {candidate.faceRows.data(), count}, {candidate.shapeValues.data(), count}, position,
-                         elements::FormulationModel::FaceRotation::OfShellsOnly);
-                     return motion && motion->point.has_value();
-                 }());
-            const double gap = base::norm(position - face.pointAt(projection.coordinates));
+                (motion && motion->point.has_value());
+            // the point of the element itself where it curves the face of the card
+            const base::Vec3 onFace =
+                motion && motion->surface ? motion->surface->point : face.pointAt(projection.coordinates);
+            const double gap = base::norm(position - onFace);
             // A grid point of a shell tied to a face without rotation (a solid): the material point of its shell that
             // lies on the face is the one tied, u_s − θ_s × d = u_P, when its rotations are its own (none of them a
             // dependent DOF). A shell glued on a solid by the grid points of its reference surface, half its thickness
             // from the face, then keeps the lever arm of that half thickness.
-            if (!followsRotation && gap > 0.0 && gridOfShell[static_cast<std::size_t>(*pointRow)] != 0)
+            bool ownsRotations = gridOfShell[static_cast<std::size_t>(*pointRow)] != 0;
+            for (int component = TRANSLATIONS + 1; component <= COMPONENTS; ++component)
+                if (states[static_cast<std::size_t>(dofMap.gridDof(*pointRow, component))] == DEPENDENT)
+                    ownsRotations = false;
+            if (!followsRotation && ownsRotations && gap > 0.0)
             {
-                bool ownsRotations = true;
-                for (int component = TRANSLATIONS + 1; component <= COMPONENTS; ++component)
-                    if (states[static_cast<std::size_t>(dofMap.gridDof(*pointRow, component))] == DEPENDENT)
-                        ownsRotations = false;
-                if (ownsRotations)
+                candidate.readsOwnRotation = 1;
+                candidate.ownArm = position - face.pointAt(projection.coordinates);
+            }
+            // An offset shell on the face of a shell: the tie holds its middle surface, as it holds that of a shell
+            // whose grid points are there, u_s + θ_s × o = u_P + θ_P × (d + o). Tied by its grid points alone, far from
+            // its material, it would slip by the difference of the two rotations times the offset o. With its rotations
+            // tied (GlueOption 3 and 4) there is no such difference.
+            bool slipsByOffset = false;
+            if (motion && motion->surface)
+            {
+                // Such a formulation gives the rotation of the fibre of its shells, whatever the glue option.
+                const base::Vec3 arm =
+                    ownArmOf(*motion, position, offset, GLUE_GAP_TOLERANCE * report.typicalElementSize);
+                if (base::norm(arm) > 0.0 && context.formulation->fibreRotationAt(*pointRow, arm))
                 {
                     candidate.readsOwnRotation = 1;
-                    candidate.arm = position - face.pointAt(projection.coordinates);
+                    candidate.ownArm = arm;
+                }
+            }
+            if (followsRotation && candidate.readsOwnRotation == 0 && !report.pair.asksForRotations() &&
+                base::norm(offset) > 0.0)
+            {
+                if (candidate.readsShell != 0 && ownsRotations)
+                {
+                    candidate.readsOwnRotation = 1;
+                    candidate.ownArm = (-1.0) * offset;
+                    candidate.arm = candidate.arm + offset;
+                }
+                else
+                {
+                    const base::Vec3 middleOfFace =
+                        face.pointAt(projection.coordinates) + face.offset * face.normalAt(projection.coordinates);
+                    slipsByOffset =
+                        isBeyondSkin(offset, tolerances.pointHalfThickness, middleOfFace - (position + offset),
+                                     GLUE_GAP_TOLERANCE * report.typicalElementSize);
                 }
             }
             if (gap > GLUE_GAP_TOLERANCE * report.typicalElementSize)
@@ -1156,6 +1345,15 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             ++report.tiedPointCount;
             if (hasRotationTied)
                 ++report.rotationTiedPointCount;
+            if (slipsByOffset)
+            {
+                ++tally.offsetSlipCount;
+                if (base::norm(offset) > tally.largestOffset)
+                {
+                    tally.largestOffset = base::norm(offset);
+                    tally.largestOffsetPoint = nodeId;
+                }
+            }
         }
     }
 
@@ -1170,7 +1368,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (surfaceOf[g] != 0)
                 surfaceRows.push_back(static_cast<std::int32_t>(g));
         std::vector<elements::FormulationModel::BoundaryTrace> traces; // as the formulation gives them
-        context.formulation->boundaryTraces(surfaceRows, traces);
+        const bool readsFibres = std::any_of(records.data(), records.data() + recordCount,
+                                             [](const GlueRecord& record) { return record.readsOwnRotation != 0; });
+        context.formulation->boundaryTraces(surfaceRows, readsFibres, traces);
         // The unknowns of these edges and faces, and those of each pair: between grid points of its glued surface
         // (an edge or a face between the points of two pairs keeps its own unknowns).
         std::vector<base::DofIndex> boundaryDofs;
@@ -1198,8 +1398,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (tracesOf[p].empty())
                 continue;
             const std::span<const GlueFace> pairFaces(faces.data() + faceBegin[p], faceBegin[p + 1] - faceBegin[p]);
-            tieBoundaries(m_pairs[p], tracesOf[p], pairFaces, halves.largestByGrid, dofMap, context, states.span(),
-                          budget, boundaryDependents, boundaryOffsets, boundaryTerms, turnsWithFace.span());
+            tieBoundaries(m_pairs[p], tracesOf[p], pairFaces, skins, dofMap, context, states.span(), budget,
+                          boundaryDependents, boundaryOffsets, boundaryTerms, turnsWithFace.span());
         }
         // the tied grid points whose rotation the edges carry
         for (std::size_t r = 0; r < recordCount; ++r)
@@ -1237,8 +1437,8 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
     // 3. The rows, by record then component (GlueConstraints.hpp, "the tie"). With (u_P, θ_P) the motion of the face
     //    at the tied point over the DOFs it reads, in the basic system, and d the arm to the secondary point,
     //        u_s = R_sᵀ·(u_P + θ_P × d),   θ_s = R_sᵀ·θ_P;
-    //    a face without rotation gives u_s = R_sᵀ·u_P, or u_s = R_sᵀ·u_P + R_sᵀ·(R_s·θ_s) × d for a grid point of a
-    //    shell, which follows the fibre of its own shell. The coefficients are computed twice (to size the buffers
+    //    a face without rotation gives u_s = R_sᵀ·u_P. A grid point that follows the fibre of its own shell
+    //    (readsOwnRotation) adds R_sᵀ·((R_s·θ_s) × ownArm). The coefficients are computed twice (to size the buffers
     //    exactly, then to write them): cheap against the memory of an upper bound.
     const auto faceMotionOf = [&](const GlueRecord& record) -> std::optional<elements::FormulationModel::PointMotion>
     {
@@ -1247,7 +1447,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         const auto count = static_cast<std::size_t>(record.facePointCount);
         return context.formulation->facePointMotion({record.faceRows.data(), count}, {record.shapeValues.data(), count},
                                                     dofMap.positionInBasic(record.pointRow),
-                                                    elements::FormulationModel::FaceRotation::OfShellsOnly);
+                                                    record.readsOwnRotation != 0
+                                                        ? elements::FormulationModel::FaceRotation::OfShellsAndSurface
+                                                        : elements::FormulationModel::FaceRotation::OfShellsOnly);
     };
     const auto forEachTerm = [&](const GlueRecord& record,
                                  const std::optional<elements::FormulationModel::PointMotion>& motion, int component,
@@ -1267,14 +1469,28 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                         sums[dofMap.dofOf(term.dof)] += factor * term.coefficient;
             };
             base::Mat3 carry; // u_P + carry·θ_P
-            if (motion->point)
-                carry = (-1.0) * elements::crossProductMatrix(dofMap.positionInBasic(record.pointRow) - *motion->point);
+            if (motion->point) // the point tied: the middle surface of an offset shell, else the grid point
+                carry = (-1.0) * elements::crossProductMatrix(dofMap.positionInBasic(record.pointRow) - record.ownArm -
+                                                              *motion->point);
             for (std::size_t b = 0; b < 3; ++b)
             {
                 add(motion->rows[b], toPoint(c, b));
                 for (std::size_t e = 0; e < 3; ++e)
                     add(motion->rows[3 + e], toPoint(c, b) * carry(b, e));
             }
+            // θ_s × ownArm = −[ownArm]×·θ_s, θ_s = rows + followed·Ω the rotation of the fibre of its own shell
+            if (record.readsOwnRotation != 0 && motion->surface)
+                if (const std::optional<elements::FormulationModel::FibreRotation> fibre =
+                        context.formulation->fibreRotationAt(record.pointRow, record.ownArm))
+                {
+                    const base::Mat3 onFibre = toPoint * ((-1.0) * elements::crossProductMatrix(record.ownArm));
+                    const base::Mat3 onSurface = onFibre * fibre->followed;
+                    for (std::size_t e = 0; e < 3; ++e)
+                    {
+                        add(fibre->rows[e], onFibre(c, e));
+                        add(motion->surface->rotation[e], onSurface(c, e));
+                    }
+                }
             const double smallest =
                 ROUND_OFF_SHARE * largestMagnitude(sums, [](const auto& term) { return term.second; });
             for (const auto& [dof, coefficient] : sums)
@@ -1326,10 +1542,10 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                     visit(dofMap.gridDof(faceRow, static_cast<int>(k) + 4), rotationTransfer(c, k));
             }
         }
-        // The fibre of the secondary point's own shell: θ_s × d = −[d]×·R_s·θ_s on its translations.
+        // The fibre of the secondary point's own shell: θ_s × ownArm = −[ownArm]×·R_s·θ_s on its translations.
         if (record.readsOwnRotation != 0 && !isRotation)
         {
-            const base::Mat3 ownTransfer = toPoint * ((-1.0) * elements::crossProductMatrix(record.arm)) *
+            const base::Mat3 ownTransfer = toPoint * ((-1.0) * elements::crossProductMatrix(record.ownArm)) *
                                            dofMap.cdToBasic(record.pointRow);
             for (std::size_t k = 0; k < 3; ++k)
                 if (ownTransfer(c, k) != 0.0)

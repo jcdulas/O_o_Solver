@@ -109,7 +109,7 @@ public:
         base::MemoryBudget* budget = nullptr;
         // The design point's snapshot and the pool, for the non-structural mass set a MODES subcase selects (the mass
         // of its derivatives) and for the constraints of the solves under a shape that moves the relations of an
-        // element formulation (addFormulationShapeTerms).
+        // element formulation, or a field that moves those of a glued contact (addMovingRelationTerms).
         const input::ModelSnapshot* snapshot = nullptr;
         base::ThreadPool* pool = nullptr;
         // The preloads of the solves by static subcase, on `dofMap` (filled before the items are differentiated).
@@ -178,14 +178,16 @@ public:
     // A shape (designed quantity `quantity`, its perturbation and the formulation model of each side) that moves the
     // relations of an element formulation (its ties and observer relations, functions of the positions: u = T(v)·u_n).
     // The roots of the reduced problem then change with T too: with D_a = ∂(T·φ_a,n)/∂v at fixed φ_a,n
-    // (dependentDerivative), the projection of the cluster along the quantity takes
+    // (MovingRelations), the projection of the cluster along the quantity takes
     //     D_aᵀ·R_b + D_bᵀ·R_a,   R = (K − λ·M)·φ (vibration), (K + λ·K_d)·φ (buckling),
     // the derivative of φ_nᵀ·Tᵀ·A·T·φ_n beyond φᵀ·∂A·φ (R is the force of the relations on the mode: zero off their
     // dependent DOFs); and the Rayleigh parts of a single vibration root 2·D·K·φ and 2·D·M·φ. The constraints of each
     // solve (its constraint set with the formulation's, Kgg, Mgg or K_d) are made at the first shape.
     void addRigidShapeTerms(std::size_t quantity, std::span<const assembly::LocalConstraintRows> rates);
-    void addFormulationShapeTerms(std::size_t quantity, const FieldPerturbation& perturbation,
-                                  const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>& models);
+    // The same for a field that moves the relations of the glued contact (`movesGlue`: glueSidesOf).
+    void addMovingRelationTerms(std::size_t quantity, const FieldPerturbation& perturbation,
+                                const std::array<const elements::FormulationModel*, FIELD_SIDE_COUNT>& models,
+                                bool movesGlue);
 
     // The explicit parts of the items, appended to `linearised` (sparse rows over the independent variables):
     // `quantities` the designed quantities with d(v)/dx (the fields, then the shapes, as PseudoLoads indexes them).
@@ -278,11 +280,12 @@ private:
                         const MassOf& massOf, const DifferentialOf& differentialOf, const TargetOf& targetOf,
                         const EnergiesOf& energiesOf);
 
-    // The constraints of a solve for addFormulationShapeTerms: its analysis model and constraint set, and per mode
+    // The constraints of a solve for addMovingRelationTerms: its analysis model and constraint set, and per mode
     // column K·φ and M·φ (vibration) or K_d·φ (buckling) on the g set; no system when the formulation has no relation
     // in that set.
     struct SolveConstraints
     {
+        solutions::StaticSubcase subcase;
         std::unique_ptr<solutions::AnalysisModel> model;
         std::unique_ptr<solutions::ConstrainedSystem> system;
         std::map<std::size_t, std::pair<std::vector<double>, std::vector<double>>> products;

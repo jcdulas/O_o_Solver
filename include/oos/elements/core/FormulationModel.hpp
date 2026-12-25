@@ -352,6 +352,13 @@ public:
     // reads nothing of it.
     [[nodiscard]] virtual const ModelBodies* bodies() const { return nullptr; }
 
+    // The motion of a point of the surface of an element: the point (basic), and the rotation of the surface there,
+    // from its displacement alone (that of a shell without its transverse shear), as rows on the DOFs of the element.
+    struct SurfaceMotion
+    {
+        base::Vec3 point;
+        std::array<std::vector<FormulationRelationTerm>, 3> rotation;
+    };
     // The motion of a point of an element of the formulation as rows on its DOFs (section 5.10): the translations
     // (rows 0 to 2) and the rotations (rows 3 to 5) of the point in the basic system; the grid components in their CD
     // systems, the entity DOFs as they are.
@@ -361,14 +368,39 @@ public:
         // The point of the surface of the element the rows are those of (basic), when the formulation gives it
         // (facePointMotion of a shell: what is carried from it follows its rotation).
         std::optional<base::Vec3> point;
+        // The surface of the element there, when asked for (FaceRotation::OfShellsAndSurface).
+        std::optional<SurfaceMotion> surface;
     };
-    // Whether facePointMotion gives a solid the rotation of its surface: a tie reads its translations alone, an
-    // interface layer carries them over the gap between two surfaces.
+    // Which rotation facePointMotion gives. A tie reads that of a shell (OfShellsOnly: a solid gives its translations
+    // alone); an interface layer, which carries the translations over the gap between two surfaces, that of the surface
+    // of a solid too (OfSurface); the tie of a shell that is off its grid points, besides the first, the motion of the
+    // surface alone (OfShellsAndSurface: PointMotion::surface).
     enum class FaceRotation : std::uint8_t
     {
         OfShellsOnly,
-        OfSurface
+        OfSurface,
+        OfShellsAndSurface
     };
+    // The rotation of a fibre of a shell of the formulation whose reference surface follows another surface, of
+    // rotation Ω (SurfaceMotion): θ = rows + followed·Ω in the basic system. The slope of the shell is then that of the
+    // other surface; what it has of its own is its transverse shear and the rotation about its edges, and the rows name
+    // these unknowns only, never a displacement.
+    struct FibreRotation
+    {
+        std::array<std::vector<FormulationRelationTerm>, 3> rows;
+        base::Mat3 followed = base::Mat3::identity();
+    };
+    // The rotation of the fibre at the grid point `gridRow` of the shells of the formulation there, `across` the
+    // direction it is read along (the way from the grid point to the material): the mean over those shells, each by the
+    // square of the cosine between its normal and `across`, so that a web standing on the glued sheet does not count.
+    // Empty when no shell of the formulation has the grid point. None by default.
+    [[nodiscard]] virtual std::optional<FibreRotation> fibreRotationAt(std::int32_t gridRow,
+                                                                       const base::Vec3& across) const
+    {
+        static_cast<void>(gridRow);
+        static_cast<void>(across);
+        return std::nullopt;
+    }
     // One point of a shell that a fastener or a weld reads: the shell (its ID), the weight of the point, and what
     // places the point on the shell, as the fastener piercing table gives it: grid points of its card (`gridRows`,
     // node table rows) and their shape functions at the point.
@@ -436,13 +468,18 @@ public:
         std::vector<std::int32_t> gridRows;
         std::vector<base::Vec3> points;
         std::vector<BoundaryUnknown> unknowns;
+        // The rotation of the fibre of the shell at each point, when asked for (empty for the skin of a solid).
+        std::vector<FibreRotation> fibres;
     };
     // The edges of the shells, and the edges and faces of the skin of the solids, whose grid points are all in
     // `gridRows` (node table rows, increasing), appended to `traces`: a glued contact ties their unknowns to the
-    // motion of the face under them (assembly::GlueConstraints). None by default.
-    virtual void boundaryTraces(std::span<const std::int32_t> gridRows, std::vector<BoundaryTrace>& traces) const
+    // motion of the face under them (assembly::GlueConstraints). `withFibres`: with BoundaryTrace::fibres. None by
+    // default.
+    virtual void boundaryTraces(std::span<const std::int32_t> gridRows, bool withFibres,
+                                std::vector<BoundaryTrace>& traces) const
     {
         static_cast<void>(gridRows);
+        static_cast<void>(withFibres);
         static_cast<void>(traces);
     }
 

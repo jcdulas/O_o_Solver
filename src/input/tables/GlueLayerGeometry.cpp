@@ -267,14 +267,6 @@ std::optional<std::size_t> sideAt(const GlueLayerFace& face, FaceCoordinates at)
 
 } // namespace
 
-base::Vec3 GlueLayerFace::normalAt(FaceCoordinates at) const
-{
-    const std::array<base::Vec3, 2> tangents = tangentsAt(at);
-    const base::Vec3 n = base::cross(tangents[0], tangents[1]);
-    const double area = base::norm(n);
-    return area > 0.0 ? n / area : base::Vec3{};
-}
-
 FaceCoordinates GlueLayerFace::centre() const noexcept
 {
     return cornerCount() == 3 ? FaceCoordinates{1.0 / 3.0, 1.0 / 3.0} : FaceCoordinates{0.0, 0.0};

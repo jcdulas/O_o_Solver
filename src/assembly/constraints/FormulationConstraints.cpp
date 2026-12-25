@@ -409,12 +409,12 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
             const base::DofIndex dof = glue->boundaryDependentDof(i);
             if (isDerived(spc, dof) || isHeld(spc, dof) || !determined.insert(dof).second)
                 continue;
-            row.clear();
-            for (const ConstraintTerm& term : glue->boundaryRow(i))
-                row.push_back({elementDofOf(dofMap.labelOf(term.dof)), term.coefficient});
-            addRelation(m_relations, elementDofOf(dofMap.labelOf(dof)), row);
-            ++m_gluedBoundaryCount;
+            const std::span<const ConstraintTerm> glued = glue->boundaryRow(i);
+            m_gluedBoundaryDofs.push_back(dof);
+            m_gluedBoundaryTerms.insert(m_gluedBoundaryTerms.end(), glued.begin(), glued.end());
+            m_gluedBoundaryOffsets.push_back(m_gluedBoundaryTerms.size());
         }
+        addGluedBoundaries(m_relations);
     }
 
     // The determined grid components (section 5.4): read along an edge, tied where no edge reads them, observed, or
@@ -907,19 +907,12 @@ FormulationRelations FormulationConstraints::relationsOn(const elements::Formula
             addRelation(relations, found->second->dof, row);
         }
     }
-    // The edges and faces a glued contact ties: the rows of the glue, as this set has them (already on independent
-    // DOFs, without the growth of a rigid element under the face: a shape has none).
-    const std::size_t firstGluedBoundary = m_tieCount + m_followedDofs.size();
-    for (std::size_t i = firstGluedBoundary; i < firstGluedBoundary + m_gluedBoundaryCount; ++i)
-    {
-        row.clear();
-        for (const ConstraintTerm& term : m_relations.row(i))
-            row.push_back({elementDofOf(m_dofMap->labelOf(term.dof)), term.coefficient});
-        relations.add(elementDofOf(m_dofMap->labelOf(m_relations.dependentDof(i))), row);
-    }
+    // The edges and faces a glued contact ties: the rows of the glue.
+    addGluedBoundaries(relations);
     // The observer relations.
     std::vector<elements::FormulationRelationTerm> determinedTerms;
-    for (std::size_t i = firstGluedBoundary + m_gluedBoundaryCount; i < m_firstTiedRow; ++i)
+    const std::size_t firstObserver = m_tieCount + m_followedDofs.size() + m_gluedBoundaryDofs.size();
+    for (std::size_t i = firstObserver; i < m_firstTiedRow; ++i)
     {
         const linalg::NodeDof nodeDof = m_dofMap->nodeDofOf(m_relations.dependentDof(i));
         determinedTerms.clear();
@@ -936,6 +929,93 @@ FormulationRelations FormulationConstraints::relationsOn(const elements::Formula
     std::vector<base::DofIndex> pivots = m_rowPivots;
     eliminateRows(rows, pivots, relations, nullptr);
     return relations;
+}
+
+void FormulationConstraints::addGluedBoundaries(FormulationRelations& relations) const
+{
+    std::vector<FormulationTerm> row; // bounded by one relation
+    for (std::size_t i = 0; i < m_gluedBoundaryDofs.size(); ++i)
+    {
+        row.clear();
+        for (std::size_t t = m_gluedBoundaryOffsets[i]; t < m_gluedBoundaryOffsets[i + 1]; ++t)
+        {
+            const ConstraintTerm& term = m_gluedBoundaryTerms[t];
+            row.push_back({elementDofOf(m_dofMap->labelOf(term.dof)), term.coefficient});
+        }
+        addRelation(relations, elementDofOf(m_dofMap->labelOf(m_gluedBoundaryDofs[i])), row);
+    }
+}
+
+FormulationConstraints FormulationConstraints::withGlue(const RigidElimination& gm, const GlueConstraints& glue) const
+{
+    const auto missing = [](const char* what)
+    {
+        return std::logic_error(base::concatenate(
+            {"FormulationConstraints::withGlue: ", what, " is not tied by the other glue (another layout)"}));
+    };
+    FormulationConstraints result = *this;
+
+    // The rows of the model's relations again, each on its independent DOFs: the own terms of the relations (those of
+    // the other glue for its grid points), the DOFs they make dependent replaced by their rows.
+    std::map<base::DofIndex, std::size_t> glueRowOf;
+    for (std::size_t i = 0; i < glue.rowCount(); ++i)
+        glueRowOf.emplace(glue.dependentDof(i), i);
+    const auto ownTerms = [&](base::DofIndex dof) -> std::span<const ConstraintTerm>
+    {
+        const std::optional<std::size_t> row = gm.findRow(dof);
+        if (!row)
+            throw missing("a grid component of the set");
+        const ConstraintSource source = gm.sourceOf(*row);
+        if (source != ConstraintSource::ContactTable && source != ConstraintSource::ContactPair)
+            return gm.relationTerms(*row);
+        const auto glued = glueRowOf.find(dof);
+        if (glued == glueRowOf.end())
+            throw missing("a glued grid point");
+        return glue.row(glued->second);
+    };
+    std::map<base::DofIndex, SparseRow> resolved; // bounded by the DOFs the model's relations make dependent
+    const std::function<const SparseRow&(base::DofIndex)> rowOf = [&](base::DofIndex dof) -> const SparseRow&
+    {
+        if (const auto found = resolved.find(dof); found != resolved.end())
+            return found->second;
+        SparseRow row;
+        for (const ConstraintTerm& term : ownTerms(dof))
+        {
+            if (!isUserDependent(term.dof))
+            {
+                row[term.dof] += term.coefficient;
+                continue;
+            }
+            for (const auto& [independent, coefficient] : rowOf(term.dof))
+                row[independent] += term.coefficient * coefficient;
+        }
+        return resolved.emplace(dof, std::move(row)).first->second;
+    };
+    result.m_userTerms.clear();
+    result.m_userOffsets.assign(1, 0);
+    for (const base::DofIndex dof : m_userDofs)
+    {
+        for (const auto& [independent, coefficient] : rowOf(dof))
+            result.m_userTerms.push_back({independent, coefficient});
+        result.m_userOffsets.push_back(result.m_userTerms.size());
+    }
+
+    // The rows of the edges and faces.
+    std::map<base::DofIndex, std::size_t> boundaryRowOf;
+    for (std::size_t i = 0; i < glue.boundaryRowCount(); ++i)
+        boundaryRowOf.emplace(glue.boundaryDependentDof(i), i);
+    result.m_gluedBoundaryTerms.clear();
+    result.m_gluedBoundaryOffsets.assign(1, 0);
+    for (const base::DofIndex dof : m_gluedBoundaryDofs)
+    {
+        const auto found = boundaryRowOf.find(dof);
+        if (found == boundaryRowOf.end())
+            throw missing("an edge or a face");
+        const std::span<const ConstraintTerm> terms = glue.boundaryRow(found->second);
+        result.m_gluedBoundaryTerms.insert(result.m_gluedBoundaryTerms.end(), terms.begin(), terms.end());
+        result.m_gluedBoundaryOffsets.push_back(result.m_gluedBoundaryTerms.size());
+    }
+    return result;
 }
 
 void FormulationConstraints::fillExcludedOn(const elements::FormulationModel& model,

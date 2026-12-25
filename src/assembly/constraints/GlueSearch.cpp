@@ -9,6 +9,18 @@
 namespace oos::assembly
 {
 
+namespace
+{
+
+// The share of the size of the faces under which two distances are the same one. The facets of a curved surface meet at
+// an angle: over their common edge there is a wedge of points whose closest point on either facet is the same point of
+// that edge, and the rounding of the two distances chose the facet. An element of a formulation with unknowns besides
+// its grid points is then read on one side or the other, carried on to the point: the displacements of a shell glued on
+// a curved solid moved by 1e-6 of themselves, and a support force by 1e-3, for an offset changed by 1e-14 of itself.
+constexpr double SAME_DISTANCE_SHARE = 1.0e-9;
+
+} // namespace
+
 double typicalElementSize(std::span<const GlueFace> faces)
 {
     double total = 0.0;
@@ -118,6 +130,8 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
     const auto first = std::lower_bound(m_entries.data(), m_entries.data() + m_entries.size(), cell,
                                         [](const CellEntry& entry, std::int64_t key) { return entry.cell < key; });
     double bestDistance = std::numeric_limits<double>::infinity();
+    // Of the faces at the same distance, the first one (SAME_DISTANCE_SHARE).
+    const double sameDistance = SAME_DISTANCE_SHARE * m_cellSize;
     for (const CellEntry* entry = first; entry != m_entries.data() + m_entries.size() && entry->cell == cell; ++entry)
     {
         const GlueFace& face = m_faces[static_cast<std::size_t>(entry->face)];
@@ -127,13 +141,17 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
         const FaceCoordinates onFace = clampToFace(static_cast<std::size_t>(face.pointCount), *foot);
         const base::Vec3 footPoint = face.pointAt(*foot);
         const base::Vec3 tiedPoint = face.pointAt(onFace);
-        const double distance = base::norm(point - tiedPoint);
+        // The middle surface of the face is its offset away from it: the point is moved the other way instead.
+        const base::Vec3 overFace = face.offset != 0.0 ? point - face.offset * face.normalAt(onFace) : point;
+        const double distance = base::norm(overFace - tiedPoint);
         best.nearestDistance = std::min(best.nearestDistance, distance);
         const double normalDistance = base::norm(point - footPoint);
         const double inPlaneDistance = base::norm(footPoint - tiedPoint);
         // The distance between the surfaces: the shells on either side are that much thicker than their mid-surfaces.
-        const double surfaceDistance = normalDistance - face.halfThickness - tolerances.pointHalfThickness;
-        if (surfaceDistance > tolerances.position || inPlaneDistance > tolerances.inPlane || !(distance < bestDistance))
+        const double surfaceDistance =
+            base::norm(overFace - footPoint) - face.halfThickness - tolerances.pointHalfThickness;
+        if (surfaceDistance > tolerances.position || inPlaneDistance > tolerances.inPlane ||
+            !(distance < bestDistance - sameDistance))
             continue;
         bestDistance = distance;
         best.face = entry->face;

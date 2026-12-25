@@ -38,19 +38,23 @@ folders in that order, which is the order in which the pieces depend on one anot
   O_o_Model's contactNodePairs taken with the reader's own rule (rule="components"): the grid points of each
   secondary surface near its primary surface and the faces of that surface, nothing else of the rows.
   `constraints/GlueSearch` projects every candidate point on the primary faces near it; a point is tied to the face
-  whose nearest point is nearest when its orthogonal distance is within the position tolerance (the pair's ErrorHandling, else
-  the default) and its projection within the face or no farther outside, parallel to it, than the default tolerance,
-  2.5 % of the typical element size (here the mean edge length of the primary faces). On the face of a solid the tie
-  is u_s = R_sᵀ·Σ N_i·R_i·u_i on the translations, as in CalculiX. On the face of a shell the point follows the
-  normal fibre of the shell (docs/shell-quad4-formulation.md, sections 3 and 8): u_s = R_sᵀ·(Σ N_i·R_i·u_i + θ_P × d),
-  θ_P the rotation of the grid points about the axes of the face and that of the sheet in its plane about its
-  normal, d the vector from the tied point to the glued point, so that a rigid motion gives no tie force whatever
-  the gap between the mid-surfaces. IGLUE 3 and 4 tie the rotations of the glued grid point to θ_P too (a single
-  line of glued points then carries a moment); on the face of a solid they are warned. Grid points are never moved
-  (CalculiX's ADJUST=NO; its default, moving them onto the face, is not done: the snapshot geometry is immutable),
-  a gap kept on the face of a solid is warned. Exact elimination only (no penalty); the weights are those
-  at the tied point within the face (`input/tables/FaceShapeFunctions`: linear or quadratic, quadrilateral or
-  triangular faces, absent mid-side points; `clampToFace`). `constraints/GluedContactPairs` selects the pairs of the
+  whose nearest point is nearest when its orthogonal distance is within the position tolerance (the pair's
+  ErrorHandling, else the default) and its projection within the face or no farther outside, parallel to it, than the
+  default tolerance, 2.5 % of the typical element size (here the mean edge length of the primary faces). The distance is
+  that between the surfaces of the shells on either side, their thicknesses and their offsets counted. On the face of a
+  solid the tie is u_s = R_sᵀ·Σ N_i·R_i·u_i on the translations, as in CalculiX. On the face of a shell the point
+  follows the normal fibre of the shell (docs/shell-quad4-formulation.md, sections 3 and 8): u_s = R_sᵀ·(Σ N_i·R_i·u_i +
+  θ_P × d), θ_P the rotation of the grid points about the axes of the face and that of the sheet in its plane about its
+  normal, d the vector from the tied point to the glued point, so that a rigid motion gives no tie force whatever the
+  gap between the mid-surfaces. Of an offset shell, the point tied is that of its middle surface, on its own fibre, so
+  that an offset changes nothing of the joint (the rotations of the grid point in ClassicFormulation, the rotation
+  FormulationModel::fibreRotationAt gives with a formulation that has its own unknowns); where another relation makes
+  those rotations dependent, the slip that remains is warned (`glue-offset-secondary`). IGLUE 3 and 4 tie the rotations of the glued
+  grid point to θ_P too (a single line of glued points then carries a moment); on the face of a solid they are warned.
+  Grid points are never moved (CalculiX's ADJUST=NO; its default, moving them onto the face, is not done: the snapshot
+  geometry is immutable), a gap kept on the face of a solid is warned. Exact elimination only (no penalty); the
+  weights are those at the tied point within the face (`input/tables/FaceShapeFunctions`: linear or quadratic,
+  quadrilateral or triangular faces, absent mid-side points; `clampToFace`). `constraints/GluedContactPairs` selects the pairs of the
   subcase's BCONTACT, refuses touching contact (IGLUE 0) and a model without the columns the glue reads
   (ContractError). A component an SinglePointConstr holds or another relation makes dependent keeps it (never a glue through an
   SinglePointConstr'd DOF); a point tied by an earlier pair keeps that tie, an equation closing a loop of glue equations is left

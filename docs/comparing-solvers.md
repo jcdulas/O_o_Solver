@@ -27,6 +27,7 @@ the `diagnostics` of its result. Each names what was read and what to give inste
 | `no-normal-mode` | warning, information | A subcase of normal modes without a mode: no element has a mass, or those that have one are held (warning); the range of its method holds no eigenvalue (information) |
 | `shell-warped` | warning | Quadrilateral shells whose corners are far from a plane (more than 30 degrees between the two triangles of a diagonal) |
 | `glue-coarse-secondary` | warning | A glued pair whose secondary surface has much larger elements than the primary one, which gives way between the points that hold it (see [glued meshes](#glued-meshes)) |
+| `glue-offset-secondary` | warning | A glued pair whose secondary shells have their grid points far from their material, by an offset, and rotations that another relation makes dependent: the shells slip on the primary surface (see [glued meshes](#glued-meshes)) |
 | `negative-load-factor` | warning, information | Buckling: load factors below zero, those of the preload reversed; a warning when no positive factor was found (see [eigenvalues](#eigenvalues)) |
 | `shells-coincident` | information | `ClassicFormulation`: shells on the corner grid points of another one; their stiffnesses and masses add up. `MixedHybridFormulation` refuses them |
 | `solid-numbering-reversed` | warning | Solids whose corners are numbered inside out; they are computed as the same solids in the right order |
@@ -262,6 +263,17 @@ the thickness; a hinge that is meant is modelled in the mixed formulation with t
 in translation.
 
 ## Glued meshes
+
+Two shells are glued where their surfaces meet, wherever their grid points are: the distance held against the tolerance
+of the pair counts their thicknesses, their offsets and those of their laminates (`bottomOffset`). The joint is then the
+one of the same shells without offsets, in both formulations. One case is left out: a secondary shell of
+`ClassicFormulation` whose grid points are far from its material and have rotations that another relation makes dependent
+(a rigid element, a multipoint constraint) slips on the other surface, and the warning `glue-offset-secondary` says so.
+
+On curved sheets of `ClassicFormulation` the tie carries the motion of the flat facets between the grid points of the
+primary shell to the other sheet, and the error of coarse facets grows with that distance: on a cylinder of 50 mm in
+cells of 10 mm, primary grid points 4 mm inside the middle surface lower the first frequency of two sheets of 2 mm by
+15 %, and by 3 % in cells of 1.25 mm. Put the grid points of the primary shell on its middle surface, or refine it.
 
 Two bodies joined by a glued contact need not have the same mesh, but the glue holds the primary surface through the
 grid points of the secondary one: a primary surface of much smaller elements gives way between them, and gives way more

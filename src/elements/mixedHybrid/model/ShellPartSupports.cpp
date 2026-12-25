@@ -1040,20 +1040,14 @@ ShellPart::PointRows ShellPart::pointRows(std::size_t shell, double xi, double e
     return out;
 }
 
-ShellPart::PointRows ShellPart::pointRowsOnEdges(std::size_t shell, double xi, double eta) const
+std::vector<ShellPart::EdgeCarrier> ShellPart::edgeCarriersAt(std::size_t shell, double xi, double eta) const
 {
-    PointRows out = pointRows(shell, xi, eta);
     const ShellElementData& el = m_shells[shell];
+    const ShellReferenceElement& re = referenceElement(el);
     // The edges of the reference element the point lies on (two at a corner), each with the parameter of the edge
     // from its lower grid.
-    struct EdgeAt
-    {
-        std::size_t localEdge = 0;
-        double s = 0.0;
-    };
-    std::array<EdgeAt, 2> edgesAt{};
-    std::size_t edgeCount = 0;
-    for (std::size_t k = 0; k < el.cornerCount && edgeCount < edgesAt.size(); ++k)
+    std::vector<EdgeCarrier> carriers;
+    for (std::size_t k = 0; k < el.cornerCount && carriers.size() < 2; ++k)
     {
         const auto [start, direction] = referenceEdgePointAndDirection(el.cornerCount, k, 0.0);
         const double lengthSquared = direction[0] * direction[0] + direction[1] * direction[1];
@@ -1063,64 +1057,127 @@ ShellPart::PointRows ShellPart::pointRowsOnEdges(std::size_t shell, double xi, d
             tau > 1.0 + ON_EDGE_TOLERANCE)
             continue;
         const double clamped = std::clamp(tau, 0.0, 1.0);
-        edgesAt[edgeCount++] = {k, el.edgeSigns[k] > 0.0 ? clamped : 1.0 - clamped};
+        EdgeCarrier at;
+        at.edge = m_topology.edgeIndex.at(
+            EdgeKey::of(m_input.shells[shell].corners.at(k), m_input.shells[shell].corners.at(k + 1)));
+        at.s = el.edgeSigns[k] > 0.0 ? clamped : 1.0 - clamped;
+        at.frame = edgeRotationFrame(shell, k, at.s);
+        const RigidField& rigid = rigidFields()[shell];
+        const std::size_t firstLocal = 3 * re.h1Count + re.hcurlCount;
+        for (std::size_t l = 0; l < re.rotationCount(k); ++l)
+        {
+            const std::size_t rotation = re.firstRotation(k) + l;
+            const double share = el.signs[firstLocal + rotation] * legendreValue(l, 2.0 * at.s - 1.0) / at.frame.measure;
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                at.rigid[axis] += share * rigid.edgeRotations[axis][rotation];
+        }
+        at.carrier = at.frame.tangent;
+        carriers.push_back(at);
     }
-    if (edgeCount == 0)
-        return out;
-
-    // The directions d_i the rotation about each edge is carried by: θ = θ_element + Σ_i d_i (r_i − t_i · θ_element),
-    // r_i the rotation about edge i and t_i its unit tangent. One edge: d = t. Two edges (a corner): the vectors of
-    // their plane with d_i · t_j = δ_ij, so that θ · t_i = r_i for both; edges that run on (no corner between them)
-    // carry nothing more than one does.
-    std::array<ShellEdgeRotationFrame, 2> frames{};
-    for (std::size_t i = 0; i < edgeCount; ++i)
-        frames[i] = edgeRotationFrame(shell, edgesAt[i].localEdge, edgesAt[i].s);
-    std::array<SpaceVector, 2> carriers{frames[0].tangent, SpaceVector{}};
-    if (edgeCount == 2)
+    if (carriers.size() == 2)
     {
-        const double cosine = dot3(frames[0].tangent, frames[1].tangent);
+        const SpaceVector first = carriers[0].frame.tangent;
+        const SpaceVector second = carriers[1].frame.tangent;
+        const double cosine = dot3(first, second);
         const double determinant = 1.0 - cosine * cosine;
         if (determinant < CORNER_EDGES_APART)
-            edgeCount = 1;
+            carriers.pop_back();
         else
         {
-            carriers[0] = scl3(sub3(frames[0].tangent, scl3(frames[1].tangent, cosine)), 1.0 / determinant);
-            carriers[1] = scl3(sub3(frames[1].tangent, scl3(frames[0].tangent, cosine)), 1.0 / determinant);
+            carriers[0].carrier = scl3(sub3(first, scl3(second, cosine)), 1.0 / determinant);
+            carriers[1].carrier = scl3(sub3(second, scl3(first, cosine)), 1.0 / determinant);
         }
     }
-    std::array<std::map<std::size_t, double>, 3> rows;
-    for (std::size_t r = 0; r < 3; ++r)
-        for (const ShellPartTerm& term : out.rows[3 + r])
-            rows[r][term.unknown] += term.coefficient;
-    const std::array<std::map<std::size_t, double>, 3> ofElement = rows;
-    for (std::size_t i = 0; i < edgeCount; ++i)
+    return carriers;
+}
+
+std::array<std::map<std::size_t, double>, 3> ShellPart::withEdgeRotations(
+    std::span<const EdgeCarrier> carriers, const std::array<std::map<std::size_t, double>, 3>& ofElement) const
+{
+    std::array<std::map<std::size_t, double>, 3> rows = ofElement;
+    for (const EdgeCarrier& at : carriers)
     {
-        const std::size_t edge = m_topology.edgeIndex.at(
-            EdgeKey::of(m_input.shells[shell].corners.at(edgesAt[i].localEdge),
-                        m_input.shells[shell].corners.at(edgesAt[i].localEdge + 1)));
-        const std::size_t first = m_entities[edgeEntity(edge)].firstUnknown;
+        const std::size_t first = m_entities[edgeEntity(at.edge)].firstUnknown;
         for (std::size_t r = 0; r < 3; ++r)
         {
-            if (carriers[i][r] == 0.0)
+            if (at.carrier[r] == 0.0)
                 continue;
             // − d_i (t_i · θ_element): the rotation of the element about the edge taken off
             for (std::size_t c = 0; c < 3; ++c)
                 for (const auto& [unknown, coefficient] : ofElement[c])
-                    rows[r][unknown] -= carriers[i][r] * frames[i].tangent[c] * coefficient;
+                    rows[r][unknown] -= at.carrier[r] * at.rigid[c] * coefficient;
             // + d_i r_i, r_i = Σ_l a_l P_l(2s − 1) / (W² |X_s|)
-            for (std::size_t l = 0; l < edgeDegree(edge); ++l)
-                rows[r][first + edgeRotationDof(edge, l)] +=
-                    carriers[i][r] * legendreValue(l, 2.0 * edgesAt[i].s - 1.0) / frames[i].measure;
+            for (std::size_t l = 0; l < edgeDegree(at.edge); ++l)
+                rows[r][first + edgeRotationDof(at.edge, l)] +=
+                    at.carrier[r] * legendreValue(l, 2.0 * at.s - 1.0) / at.frame.measure;
         }
     }
+    return rows;
+}
+
+ShellPart::PointRows ShellPart::pointRowsOnEdges(std::size_t shell, double xi, double eta) const
+{
+    PointRows out = pointRows(shell, xi, eta);
+    const std::vector<EdgeCarrier> carriers = edgeCarriersAt(shell, xi, eta);
+    if (carriers.empty())
+        return out;
+    std::array<std::map<std::size_t, double>, 3> ofElement;
+    for (std::size_t r = 0; r < 3; ++r)
+        for (const ShellPartTerm& term : out.rows[3 + r])
+            ofElement[r][term.unknown] += term.coefficient;
+    const std::array<std::map<std::size_t, double>, 3> rows = withEdgeRotations(carriers, ofElement);
+    for (std::size_t r = 0; r < 3; ++r)
+        out.rows[3 + r] = keptTerms(rows[r], 0.0);
+    return out;
+}
+
+std::array<std::map<std::size_t, double>, 3> ShellPart::rotationPart(std::size_t shell, double xi, double eta,
+                                                                     RotationPart part) const
+{
+    const ShellElementData& el = m_shells[shell];
+    const ShellReferenceElement& re = referenceElement(el);
+    const Matrix rotation = rotationRowsOf(re, el.definition(), xi, eta);
+    // the unknowns of the displacement first, then those of the transverse shear
+    const std::size_t shear = 3 * re.h1Count;
+    const std::size_t begin = part == RotationPart::OfDisplacement ? 0 : shear;
+    const std::size_t end = part == RotationPart::OfDisplacement ? shear : rotation.columns();
+    std::array<std::map<std::size_t, double>, 3> rows;
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t i = begin; i < end; ++i)
+            if (rotation(r, i) != 0.0)
+                rows[r][el.dofs[i]] += el.signs[i] * rotation(r, i);
+    return rows;
+}
+
+std::array<std::vector<ShellPartTerm>, 3> ShellPart::surfaceRotationRows(std::size_t shell, double xi,
+                                                                         double eta) const
+{
+    const std::array<std::map<std::size_t, double>, 3> rows =
+        rotationPart(shell, xi, eta, RotationPart::OfDisplacement);
+    return {keptTerms(rows[0], 0.0), keptTerms(rows[1], 0.0), keptTerms(rows[2], 0.0)};
+}
+
+ShellPart::FibreRotationRows ShellPart::fibreRotationRows(std::size_t shell, double xi, double eta) const
+{
+    const std::vector<EdgeCarrier> carriers = edgeCarriersAt(shell, xi, eta);
+    const std::array<std::map<std::size_t, double>, 3> rows =
+        withEdgeRotations(carriers, rotationPart(shell, xi, eta, RotationPart::OfShear));
+    FibreRotationRows out;
     for (std::size_t r = 0; r < 3; ++r)
     {
-        out.rows[3 + r].clear();
-        for (const auto& [unknown, coefficient] : rows[r])
-            if (coefficient != 0.0)
-                out.rows[3 + r].push_back({unknown, coefficient});
+        out.rows[r] = keptTerms(rows[r], 0.0);
+        out.followed[r][r] = 1.0;
+        for (const EdgeCarrier& at : carriers)
+            for (std::size_t c = 0; c < 3; ++c)
+                out.followed[r][c] -= at.carrier[r] * at.rigid[c];
     }
     return out;
+}
+
+SpaceVector ShellPart::normalAt(std::size_t shell, const ReferencePoint& at) const
+{
+    const ShellElementData& el = m_shells[shell];
+    return geometryAt(referenceElement(el), el.definition(), at[0], at[1]).nu;
 }
 
 ShellPart::EdgeMoments ShellPart::edgeMoments(std::size_t edge) const
@@ -1138,6 +1195,7 @@ ShellPart::EdgeMoments ShellPart::edgeMoments(std::size_t edge) const
     const std::size_t first = m_entities[edgeEntity(edge)].firstUnknown;
     const double sk = el.edgeSigns[kk];
     const std::size_t pointCount = re.edgeParameters.size();
+    out.shell = ie;
     out.displacementWeights.assign(k - 1, std::vector<double>(pointCount, 0.0));
     out.rotationWeights.assign(k, std::vector<SpaceVector>(pointCount, SpaceVector{}));
     for (std::size_t l = 0; l + 1 < k; ++l)
@@ -1148,7 +1206,8 @@ ShellPart::EdgeMoments ShellPart::edgeMoments(std::size_t edge) const
     for (std::size_t gi = 0; gi < pointCount; ++gi)
     {
         const PointGeometry g = edgeGeometry(def, re.h1Count, kk, gi);
-        const auto tv = referenceEdgePointAndDirection(el.cornerCount, kk, re.edgeParameters[gi]).second;
+        const auto [at, tv] = referenceEdgePointAndDirection(el.cornerCount, kk, re.edgeParameters[gi]);
+        out.referencePoints.push_back(at);
         // the parameter of the edge from its lower grid, and the weight W of the map there
         const double s = sk > 0.0 ? re.edgeParameters[gi] : 1.0 - re.edgeParameters[gi];
         const double we = def.edgeWeights[kk][gi];
@@ -1187,6 +1246,7 @@ ShellPart::InteriorMoments ShellPart::interiorMoments(std::size_t shell) const
         for (std::size_t i = 0; i < n1; ++i)
             point = add3(point, scl3(el.mapCoefficients[i], re.h1[q * n1 + i][0]));
         out.points.push_back(add3(el.mapOrigin, scl3(point, 1.0 / mapWeights[q])));
+        out.referencePoints.push_back(re.points[q]);
         for (std::size_t j = 0; j < interiorCount; ++j)
         {
             const double f = re.weights[q] * re.h1[q * n1 + projection.interior[j]][0];

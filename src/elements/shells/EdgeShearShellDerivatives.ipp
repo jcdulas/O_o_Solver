@@ -189,7 +189,7 @@ bool EdgeShearShellFamily<Shell>::massFieldDerivative(const ElementBatchView& vi
     const Data data = resolved(view, row);
     // A laminate off its reference surface: its middle surface, where the mass is, moves with its plies; the element's
     // differences take that.
-    if (data.atMiddle)
+    if (data.atMiddle || movesMiddleOf(data.section, field))
         return false;
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
@@ -217,7 +217,7 @@ bool EdgeShearShellFamily<Shell>::differentialStiffnessFieldDerivative(const Ele
         return false;
     const Data data = resolved(view, row);
     // A laminate off its reference surface: the middle surface its forces turn moves with its plies (differenced).
-    if (data.atMiddle)
+    if (data.atMiddle || movesMiddleOf(data.section, field))
         return false;
     const std::optional<Direction> direction = directionOf(data, field);
     if (!direction)
