@@ -61,6 +61,14 @@ std::optional<base::DofIndex> dofOfPoint(const assembly::DofMap& dofMap, base::E
     return dofMap.findDof(nodeId, component);
 }
 
+// Whether a tie of a glued contact makes the DOF dependent.
+bool isGlued(const assembly::RigidElimination& relations, base::DofIndex dof)
+{
+    const std::optional<std::size_t> row = relations.findRow(dof);
+    return row && (relations.sourceOf(*row) == assembly::ConstraintSource::ContactTable ||
+                   relations.sourceOf(*row) == assembly::ConstraintSource::ContactPair);
+}
+
 } // namespace
 
 PartReduction::~PartReduction() = default;
@@ -206,7 +214,6 @@ void PartReduction::buildConstraints(const Inputs& inputs, base::MemoryBudget& b
                                            ": its subcases select different MultiPointConstrSelection sets; select the "
                                            "same MultiPointConstrSelection set "
                                            "in every subcase that applies to the part"})));
-    checkContact(common.commonContact, budget, sink);
     const input::ConstraintTable* constraints =
         snapshot.hasTable(input::TableRole::Spc) ? &snapshot.constraints() : nullptr;
     const input::RigidTable* rigidElements =
@@ -217,35 +224,22 @@ void PartReduction::buildConstraints(const Inputs& inputs, base::MemoryBudget& b
                                                      budget, sink);
     m_fasteners =
         std::make_unique<assembly::FastenerConstraints>(piercings, dofMap, budget, sink, dofMap.formulation());
+    // The glued contact: the ties of the point tie, which leave out what every subcase holds, are eliminated with the
+    // other relations. An interface layer is elements of the part: there is then no tie, its pairs are reported.
+    std::vector<base::DofIndex> held; // bounded by the constrained DOFs
+    for (std::size_t dof = 0; dof < gSize; ++dof)
+        if (m_isHeld[dof] != 0)
+            held.push_back(static_cast<base::DofIndex>(dof));
+    const assembly::GlueContext glueContext{rigidElements,        m_mpc.get(),       m_fasteners.get(), held, {},
+                                            dofMap.formulation(), &m_model->index(), inputs.pool};
+    m_glue = std::make_unique<assembly::GlueConstraints>(snapshot, common.commonContact,
+                                                         m_subcases.empty() ? 1 : m_subcases.front().label, dofMap,
+                                                         glueContext, budget, sink);
     m_relations = std::make_unique<assembly::RigidElimination>(
-        rigidElements, m_mpc.get(), dofMap, budget, sink, m_fasteners.get(), nullptr, assembly::ConstraintRowFilter{},
-        common.formulationRelations.get());
+        rigidElements, m_mpc.get(), dofMap, budget, sink, m_fasteners.get(), m_glue.get(),
+        assembly::ConstraintRowFilter{}, common.formulationRelations.get());
     m_elementIndex = std::make_unique<reduction::UnitElementIndex>(m_model->elementSet(), budget);
     m_shares = std::make_unique<assembly::NonStructuralMassShares>(m_model->elementSet());
-}
-
-// The glued contact of the part: an interface layer is elements of the part, reduced with the others; the relations of
-// a point tie are not among those a part eliminates.
-void PartReduction::checkContact(std::optional<base::EntityId> contact, base::MemoryBudget& budget,
-                                 base::DiagnosticSink& sink) const
-{
-    const input::ModelSnapshot& snapshot = m_model->snapshot();
-    if (snapshot.glueLayer() == nullptr)
-    {
-        if (contact)
-            sink.report(partProblem(
-                m_superelementId, "superelement-contact",
-                base::concatenate({partName(m_superelementId),
-                                   ": a glued contact (ContactSelection) made by the point tie is not supported inside "
-                                   "a part superelement by this version; give the part the model parameter ",
-                                   input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_INTERFACE_LAYER,
-                                   ", glue the bodies in the residual structure, or merge the part into it"})));
-        return;
-    }
-    // With a layer these ties are none: they report the pairs it holds, and a subcase that selects another contact.
-    if (!m_subcases.empty())
-        (void)assembly::GlueConstraints(snapshot, contact, m_subcases.front().label, m_model->dofMap(),
-                                        assembly::GlueContext{}, budget, sink);
 }
 
 void PartReduction::describe(const SuperelementPart& part, base::DiagnosticSink& sink)
@@ -339,6 +333,19 @@ void PartReduction::checkBoundaryRoles(base::DiagnosticSink& sink)
             if (!local)
                 continue;
             const reduction::UnitDofRole role = system.roles()[static_cast<std::size_t>(*local)];
+            if (role == reduction::UnitDofRole::Dependent && isGlued(*m_relations, *dof))
+            {
+                sink.report(partProblem(
+                    m_superelementId, "superelement-dependent-boundary",
+                    base::concatenate(
+                        {partName(m_superelementId), ": boundary point ", std::to_string(nodeId),
+                         " is tied to the other body of a glued contact of the part (the point tie): it cannot follow "
+                         "that body and the residual structure both; glue the part by an interface layer (its model "
+                         "parameter ",
+                         input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_INTERFACE_LAYER,
+                         "), or exchange the two bodies of the pair when the other one has no boundary point"})));
+                break; // said once per point, for its three translations
+            }
             if (role == reduction::UnitDofRole::Dependent)
                 sink.report(partProblem(
                     m_superelementId, "superelement-dependent-boundary",

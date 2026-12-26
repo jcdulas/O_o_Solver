@@ -3,7 +3,6 @@
 #include "oos/assembly/constraints/FastenerConstraints.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
-#include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/base/errors/OptimisationError.hpp"
 #include "oos/elements/shells/ShellSection.hpp"
 #include "oos/input/tables/PiercingFootprint.hpp"
@@ -126,12 +125,10 @@ std::optional<GlueSides> glueSidesOf(const input::ModelSnapshot& point, const as
     {
         result.sides[side] = glueOn(*perturbation.snapshot(static_cast<FieldSide>(side)), models[side]);
         if (!tiesTheSame(*result.sides[side]))
-            throw base::OptimisationError(base::concatenate(
-                {"the sensitivities of a field that moves the middle surface of a glued shell off its grid points "
-                 "(subcase ",
-                 std::to_string(subcase.label),
-                 "): expected the same grid points tied when the field changes a little, found others: a grid point is "
-                 "at the very position tolerance of the glued contact; give a larger tolerance in the ContactTable"}));
+            throw std::logic_error(
+                "glueSidesOf: a side of a field perturbation ties other grid points than the design "
+                "point, though both read the contact of the model given (a bug of O_o_Solver: "
+                "report it)");
     }
     if (haveSameTerms(*result.sides[static_cast<std::size_t>(FieldSide::Plus)],
                       *result.sides[static_cast<std::size_t>(FieldSide::Minus)]))

@@ -102,6 +102,7 @@ ModelSnapshot::ModelSnapshot(Parts parts)
       m_connectionClusters(std::move(parts.connectionClusters)),
       m_contact(std::move(parts.contact)),
       m_contactFaces(std::move(parts.contactFaces)),
+      m_contactModel(std::move(parts.contactModel)),
       m_glueLayer(std::move(parts.glueLayer)),
       m_spiders(std::move(parts.spiders)),
       m_connectionSharing(std::move(parts.connectionSharing)),

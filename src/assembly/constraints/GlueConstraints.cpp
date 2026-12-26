@@ -275,16 +275,17 @@ struct MetFace
 };
 
 MetFace metFaceOf(std::int32_t pointRow, std::span<const GlueFace> faces, const GlueSearch& search,
-                  const GluedPairReport& report, const ShellSkins& skins, const DofMap& dofMap,
+                  const GluedPairReport& report, const ContactSkins& skins, const DofMap& dofMap,
                   const elements::FormulationModel* formulation)
 {
     MetFace met;
     const base::Vec3 position = dofMap.positionInBasic(pointRow);
     // from the grid point to the middle surface of its shell, whose point is the one projected
-    const base::Vec3 offset = skins.offsetAt(pointRow);
-    met.projection = search.project(position + offset,
-                                    {report.positionTolerance, report.inPlaneTolerance,
-                                     skins.halfThicknessByGrid[static_cast<std::size_t>(pointRow)]});
+    const base::Vec3 offset = skins.current().offsetAt(pointRow);
+    met.projection =
+        projectShellPoint(search, position, skins.atContact().offsetAt(pointRow), offset,
+                          {report.positionTolerance, report.inPlaneTolerance,
+                           skins.atContact().halfThicknessByGrid[static_cast<std::size_t>(pointRow)]});
     if (met.projection.face < 0 || formulation == nullptr)
         return met;
     const GlueFace& face = faces[static_cast<std::size_t>(met.projection.face)];
@@ -748,7 +749,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
     std::optional<elements::SnapshotIndex> ownIndex;
     if (context.index == nullptr)
         ownIndex.emplace(snapshot, budget);
-    const ShellSkins skins = shellSkinsOf(context.index != nullptr ? *context.index : *ownIndex, dofMap);
+    const ContactSkins skins(context.index != nullptr ? *context.index : *ownIndex, dofMap);
     const auto isClassicShell = [&](std::int32_t elementId)
     {
         return context.formulation == nullptr && elementId != 0 &&
@@ -774,7 +775,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                             gridOfShell[static_cast<std::size_t>(gridRow)] = 1;
             }
         }
+    // The faces with the skins they have in the model given, which choose the ties; their offset now.
     base::BudgetedBuffer<GlueFace> faces(budget, faceKeyCount, "glue: primary faces");
+    base::BudgetedBuffer<double> faceOffsets(budget, faceKeyCount, "glue: primary faces");
     std::vector<std::size_t> faceBegin(m_pairs.size() + 1, 0); // bounded by the pairs of one contact table
     std::size_t faceCount = 0;
     for (std::size_t k = 0; k < faceKeyCount; ++k)
@@ -790,9 +793,10 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
         }
         faceIsShell[faceCount] = isClassicShell(key.elementId) ? 1 : 0;
         faces[faceCount] = std::get<GlueFace>(face);
-        const ShellSkin skin = skins.ofElement(key.elementId);
+        const ShellSkin skin = skins.atContact().ofElement(key.elementId);
         faces[faceCount].halfThickness = skin.halfThickness;
-        faces[faceCount++].offset = skin.offset;
+        faces[faceCount].offset = skin.offset;
+        faceOffsets[faceCount++] = skins.current().ofElement(key.elementId).offset;
         faceBegin[static_cast<std::size_t>(key.pairIndex) + 1] = faceCount;
     }
     for (std::size_t p = 1; p <= m_pairs.size(); ++p)
@@ -858,7 +862,7 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                                        ? *report.pair.errorTolerance
                                        : report.inPlaneTolerance;
         const GlueTolerances tolerances{report.positionTolerance, report.inPlaneTolerance, 0.0};
-        const GlueSearch search(pairFaces, searchRadiusOf(pairFaces, tolerances, skins), budget);
+        const GlueSearch search(pairFaces, searchRadiusOf(pairFaces, tolerances, skins.atContact()), budget);
         // The grid points of the primary faces, sorted: a candidate among them is shared by the bodies.
         std::size_t primaryGridCount = 0;
         for (const GlueFace& face : pairFaces)
@@ -906,9 +910,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
             if (isPrimaryGrid(nodeId))
                 continue; // the bodies share the point: nothing to tie
             const base::Vec3 position = dofMap.positionInBasic(*pointRow);
-            const double halfThickness = skins.halfThicknessByGrid[static_cast<std::size_t>(*pointRow)];
+            const double halfThickness = skins.current().halfThicknessByGrid[static_cast<std::size_t>(*pointRow)];
             // from the grid point to the middle surface of its shell, whose point is the one projected
-            const base::Vec3 offset = skins.offsetAt(*pointRow);
+            const base::Vec3 offset = skins.current().offsetAt(*pointRow);
             const MetFace& met = metFaces[nextPoint - firstPoint];
             const GlueProjection& projection = met.projection;
             if (projection.face < 0)
@@ -972,8 +976,9 @@ GlueConstraints::GlueConstraints(const input::ModelSnapshot& snapshot, std::opti
                 }
                 else
                 {
+                    const double faceOffset = faceOffsets[faceBegin[p] + static_cast<std::size_t>(projection.face)];
                     const base::Vec3 middleOfFace =
-                        face.pointAt(projection.coordinates) + face.offset * face.normalAt(projection.coordinates);
+                        face.pointAt(projection.coordinates) + faceOffset * face.normalAt(projection.coordinates);
                     slipsByOffset =
                         isBeyondSkin(offset, halfThickness, middleOfFace - (position + offset),
                                      GLUE_GAP_TOLERANCE * report.typicalElementSize);

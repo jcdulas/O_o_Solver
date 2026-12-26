@@ -510,6 +510,7 @@ ModelSnapshot SnapshotBuilder::takeAll()
             parts.aero[i].emplace(readTable(AERO_TABLE_ROLES[i], std::move(*table)));
     if (auto contact = takeGroup({TableRole::ContactNodePairs, TableRole::ContactPairs}))
         parts.contact.emplace(std::move((*contact)[0]), std::move((*contact)[1]), take(TableRole::ContactTables));
+    parts.contactModel = std::move(m_contactModel);
     if (auto faces = take(TableRole::ContactFaces))
     {
         parts.contactFaces.emplace(readTable(TableRole::ContactFaces, std::move(*faces)));

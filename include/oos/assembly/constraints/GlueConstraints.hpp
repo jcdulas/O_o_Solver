@@ -88,6 +88,11 @@ struct GluedPairReport
 //   manual's rule). The orthogonal distance is that between the surfaces of the shells on either side: their
 //   thicknesses, their offsets and those of their laminates counted (GlueSearch.hpp). A point no face takes is not tied
 //   ("glue-points-outside-tolerance").
+// - A design. On an overlay of the model (a design point, a side of a sensitivity) the search reads the thicknesses and
+//   the offsets of the model given (input::ModelSnapshot::contactModel), as the interface layer finds its faces once:
+//   each point stays tied to its face when the design thins a sheet, whose grid points do not move and whose skin
+//   leaves the other one, and none is added when it thickens one. The arms of the tie are those of the shells as they
+//   are now.
 // - The tolerances. The default tolerance is DEFAULT_TOLERANCE_FRACTION (2.5 %, the manual's default) of the typical
 //   element size, which the manual does not define further: here the mean length of the corner-to-corner edges of the
 //   pair's primary faces (this project's choice). The position tolerance is the pair's ERROR when the deck gives one

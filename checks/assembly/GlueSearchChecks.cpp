@@ -129,6 +129,28 @@ CHECK_CASE("glue search: a point no face takes has the distance of the nearest f
     runner.expect(far.face < 0 && !std::isfinite(far.nearestDistance), "far from every face: no distance");
 }
 
+CHECK_CASE("glue search: a point that moves keeps its face")
+{
+    oos::base::MemoryBudget budget(BUDGET_BYTES);
+    const std::vector<GlueFace> faces = cylinderFaces(false);
+    const GlueSearch search(faces, SEARCH_RADIUS, budget);
+    const GlueProjection tied = search.project(onCylinder(36.0, 21.0, 0.2), TOLERANCES);
+    runner.expect(tied.face >= 0, "the point is tied");
+    // out of the tolerance of every face, and over the same face
+    const Vec3 away = onCylinder(37.0, 20.0, 5.0);
+    runner.expect(search.project(away, TOLERANCES).face < 0, "a point there alone is not tied");
+    const GlueProjection moved = search.movedTo(tied, away);
+    const GlueFace& face = faces[static_cast<std::size_t>(tied.face)];
+    const std::optional<oos::assembly::FaceCoordinates> foot = face.footOf(away);
+    runner.expect(moved.face == tied.face, "the face is kept");
+    runner.expect(foot && oos::base::norm(face.pointAt(moved.coordinates) - face.pointAt(*foot)) < 1e-12,
+                  "at the foot of the point as it is now");
+    // past the edge of the face: the tied point stays on the face
+    const GlueProjection beyond = search.movedTo(tied, onCylinder(44.0, 21.0, 0.2));
+    runner.expect(beyond.face == tied.face && std::fabs(beyond.coordinates.xi) <= 1.0 && beyond.inPlaneDistance > 1.0,
+                  "no farther than the edge of its face");
+}
+
 CHECK_CASE("glue boundary rows: the pieces follow one another")
 {
     oos::base::MemoryBudget budget(BUDGET_BYTES);

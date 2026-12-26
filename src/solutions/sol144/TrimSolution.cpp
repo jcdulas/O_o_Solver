@@ -665,17 +665,16 @@ TrimResults TrimSolution::run(base::MemoryBudget& budget) const
             const output::OutputRequestPlan& request = plan.of(kind);
             if (!request.isRequested)
                 return;
-            arrays.nodalTables.push_back(tableBuilder.build(std::string(output::tableKindOf(kind)), subcase, values,
-                                                            recoveryBudget, request.isAll, request.members));
+            arrays.nodalTables.push_back(tableBuilder.buildOutput(kind, subcase, values, recoveryBudget, request));
         };
         addNodal(output::OutputKind::Displacement, displacements);
         addNodal(output::OutputKind::AppliedLoads, applied);
         // The loads of the trimmed state (TRIMF): the same loads, asked for apart (the aerodynamic loads of the
         // elastic restrained state, the applied loads and the inertial loads, P = P_aero + P_applied − M·a).
         if (plan.trimLoads().isRequested)
-            arrays.nodalTables.push_back(tableBuilder.build(std::string(TRIM_LOADS_KIND), subcase, applied,
-                                                            recoveryBudget, plan.trimLoads().isAll,
-                                                            plan.trimLoads().members));
+            arrays.nodalTables.push_back(tableBuilder.buildForces(std::string(TRIM_LOADS_KIND), subcase, applied,
+                                                                  recoveryBudget, plan.trimLoads().isAll,
+                                                                  plan.trimLoads().members));
         addNodal(output::OutputKind::SpcForces, spcForces.span());
         if (hasMset)
             addNodal(output::OutputKind::MpcForces, mpcForces.span());

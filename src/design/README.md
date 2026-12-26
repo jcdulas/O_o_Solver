@@ -169,7 +169,9 @@ and faces that are carried to its grid point (`SensitivityComputation::carriedSu
 A field that moves the middle surface of a shell off its grid points (the offset of an element, a ply of a laminate
 whose `bottomOffset` is given) changes the relations of a contact glued by the point tie, in both formulations: the tie
 holds the middle surface (`assembly::GlueConstraints`). Their derivative goes the same way, the glue built again on the
-sides of the perturbation (`glueSidesOf`, `SensitivityComputation::addGlueTerms`). Refused with the responses of a trim,
+sides of the perturbation (`glueSidesOf`, `SensitivityComputation::addGlueTerms`). Which grid points are tied, and to
+which face, does not depend on the design: the distances are taken with the thicknesses and offsets of the model given
+(`input::ModelSnapshot::contactModel`), so that thinning a sheet opens no contact. Refused with the responses of a trim,
 the fields of a mode, the zone forces and the external units.
 
 The interface layer of a glued contact is a batch of elements like the others, differenced as they are. Each reads the

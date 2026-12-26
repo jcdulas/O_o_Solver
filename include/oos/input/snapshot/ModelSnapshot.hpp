@@ -290,6 +290,14 @@ public:
     // The contact between bodies (contactNodePairs, contactPairsTable and, when given, contactTablesTable),
     // read by the glued contact of the assembly.
     [[nodiscard]] const ContactTable& contact() const;
+    // The snapshot whose sections and offsets tell which surfaces of a glued contact meet: the model as it was given.
+    // This one, or for an overlay of it (a design point, a side of a sensitivity: ColumnOverlay) the snapshot the first
+    // overlay was made from. Found again on the overlay, the contact would open as a design thins a sheet: its grid
+    // points stay where they are, and its skin moves away from that of the other sheet.
+    [[nodiscard]] const ModelSnapshot& contactModel() const noexcept
+    {
+        return m_contactModel ? *m_contactModel : *this;
+    }
     // The interface layer of a model glued with the InterfaceLayer method, or null: the elements of its batch
     // GLUE_LAYER_CARD, which SnapshotBuilder makes.
     [[nodiscard]] const GlueLayerTable* glueLayer() const noexcept { return m_glueLayer.get(); }
@@ -322,6 +330,7 @@ public:
 
 private:
     friend class SnapshotBuilder;
+    friend class ColumnOverlay; // hands m_contactModel on
 
     // What SnapshotBuilder assembles; the snapshot takes it whole.
     struct Parts
@@ -367,6 +376,7 @@ private:
         std::optional<base::ContractReader> connectionClusters;
         std::optional<ContactTable> contact;
         std::optional<base::ContractReader> contactFaces;
+        std::shared_ptr<const ModelSnapshot> contactModel;
         std::shared_ptr<const GlueLayerTable> glueLayer;
         std::optional<base::ContractReader> spiders;
         std::optional<base::ContractReader> connectionSharing;
@@ -419,6 +429,7 @@ private:
     std::optional<base::ContractReader> m_connectionClusters;
     std::optional<ContactTable> m_contact;
     std::optional<base::ContractReader> m_contactFaces;
+    std::shared_ptr<const ModelSnapshot> m_contactModel; // null: this one
     std::shared_ptr<const GlueLayerTable> m_glueLayer;
     std::optional<base::ContractReader> m_spiders;
     std::optional<base::ContractReader> m_connectionSharing;

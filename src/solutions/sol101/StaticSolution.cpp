@@ -8,7 +8,6 @@
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/dofs/DofMap.hpp"
 #include "oos/assembly/dofs/DofSets.hpp"
-#include "oos/assembly/dofs/EntityForceCarry.hpp"
 #include "oos/assembly/dofs/Uset.hpp"
 #include "oos/assembly/loads/LoadVectorBuilder.hpp"
 #include "oos/assembly/loads/TemperatureField.hpp"
@@ -1804,12 +1803,6 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         results.timings.factorisation += watch.lap();
     }
 
-    // With an element formulation that has unknowns outside the grid points: the loads and the forces of the relations
-    // on those unknowns are reported at the grid points of their entities, as the support forces are (the tables name
-    // grid points only, and their rows then have the resultant of the loads).
-    std::optional<assembly::EntityForceCarry> entityCarry;
-    if (dofMap.hasEntities())
-        entityCarry.emplace(dofMap);
     // The forces the automatic constraint of singular degrees of freedom takes, told once for the run.
     AutomaticSupports automaticSupports(dofMap, sizeOf(snapshot.nodes()));
     // The tables, checks and envelopes of one case.
@@ -1828,29 +1821,15 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
             const output::OutputRequestPlan& request = plan.of(kind);
             if (!request.isRequested || values.empty())
                 return;
-            output::NodalResultTable table = tableBuilder.build(std::string(output::tableKindOf(kind)), subcase.label,
-                                                                values, budget, request.isAll, request.members);
+            output::NodalResultTable table = tableBuilder.buildOutput(kind, subcase.label, values, budget, request);
             envelopes.offer(table);
             if (isKept(table.kind))
                 tables.nodal.push_back(std::move(table));
         };
-        // A table of forces of a model with entities: the vector with its entity part carried to the grid points.
-        const auto addForces = [&](output::OutputKind kind, std::span<const double> values)
-        {
-            if (!entityCarry || values.empty() || !plan.of(kind).isRequested)
-            {
-                addNodal(kind, values);
-                return;
-            }
-            base::BudgetedBuffer<double> carried(budget, values.size(), "forces carried to the grid points");
-            std::copy(values.begin(), values.end(), carried.data());
-            entityCarry->carry(carried.span());
-            addNodal(kind, carried.span());
-        };
         addNodal(output::OutputKind::Displacement, state.displacements);
-        addForces(output::OutputKind::AppliedLoads, state.applied);
+        addNodal(output::OutputKind::AppliedLoads, state.applied);
         addNodal(output::OutputKind::SpcForces, state.spcForces);
-        addForces(output::OutputKind::MpcForces, state.mpcForces);
+        addNodal(output::OutputKind::MpcForces, state.mpcForces);
 
         const std::unique_ptr<assembly::TemperatureField> temperatures =
             initialStrainsOf(snapshot, index.points(), subcase, budget, sink);
@@ -1890,7 +1869,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         // computed, and the energies of its elements would be those of another shape.
         const auto gSetSize = static_cast<std::size_t>(dofMap.gSetSize());
         const bool hasEveryDisplacement = !condensed || !condensed->hasUnrecoveredUnits();
-        if (!entityCarry && !temperatures && hasEveryDisplacement && state.displacements.size() == gSetSize &&
+        if (!dofMap.hasEntities() && !temperatures && hasEveryDisplacement && state.displacements.size() == gSetSize &&
             state.applied.size() == gSetSize && state.spcForces.size() == gSetSize)
         {
             double work = 0.0;

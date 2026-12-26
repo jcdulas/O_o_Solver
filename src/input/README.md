@@ -47,7 +47,8 @@ have their full names in `paramsTable`, such as `WeightToMass` and `ShellQuad4Fo
   `SupportCatalog` (the cards and field values the solver supports, and the `SupportReport` of a snapshot),
   `ColumnOverlay` (new values of some cells of real columns, and the snapshot that reads them: every other column is
   shared in place with the base snapshot, which it keeps alive; this is how a design point of SOL 200 is applied
-  without editing the model), `OffsetDefinition` (the offset convention selected by the model), `ElementFormulationChoice`
+  without editing the model; `ModelSnapshot::contactModel` gives back the snapshot the first overlay was made from,
+  whose sections tell which surfaces of a glued contact meet), `OffsetDefinition` (the offset convention selected by the model), `ElementFormulationChoice`
   (the element formulations the program that built the snapshot chose, by card: `elements::ElementRegistry::forModel`
   reads them before the model's formulation parameter), the formulation of the whole model
   (`ModelSnapshot::modelFormulation`, before the model's `ElementFormulation` parameter) and `FormulationGeometry` (the

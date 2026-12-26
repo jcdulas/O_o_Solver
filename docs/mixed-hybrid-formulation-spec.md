@@ -1673,8 +1673,9 @@ A part (`solutions/superelements/PartReduction`) is its own model, reduced on th
 residual structure; exposed by `solver.runSuperelements(residual, parts, "statics" | "modes")`.
 
 - A part builds the formulation's constraints of its subcases (`CommonConstraints` with its connectivity's stiffened
-  components): its relations are eliminated in it, its excluded DOFs held in it and filled at its recovery, its entity
-  nodes interior to it. An excluded DOF is no support: it is not held in the residual structure.
+  components): its relations are eliminated in it, those of its glued contact included, its excluded DOFs held in it
+  and filled at its recovery, its entity nodes interior to it. An excluded DOF is no support: it is not held in the
+  residual structure.
 - Refused before any part is reduced: an edge or a face that a part and the residual structure (or two parts) both
   have (`superelement-boundary-formulation`), whose unknowns would be joined at its grid points only.
 - Refused after the reduction: a component of a boundary point that a part's formulation excludes while an element of
@@ -1713,7 +1714,8 @@ computation changing (the default `FieldUse`).
   two rings of describeSurroundings), not only those that have them.
 - A shape also moves the formulation's relations, u_m = Σ c_mj(v)·u_j (ties, observer relations), and the fill of its
   excluded DOFs, u_x = W(v)·u: u = T(v)·u_n. So does a field that moves the middle surface of a shell glued by the
-  point tie off its grid points (its offset, a ply of a laminate whose bottomOffset is given), by the rows of the glue.
+  point tie off its grid points (its offset, a ply of a laminate whose bottomOffset is given), by the rows of the glue;
+  the grid points tied and the faces they are tied to are those of the model given, whatever the design.
   Their rows on each side of the perturbation come from that side's formulation model and glued contact
   (`FormulationConstraints::relationsOn`, `withGlue`, `fillExcludedOn`), and differences give, per subcase
   (`SensitivityComputation::addFormulationShapeTerms` and `addGlueTerms`, `MovingRelations`):

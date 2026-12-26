@@ -77,6 +77,9 @@ public:
 
     // `point`: the secondary grid point, moved to the middle surface of its shell when that is offset.
     [[nodiscard]] GlueProjection project(base::Vec3 point, const GlueTolerances& tolerances) const;
+    // The same on a face already chosen, whatever the distances: `tied`, a projection that took a face, for the point
+    // moved to `point`. Unchanged where the face is degenerate.
+    [[nodiscard]] GlueProjection movedTo(const GlueProjection& tied, base::Vec3 point) const;
 
 private:
     // One face registered in one cell of the grid (cell = (ix·ny + iy)·nz + iz).

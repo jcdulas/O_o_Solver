@@ -2029,10 +2029,12 @@ function superelementPlates({ springComponents = 3, shared = false, solution = 1
   const common = ["ShellProp;1;1;0.1;1;;1", "IsoMat;1;1000.;;0.3;1."];
   const held = `SinglePointConstrList;1;123456;${Array.from({ length: n + 1 }, (_, j) => idA(0, j)).join(";")}`;
   const loads = Array.from({ length: n + 1 }, (_, j) => `PointForceLoad;2;${idB(n, j)};;1.;0.;0.3;1.`);
+  loads.push("ShellPressureLoad;2;0.5;101"); // acts on the unknowns of the edges too
   const selection = solution === 103 ? ["EigenMethodSelection;3"] : ["StaticLoadSelection;2"];
   const method = solution === 103 ? ["LanczosEigenMethod;3;;;3"] : [];
   const deck = (records) => ["[executive]", `SolutionSequence;${solution}`, "[case]", "DisplacementOutput;All",
-    "SubcaseStart;1", "SinglePointConstrSelection;1", ...selection, "[model]", ...records, ...method, ""].join("\n");
+    "AppliedLoadOutput;All", "SubcaseStart;1", "SinglePointConstrSelection;1", ...selection, "[model]", ...records,
+    ...method, ""].join("\n");
   const boundaryNodes = nodesB.filter((record) => boundary.includes(Number(record.split(";")[1])));
   return {
     boundary,
@@ -2060,10 +2062,11 @@ function withSuperelementModels(plates, action) {
   }
 }
 
-test("a superelement of MixedHybridFormulation gives the displacements of the whole model", () => {
+test("a superelement of MixedHybridFormulation gives the displacements and the loads of the whole model", () => {
   const plates = superelementPlates();
   withSuperelementModels(plates, (whole, residual, part) => {
-    const full = solver.run(whole, "statics").nodalTables.find((table) => table.kind === "displacements");
+    const tables = solver.run(whole, "statics").nodalTables;
+    const full = tables.find((table) => table.kind === "displacements");
     const run = solver.runSuperelements(residual, [{ id: 1, model: part,
       boundary: plates.boundary.map((point) => [point, point]) }], "statics");
     assert.deepEqual(run.superelements.map((entry) => entry.id), [0, 1]);
@@ -2080,6 +2083,20 @@ test("a superelement of MixedHybridFormulation gives the displacements of the wh
             `superelement ${entry.id}, grid point ${table.ids[r]}, component ${c + 1}`);
       }
     }
+    // The pressure on the edges is reported at their grid points, in the part as in the whole model.
+    const loadsOf = (list) => list.find((table) => table.kind === "appliedLoads");
+    const [own, expected] = [loadsOf(run.superelements[1].nodalTables), loadsOf(tables)];
+    let across = 0;
+    for (let r = 0; r < own.ids.length; ++r) {
+      const row = Array.from(expected.ids).indexOf(own.ids[r]);
+      if (row < 0) continue;
+      across += own.values[r * 6 + 2];
+      for (let c = 0; c < 6; ++c)
+        assert.ok(Math.abs(own.values[r * 6 + c] - expected.values[row * 6 + c]) < 1e-10,
+          `load at grid point ${own.ids[r]}, component ${c + 1}`);
+    }
+    const total = Array.from(expected.values).reduce((sum, value, k) => sum + (k % 6 === 2 ? value : 0), 0);
+    assert.ok(Math.abs(across - total) < 1e-10, `${across} and ${total} across the plate`);
   });
 });
 

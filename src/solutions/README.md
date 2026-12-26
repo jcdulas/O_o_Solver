@@ -347,7 +347,8 @@ superelements of the external matrix file type, one level upstream of the residu
 - `PartReduction`: a part reduced on its own model as one condensation unit (`reduction::UnitSystem`, its boundary the
   SuperelementConnection points, its q set left out of the unit nodes): `StaticCondensation` for K* and f* per subcase, and in a
   modal analysis the Guyan mass or the Craig-Bampton modal part (`CraigBampton`, the method of the part's subcases,
-  the modes normalised by its LanczosEigenMethod); `recoverStatic` and `recoverModes` give its g set from the boundary values and
+  the modes normalised by its LanczosEigenMethod). The relations of the part, the point tie of its glued contact among
+  them, are eliminated in it; a boundary point they make dependent is refused. `recoverStatic` and `recoverModes` give its g set from the boundary values and
   generalised coordinates.
 - `PlacedSuperelement`: the reduced matrices and loads of a superelement on the residual's DOFs (its boundary points
   are residual points; the same displacement system on both sides), added to Kgg, Mgg and the load vectors.

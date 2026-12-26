@@ -51,6 +51,9 @@ public:
     // The interface layer of the glued contacts found in another snapshot of the same model, which this one shares
     // instead of finding it again (null: it finds its own).
     void setGlueLayer(std::shared_ptr<const GlueLayerTable> layer) { m_glueLayer = std::move(layer); }
+    // The model this snapshot is an overlay of, whose sections tell which surfaces meet (ModelSnapshot::contactModel);
+    // null, the default: the snapshot itself.
+    void setContactModel(std::shared_ptr<const ModelSnapshot> model) { m_contactModel = std::move(model); }
     void setCdRotations(BorrowedArray<double> rotations);
     // The model's ModelParams OffsetDefinition (ModelSnapshot::offsetDefinition); ElemOffsetsOnly, the default, without
     // this call.
@@ -139,6 +142,7 @@ private:
     std::optional<FormulationGeometry> m_formulationGeometry;
     std::map<TableRole, base::ImportedTable> m_tables;
     std::optional<ParamTable> m_params; // the table Params, read as it is given (needsContactFaces)
+    std::shared_ptr<const ModelSnapshot> m_contactModel;
     std::shared_ptr<const GlueLayerTable> m_glueLayer;
     BorrowedArray<double> m_cdRotations;
     std::vector<CardEntry> m_elementTables;

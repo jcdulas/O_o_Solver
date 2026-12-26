@@ -41,8 +41,9 @@ folders in that order, which is the order in which the pieces depend on one anot
   whose nearest point is nearest when its orthogonal distance is within the position tolerance (the pair's
   ErrorHandling, else the default) and its projection within the face or no farther outside, parallel to it, than the
   default tolerance, 2.5 % of the typical element size (here the mean edge length of the primary faces). The distance is
-  that between the surfaces of the shells on either side, their thicknesses and their offsets counted. On the face of a
-  solid the tie is u_s = R_sᵀ·Σ N_i·R_i·u_i on the translations, as in CalculiX. On the face of a shell the point
+  that between the surfaces of the shells on either side, their thicknesses and their offsets counted: those of the
+  model given on a design point too (`input::ModelSnapshot::contactModel`), so that a design opens no contact.
+  On the face of a solid the tie is u_s = R_sᵀ·Σ N_i·R_i·u_i on the translations, as in CalculiX. On the face of a shell the point
   follows the normal fibre of the shell (docs/shell-quad4-formulation.md, sections 3 and 8): u_s = R_sᵀ·(Σ N_i·R_i·u_i +
   θ_P × d), θ_P the rotation of the grid points about the axes of the face and that of the sheet in its plane about its
   normal, d the vector from the tied point to the glued point, so that a rigid motion gives no tie force whatever the

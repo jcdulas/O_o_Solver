@@ -131,12 +131,13 @@ private:
 class BoundaryTies
 {
 public:
-    BoundaryTies(std::span<const PrimarySurface> primaries, const ShellSkins& skins, const DofMap& dofMap,
+    BoundaryTies(std::span<const PrimarySurface> primaries, const ContactSkins& skins, const DofMap& dofMap,
                  const FormulationModel& formulation, base::MemoryBudget& budget)
         : m_primaries(primaries), m_skins(&skins), m_dofMap(&dofMap), m_formulation(&formulation)
     {
         for (const PrimarySurface& primary : primaries)
-            m_searches.emplace_back(primary.faces, searchRadiusOf(primary.faces, tolerancesOf(primary), skins), budget);
+            m_searches.emplace_back(primary.faces,
+                                    searchRadiusOf(primary.faces, tolerancesOf(primary), skins.atContact()), budget);
     }
 
     // Appends the edge or face `trace` of the surface of the pair `pairIndex`, and its rows, to `piece`.
@@ -167,7 +168,7 @@ private:
 
     [[nodiscard]] GlueTolerances tolerancesOf(const PrimarySurface& primary) const
     {
-        return {primary.positionTolerance, primary.inPlaneTolerance, m_skins->largestHalfThickness};
+        return {primary.positionTolerance, primary.inPlaneTolerance, m_skins->atContact().largestHalfThickness};
     }
 
     // What the points of an edge or face are tied to; nothing when one leaves the primary faces, or lies on a face no
@@ -178,14 +179,21 @@ private:
         const PrimarySurface& primary = m_primaries[pairIndex];
         const GlueTolerances tolerances = tolerancesOf(primary);
         // the offset of the shells along the edge or face: the mean of those at its grid points
-        base::Vec3 offset{};
-        for (const std::int32_t gridRow : trace.gridRows)
-            offset = offset + m_skins->offsetAt(gridRow) / static_cast<double>(trace.gridRows.size());
+        const auto meanOffset = [&](const ShellSkins& skins)
+        {
+            base::Vec3 mean{};
+            for (const std::int32_t gridRow : trace.gridRows)
+                mean = mean + skins.offsetAt(gridRow) / static_cast<double>(trace.gridRows.size());
+            return mean;
+        };
+        const base::Vec3 offset = meanOffset(m_skins->current());
+        const base::Vec3 offsetAtContact = meanOffset(m_skins->atContact());
         std::vector<PointTie> ties; // of the points of one edge or face
         ties.reserve(trace.points.size());
         for (const base::Vec3& point : trace.points)
         {
-            const GlueProjection projection = m_searches[pairIndex].project(point + offset, tolerances);
+            const GlueProjection projection =
+                projectShellPoint(m_searches[pairIndex], point, offsetAtContact, offset, tolerances);
             if (projection.face < 0)
                 return std::nullopt;
             const GlueFace& face = primary.faces[static_cast<std::size_t>(projection.face)];
@@ -295,14 +303,14 @@ private:
     }
 
     std::span<const PrimarySurface> m_primaries;
-    const ShellSkins* m_skins;
+    const ContactSkins* m_skins;
     const DofMap* m_dofMap;
     const FormulationModel* m_formulation;
     std::vector<GlueSearch> m_searches; // one per pair
 };
 
 std::shared_ptr<const GlueBoundaryRows> makeRows(const GluedSurfaces& surfaces,
-                                                 std::span<const PrimarySurface> primaries, const ShellSkins& skins,
+                                                 std::span<const PrimarySurface> primaries, const ContactSkins& skins,
                                                  const DofMap& dofMap, base::ThreadPool* pool,
                                                  base::MemoryBudget& budget)
 {
@@ -353,7 +361,7 @@ std::shared_ptr<const GlueBoundaryRows> makeRows(const GluedSurfaces& surfaces,
 
 std::shared_ptr<const GlueBoundaryRows> glueBoundaryRowsOf(GluedSurfaces surfaces,
                                                            std::span<const PrimarySurface> primaries,
-                                                           const ShellSkins& skins, const DofMap& dofMap,
+                                                           const ContactSkins& skins, const DofMap& dofMap,
                                                            const elements::SnapshotIndex* index, base::ThreadPool* pool,
                                                            base::MemoryBudget& budget)
 {

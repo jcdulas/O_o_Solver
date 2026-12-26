@@ -166,8 +166,7 @@ void appendStaticTables(const AnalysisModel& model, const StaticCase& state, bas
         const output::OutputRequestPlan& request = plan.of(kind);
         if (!request.isRequested || values.empty())
             return;
-        arrays.nodalTables.push_back(nodalBuilder.build(std::string(output::tableKindOf(kind)), subcase.label, values,
-                                                        budget, request.isAll, request.members));
+        arrays.nodalTables.push_back(nodalBuilder.buildOutput(kind, subcase.label, values, budget, request));
     };
     addNodal(output::OutputKind::Displacement, state.displacements);
     addNodal(output::OutputKind::AppliedLoads, state.applied);
@@ -828,6 +827,22 @@ std::unique_ptr<ConstrainedSystem> partSystemFor(const PartReduction& part, cons
     return system;
 }
 
+// The SPC and MPC forces of one model (the residual structure or a part), from its element forces Kgg·ug and the loads
+// on it.
+void computeConstraintForces(const ConstrainedSystem& system, std::span<const double> elementForces,
+                             std::span<const double> loads, std::span<double> spcForces, std::span<double> mpcForces)
+{
+    system.gm().computeMpcForces(elementForces, loads, mpcForces);
+    const std::span<const std::uint8_t> isConstrained = system.isConstrained();
+    for (std::size_t dof = 0; dof < spcForces.size(); ++dof)
+        spcForces[dof] = isConstrained[dof] != 0 ? elementForces[dof] - loads[dof] - mpcForces[dof] : 0.0;
+    // The element formulation: its supports of edges and faces reported at their grid points, and its relations left
+    // out of the multipoint constraint forces (they are no card of the model).
+    system.spc().carryDerivedReactions(spcForces);
+    if (system.gm().hasFormulationRows())
+        system.gm().computeMpcForces(elementForces, loads, mpcForces, assembly::RigidElimination::Rows::OfCards);
+}
+
 // --- statics -----------------------------------------------------------------------------------------------------
 
 void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels& kernels, Residual& residual,
@@ -964,7 +979,6 @@ void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels
 
         // ug, then the SPC and MPC forces: Kgg·u − P on the held DOFs (Kgg with the superelements' K), the MPC forces
         // from Gm (the static solution's rules), and the residual's tables.
-        const std::span<const std::uint8_t> isConstrained = system.isConstrained();
         base::BudgetedBuffer<double> ug(budget, gSize, "residual displacements ug");
         base::BudgetedBuffer<double> loadsWithParts(budget, gSize, "residual loads with the superelements");
         base::BudgetedBuffer<double> kug(budget, gSize, "residual Kgg ug");
@@ -994,16 +1008,7 @@ void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels
                 placed->addLoadsTo(s, loadsWithParts.span());
             std::fill(kug.data(), kug.data() + gSize, 0.0);
             system.kgg().multiply(ug.span(), kug.span());
-            std::fill(mpcForces.data(), mpcForces.data() + gSize, 0.0);
-            system.gm().computeMpcForces(kug.span(), loadsWithParts.span(), mpcForces.span());
-            for (std::size_t dof = 0; dof < gSize; ++dof)
-                spcForces[dof] = isConstrained[dof] != 0 ? kug[dof] - loadsWithParts[dof] - mpcForces[dof] : 0.0;
-            // The element formulation: its supports of edges and faces reported at their grid points, and its
-            // relations left out of the multipoint constraint forces (they are no card of the model).
-            system.spc().carryDerivedReactions(spcForces.span());
-            if (system.gm().hasFormulationRows())
-                system.gm().computeMpcForces(kug.span(), loadsWithParts.span(), mpcForces.span(),
-                                             assembly::RigidElimination::Rows::OfCards);
+            computeConstraintForces(system, kug.span(), loadsWithParts.span(), spcForces.span(), mpcForces.span());
             const SubcaseOfModel& entry = residual.subcases[s];
             const std::vector<std::vector<elements::ElementLineLoad>> lineLoads =
                 entry.subcase.load ? loadBuilder.lineLoadsOf(*entry.subcase.load) : noLineLoads;
@@ -1064,10 +1069,7 @@ void solveStatics(const SuperelementOptions& options, const linalg::DenseKernels
             {
                 base::BudgetedBuffer<double> partKu(budget, partSize, "superelement Kgg ug");
                 partSystem->kgg().multiply(partU, partKu.span());
-                partSystem->gm().computeMpcForces(partKu.span(), partApplied, partMpc.span());
-                const std::span<const std::uint8_t> held = partSystem->isConstrained();
-                for (std::size_t dof = 0; dof < partSize; ++dof)
-                    partSpc[dof] = held[dof] != 0 ? partKu[dof] - partApplied[dof] - partMpc[dof] : 0.0;
+                computeConstraintForces(*partSystem, partKu.span(), partApplied, partSpc.span(), partMpc.span());
                 hasMset = partSystem->gm().rowCount() > 0;
             }
             const std::vector<std::vector<elements::ElementLineLoad>> lineLoads =

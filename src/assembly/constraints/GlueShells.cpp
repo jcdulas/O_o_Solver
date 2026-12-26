@@ -112,6 +112,22 @@ ShellSkins shellSkinsOf(const elements::SnapshotIndex& index, const DofMap& dofM
     return result;
 }
 
+ContactSkins::ContactSkins(const elements::SnapshotIndex& index, const DofMap& dofMap)
+    : m_current(shellSkinsOf(index, dofMap))
+{
+    const input::ModelSnapshot& model = index.snapshot().contactModel();
+    if (&model != &index.snapshot())
+        m_atContact = shellSkinsOf(elements::SnapshotIndex(model, index), dofMap);
+}
+
+GlueProjection projectShellPoint(const GlueSearch& search, base::Vec3 position, base::Vec3 offsetAtContact,
+                                 base::Vec3 offset, const GlueTolerances& tolerances)
+{
+    const GlueProjection met = search.project(position + offsetAtContact, tolerances);
+    const bool hasMoved = base::norm(offset - offsetAtContact) > 0.0;
+    return met.face >= 0 && hasMoved ? search.movedTo(met, position + offset) : met;
+}
+
 double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tolerances, const ShellSkins& skins)
 {
     double faceReach = 0.0;

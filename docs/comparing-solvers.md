@@ -270,6 +270,12 @@ one of the same shells without offsets, in both formulations. One case is left o
 `ClassicFormulation` whose grid points are far from its material and have rotations that another relation makes dependent
 (a rigid element, a multipoint constraint) slips on the other surface, and the warning `glue-offset-secondary` says so.
 
+The surfaces that meet are those of the model given. A design that thins a glued sheet moves its skin away from the
+other one, since the grid points stay where they are; the joint holds all the same, by the point tie as by the
+interface layer. The final thicknesses written in a model of their own are another model, whose surfaces are farther
+apart: move its grid points, or give the pair a tolerance (`ContactDistanceTolerance`) that covers the gap; the warning
+`glue-points-outside-tolerance` counts the points left out.
+
 On curved sheets of `ClassicFormulation` the tie carries the motion of the flat facets between the grid points of the
 primary shell to the other sheet, and the error of coarse facets grows with that distance: on a cylinder of 50 mm in
 cells of 10 mm, primary grid points 4 mm inside the middle surface lower the first frequency of two sheets of 2 mm by
@@ -314,7 +320,8 @@ layer: a shell that ends on the other body, by its edge, is held over the sectio
 
 - It runs wherever the elements do, in both formulations: linear statics, normal modes and buckling, on the full and the
   condensed path, in the sensitivities and the optimization, in the residual structure and in the parts of a run with
-  superelements (a part refuses the point tie), and beside external units.
+  superelements, and beside external units. The point tie does too, but a part whose boundary points it would tie to the
+  other body is refused: they already follow the residual structure.
 - A design changes the thickness, the offset and the materials of the glued shells, and the layer follows. The faces
   that meet are found once, in the model: the bodies stay glued where they are in it, and the move of a grid point of a
   glued face is refused.

@@ -5,15 +5,18 @@ import { real } from "../helpers/static-models.mjs";
 
 // The glued contact made by an interface layer (the model parameter GlueMethod = InterfaceLayer): what it says, what
 // it refuses, what does not depend on the order of the bodies, and the analyses that take the model apart or derive
-// it. The accuracy of the joints is checked by validation/glue.test.mjs, the points of the layer by the native checks.
+// it. Then the point tie of plates that a design thins, and in a superelement. The accuracy of the joints is checked by
+// validation/glue.test.mjs, the points of the layer by the native checks.
 
 const LAYER = "Parameter;GlueMethod;InterfaceLayer";
+const TIE = "Parameter;GlueMethod;PointTie";
 
 // Two plates of 2 × 1 × 0.1 of 3 × 2 cells (body 1, z = 0) and 2 × 1 cells (body 2, z = `gap`), glued by the contact
 // table 5 (body 2 secondary) or 6 (body 1 secondary); body 1 clamped at x = 0 and pulled across at a corner.
-// `skin`: the property of body 2; `cards`: more records of the model.
+// `skin`: the property of body 2; `cards`: more records of the model; `tolerance`: the distance between the surfaces of
+// the plates within which the contact holds them.
 function plates({ parameters = [LAYER], contacts = ["5"], gap = 0.1, control = [], analysis = 101, skin = 1,
-  cards = [] } = {}) {
+  cards = [], tolerance = 0.02 } = {}) {
   const records = [];
   const bodies = [[0, 3, 2, 0], [100, 2, 1, gap]].map(([first, nx, ny, z]) => {
     const node = (i, j) => first + 1 + i + (nx + 1) * j;
@@ -35,7 +38,8 @@ function plates({ parameters = [LAYER], contacts = ["5"], gap = 0.1, control = [
     "[model]", ...records, ...parameters, "IsoMat;1;70000.;;0.3;1.E-9", "ShellProp;1;1;0.1;1;;1",
     ...bodies.flatMap((ids, k) => [`ContactElemSurface;${11 + k};${ids.join(";")}`,
       `ContactBody;${k + 1};ThreeDimensional;Deformable;${11 + k}`]),
-    "ContactTable;5;;;1;;;Secondary;2;0.02;;;;1;Primary;1", "ContactTable;6;;;1;;;Secondary;1;0.02;;;;1;Primary;2",
+    `ContactTable;5;;;1;;;Secondary;2;${tolerance};;;;1;Primary;1`,
+    `ContactTable;6;;;1;;;Secondary;1;${tolerance};;;;1;Primary;2`,
     "SinglePointConstrList;1;123456;1;5;9", "PointForceLoad;2;4;;1.;0.;1.;1.", "LanczosEigenMethod;3;;;4",
     ...cards, ""].join("\n");
 }
@@ -70,7 +74,7 @@ test("an interface layer holds two plates over their whole common area, whicheve
 });
 
 test("the point tie is the default way to make a glued contact in ClassicFormulation", () => {
-  const values = [[], ["Parameter;GlueMethod;PointTie"]].map((parameters) =>
+  const values = [[], [TIE]].map((parameters) =>
     withModel(plates({ parameters }), (model) => {
       const run = solver.run(model, "statics");
       assert.match(said(run, "glued-pair")[0].text, /grid points tied by their translations/);
@@ -95,7 +99,7 @@ test("the interface layer is the default way to make a glued contact in MixedHyb
 });
 
 test("a model in MixedHybridFormulation is glued by the point tie on request", () => {
-  withModel(plates({ parameters: ["Parameter;GlueMethod;PointTie"] }), (model) =>
+  withModel(plates({ parameters: [TIE] }), (model) =>
     assert.match(said(solver.run(model, "statics"), "glued-pair")[0].text, /grid points tied by their translations/),
   { options: MIXED });
 });
@@ -217,6 +221,30 @@ for (const [name, options] of FORMULATIONS)
       } finally { point.delete(); problem.delete(); deck.delete(); }
     });
 
+// The plates are thinned to half: their skins, together in the model, are then farther apart than the tolerance of the
+// contact. What the design gives is what a model of these thicknesses gives with a tolerance that covers the gap.
+for (const [name, options] of FORMULATIONS)
+  test(`a design that thins glued plates keeps the grid points the point tie holds in ${name}`, () => {
+    const tie = [TIE, "Parameter;MixedHybridDegree;2"];
+    const tip = "DesignRespStructural;10;TIP;Displacement;;;3;;4";
+    const [asGiven, thinned] = [[0.1, 0.08, 0.02], [0.05, 0.04, 0.1]].map(([first, second, tolerance]) =>
+      plates({ gap: GAP, skin: 2, tolerance, parameters: tie, cards: [...DESIGN, tip] })
+        .replace("ShellProp;1;1;0.1;", `ShellProp;1;1;${first};`)
+        .replace("ShellProp;2;2;0.08;", `ShellProp;2;2;${second};`));
+    const [design, model] = [asGiven, thinned].map((text) => {
+      oor.writeFile("/work/glue-thin.oos", text);
+      const deck = oor.readModel("/work/glue-thin.oos", { strict: true });
+      const problem = solver.prepareOptimization(oor, deck, {}, {}, options);
+      const point = problem.evaluate([0.05, 0.04, 110000]);
+      try {
+        return { value: point.values().responses[0].values[0],
+          gradient: Array.from(point.gradients().responses[0].values) };
+      } finally { point.delete(); problem.delete(); deck.delete(); }
+    });
+    assertSame([design.value], [model.value], 1e-9, "the displacement");
+    design.gradient.forEach((value, k) => assertSame([value], [model.gradient[k]], 1e-6, `the derivative ${k}`));
+  });
+
 test("a design that moves a grid point of a face of an interface layer is refused", () => {
   oor.writeFile("/work/glue-shape.oos", plates({ cards: ["DesignVar;1;MOVE;0.;-1.;1.",
     "DesignNodeMove;1;101;0;1.;0.05;0.;0.", "DesignRespStructural;10;TIP;Displacement;;;3;;4"] }));
@@ -280,31 +308,78 @@ function inverse(matrix) {
   return rows.map((row) => row.slice(n));
 }
 
-// The glued plates as a superelement, held through springs by the residual structure: the model in one piece.
-for (const [name, options] of FORMULATIONS)
-  test(`a superelement glued by an interface layer gives the displacements of the whole model in ${name}`, () => {
-    const boundary = [1, 2, 5, 6, 9, 10];
-    const springs = boundary.flatMap((grid, k) =>
-      [1, 2, 3].map((c) => `SpringDofInline;${500 + 3 * k + c};5000.;${grid};${c}`));
-    const lines = plates().replace(/\nSinglePointConstrList.*/, "").split("\n");
-    const whole = [...lines.slice(0, -1).filter((line) => line !== "SinglePointConstrSelection;1"), ...springs, ""];
-    const part = lines.filter((line) => line !== "SinglePointConstrSelection;1");
-    const residual = [...lines.filter((line) => !/^(ContactSelection|Contact|ShellQuad4|PointForceLoad|SinglePoint)/
-      .test(line) && !(line.startsWith("Node;") && !boundary.includes(Number(line.split(";")[1]))))
-      .slice(0, -1), ...springs, "PointForceLoad;2;1;;0.;1.;0.;0.", ""];
-    const on = (records, action) => withModel(records.join("\n"), action, { options });
-    on(whole, (all) => on(residual, (rest) => on(part, (glued) => {
-      const full = displacementsOf(solver.run(all, "statics"));
-      const run = solver.runSuperelements(rest, [{ id: 1, model: glued,
-        boundary: boundary.map((grid) => [grid, grid]) }], "statics");
-      const table = displacementsOf(run.superelements.find((entry) => entry.id === 1));
-      assert.deepEqual(Array.from(table.ids), Array.from(full.ids));
-      assertSame(Array.from(table.values), Array.from(full.values), 1e-7, name);
-      assert.equal(said(run, "glued-pair").length, 1);
-    })));
-  });
+// The glued plates as a superelement held through springs by the residual structure, which has the points `boundary`
+// alone, and across its plane by a support of its own on the edge 8-12; and the same model in one piece:
+// action(whole, residual, part).
+function onSuperelement(settings, options, boundary, action) {
+  const text = plates(settings);
+  const springs = boundary.flatMap((grid, k) =>
+    [1, 2, 3].map((c) => `SpringDofInline;${500 + 3 * k + c};5000.;${grid};${c}`));
+  const part = text.replace(/\nSinglePointConstrList.*/, "\nSinglePointConstrList;1;3;8;12").split("\n");
+  const whole = [...part.slice(0, -1), ...springs, ""];
+  const residual = [...part.filter((line) => !/^(Contact|ShellQuad4|PointForceLoad|SinglePoint)/.test(line) &&
+    !(line.startsWith("Node;") && !boundary.includes(Number(line.split(";")[1])))).slice(0, -1), ...springs,
+  "PointForceLoad;2;1;;0.;1.;0.;0.", ""];
+  const on = (records, next) => withModel(records.join("\n"), next, { options });
+  on(whole, (all) => on(residual, (rest) => on(part, (glued) => action(all, rest, glued))));
+}
+const joined = (boundary) => boundary.map((grid) => [grid, grid]);
 
-test("a superelement glued by the point tie is refused", () => {
+for (const [name, options] of FORMULATIONS)
+  for (const [glue, parameters] of [["an interface layer", [LAYER]], ["the point tie", [TIE]]])
+    test(`a superelement glued by ${glue} gives the displacements of the whole model in ${name}`, () => {
+      const boundary = [1, 2, 5, 6, 9, 10];
+      onSuperelement({ parameters, control: ["MultiPointConstrForceOutput;All",
+        "SinglePointConstrForceOutput;All"] }, options, boundary,
+        (whole, residual, part) => {
+          const full = solver.run(whole, "statics");
+          const run = solver.runSuperelements(residual, [{ id: 1, model: part, boundary: joined(boundary) }],
+            "statics");
+          const own = run.superelements.find((entry) => entry.id === 1);
+          assert.deepEqual(Array.from(displacementsOf(own).ids), Array.from(displacementsOf(full).ids));
+          assertSame(Array.from(displacementsOf(own).values), Array.from(displacementsOf(full).values), 1e-7, name);
+          assert.equal(said(run, "glued-pair").length, 1);
+          for (const kind of parameters[0] === TIE ? ["singlePointConstrForces", "multiPointConstrForces"]
+            : ["singlePointConstrForces"]) {
+            const [forces, expected] = [own, full].map((result) =>
+              Array.from(result.nodalTables.find((table) => table.kind === kind).values));
+            assert.ok(Math.max(...expected.map(Math.abs)) > 0.01, `${kind} that carry the load`);
+            assertSame(forces, expected, 1e-6, kind);
+          }
+        });
+    });
+
+// The ties hold the plates to one another and to nothing else: their forces balance. In MixedHybridFormulation some act
+// on the unknowns of the edges, which the table reports at the grid points.
+for (const [name, options] of FORMULATIONS)
+  test(`the forces of the point tie balance in the modes in ${name}`, () =>
+    withModel(plates({ parameters: [TIE], analysis: 103, control: ["MultiPointConstrForceOutput;All"] }), (model) => {
+      const tables = solver.run(model, "modes").nodalTables.filter((table) => table.kind === "multiPointConstrForces");
+      assert.equal(tables.length, 4);
+      for (const table of tables)
+        for (let c = 0; c < 3; ++c) {
+          const forces = Array.from(table.ids, (_, row) => table.values[6 * row + c]);
+          const sum = forces.reduce((total, force) => total + force, 0);
+          assert.ok(Math.abs(sum) < 1e-9 * Math.max(...Array.from(table.values, Math.abs)),
+            `mode ${table.step}, component ${c + 1}: ${sum}`);
+        }
+    }, { options }));
+
+// In ClassicFormulation the ties make every translation of body 2, and so its whole mass, a function of the grid points
+// of body 1. With these on the boundary the static reduction of the mass is exact.
+test("a superelement glued by the point tie gives the frequencies of the whole model", () => {
+  const boundary = Array.from({ length: 12 }, (_, k) => k + 1);
+  onSuperelement({ parameters: [TIE], analysis: 103 }, {}, boundary, (whole, residual, part) => {
+    const full = solver.run(whole, "modes");
+    const run = solver.runSuperelements(residual, [{ id: 1, model: part, boundary: joined(boundary) }], "modes");
+    const [own, expected] = [run.superelements.find((entry) => entry.eigenvalues.length > 0), full].map((result) =>
+      result.eigenvalues[0].rows.map((row) => row.eigenvalue));
+    assertSame(own, expected, 1e-8, "the eigenvalues");
+  });
+});
+
+test("a boundary point that the point tie of a superelement ties to the other body is refused", () => {
   withModel(plates({ parameters: [] }), (model) => assert.throws(() => solver.runSuperelements(model,
-    [{ id: 1, model, boundary: [[4, 4]] }], "statics"), /superelement-contact.*GlueMethod = InterfaceLayer/s));
+    [{ id: 1, model, boundary: [[4, 4], [104, 104]] }], "statics"),
+  /superelement-dependent-boundary.*boundary point 104 is tied.*GlueMethod = InterfaceLayer/s));
 });

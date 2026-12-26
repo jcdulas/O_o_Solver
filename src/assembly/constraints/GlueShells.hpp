@@ -53,6 +53,29 @@ struct ShellSkins
 // elements::ShellPlaceColumns; nothing for a shell whose section the element itself refuses (it reports why).
 [[nodiscard]] ShellSkins shellSkinsOf(const elements::SnapshotIndex& index, const DofMap& dofMap);
 
+// The skins that choose what a point is tied to, and those that give the arms of its tie: they are the same ones but
+// for an overlay of the model (a design point), whose points stay tied to the faces they meet in the model given
+// (input::ModelSnapshot::contactModel) and follow them with the shells as they are now.
+class ContactSkins
+{
+public:
+    ContactSkins(const elements::SnapshotIndex& index, const DofMap& dofMap);
+
+    [[nodiscard]] const ShellSkins& atContact() const noexcept { return m_atContact ? *m_atContact : m_current; }
+    [[nodiscard]] const ShellSkins& current() const noexcept { return m_current; }
+
+private:
+    ShellSkins m_current;
+    std::optional<ShellSkins> m_atContact; // nothing: the current ones
+};
+
+// What a point of a shell at `position` on its reference surface meets on the faces of `search`: the face its middle
+// surface meets in the model given, `offsetAtContact` away, and the point of that face under its middle surface as it
+// is now, `offset` away. `tolerances`: those of the model given.
+[[nodiscard]] GlueProjection projectShellPoint(const GlueSearch& search, base::Vec3 position,
+                                               base::Vec3 offsetAtContact, base::Vec3 offset,
+                                               const GlueTolerances& tolerances);
+
 // How far from a face a point may be and still be tied: the tolerances, and how far the surfaces of the shells on
 // either side are from their grid points.
 [[nodiscard]] double searchRadiusOf(std::span<const GlueFace> faces, const GlueTolerances& tolerances,

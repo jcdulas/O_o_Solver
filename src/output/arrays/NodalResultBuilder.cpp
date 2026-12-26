@@ -3,12 +3,38 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 
 #include <algorithm>
-#include <optional>
 #include <stdexcept>
 #include <utility>
 
 namespace oos::output
 {
+
+NodalResultBuilder::NodalResultBuilder(const assembly::DofMap& dofMap) : m_dofMap(&dofMap)
+{
+    if (dofMap.hasEntities())
+        m_carry.emplace(dofMap);
+}
+
+NodalResultTable NodalResultBuilder::buildForces(std::string kind, std::int32_t subcase,
+                                                 std::span<const double> forcesG, base::MemoryBudget& budget,
+                                                 bool isAll, std::span<const std::int32_t> members) const
+{
+    if (!m_carry || forcesG.size() != static_cast<std::size_t>(m_dofMap->gSetSize()))
+        return build(std::move(kind), subcase, forcesG, budget, isAll, members); // which refuses another size
+    base::BudgetedBuffer<double> carried(budget, forcesG.size(), "forces carried to the grid points");
+    std::copy(forcesG.begin(), forcesG.end(), carried.data());
+    m_carry->carry(carried.span());
+    return build(std::move(kind), subcase, carried.span(), budget, isAll, members);
+}
+
+NodalResultTable NodalResultBuilder::buildOutput(OutputKind kind, std::int32_t subcase, std::span<const double> valuesG,
+                                                 base::MemoryBudget& budget, const OutputRequestPlan& request) const
+{
+    std::string name(tableKindOf(kind));
+    if (kind == OutputKind::AppliedLoads || kind == OutputKind::MpcForces)
+        return buildForces(std::move(name), subcase, valuesG, budget, request.isAll, request.members);
+    return build(std::move(name), subcase, valuesG, budget, request.isAll, request.members);
+}
 
 NodalResultTable NodalResultBuilder::build(std::string kind, std::int32_t subcase, std::span<const double> valuesG,
                                            base::MemoryBudget& budget) const

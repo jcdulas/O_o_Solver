@@ -2,6 +2,7 @@
 
 #include "oos/assembly/assemble/NonStructuralMassShares.hpp"
 #include "oos/assembly/constraints/FastenerConstraints.hpp"
+#include "oos/assembly/constraints/GlueConstraints.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/constraints/RigidElimination.hpp"
 #include "oos/assembly/loads/LoadVectorBuilder.hpp"
@@ -66,11 +67,14 @@ inline constexpr double FIXED_INTERFACE_TIE_TOLERANCE = 1.0e-8;
 //   making the component of largest magnitude positive, the first in the part's DOF order on a tie: the format fixes
 //   no sign, so this rule makes the generalised coordinates reproducible; MAX: that component +1).
 //
-// What it refuses (errors of the sink): constraints or MPC sets that differ between the part's subcases, glued contact
-// made by the point tie in a part (an interface layer is elements of the part), a boundary point that is no point of
-// the part or whose DOF a relation of the part makes dependent, a q set point that is not a scalar point of the part or
-// that an element uses, a q set larger than the modes its method gives (the rest would need residual vectors, which
-// this version does not compute) or without a METHOD, a method whose range starts above 0.
+// A glued contact of the part is reduced with it: the ties of its point tie are eliminated with its other relations, an
+// interface layer is elements of the part.
+//
+// What it refuses (errors of the sink): constraints, MPC sets or contacts that differ between the part's subcases, a
+// boundary point that is no point of the part or whose DOF a relation of the part makes dependent (one the point tie
+// ties to the other body too), a q set point that is not a scalar point of the part or that an element uses, a q set
+// larger than the modes its method gives (the rest would need residual vectors, which this version does not compute) or
+// without a METHOD, a method whose range starts above 0.
 //
 // The recovery (recoverStatic, recoverModes) gives the part's g-set displacements from its boundary values (and its
 // generalised coordinates): the interior by the unit's recovery u_o = K_oo⁻¹·(f_o − K_ob·u_b) (statics), or
@@ -150,8 +154,6 @@ public:
 private:
     void selectSubcases(const Inputs& inputs, base::DiagnosticSink& sink);
     void buildConstraints(const Inputs& inputs, base::MemoryBudget& budget, base::DiagnosticSink& sink);
-    void checkContact(std::optional<base::EntityId> contact, base::MemoryBudget& budget,
-                      base::DiagnosticSink& sink) const;
     void describe(const SuperelementPart& part, base::DiagnosticSink& sink);
     void checkBoundaryRoles(base::DiagnosticSink& sink);
     void buildLoads(const Inputs& inputs, base::MemoryBudget& budget, base::DiagnosticSink& sink);
@@ -168,6 +170,7 @@ private:
     std::vector<StaticSubcase> m_subcases;
     std::unique_ptr<assembly::MpcEquations> m_mpc;
     std::unique_ptr<assembly::FastenerConstraints> m_fasteners;
+    std::unique_ptr<assembly::GlueConstraints> m_glue;
     std::unique_ptr<assembly::RigidElimination> m_relations;
     std::unique_ptr<reduction::UnitElementIndex> m_elementIndex;
     std::unique_ptr<assembly::NonStructuralMassShares> m_shares;

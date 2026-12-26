@@ -130,17 +130,18 @@ void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan,
         table.step = step;
         table.eigenvalue = eigenvalue;
     };
-    const auto addNodal = [&](output::OutputKind kind, const char* tableKind, std::span<const double> values)
+    const auto addNodal = [&](output::OutputKind kind, std::span<const double> values)
     {
         const output::OutputRequestPlan& request = plan.of(kind);
         if (!request.isRequested)
             return;
-        output::NodalResultTable table =
-            m_nodalBuilder.build(tableKind, subcase, values, budget, request.isAll, request.members);
+        output::NodalResultTable table = m_nodalBuilder.buildOutput(kind, subcase, values, budget, request);
+        if (kind == output::OutputKind::Displacement)
+            table.kind = "eigenvectors";
         stamp(table);
         arrays.nodalTables.push_back(std::move(table));
     };
-    addNodal(output::OutputKind::Displacement, "eigenvectors", modeG);
+    addNodal(output::OutputKind::Displacement, modeG);
 
     const bool hasMset = m_system != nullptr && m_system->gm().rowCount() > 0;
     const bool wantsSpc = m_system != nullptr && plan.of(output::OutputKind::SpcForces).isRequested;
@@ -177,9 +178,9 @@ void ModeRecovery::recover(std::int32_t subcase, const output::OutputPlan& plan,
                                                 assembly::RigidElimination::Rows::OfCards);
         }
         if (wantsSpc)
-            addNodal(output::OutputKind::SpcForces, "singlePointConstrForces", spcForces.span());
+            addNodal(output::OutputKind::SpcForces, spcForces.span());
         if (wantsMpc)
-            addNodal(output::OutputKind::MpcForces, "multiPointConstrForces", mpcForces.span());
+            addNodal(output::OutputKind::MpcForces, mpcForces.span());
         if (wantsGridPointForces)
         {
             output::GridPointForceTable table =

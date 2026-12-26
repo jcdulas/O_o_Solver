@@ -26,7 +26,9 @@ Where to start reading: `arrays/OutputPlan` (what a subcase asks for), then `arr
 - `NodalResultTable`: one nodal table (`displacements`, `singlePointConstrForces`, `multiPointConstrForces`,
   `appliedLoads`, and in a trim `trimLoads`, OutputPlan::trimLoads): ids, point types (1 grid, 2 scalar point), values (rows × t1 t2 t3 r1 r2 r3) in the displacement
   system of each grid point (stored frame "nodeOutputSystem"). `NodalResultBuilder` makes one from a g-set vector: every
-  grid point, then every scalar point, in the order of the node table, or the points of a SET.
+  grid point, then every scalar point, in the order of the node table, or the points of a SET. The applied loads and
+  the multipoint constraint forces on the unknowns of an element formulation are carried to the grid points of their
+  entities (`buildForces`), in statics, modes, trim and runs with superelements.
 - `ElementResultTable`: one element table (`stress`, `strain`, `forces`, `strainEnergy` of one element type such as
   `ShellQuad4` or `Bar2LoadStations`): element IDs, grid point of each place (0 for the centre), layer, positions
   along bars and beams, values (rows × the columns the element family names), in the element frames.

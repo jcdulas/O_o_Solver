@@ -202,4 +202,18 @@ GlueProjection GlueSearch::project(base::Vec3 point, const GlueTolerances& toler
     return best;
 }
 
+GlueProjection GlueSearch::movedTo(const GlueProjection& tied, base::Vec3 point) const
+{
+    const GlueFace& face = m_faces[static_cast<std::size_t>(tied.face)];
+    const std::optional<FaceCoordinates> foot = face.footOf(point);
+    if (!foot)
+        return tied;
+    GlueProjection result = tied;
+    result.coordinates = clampToFace(static_cast<std::size_t>(face.pointCount), *foot);
+    result.shape = face.shapeAt(result.coordinates);
+    result.normalDistance = base::norm(point - face.pointAt(*foot));
+    result.inPlaneDistance = base::norm(face.pointAt(*foot) - face.pointAt(result.coordinates));
+    return result;
+}
+
 } // namespace oos::assembly
