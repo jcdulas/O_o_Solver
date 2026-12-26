@@ -127,6 +127,10 @@ public:
     [[nodiscard]] const std::vector<base::EntityId>& replacedElements() const noexcept { return m_replaced; }
     // The interior DOFs of every zone (g set), sorted.
     [[nodiscard]] std::span<const base::DofIndex> heldDofs() const noexcept { return m_heldDofs; }
+    // The grid components of the contours that the element formulation determines from the unknowns of replaced
+    // elements alone (the rotations of a grid point whose shells are all replaced), sorted: the plugin's K* gives them,
+    // or they are held (heldDofs()) where it has none.
+    [[nodiscard]] std::span<const base::DofIndex> undeterminedDofs() const noexcept { return m_undeterminedDofs; }
     // One group of nodes per unit: its contour nodes.
     [[nodiscard]] linalg::NodeGroupList couplings() const noexcept { return {m_groupOffsets, m_groupNodes}; }
 
@@ -203,6 +207,12 @@ private:
     // or a face across the contour of a zone) refused: the plugin's matrices act on grid points only.
     void holdReplacedEntities(const elements::FormulationModel& formulation, const Inputs& inputs,
                               base::DiagnosticSink& sink);
+    // Finds undeterminedDofs(), once the entities are held; refused, a component that replaced and kept elements
+    // determine together (shells that share a grid point alone).
+    void findUndetermined(const elements::FormulationModel& formulation, const Inputs& inputs,
+                          base::DiagnosticSink& sink);
+    // The mixed formulation: refused, an interface layer between a replaced element and a kept one.
+    void refuseLayerAcross(const input::ModelSnapshot& snapshot, base::DiagnosticSink& sink) const;
 
     const assembly::DofMap* m_dofMap = nullptr;
     std::vector<StaticSubcase> m_subcases;
@@ -212,6 +222,7 @@ private:
     // The entity DOFs of the element formulation that only replaced elements act on (held, in m_heldDofs too),
     // sorted; bounded by the zones.
     std::vector<base::DofIndex> m_heldEntityDofs;
+    std::vector<base::DofIndex> m_undeterminedDofs;
     std::vector<std::int32_t> m_interiorNodes;   // sorted; bounded by the zones
     std::vector<std::int64_t> m_groupOffsets{0}; // couplings()
     std::vector<std::int32_t> m_groupNodes;      // couplings()

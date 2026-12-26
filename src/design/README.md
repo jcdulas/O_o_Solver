@@ -172,6 +172,11 @@ holds the middle surface (`assembly::GlueConstraints`). Their derivative goes th
 sides of the perturbation (`glueSidesOf`, `SensitivityComputation::addGlueTerms`). Refused with the responses of a trim,
 the fields of a mode, the zone forces and the external units.
 
+The interface layer of a glued contact is a batch of elements like the others, differenced as they are. Each reads the
+sections of the two elements it joins: `sensitivity/GlueLayerNeighbours` gives the layer of the elements a field or a
+shape reaches (`AffectedElements`, `ShapeElements`, `SensitivityMap`). The overlaid snapshots share the layer of the
+model (`input::ModelSnapshot::sharedGlueLayer`): its faces are found once.
+
 `DesignProblem`: a `DesignModel` bound to a shared snapshot (`FieldTargets`), giving design points, their overlaid
 snapshots and the static analysis on them. The caller gathers the deck's design model and its own declarations
 (variables, relations, links) into `DesignModelParts` and builds this object again after each declaration, so that a
@@ -540,11 +545,12 @@ system.
 - **`model/FieldTargets`** — the grid points of each basis bound to the node table (`ShapeTarget`, `movedRows`,
   `basePositions`), the units each moves (componentNodes; every unit without it), and the refusals
   (`unsupported-design-target`) of the moves the overlay cannot make right: a grid point of an element a fastener
-  pierces or the GA, GB, GS of a Fastener or Weld (fastenerPiercings), of a glued contact (contactNodePairs), or
-  whose CD is cylindrical or spherical (displacementRotations): tables O_o_Model derives from the positions at read time.
-  `overlayOf` writes the field cells and the moved positions g = g0 + Σ_v s_v·T_v(g) into `xyzGlobal` of "nodes";
-  `DesignPoint` and `FieldPerturbation` both build their overlays with it, so a sizing perturbation at a shaped point
-  keeps the shape. `computeDesignStamps` hashes the moved positions into the stamps of their units.
+  pierces or the GA, GB, GS of a Fastener or Weld (fastenerPiercings), of a glued contact (contactNodePairs, the faces
+  of its interface layer), or whose CD is cylindrical or spherical (displacementRotations): tables O_o_Model derives
+  from the positions at read time. `overlayOf` writes the field cells and the moved positions g = g0 + Σ_v s_v·T_v(g)
+  into `xyzGlobal` of "nodes"; `DesignPoint` and `FieldPerturbation` both build their overlays with it, so a sizing
+  perturbation at a shaped point keeps the shape. `computeDesignStamps` hashes the moved positions into the stamps of
+  their units.
 - **`sensitivity/ShapeElements`** — the elements a basis reaches (the grid points of the DOFs of their stiffness, or
   mass, matrices, and the orientation point G0/GO of the line elements and connectors) and the step of its shape value,
   h = SHAPE_STEP_RELATIVE·L/|T|max (L the smallest element reached); `deformedRigidElements` lists the rigid elements
@@ -612,10 +618,11 @@ What an optimiser or a partner solver uses besides the gradients. None changes t
   (c/W, W = Σ_g |F_g| of the applied forces, OLOAD): their adjoint is the displacement, c's λ = u, so their gradient
   is uᵀ·(2·∂P/∂v − ∂K/∂v·u) (`foldSelfAdjoint`, after the explicit load parts PseudoLoads keeps with
   `keepsLoadParts`), with no solve; `GradientOptions::usesSelfAdjoint = false` solves for it (a check).
-- **`SensitivityMap`** (with `ColumnPerturbation`) — dr/dv_e for every element e "as if each element had its own
-  value": the whole column of the field moved per row (each element reads its own value), each element's stiffness and
-  thermal loads differenced alone, one adjoint per item (none for a self-adjoint item), summed by element, property or
-  unit.
+- **`SensitivityMap`** (with `ColumnPerturbation`) — dr/dv_e for every element e "as if each element had its own value":
+  the whole column of the field moved per row (each element reads its own value), each element's stiffness and thermal
+  loads differenced alone, one adjoint per item (none for a self-adjoint item), summed by element, property or unit. An
+  element of an interface layer counts with each of the two elements it joins, for the part of its stiffness that
+  follows that one's value.
 - **Weight and volume** — `MassProperties` on the perturbed snapshots, linear in the fields (exact): checked against
   O_o_Model's `designMassTable` (`massSensitivity`, `isExact`).
 - **`ApproximationHints`** — the shares of the powers 0 to 3 of each field in the stiffness energy and the mass (the

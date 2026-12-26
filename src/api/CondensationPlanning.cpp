@@ -10,7 +10,6 @@
 #include "oos/reduction/units/UnitSet.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
 #include "oos/solutions/common/FullPathMemory.hpp"
-#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/common/PathChoice.hpp"
 #include "oos/solutions/common/PathCosts.hpp"
 #include "oos/solutions/sol101/StaticSubcases.hpp"
@@ -166,12 +165,6 @@ PlannedCondensation condensationPlanOf(const input::ModelSnapshot& snapshot, sol
 {
     const CondensationSettings& settings = analysisSettings.condensation;
     PlannedCondensation planned;
-    // The interface layer of a glued contact runs on the full path: the path left to the solver is that one, and a
-    // condensation asked for is refused.
-    if (settings.units == CondensedUnits::Automatic && solutions::hasGlueLayer(snapshot))
-        return planned;
-    if (settings.units != CondensedUnits::None)
-        solutions::refuseGlueLayerOn(snapshot, "the condensed path");
     reduction::PlanRequest request;
     switch (settings.units)
     {

@@ -301,13 +301,15 @@ std::string parameterValue(const input::ParamTable* params, std::string_view nam
 }
 
 // The design stamp of a unit of the plan: those of the units O_o_Model gives that it is made of (its member units),
-// mixed in their order; empty when no design variable drives any of them.
+// mixed in their order, then those of the units its interface layer reads the sections of (UnitPlan::readUnits); empty
+// when no design variable drives any of them.
 std::uint64_t designStampOf(const reduction::UnitPlan& plan, std::span<const UnitDesignStamp> stamps)
 {
     reduction::CacheHasher hasher;
     bool isDriven = false;
-    for (const std::int64_t member :
-         plan.memberUnits.empty() ? std::vector<std::int64_t>{plan.unitId} : plan.memberUnits)
+    std::vector<std::int64_t> members = plan.memberUnits.empty() ? std::vector{plan.unitId} : plan.memberUnits;
+    members.insert(members.end(), plan.readUnits.begin(), plan.readUnits.end());
+    for (const std::int64_t member : members)
         for (const UnitDesignStamp& stamp : stamps)
             if (stamp.unitId == member && stamp.stamp != 0)
             {
@@ -1175,13 +1177,13 @@ void CondensedStatics::listKnownOutputs(base::MemoryBudget& budget)
     std::size_t forceCount = 0;
     const auto visitPoints = [&](const auto& visit)
     {
-        for (std::int32_t node = 0; node < dofMap.nodeCount(); ++node)
+        // (the nodes of the entities of an element formulation are no points of the tables)
+        for (std::int32_t node = 0; node < dofMap.firstEntityNode(); ++node)
         {
             const std::optional<std::size_t> owner = planned.unitOfInteriorNode(node);
             if (owner && units.isRecoveredPlanUnit[*owner] == 0)
                 continue;
-            const base::EntityId nodeId =
-                node < dofMap.gridCount() ? dofMap.gridId(node) : dofMap.scalarId(node - dofMap.gridCount());
+            const base::EntityId nodeId = dofMap.nodeIdOf(node);
             visit(nodeId,
                   !std::binary_search(units.pointsNeedingRecovery.begin(), units.pointsNeedingRecovery.end(), nodeId));
         }
@@ -2833,6 +2835,7 @@ std::unique_ptr<assembly::FormulationConstraints> formulationConstraintsOf(
     usedElsewhere.markIndependentTerms(userRelations);
     if (externalUnits != nullptr)
     {
+        usedElsewhere.undetermined = externalUnits->undeterminedDofs();
         const linalg::NodeGroupList couplings = externalUnits->couplings();
         for (std::size_t g = 0; g < couplings.groupCount(); ++g)
             for (const std::int32_t node : couplings.group(g))

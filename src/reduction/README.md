@@ -143,6 +143,9 @@ Glued contact: each glued grid point is a relation of the plan graph, `glueRelat
 an element or set ID). `CondensationPlan` takes, with the connection system's relations, the glue relations whose
 points lie on several units (its last argument, from `solutions::GlueUnitCheck`): eliminated at the interface, their
 points on the boundaries (`BoundaryPromotion::interfaceRelationPoints`); the others are eliminated inside their unit.
+Glued by an interface layer the bodies have no such relation: the elements of the layer are placed in the units by
+`solutions::GlueLayerPlacement` and given to `ClusterAbsorption` (`PlacedElement`), with their points of the other unit,
+which become boundary points; the key of the unit mixes their matrices in (`CacheKey`).
 
 The change of basis is applied by the static condensation to the assembled rows of the legs of each absorbed
 spider (stiffness, load patterns) before the partial factorisation, and the legs are recovered from `(u_ref, q)`

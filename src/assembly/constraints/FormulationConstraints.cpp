@@ -434,6 +434,8 @@ FormulationConstraints::FormulationConstraints(const elements::FormulationModel&
     for (const elements::HeldGridComponent& component : determined)
     {
         const base::DofIndex dof = dofMap.gridDof(component.gridRow, component.component);
+        if (std::binary_search(usedElsewhere.undetermined.begin(), usedElsewhere.undetermined.end(), dof))
+            continue;
         const bool isHeldBySet = isHeld(spc, dof);
         if (isHeldBySet || userRelations.isDependent(dof))
         {

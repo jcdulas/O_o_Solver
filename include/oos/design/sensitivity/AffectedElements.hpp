@@ -25,8 +25,9 @@ struct ElementRef
 // ElementCatalog finds them), and for a shell property (ShellProp, CompProp, CompPropGlobal) the Weld whose sides read
 // its thickness (elements::weldSideProperty: the thickness may set the weld's beam length); a material field the
 // elements whose property or own card names the material in a column "matId", "matId1", "membraneMatId" ... (the plies
-// of laminatePliesTable included); an element field that element. The pseudo-loads and the explicit parts of the
-// responses are formed on these elements only; every other element has a zero derivative.
+// of laminatePliesTable included); an element field that element. With each of them come the elements of the interface
+// layer of a glued contact on its faces, which read its section (elements/glue/GlueLayerElement). The pseudo-loads and
+// the explicit parts of the responses are formed on these elements only; every other element has a zero derivative.
 //
 // An element set of any snapshot of the model may be used: an overlay changes values, never the rows or the batches.
 //

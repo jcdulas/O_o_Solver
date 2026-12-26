@@ -2,7 +2,6 @@
 
 #include "oos/assembly/assemble/ParamLookup.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
-#include "oos/base/errors/SolverError.hpp"
 #include "oos/input/tables/ModelFormulation.hpp"
 
 #include <cstdint>
@@ -46,23 +45,6 @@ std::optional<std::string> glueMethodProblem(const input::ModelSnapshot& snapsho
              "take that table with the others (an O_o_Model that gives it), or give the model parameter ",
              input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_POINT_TIE});
     return std::nullopt;
-}
-
-bool hasGlueLayer(const input::ModelSnapshot& snapshot) noexcept
-{
-    return snapshot.glueLayer() != nullptr && !snapshot.glueLayer()->contacts().empty();
-}
-
-void refuseGlueLayerOn(const input::ModelSnapshot& snapshot, std::string_view path)
-{
-    if (!hasGlueLayer(snapshot))
-        return;
-    throw base::SolverError(
-        base::concatenate({"expected a model glued by an interface layer (", input::GLUE_METHOD_PARAMETER, " = ",
-                           input::GLUE_METHOD_INTERFACE_LAYER, ", the default in ", input::MIXED_HYBRID_FORMULATION,
-                           ") to run on the full path of statics, normal modes or buckling, found it asked for ", path,
-                           ", which does not carry that layer; run it on the full path, or give the model parameter ",
-                           input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_POINT_TIE}));
 }
 
 } // namespace oos::solutions

@@ -9,9 +9,9 @@
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/core/SnapshotIndex.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
+#include "oos/input/tables/GlueLayerTable.hpp"
 #include "oos/output/sections/ZoneContour.hpp"
 #include "oos/reduction/external/ExternalLoadSource.hpp"
-#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/sol101/StaticLoadCases.hpp"
 
 #include <algorithm>
@@ -101,7 +101,6 @@ ExternalUnitPath::ExternalUnitPath(const Inputs& inputs, base::MemoryBudget& bud
 {
     if (inputs.snapshot == nullptr || inputs.elements == nullptr || inputs.dofMap == nullptr)
         throw std::invalid_argument("ExternalUnitPath: expected the snapshot, the element set and the DOF map");
-    refuseGlueLayerOn(*inputs.snapshot, "an analysis with external units");
     for (const ExternalUnitRequest& request : inputs.requests)
         if (!request.unit)
             throw std::invalid_argument(
@@ -302,7 +301,11 @@ void ExternalUnitPath::resolve(const Inputs& inputs, base::MemoryBudget& budget,
     std::sort(m_replaced.begin(), m_replaced.end());
     m_replaced.erase(std::unique(m_replaced.begin(), m_replaced.end()), m_replaced.end());
     if (const elements::FormulationModel* formulation = dofMap.formulation())
+    {
         holdReplacedEntities(*formulation, inputs, sink);
+        findUndetermined(*formulation, inputs, sink);
+        refuseLayerAcross(snapshot, sink);
+    }
     std::sort(m_heldDofs.begin(), m_heldDofs.end());
     m_heldDofs.erase(std::unique(m_heldDofs.begin(), m_heldDofs.end()), m_heldDofs.end());
     std::sort(m_interiorNodes.begin(), m_interiorNodes.end());
@@ -371,6 +374,101 @@ void ExternalUnitPath::holdReplacedEntities(const elements::FormulationModel& fo
          "): the plugin's matrices act on grid points, not on the edges and faces of these elements; put the whole "
          "surface or volume on one side of the contour, or join the zone to the rest through connectors"});
     sink.report(std::move(diagnostic));
+}
+
+void ExternalUnitPath::findUndetermined(const elements::FormulationModel& formulation, const Inputs& inputs,
+                                        base::DiagnosticSink& sink)
+{
+    const assembly::DofMap& dofMap = *inputs.dofMap;
+    std::set<std::int32_t> contourRows;
+    std::set<base::DofIndex> givenByUnits;
+    for (const Unit& unit : m_units)
+        if (unit.placement)
+            for (const base::DofIndex dof : unit.placement->zone().contourDofs)
+            {
+                contourRows.insert(dofMap.labelOf(dof).row);
+                givenByUnits.insert(dof);
+            }
+    std::vector<elements::HeldGridComponent> determined;
+    formulation.determinedGridComponents(dofMap.layoutKind(), determined);
+    std::set<std::int32_t> sharedGrids;
+    std::vector<elements::FormulationRelationTerm> terms; // bounded by the unknowns of the elements at a grid point
+    for (const elements::HeldGridComponent& component : determined)
+    {
+        if (contourRows.count(component.gridRow) == 0)
+            continue;
+        terms.clear();
+        formulation.determinedRow(dofMap.layoutKind(), component.gridRow, component.component, terms);
+        std::size_t entityTerms = 0;
+        std::size_t heldTerms = 0;
+        for (const elements::FormulationRelationTerm& term : terms)
+        {
+            const base::DofIndex dof = dofMap.dofOf(term.dof);
+            if (dof < dofMap.firstEntityDof())
+                continue;
+            ++entityTerms;
+            heldTerms += std::binary_search(m_heldEntityDofs.begin(), m_heldEntityDofs.end(), dof) ? 1 : 0;
+        }
+        if (heldTerms == 0)
+            continue;
+        if (heldTerms < entityTerms)
+        {
+            sharedGrids.insert(dofMap.gridId(component.gridRow));
+            continue;
+        }
+        const base::DofIndex dof = dofMap.gridDof(component.gridRow, component.component);
+        m_undeterminedDofs.push_back(dof);
+        if (givenByUnits.count(dof) == 0)
+            m_heldDofs.push_back(dof);
+    }
+    std::sort(m_undeterminedDofs.begin(), m_undeterminedDofs.end());
+    if (sharedGrids.empty())
+        return;
+    base::Diagnostic diagnostic;
+    diagnostic.severity = base::Severity::Error;
+    diagnostic.code = "external-unit-formulation-contour";
+    diagnostic.id = *sharedGrids.begin();
+    diagnostic.message = base::concatenate(
+        {"expected the shells of ", elements::MIXED_HYBRID_FORMULATION,
+         " at a contour grid point of an external unit "
+         "to be all in its zone or all outside, found grid points with shells of both (",
+         idList(std::vector<std::int32_t>(sharedGrids.begin(), sharedGrids.end())),
+         "): the rotation there is the mean rotation of these shells, which neither side has; put the shells of these "
+         "grid points on one side of the contour, or join the zone to the rest through connectors"});
+    sink.report(std::move(diagnostic));
+}
+
+// In the mixed formulation the interface layer acts on the unknowns of the edges and faces, which a plugin's matrices
+// do not have: a layer element that joins a replaced element to a kept one would act on held unknowns.
+void ExternalUnitPath::refuseLayerAcross(const input::ModelSnapshot& snapshot, base::DiagnosticSink& sink) const
+{
+    const input::GlueLayerTable* layer = snapshot.glueLayer();
+    if (layer == nullptr)
+        return;
+    for (const input::GlueLayerContact& contact : layer->contacts())
+    {
+        const std::int32_t first = layer->faces()[static_cast<std::size_t>(contact.firstFace)].elementId;
+        const std::int32_t second = layer->faces()[static_cast<std::size_t>(contact.secondFace)].elementId;
+        const bool isFirstReplaced = std::binary_search(m_replaced.begin(), m_replaced.end(), first);
+        if (isFirstReplaced == std::binary_search(m_replaced.begin(), m_replaced.end(), second))
+            continue;
+        base::Diagnostic diagnostic;
+        diagnostic.severity = base::Severity::Error;
+        diagnostic.code = "external-unit-glue-contour";
+        diagnostic.id = isFirstReplaced ? first : second;
+        diagnostic.message = base::concatenate(
+            {"expected the bodies of a glued contact (ContactSelection) to be both in the zone of an external unit or "
+             "both outside, found element ",
+             std::to_string(isFirstReplaced ? first : second),
+             " of a zone glued to "
+             "element ",
+             std::to_string(isFirstReplaced ? second : first), " outside it: in ", elements::MIXED_HYBRID_FORMULATION,
+             " the interface layer acts on the edges and faces of the elements, "
+             "which the plugin's matrices do not have; put both bodies in the zone, or give the model parameter ",
+             input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_POINT_TIE});
+        sink.report(std::move(diagnostic));
+        return; // one pair of elements tells the problem
+    }
 }
 
 void ExternalUnitPath::addStiffness(linalg::BlockSparseMatrix& kgg) const
@@ -635,13 +733,10 @@ output::OutputPlan ExternalUnitPath::restrictPlan(const output::OutputPlan& plan
 {
     output::OutputPlan restricted = plan;
     std::vector<std::int32_t> knownPoints; // bounded by the model's points
-    for (std::int32_t node = 0; node < m_dofMap->nodeCount(); ++node)
-    {
-        if (std::binary_search(m_interiorNodes.begin(), m_interiorNodes.end(), node))
-            continue;
-        knownPoints.push_back(node < m_dofMap->gridCount() ? m_dofMap->gridId(node)
-                                                           : m_dofMap->scalarId(node - m_dofMap->gridCount()));
-    }
+    // (the nodes after the scalar points are the entities of the element formulation, which no request names)
+    for (std::int32_t node = 0; node < m_dofMap->firstEntityNode(); ++node)
+        if (!std::binary_search(m_interiorNodes.begin(), m_interiorNodes.end(), node))
+            knownPoints.push_back(m_dofMap->nodeIdOf(node));
     std::sort(knownPoints.begin(), knownPoints.end());
     std::vector<std::int32_t> knownElements; // bounded by the model's elements
     for (const assembly::AssemblyBatch& batch : elements.batches())

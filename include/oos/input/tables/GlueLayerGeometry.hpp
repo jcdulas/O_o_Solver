@@ -24,6 +24,11 @@
 // A shell that ends on the other body, by an edge no other shell of its body has, meets it by the section of that edge,
 // its length by its thickness: a web standing on a skin, two sheets end to end. The rule has 4 points along the common
 // length and 2 through the thickness (Gauss), so that the layer passes a moment about the edge.
+//
+// A design changes the thickness and the offset of the shells, and the bodies stay glued where they are in the model:
+// the distances that say whether a point is of the layer are measured between the shells as the layer was found
+// (GlueLayerFace::halfThicknessFound, offsetFound), the points placed on the shells as they are. A point is then never
+// lost by a design, and the layer depends smoothly on it.
 
 namespace oos::input
 {
@@ -37,7 +42,12 @@ struct GlueLayerFace : GlueFace
     bool isShell = false;
     // Of a shell: bit k is set when no other shell of the body has its edge from corner k to corner k + 1.
     std::uint8_t freeEdges = 0;
+    // Of a shell: its half thickness and its offset in the model the layer was found in.
+    double halfThicknessFound = 0.0;
+    double offsetFound = 0.0;
 
+    // The face with the shell where it was when the layer was found.
+    [[nodiscard]] GlueLayerFace asFound() const noexcept;
     [[nodiscard]] bool isFreeEdge(std::size_t edge) const noexcept { return ((freeEdges >> edge) & 1U) != 0; }
     [[nodiscard]] FaceCoordinates centre() const noexcept;
     // The local coordinates of the point at the fraction u of an edge, from its first corner.

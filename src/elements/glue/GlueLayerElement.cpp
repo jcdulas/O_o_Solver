@@ -1,14 +1,18 @@
 #include "oos/elements/glue/GlueLayerElement.hpp"
 
-#include "GlueLayerModuli.hpp"
+#include "GlueLayerFaces.hpp"
 #include "GlueLayerMotion.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementProblem.hpp"
 #include "oos/input/tables/GlueLayerTable.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <memory>
+#include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace oos::elements
@@ -17,14 +21,6 @@ namespace oos::elements
 namespace
 {
 
-constexpr std::size_t AXES = 3;
-
-const input::GlueLayerTable& layerOf(const ElementBatchView& view)
-{
-    // The batch is made with the layer (input::SnapshotBuilder).
-    return *view.snapshot().glueLayer();
-}
-
 struct LayerStiffness
 {
     double normal = 0.0;
@@ -32,13 +28,10 @@ struct LayerStiffness
 };
 
 // The stiffnesses per unit area of the layer at a contact (GlueLayerElement.hpp, "Stiffness").
-LayerStiffness stiffnessOf(const input::GlueLayerTable& layer, const input::GlueLayerContact& contact,
-                           const std::vector<GlueLayerModuli>& moduli)
+LayerStiffness stiffnessOf(const input::GlueLayerPair& pair, const input::GlueLayerContact& contact,
+                           const std::array<const GlueLayerFaceState*, 2>& states)
 {
-    const std::array<std::size_t, 2> index{static_cast<std::size_t>(contact.firstFace),
-                                           static_cast<std::size_t>(contact.secondFace)};
-    const input::GlueLayerPair& pair = layer.pairs()[static_cast<std::size_t>(contact.pair)];
-    const std::array<const input::GlueLayerFace*, 2> faces{&layer.faces()[index[0]], &layer.faces()[index[1]]};
+    const std::array<const input::GlueLayerFace*, 2> faces{&states[0]->face, &states[1]->face};
     const std::array<std::size_t, 2> sides{contact.firstSide, 1U - contact.firstSide};
     // The length of material each side stands for.
     std::array<double, 2> lengths{};
@@ -53,13 +46,13 @@ LayerStiffness stiffnessOf(const input::GlueLayerTable& layer, const input::Glue
     double shearCompliance = 0.0;
     for (std::size_t s = 0; s < 2; ++s)
     {
-        normalCompliance += lengths[s] / moduli[index[s]].young;
-        shearCompliance += lengths[s] / moduli[index[s]].shear;
+        normalCompliance += lengths[s] / states[s]->moduli.young;
+        shearCompliance += lengths[s] / states[s]->moduli.shear;
     }
     LayerStiffness stiffness{1.0 / normalCompliance, 1.0 / shearCompliance};
     if (contact.kind == input::GlueContact::FaceOnFace && faces[0]->isShell && faces[1]->isShell)
     {
-        const double young = 2.0 / (1.0 / moduli[index[0]].young + 1.0 / moduli[index[1]].young);
+        const double young = 2.0 / (1.0 / states[0]->moduli.young + 1.0 / states[1]->moduli.young);
         const double h = 2.0 * (faces[0]->halfThickness + faces[1]->halfThickness);
         const double side = std::max(pair.cellSizes[0], pair.cellSizes[1]);
         const double membrane = young * h / (side * side);
@@ -75,6 +68,108 @@ bool isBefore(const ElementDof& a, const ElementDof& b)
            std::make_tuple(static_cast<int>(b.kind), b.row, b.component);
 }
 
+// The faces of a layer of two sides, each read in its own snapshot, and the arrays of an element used again.
+//
+// Thread-safety: used by one facet call, on one thread.
+class LayerMatrices
+{
+public:
+    // Precondition: the two views are of the batch GlueLayer of two snapshots of one model (the same one twice, but
+    // for the derivative with respect to one side alone).
+    LayerMatrices(const ElementBatchView& first, const ElementBatchView& second)
+        : m_views{&first, &second},
+          m_first(first.index()),
+          m_second(&second == &first ? nullptr : std::make_unique<GlueLayerFaces>(second.index()))
+    {
+    }
+
+    void append(std::int64_t row, ElementMatrixBlock& block)
+    {
+        const input::GlueLayerTable& layer = m_first.layer();
+        const input::GlueLayerContact& contact = layer.contacts()[static_cast<std::size_t>(row)];
+        GlueLayerFaces& secondFaces = m_second ? *m_second : m_first;
+        const std::array<const GlueLayerFaceState*, 2> states{&m_first.at(contact.firstFace),
+                                                              &secondFaces.at(contact.secondFace)};
+        for (const GlueLayerFaceState* state : states)
+            if (!state->moduli.problem.empty())
+                throwUncheckedElement(
+                    elementProblem(*m_views[0], row, "glue-layer-without-material", "", state->moduli.problem));
+        const LayerStiffness stiffness =
+            stiffnessOf(layer.pairs()[static_cast<std::size_t>(contact.pair)], contact, states);
+        m_points.clear();
+        layer.appendPoints(contact, states[0]->face, states[1]->face, m_points);
+        findGaps(row, states);
+        appendMatrix(row, stiffness, block);
+    }
+
+private:
+    // The gap u_2 − u_1 at each point by the DOFs it depends on, and these DOFs.
+    void findGaps(std::int64_t row, const std::array<const GlueLayerFaceState*, 2>& states)
+    {
+        m_gaps.assign(m_points.size(), {});
+        m_dofs.clear();
+        for (std::size_t p = 0; p < m_points.size(); ++p)
+        {
+            const input::GlueLayerPoint& point = m_points[p];
+            std::vector<GlueMotionTerm>& terms = m_gaps[p];
+            bool hasBoth = appendSurfaceMotion(*m_views[0], states[0]->face, point.at[0], point.position, terms);
+            for (GlueMotionTerm& term : terms)
+                term.motion = (-1.0) * term.motion;
+            hasBoth = hasBoth && appendSurfaceMotion(*m_views[1], states[1]->face, point.at[1], point.position, terms);
+            if (!hasBoth)
+                throwUncheckedElement(
+                    elementProblem(*m_views[0], row, problem_code::DEGENERATE_GEOMETRY, "",
+                                   base::concatenate({"the interface layer reads the motion of the faces of elements ",
+                                                      std::to_string(states[0]->face.elementId), " and ",
+                                                      std::to_string(states[1]->face.elementId),
+                                                      ", which the formulation of the model does not have"})));
+            for (const GlueMotionTerm& term : terms)
+                m_dofs.push_back(term.dof);
+        }
+        std::sort(m_dofs.begin(), m_dofs.end(), isBefore);
+        m_dofs.erase(std::unique(m_dofs.begin(), m_dofs.end()), m_dofs.end());
+    }
+
+    // K = Σ_points weight · Gᵀ·D·G, G the gap of the point for a unit value of each DOF, D = k_t I + (k_n − k_t) n nᵀ.
+    void appendMatrix(std::int64_t row, const LayerStiffness& stiffness, ElementMatrixBlock& block)
+    {
+        const std::size_t size = m_dofs.size();
+        m_matrix.assign(size * size, 0.0);
+        for (std::size_t p = 0; p < m_points.size(); ++p)
+        {
+            m_gap.assign(size, base::Vec3{});
+            for (const GlueMotionTerm& term : m_gaps[p])
+            {
+                const auto at = std::lower_bound(m_dofs.begin(), m_dofs.end(), term.dof, isBefore);
+                base::Vec3& sum = m_gap[static_cast<std::size_t>(at - m_dofs.begin())];
+                sum = sum + term.motion;
+            }
+            m_force.resize(size);
+            const base::Vec3& n = m_points[p].normal;
+            for (std::size_t i = 0; i < size; ++i)
+                m_force[i] = m_points[p].weight * (stiffness.shear * m_gap[i] +
+                                                   ((stiffness.normal - stiffness.shear) * base::dot(n, m_gap[i])) * n);
+            for (std::size_t i = 0; i < size; ++i)
+                for (std::size_t j = i; j < size; ++j)
+                    m_matrix[i * size + j] += base::dot(m_gap[i], m_force[j]);
+        }
+        for (std::size_t i = 0; i < size; ++i)
+            for (std::size_t j = 0; j < i; ++j)
+                m_matrix[i * size + j] = m_matrix[j * size + i];
+        block.append(row, m_dofs, m_matrix);
+    }
+
+    std::array<const ElementBatchView*, 2> m_views;
+    GlueLayerFaces m_first;
+    std::unique_ptr<GlueLayerFaces> m_second; // null when both sides are read in one snapshot
+    std::vector<input::GlueLayerPoint> m_points;
+    std::vector<std::vector<GlueMotionTerm>> m_gaps; // per point, the terms of u_2 − u_1
+    std::vector<ElementDof> m_dofs;
+    std::vector<double> m_matrix;
+    std::vector<base::Vec3> m_gap;
+    std::vector<base::Vec3> m_force;
+};
+
 } // namespace
 
 std::string_view GlueLayerElement::card() const noexcept
@@ -82,13 +177,20 @@ std::string_view GlueLayerElement::card() const noexcept
     return input::GLUE_LAYER_CARD;
 }
 
+FieldUse GlueLayerElement::designFieldUse(const DesignedField& field) const
+{
+    FieldUse use;
+    use.changesStiffness = commonFieldUse(field).changesStiffness;
+    return use;
+}
+
 void GlueLayerElement::check(const ElementBatchView& view, base::DiagnosticSink& sink) const
 {
-    const input::GlueLayerTable& layer = layerOf(view);
-    const std::vector<GlueLayerModuli>& moduli = glueLayerModuli(view.index(), layer);
-    for (std::size_t f = 0; f < moduli.size(); ++f)
+    GlueLayerFaces faces(view.index());
+    for (std::size_t f = 0; f < faces.layer().faces().size(); ++f)
     {
-        if (moduli[f].problem.empty())
+        const GlueLayerFaceState state = faces.read(static_cast<std::int32_t>(f));
+        if (state.moduli.problem.empty())
             continue;
         base::Diagnostic diagnostic;
         diagnostic.severity = base::Severity::Error;
@@ -96,7 +198,7 @@ void GlueLayerElement::check(const ElementBatchView& view, base::DiagnosticSink&
         diagnostic.card = std::string(card());
         diagnostic.message = base::concatenate(
             {"the interface layer of the glued contact takes its stiffness from the elements it joins, and element ",
-             std::to_string(layer.faces()[f].elementId), " gives none: ", moduli[f].problem});
+             std::to_string(state.face.elementId), " gives none: ", state.moduli.problem});
         sink.report(std::move(diagnostic));
         return; // the elements report their own problems: the first is enough here
     }
@@ -105,74 +207,15 @@ void GlueLayerElement::check(const ElementBatchView& view, base::DiagnosticSink&
 void GlueLayerElement::computeStiffness(const ElementBatchView& view, ElementRange range,
                                         ElementMatrixBlock& block) const
 {
-    const input::GlueLayerTable& layer = layerOf(view);
-    const std::vector<GlueLayerModuli>& moduli = glueLayerModuli(view.index(), layer);
-    std::vector<input::GlueLayerPoint> points;
-    std::vector<std::vector<GlueMotionTerm>> gaps; // per point, the terms of u_2 − u_1
-    std::vector<ElementDof> dofs;
-    std::vector<double> matrix;
-    std::vector<base::Vec3> gap;
-    std::vector<base::Vec3> force;
+    LayerMatrices matrices(view, view);
     for (std::int64_t row = range.first; row < range.last; ++row)
-    {
-        const input::GlueLayerContact& contact = layer.contacts()[static_cast<std::size_t>(row)];
-        const input::GlueLayerFace& first = layer.faces()[static_cast<std::size_t>(contact.firstFace)];
-        const input::GlueLayerFace& second = layer.faces()[static_cast<std::size_t>(contact.secondFace)];
-        for (const std::int32_t face : {contact.firstFace, contact.secondFace})
-            if (const std::string& problem = moduli[static_cast<std::size_t>(face)].problem; !problem.empty())
-                throwUncheckedElement(elementProblem(view, row, "glue-layer-without-material", "", problem));
-        const LayerStiffness stiffness = stiffnessOf(layer, contact, moduli);
+        matrices.append(row, block);
+}
 
-        points.clear();
-        layer.appendPoints(contact, points);
-        gaps.assign(points.size(), {});
-        dofs.clear();
-        for (std::size_t p = 0; p < points.size(); ++p)
-        {
-            std::vector<GlueMotionTerm>& terms = gaps[p];
-            bool hasBoth = appendSurfaceMotion(view, first, points[p].at[0], points[p].position, terms);
-            for (GlueMotionTerm& term : terms)
-                term.motion = (-1.0) * term.motion;
-            hasBoth = hasBoth && appendSurfaceMotion(view, second, points[p].at[1], points[p].position, terms);
-            if (!hasBoth)
-                throwUncheckedElement(elementProblem(
-                    view, row, problem_code::DEGENERATE_GEOMETRY, "",
-                    base::concatenate({"the interface layer reads the motion of the faces of elements ",
-                                       std::to_string(first.elementId), " and ", std::to_string(second.elementId),
-                                       ", which the formulation of the model does not have"})));
-            for (const GlueMotionTerm& term : terms)
-                dofs.push_back(term.dof);
-        }
-        std::sort(dofs.begin(), dofs.end(), isBefore);
-        dofs.erase(std::unique(dofs.begin(), dofs.end()), dofs.end());
-
-        // K = Σ_points weight · Gᵀ·D·G, G the gap of the point for a unit value of each DOF, D = k_t I + (k_n − k_t) n
-        // nᵀ
-        const std::size_t size = dofs.size();
-        matrix.assign(size * size, 0.0);
-        for (std::size_t p = 0; p < points.size(); ++p)
-        {
-            gap.assign(size, base::Vec3{});
-            for (const GlueMotionTerm& term : gaps[p])
-            {
-                const auto at = std::lower_bound(dofs.begin(), dofs.end(), term.dof, isBefore);
-                base::Vec3& sum = gap[static_cast<std::size_t>(at - dofs.begin())];
-                sum = sum + term.motion;
-            }
-            force.resize(size);
-            const base::Vec3& n = points[p].normal;
-            for (std::size_t i = 0; i < size; ++i)
-                force[i] = points[p].weight * (stiffness.shear * gap[i] +
-                                               ((stiffness.normal - stiffness.shear) * base::dot(n, gap[i])) * n);
-            for (std::size_t i = 0; i < size; ++i)
-                for (std::size_t j = i; j < size; ++j)
-                    matrix[i * size + j] += base::dot(gap[i], force[j]);
-        }
-        for (std::size_t i = 0; i < size; ++i)
-            for (std::size_t j = 0; j < i; ++j)
-                matrix[i * size + j] = matrix[j * size + i];
-        block.append(row, dofs, matrix);
-    }
+void GlueLayerElement::computeStiffnessBetween(const ElementBatchView& firstSide, const ElementBatchView& secondSide,
+                                               std::int64_t row, ElementMatrixBlock& block)
+{
+    LayerMatrices(firstSide, secondSide).append(row, block);
 }
 
 } // namespace oos::elements

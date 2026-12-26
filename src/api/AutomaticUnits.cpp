@@ -12,7 +12,6 @@
 #include "oos/reduction/units/DissectionUnits.hpp"
 #include "oos/reduction/units/Regrouping.hpp"
 #include "oos/solutions/common/CondensationPlanner.hpp"
-#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/common/MaterialTemperatures.hpp"
 
 #include <algorithm>
@@ -97,7 +96,6 @@ AutomaticUnits::AutomaticUnits(const input::ModelSnapshot& snapshot, const Autom
             throw base::SolverError(base::concatenate(
                 {"expected the component tables of the model for its automatic units, found no '",
                  input::tableName(role), "'; read the model with its component tables"}));
-    solutions::refuseGlueLayerOn(snapshot, "automatic units of condensation");
     std::shared_ptr<base::ThreadPool> pool = acquireThreadPool(settings.threads);
     const std::uint64_t memoryBytes = memoryOf(settings);
     const std::size_t threadCount = pool ? pool->threadCount() : 1;

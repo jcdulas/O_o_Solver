@@ -14,8 +14,7 @@
 namespace oos::assembly
 {
 
-// Where the material of a shell is across it: half its thickness, and the distance from the reference surface its grid
-// points describe to its middle surface, along its normal (the offset of the element plus that of its laminate).
+// Where the material of a shell is across it (elements::ShellPlace), by its element.
 struct ShellSkin
 {
     std::int32_t elementId = 0;
@@ -50,9 +49,8 @@ struct ShellSkins
     [[nodiscard]] double reach() const noexcept { return largestHalfThickness + largestOffset; }
 };
 
-// The skins of the shells of the snapshot of `index`. The thickness of a shell is the mean of its corners (a corner as
-// given, a fraction of T under TFLAG 1, T when blank) where its card gives them, else T; nothing for a shell whose
-// section the element itself refuses (it reports why).
+// The skins of the shells of the snapshot of `index`. They are those of
+// elements::ShellPlaceColumns; nothing for a shell whose section the element itself refuses (it reports why).
 [[nodiscard]] ShellSkins shellSkinsOf(const elements::SnapshotIndex& index, const DofMap& dofMap);
 
 // How far from a face a point may be and still be tied: the tolerances, and how far the surfaces of the shells on

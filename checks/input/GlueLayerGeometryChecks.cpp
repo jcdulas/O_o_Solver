@@ -37,6 +37,7 @@ GlueLayerFace faceOf(const std::vector<Vec3>& corners, bool isShell = true)
     }
     face.isShell = isShell;
     face.halfThickness = isShell ? HALF_THICKNESS : 0.0;
+    face.halfThicknessFound = face.halfThickness;
     face.freeEdges = isShell ? 0xF : 0;
     return face;
 }
@@ -119,6 +120,22 @@ CHECK_CASE("input: the layer leaves the faces that do not meet")
     const GlueLayerFace bottom = faceOf({{0.0, 1.0, 0.0}, {1.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}, false);
     runner.expectNear(areaOf(facePoints(top, bottom)), 1.0, ROUND_OFF, "the faces of two solids that touch");
     runner.expect(facePoints(top, top).empty(), "two faces of solids that look the same way");
+}
+
+// A design that makes a shell thinner leaves it glued: the points stay, between the shells as they are now.
+// The gap this leaves between the skins is shared as the thicknesses are.
+CHECK_CASE("input: the layer keeps its points when a design changes the thickness of a shell")
+{
+    const GlueLayerFace lower = rectangle(0.0, 1.0, 0.0, 1.0, 0.0);
+    GlueLayerFace upper = rectangle(0.0, 1.0, 0.0, 1.0, 0.1);
+    upper.halfThickness = 0.5 * HALF_THICKNESS;
+    const std::vector<GlueLayerPoint> points = facePoints(lower, upper);
+    runner.expectNear(areaOf(points), 1.0, ROUND_OFF, "the area");
+    const double height = 0.1 * HALF_THICKNESS / (HALF_THICKNESS + upper.halfThickness);
+    for (const GlueLayerPoint& point : points)
+        runner.expectNear(point.position[2], height, ROUND_OFF, "the points between the skins");
+    upper.halfThicknessFound = upper.halfThickness;
+    runner.expect(facePoints(lower, upper).empty(), "the same shells in a model are apart by more than the tolerance");
 }
 
 CHECK_CASE("input: the layer under the edge of a shell is the section of the edge")

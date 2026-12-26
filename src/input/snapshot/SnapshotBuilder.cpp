@@ -518,8 +518,11 @@ ModelSnapshot SnapshotBuilder::takeAll()
         if (parts.contact &&
             glueMethodOf(params, isMixedHybridChosen(parts.modelFormulation, params)) == GlueMethod::InterfaceLayer)
         {
-            parts.glueLayer.emplace(*parts.contactFaces, *parts.contact, parts.subcases ? &*parts.subcases : nullptr,
-                                    *parts.nodes, parts.elementBatches);
+            parts.glueLayer = m_glueLayer
+                                  ? std::move(m_glueLayer)
+                                  : std::make_shared<const GlueLayerTable>(*parts.contactFaces, *parts.contact,
+                                                                           parts.subcases ? &*parts.subcases : nullptr,
+                                                                           *parts.nodes, parts.elementBatches);
             if (const std::size_t count = parts.glueLayer->contacts().size(); count > 0)
                 parts.elementBatches.push_back(glueLayerBatch(count, parts.elementBatches));
         }

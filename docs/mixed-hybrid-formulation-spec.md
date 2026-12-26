@@ -1541,9 +1541,10 @@ face. The layer needs neither body to have the finer mesh, and the two half ring
 `wasm/test/validation/glue.test.mjs` holds the joints of the table with it (section 6) and compares both ways on plates
 of different cells (section 7). It is the default here because the elements are accurate on cells so large that the
 error of the point tie between two meshes, 17 to 48 % of a first frequency, was the largest of the model ([interface
-layer](comparing-solvers.md#the-interface-layer)). The condensed path, the superelements, the external units, the design
-sensitivities and the optimization do not carry it yet: they refuse the model and ask for `PointTie`, rather than tie
-the points by themselves and give another answer than the full path.
+layer](comparing-solvers.md#the-interface-layer)). Its elements go where the elements of the model go: the condensed
+path puts each in one of the units it joins (`solutions/common/GlueLayerPlacement`), the superelements take those of
+each part, an external unit those between two elements of its zone (section 5.13), and a design changes them with the
+sections of the two elements they join (section 5.15).
 
 The fastener elements (`elements/fasteners/FastenerConnection`, through `resolveSideMotion`), the rows of the GA and
 GB grid points (`assembly/FastenerConstraints`) and the glue (`assembly/GlueConstraints`) use them when the
@@ -1655,8 +1656,15 @@ matrices (`api::ExternalUnitSettings`).
 - An entity that a replaced element and a kept one share (an edge or a face across the contour) is refused
   (`external-unit-formulation-contour`): the plugin's matrices act on grid points, and the edge functions of the kept
   shell would be joined to nothing between them.
-- The plugin's matrix may act on any component of its contour grid points: they count as used elsewhere (section 5.4),
-  so that the rotation of a shell grid point it stiffens is an observer relation; the m-set couplings of the dense
+- An element of the interface layer between a replaced element and a kept one is refused
+  (`external-unit-glue-contour`), for the same reason.
+- At a contour grid point whose shells are all replaced, the rotation (and the translations of a mid-side grid point)
+  that the formulation would read from their unknowns, held now, is an ordinary unknown
+  (`ExternalUnitPath::undeterminedDofs`): the plugin's matrix gives it, or it is held at zero where the matrix has none.
+  A grid point with shells of both sides, whose rotation is the mean of all of them, is refused
+  (`external-unit-formulation-contour`).
+- The plugin's matrix may act on any other component of its contour grid points: they count as used elsewhere (section
+  5.4), so that the rotation of a shell grid point it stiffens is an observer relation; the m-set couplings of the dense
   block are added to the node graph (`ConstrainedSystem`, for the superelements too).
 
 ### 5.14 Superelements
@@ -1695,6 +1703,12 @@ computation changing (the default `FieldUse`).
   response that reads the rotation of a shell grid point) is moved onto the DOFs it is filled from
   (`FormulationConstraints::moveExcludedWeights`, the transpose of the fill), for the adjoint method, on the
   right-hand sides made sparse too (`AdjointColumns::reduceToEquations`).
+- An element of the interface layer of a glued contact reads the thickness, the offset and the moduli of the two
+  elements it joins, and the unknowns of their edges and faces: a field or a shape that reaches one of the two reaches
+  the layer (`design/sensitivity/GlueLayerNeighbours`). The faces that meet are found once, in the model, and the
+  snapshots of a design share them; whether a point is of the layer is measured on the shells as they were found
+  (`input/tables/GlueLayerGeometry`), so that no point appears or goes with a thickness. The move of a grid point of a
+  glued face is refused.
 - A shape reaches the elements whose geometry reads the grid points it moves (`FormulationModel::readGridRows`: the
   two rings of describeSurroundings), not only those that have them.
 - A shape also moves the formulation's relations, u_m = Σ c_mj(v)·u_j (ties, observer relations), and the fill of its

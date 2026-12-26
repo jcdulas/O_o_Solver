@@ -169,6 +169,8 @@ std::vector<Surface> surfacesOf(const base::ContractReader& table, const std::ve
         face.isShell = isShell[row];
         face.halfThickness = face.isShell ? halfThicknesses[r] : 0.0;
         face.offset = face.isShell ? offsets[r] : 0.0;
+        face.halfThicknessFound = face.halfThickness;
+        face.offsetFound = face.offset;
         surfaces[static_cast<std::size_t>(at - wanted.begin())].faces.push_back(face);
     }
 
@@ -474,10 +476,9 @@ GlueLayerTable::GlueLayerTable(const base::ContractReader& contactFaces, const C
     }
 }
 
-void GlueLayerTable::appendPoints(const GlueLayerContact& contact, std::vector<GlueLayerPoint>& points) const
+void GlueLayerTable::appendPoints(const GlueLayerContact& contact, const GlueLayerFace& first,
+                                  const GlueLayerFace& second, std::vector<GlueLayerPoint>& points) const
 {
-    const GlueLayerFace& first = m_faces[static_cast<std::size_t>(contact.firstFace)];
-    const GlueLayerFace& second = m_faces[static_cast<std::size_t>(contact.secondFace)];
     const GlueLayerTolerances& tolerances = m_pairs[static_cast<std::size_t>(contact.pair)].tolerances;
     switch (contact.kind)
     {

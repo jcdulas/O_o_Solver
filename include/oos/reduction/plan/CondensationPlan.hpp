@@ -76,7 +76,10 @@ struct UnitPlan
 {
     std::int64_t unitId = 0;
     UnitOrigin origin = UnitOrigin::Component;
-    std::vector<std::int64_t> memberUnits;  // the unit and the 1D/0D-only units absorbed into it
+    std::vector<std::int64_t> memberUnits; // the unit and the 1D/0D-only units absorbed into it
+    // The other units whose elements its own read the sections of: those the interface layer of a glued contact joins
+    // to it (PlacedElement). A design of them changes this unit.
+    std::vector<std::int64_t> readUnits;
     std::int64_t revision = 0;              // its stamp, absorbed clusters included
     std::vector<base::EntityId> elementIds; // its elements and the connections it absorbed, sorted
     std::vector<base::EntityId> nodeIds;    // its points, absorbed connection-only points included, sorted
@@ -96,6 +99,9 @@ struct UnitPlan
     ReductionKind reduction = ReductionKind::Static;
     std::int32_t modeCount = 0;
     UnitCostEstimate cost; // the cost of condensing it, computed for every unit (a full unit's tells what it would be)
+
+    // Whether a change of one of the units `changed` (sorted) changes this one.
+    [[nodiscard]] bool follows(std::span<const std::int64_t> changed) const;
 };
 
 // The connection system as the plan reports it.

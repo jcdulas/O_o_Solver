@@ -12,6 +12,16 @@
 namespace oos::reduction
 {
 
+// An element the solver makes, which no unit of O_o_Model holds, placed in a unit: one of the interface layer of a
+// glued contact (solutions/common/GlueLayerPlacement).
+struct PlacedElement
+{
+    base::EntityId elementId = 0;
+    std::int64_t unitId = 0;             // a unit of the set, not a 1D/0D-only one the connection system may move
+    std::vector<base::EntityId> nodeIds; // its grid and scalar points, those of another unit among them
+    std::vector<std::int64_t> readUnits; // the other units whose elements it reads the sections of
+};
+
 // What the absorption may do.
 struct AbsorptionOptions
 {
@@ -22,6 +32,9 @@ struct AbsorptionOptions
     // cards: the connections name an MPC equation by its card's SID): a cluster holding an equation of such a card
     // stays in the connection system, so that one condensation serves every subcase. Sorted.
     std::vector<base::EntityId> varyingMpcSets;
+    // The elements the solver adds to the units: each gives its unit its points, so that those of another unit are
+    // points two units hold.
+    std::vector<PlacedElement> placedElements = {};
 };
 
 // A unit after absorption: the unit itself, the 1D/0D-only units hanging from it, and the clusters touching it alone.
@@ -33,6 +46,7 @@ struct AbsorbedUnit
     std::vector<base::EntityId> nodeIds;         // every point it holds, sorted
     std::vector<base::EntityId> absorbedNodeIds; // the connection-only points of its absorbed clusters, sorted
     std::vector<base::EntityId> elementIds;      // its elements and the connections it absorbed (not the MPCs)
+    std::vector<std::int64_t> readUnits;         // the units its placed elements read (PlacedElement), sorted
     std::int64_t revision = 0;                    // the unit's stamp with what it absorbed (StampHasher)
 };
 
@@ -48,6 +62,7 @@ struct AbsorbedUnit
 // 3. the other clusters (two units or more, none, or holding an MPC equation of a set that varies between subcases)
 //    stay in the connection system: their connections are assembled in the interface problem and their
 //    connection-only points are DOFs of it.
+// The elements placed in a unit (AbsorptionOptions::placedElements) join it whatever the options.
 // The unit keeps the ID of the unit it grew from; an absorbed 1D/0D-only unit's ID names the unit it went into
 // (unitOfMember).
 //

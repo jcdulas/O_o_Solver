@@ -51,6 +51,9 @@ struct UsedElsewhere
     std::vector<std::uint8_t> flags;
     // The components a concentrated load acts on (a subset of `flags`; empty: none).
     std::vector<std::uint8_t> loaded;
+    // The grid components the formulation would determine from the unknowns of replaced elements alone (the contour of
+    // an external unit), sorted: they are ordinary unknowns, which the formulation leaves to what acts on them.
+    std::span<const base::DofIndex> undetermined;
     // Marks the components a concentrated load row of the model acts on: the translations of the grid point of a
     // force card, its rotations for a moment card.
     void markConcentratedLoads(const input::ModelSnapshot& snapshot, const DofMap& dofMap);

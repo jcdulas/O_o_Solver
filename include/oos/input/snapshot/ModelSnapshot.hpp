@@ -292,7 +292,9 @@ public:
     [[nodiscard]] const ContactTable& contact() const;
     // The interface layer of a model glued with the InterfaceLayer method, or null: the elements of its batch
     // GLUE_LAYER_CARD, which SnapshotBuilder makes.
-    [[nodiscard]] const GlueLayerTable* glueLayer() const noexcept { return m_glueLayer ? &*m_glueLayer : nullptr; }
+    [[nodiscard]] const GlueLayerTable* glueLayer() const noexcept { return m_glueLayer.get(); }
+    // The same with its owner, for the snapshots of a design of the model, which share it (ColumnOverlay).
+    [[nodiscard]] const std::shared_ptr<const GlueLayerTable>& sharedGlueLayer() const noexcept { return m_glueLayer; }
     // The spiders of the components and the connections that touch each grid point (spiders,
     // connectionSharing), read through their contracts by the spider absorption of the reduction module.
     [[nodiscard]] const base::ContractReader& spiders() const;
@@ -365,7 +367,7 @@ private:
         std::optional<base::ContractReader> connectionClusters;
         std::optional<ContactTable> contact;
         std::optional<base::ContractReader> contactFaces;
-        std::optional<GlueLayerTable> glueLayer;
+        std::shared_ptr<const GlueLayerTable> glueLayer;
         std::optional<base::ContractReader> spiders;
         std::optional<base::ContractReader> connectionSharing;
         std::optional<base::ContractReader> deformations;
@@ -417,7 +419,7 @@ private:
     std::optional<base::ContractReader> m_connectionClusters;
     std::optional<ContactTable> m_contact;
     std::optional<base::ContractReader> m_contactFaces;
-    std::optional<GlueLayerTable> m_glueLayer;
+    std::shared_ptr<const GlueLayerTable> m_glueLayer;
     std::optional<base::ContractReader> m_spiders;
     std::optional<base::ContractReader> m_connectionSharing;
     std::optional<base::ContractReader> m_deformations;

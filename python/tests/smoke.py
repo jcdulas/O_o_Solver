@@ -781,8 +781,10 @@ np.testing.assert_allclose(np.asarray(table["values"])[tops, 2], 0.01 * (2.0 + 0
 layered.add_card("DesignVar", [1, "E", 1.0, 0.5, 2.0])
 layered.add_card("DesignMatRelationLinear", [1, "IsoMat", 1, "youngsModulus", None, None, None, 1, 1000.0])
 layered.add_card("DesignRespStructural", [10, "TOP", "Displacement", None, None, 3, None, 105])
-with np.testing.assert_raises_regex(RuntimeError, "interface layer"):
-    oo_solver.prepare_optimization(layered).evaluate([1.0]).gradients()
+# one modulus for both bodies: the layer follows it as they do, u = c / x
+point = oo_solver.prepare_optimization(layered).evaluate([1.0])
+np.testing.assert_allclose(point.responses[10], 0.02075, rtol=1e-9)
+np.testing.assert_allclose(np.ravel(point.gradients()["responses"][10]), -0.02075, rtol=1e-7)
 
 # The offset of a curved shell, and the parameter of the model that says where its mass is. A quarter of a cylinder of
 # radius 100 offset by -2 along the normals given has the frequencies of that of radius 98 when its mass is there too.

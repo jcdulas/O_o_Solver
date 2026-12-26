@@ -2485,6 +2485,7 @@ StaticResults StaticSolution::runOnPath(base::MemoryBudget& budget) const
         {
             systemOptions.heldDofs = externalPath->heldDofs();
             systemOptions.extraCouplings = externalPath->couplings();
+            systemOptions.undeterminedDofs = externalPath->undeterminedDofs();
             systemOptions.addStiffness = [&](linalg::BlockSparseMatrix& kgg) { externalPath->addStiffness(kgg); };
         }
         const ConstraintSelection selection{first.label, first.spc, first.mpc, first.load, first.contact};

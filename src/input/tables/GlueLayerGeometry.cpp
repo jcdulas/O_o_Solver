@@ -282,6 +282,14 @@ FaceCoordinates GlueLayerFace::onEdge(std::size_t edge, double u) const noexcept
     return {a.xi + u * (b.xi - a.xi), a.eta + u * (b.eta - a.eta)};
 }
 
+GlueLayerFace GlueLayerFace::asFound() const noexcept
+{
+    GlueLayerFace face = *this;
+    face.halfThickness = halfThicknessFound;
+    face.offset = offsetFound;
+    return face;
+}
+
 base::Vec3 GlueLayerFace::middle() const noexcept
 {
     base::Vec3 sum{};
@@ -327,6 +335,9 @@ void appendFacePoints(const GlueLayerFace& first, const GlueLayerFace& second, c
     if (part.size() < 3)
         return;
     const double thickness = first.halfThickness + second.halfThickness;
+    const GlueLayerFace firstFound = first.asFound();
+    const GlueLayerFace secondFound = second.asFound();
+    const double thicknessFound = firstFound.halfThickness + secondFound.halfThickness;
     // One cell of the part: q its four corners (the last two the same for a triangle).
     const auto addCell = [&](const std::array<PlanePoint, 4>& q, const std::vector<RulePoint>& rule)
     {
@@ -357,10 +368,12 @@ void appendFacePoints(const GlueLayerFace& first, const GlueLayerFace& second, c
                 const double slope = std::fabs(base::dot(firstNormal, plane->normal));
                 if (!areFacing(firstNormal, normal) || !(slope > 0.0))
                     continue;
+                const double apart =
+                    base::norm(middleSurfaceAt(secondFound, *onSecond) - middleSurfaceAt(firstFound, *onFirst));
+                if (apart - thicknessFound > tolerances.position)
+                    continue;
                 const base::Vec3 a = middleSurfaceAt(first, *onFirst);
                 const base::Vec3 b = middleSurfaceAt(second, *onSecond);
-                if (base::norm(b - a) - thickness > tolerances.position)
-                    continue;
                 GlueLayerPoint point;
                 point.at = {*onFirst, *onSecond};
                 // Between two shells, where their skins meet; on the face of a solid otherwise (a solid has no normal
@@ -411,6 +424,14 @@ void appendEdgePoints(const GlueLayerFace& first, std::size_t edge, const GlueLa
     const std::optional<EdgeEnd> end = edgeEndOf(first, edge);
     if (!plane || !end)
         return;
+    const GlueLayerFace firstFound = first.asFound();
+    const GlueLayerFace secondFound = second.asFound();
+    // The coordinates on the second face of the foot of a point, brought back onto the face.
+    const auto footOn = [&](const base::Vec3& x) -> std::optional<FaceCoordinates>
+    {
+        const std::optional<FaceCoordinates> foot = second.footOf(x);
+        return foot ? std::optional(clampToFace(static_cast<std::size_t>(second.pointCount), *foot)) : std::nullopt;
+    };
     // The sides of the second face, a free one moved outward by half the thickness of the first shell.
     const std::size_t corners = second.cornerCount();
     struct Side
@@ -462,20 +483,20 @@ void appendEdgePoints(const GlueLayerFace& first, std::size_t edge, const GlueLa
             GlueLayerPoint point;
             point.at[0] = first.onEdge(edge, u);
             point.position = sectionPoint(first, edge, u, z);
-            const std::optional<FaceCoordinates> foot = second.footOf(point.position);
-            if (!foot)
+            const base::Vec3 found = sectionPoint(firstFound, edge, u, depth.at * firstFound.halfThickness);
+            const std::optional<FaceCoordinates> foot = footOn(point.position);
+            const std::optional<FaceCoordinates> footFound = footOn(found);
+            if (!foot || !footFound)
                 continue;
-            point.at[1] = clampToFace(static_cast<std::size_t>(second.pointCount), *foot);
+            point.at[1] = *foot;
             point.normal = second.normalAt(point.at[1]);
             const double height =
-                std::fabs(base::dot(point.position - middleSurfaceAt(second, point.at[1]), point.normal));
-            if (height > second.halfThickness + tolerances.position)
+                std::fabs(base::dot(found - middleSurfaceAt(secondFound, *footFound), second.normalAt(*footFound)));
+            if (height > secondFound.halfThickness + tolerances.position)
                 continue;
             if (leavesSharedEnds && second.isShell)
             {
-                const FaceCoordinates middleFoot =
-                    clampToFace(static_cast<std::size_t>(second.pointCount),
-                                second.footOf(sectionPoint(first, edge, u, 0.0)).value_or(point.at[1]));
+                const FaceCoordinates middleFoot = footOn(sectionPoint(firstFound, edge, u, 0.0)).value_or(*footFound);
                 const std::optional<std::size_t> side = sideAt(second, middleFoot);
                 if (side && second.isFreeEdge(*side) &&
                     std::fabs(
@@ -498,6 +519,8 @@ void appendButtPoints(const GlueLayerFace& first, std::size_t edge, const GlueLa
         std::fabs(base::dot(end->along, other->along)) < FACING_COSINE ||
         base::dot(end->outward, other->outward) > -FACING_COSINE)
         return;
+    const GlueLayerFace firstFound = first.asFound();
+    const GlueLayerFace secondFound = second.asFound();
     // The part of the first edge the second one faces.
     const auto fractionOf = [&](const base::Vec3& x) { return base::dot(x - end->start, end->along) / end->length; };
     const double a = fractionOf(other->start);
@@ -509,13 +532,12 @@ void appendButtPoints(const GlueLayerFace& first, std::size_t edge, const GlueLa
     for (const RulePoint& g : lobattoRule())
     {
         const double u = low + 0.5 * (1.0 + g.at) * (high - low);
-        const base::Vec3 onFirst = sectionPoint(first, edge, u, 0.0);
         const double v = std::clamp(
             base::dot(first.pointAt(first.onEdge(edge, u)) - other->start, other->along) / other->length, 0.0, 1.0);
-        const base::Vec3 gap = sectionPoint(second, secondEdge, v, 0.0) - onFirst;
+        const base::Vec3 gap = sectionPoint(secondFound, secondEdge, v, 0.0) - sectionPoint(firstFound, edge, u, 0.0);
         const double height = base::dot(gap, other->normal);
         // The two sections must overlap (their middles are less than half of the thicker one apart) and touch.
-        if (std::fabs(height) > std::max(first.halfThickness, second.halfThickness) ||
+        if (std::fabs(height) > std::max(firstFound.halfThickness, secondFound.halfThickness) ||
             base::norm(gap - height * other->normal) > tolerances.position + tolerances.inPlane)
             continue;
         for (const RulePoint& depth : gaussRule(THICKNESS_POINTS))

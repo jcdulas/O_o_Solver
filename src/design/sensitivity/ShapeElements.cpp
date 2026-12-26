@@ -1,5 +1,6 @@
 #include "oos/design/sensitivity/ShapeElements.hpp"
 
+#include "GlueLayerNeighbours.hpp"
 #include "oos/base/math/Vec3.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
@@ -198,6 +199,26 @@ void addDirectorNeighbours(const assembly::ElementSet& set, std::vector<Geometry
                 geometry[b].read[row].insert(geometry[b].read[row].end(), around[grid].begin(), around[grid].end());
 }
 
+// The interface layer of a glued contact takes the motion of the faces it joins from the elements of the formulation,
+// whose frames and curves follow the elements around them: it reads the grid points they read. (In ClassicFormulation
+// it reads the grid points of the faces alone, which no shape moves: FieldTargets.)
+void addGlueLayerNeighbours(const assembly::ElementSet& set, std::vector<GeometryRows>& geometry)
+{
+    const GlueLayerNeighbours glueLayer(set);
+    if (!glueLayer.batch() || set.batches()[*glueLayer.batch()].view.formulation() == nullptr)
+        return;
+    for (std::size_t row = 0; row < glueLayer.joined().size(); ++row)
+    {
+        std::vector<std::int32_t>& read = geometry[*glueLayer.batch()].read[row];
+        for (const ElementRef& element : glueLayer.joined()[row])
+        {
+            const std::vector<std::int32_t>& ofElement =
+                geometry[element.batch].read[static_cast<std::size_t>(element.row)];
+            read.insert(read.end(), ofElement.begin(), ofElement.end());
+        }
+    }
+}
+
 } // namespace
 
 ShapeElements::ShapeElements(const DesignModel& model, const FieldTargets& targets, const assembly::ElementSet& set)
@@ -244,6 +265,7 @@ ShapeElements::ShapeElements(const DesignModel& model, const FieldTargets& targe
                                 geometry[b].read);
     }
     addDirectorNeighbours(set, geometry);
+    addGlueLayerNeighbours(set, geometry);
     for (std::size_t b = 0; b < set.batches().size(); ++b)
     {
         const assembly::AssemblyBatch& batch = set.batches()[b];

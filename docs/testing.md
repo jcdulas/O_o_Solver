@@ -64,6 +64,7 @@ direct/adjoint results, symmetry and Jacobian/Hessian actions where applicable.
 | [Warping of beams](../wasm/test/cases/beam-warping.mjs) | The twist, the warping torque and the buckling loads of an I section with restrained warping |
 | [Transition solids](../wasm/test/cases/transition-solids.mjs) | The solids with some of their mid-side grid points |
 | [Messages of a run](../wasm/test/cases/run-messages.mjs) | Parameters that no analysis reads, the twist of `Bar2`, negative eigenvalues, buckling without a load factor or with factors below zero |
+| [Interface layer](../wasm/test/cases/glue-layer.mjs) | What the layer of a glued contact says and refuses; the condensed path and a superelement against the whole model, the gradients against differences, an external unit in the place of a glued plate |
 | [Trim derivatives](../wasm/test/cases/trim-derivatives.mjs) | Structural/trim fields, stability coefficients, support accelerations and mass-dependent loads |
 | [Trim design](../wasm/test/cases/trim-design.mjs) | Trims with a weighting of the forces, given pressures, controller vectors (forces on the structure or on the aerodynamic mesh), schedules, thermal loads, enforced displacements and slender bodies below and above Mach 1 (below, also with a weighting of their forces); divergence pressures (analytic spring case and differences); Hessian products of each |
 

@@ -1350,9 +1350,10 @@ const ASSEMBLIES = {
     exact: { shape: "cylinder", without: ["web", "offset"] }, triplets: [1, 3, 4],
     yardstick: { without: ["offset", "shellInertia"] }, refinements: [3, 6], bucklingRefinements: [6, 10],
     keys: ["tipA", "tipB", "spider", "apex", "frame"], rotationKeys: ["spider", "apex", "frame"] },
-  // The condensed path carries the point tie alone. The yardstick is glued the same way in both formulations: a force
-  // acts on a corner of the glued plate, whose displacement is that of its joint.
-  bracket: { make: bracketAssembly, base: {}, paths: { glueMethod: "PointTie" }, exact: { midSide: "straight" },
+  // The yardstick is glued the same way in both formulations: a force acts on a corner of the glued plate, whose
+  // displacement is that of its joint.
+  bracket: { make: bracketAssembly, base: {}, paths: {}, glueMethods: [undefined, "PointTie"],
+    exact: { midSide: "straight" },
     triplets: [1, 3], yardstick: { midSide: "none", coverCells: 3, glueMethod: "InterfaceLayer" },
     refinements: [2, 4], staticRefinements: [2, 4, 8], bucklingRefinements: [2, 4],
     keys: ["flangeTip", "blockTip", "blockTop", "plateCorner", "glued"], rotationKeys: [] },
@@ -1618,20 +1619,22 @@ for (const name of Object.keys(ASSEMBLIES)) {
     });
   });
 
-  test(`${title}: the condensed path takes the whole assembly (rigid elements, bars alone, fasteners, glue)`, () => {
-    const spec = ASSEMBLIES[name];
-    const { glueMethod } = spec.paths;
-    const assembly = spec.make({ ...spec.base, glueMethod });
-    dumping(`condensed whole ${name}`, assembly, MIXED_NAME, { condensation: true }, () => {
-      const full = glueMethod ? runAssembly(assembly) : baseRun(name);
-      const run = runAssembly(assembly, MIXED_NAME, "statics", { subcases: SUBSET, condensation: "all" },
-        { condensation: true });
-      assert.ok(run.condensation.condensedUnits.length >= 1, `units condensed: ${JSON.stringify(run.condensation)}`);
-      const worst = compareRuns(run, full, { size: assembly.size, forceFloor: floorOf(assembly) });
-      expectWithin("2 condensed path of the whole assembly against the full path", assembly.name, worst.difference,
-        SAME, worst.what);
+  for (const glueMethod of ASSEMBLIES[name].glueMethods ?? [undefined]) {
+    const glue = glueMethod ?? "glue";
+    test(`${title}: the condensed path takes the whole assembly (rigids, bars alone, fasteners, ${glue})`, () => {
+      const spec = ASSEMBLIES[name];
+      const assembly = spec.make({ ...spec.base, glueMethod });
+      dumping(`condensed whole ${name} ${glue}`, assembly, MIXED_NAME, { condensation: true }, () => {
+        const full = glueMethod ? runAssembly(assembly) : baseRun(name);
+        const run = runAssembly(assembly, MIXED_NAME, "statics", { subcases: SUBSET, condensation: "all" },
+          { condensation: true });
+        assert.ok(run.condensation.condensedUnits.length >= 1, `units condensed: ${JSON.stringify(run.condensation)}`);
+        const worst = compareRuns(run, full, { size: assembly.size, forceFloor: floorOf(assembly) });
+        expectWithin("2 condensed path of the whole assembly against the full path",
+          glueMethod ? `${assembly.name} ${glueMethod}` : assembly.name, worst.difference, SAME, worst.what);
+      });
     });
-  });
+  }
 
   // Modes and buckling: the small units condensed by Craig-Bampton with every fixed-interface mode kept.
   for (const analysis of ["modes", "buckling"])

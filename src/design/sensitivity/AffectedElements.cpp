@@ -1,5 +1,6 @@
 #include "oos/design/sensitivity/AffectedElements.hpp"
 
+#include "GlueLayerNeighbours.hpp"
 #include "oos/design/responses/ElementCatalog.hpp"
 #include "oos/elements/fasteners/weld/WeldElement.hpp"
 
@@ -84,6 +85,7 @@ AffectedElements::AffectedElements(const DesignModel& model, const assembly::Ele
             refs.push_back({found->second, entry.row});
     };
 
+    const GlueLayerNeighbours glueLayer(set);
     m_elements.resize(model.relations().size());
     for (std::size_t r = 0; r < model.relations().size(); ++r)
     {
@@ -146,6 +148,7 @@ AffectedElements::AffectedElements(const DesignModel& model, const assembly::Ele
             break;
         }
         }
+        glueLayer.appendLayerOf(refs);
         std::sort(refs.begin(), refs.end());
         refs.erase(std::unique(refs.begin(), refs.end()), refs.end());
         m_elements[r] = std::move(refs);

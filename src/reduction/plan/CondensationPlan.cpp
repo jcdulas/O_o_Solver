@@ -209,6 +209,13 @@ std::vector<RelationKey> formulationRelationsAcrossUnits(const ClusterAbsorption
 
 } // namespace
 
+bool UnitPlan::follows(std::span<const std::int64_t> changed) const
+{
+    const auto isChanged = [&](std::int64_t unit) { return std::binary_search(changed.begin(), changed.end(), unit); };
+    return isChanged(unitId) || std::any_of(memberUnits.begin(), memberUnits.end(), isChanged) ||
+           std::any_of(readUnits.begin(), readUnits.end(), isChanged);
+}
+
 CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const UnitBoundaries& boundaries,
                                    const PlanGraph& graph, const PlanRequest& request, base::MemoryBudget& budget,
                                    base::ThreadPool* pool, const SpiderAbsorption* spiders,
@@ -292,6 +299,7 @@ CondensationPlan::CondensationPlan(const ClusterAbsorption& absorption, const Un
         unit.unitId = absorbed.id;
         unit.origin = set.find(absorbed.id)->origin;
         unit.memberUnits = absorbed.memberUnits;
+        unit.readUnits = absorbed.readUnits;
         unit.revision = spiders != nullptr ? spiders->revisionOf(index) : absorbed.revision;
         unit.elementIds = absorbed.elementIds;
         unit.nodeIds = absorbed.nodeIds;

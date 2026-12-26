@@ -4,6 +4,7 @@
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/elements/core/ElementVectorBlock.hpp"
+#include "oos/input/tables/GlueLayerTable.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -93,6 +94,40 @@ ElementUse elementUse(const assembly::AssemblyBatch& batch, std::int64_t row)
         }
     }
     return use;
+}
+
+// The elements of the interface layer (input::GlueLayerTable) at the faces of a zone, which no list of elements names:
+// one whose two faces are of elements of the zone belongs to it; one with a single face there acts on it from outside.
+struct LayerAtZone
+{
+    std::vector<std::int32_t> inside;
+    std::vector<std::int32_t> across;
+};
+
+// `memberIds`: the elements of the zone, increasing.
+LayerAtZone layerAtZone(const input::ModelSnapshot& snapshot, const std::vector<std::int32_t>& memberIds)
+{
+    LayerAtZone at;
+    const input::GlueLayerTable* layer = snapshot.glueLayer();
+    if (layer == nullptr || layer->contacts().empty())
+        return at;
+    const std::span<const std::int32_t> layerIds = snapshot.findElementBatch(input::GLUE_LAYER_CARD)->ids();
+    const auto isMember = [&](std::int32_t face)
+    {
+        return std::binary_search(memberIds.begin(), memberIds.end(),
+                                  layer->faces()[static_cast<std::size_t>(face)].elementId);
+    };
+    for (std::size_t row = 0; row < layerIds.size(); ++row)
+    {
+        const input::GlueLayerContact& contact = layer->contacts()[row];
+        const bool isFirstInside = isMember(contact.firstFace);
+        const bool isSecondInside = isMember(contact.secondFace);
+        if (isFirstInside && isSecondInside)
+            at.inside.push_back(layerIds[row]);
+        else if (isFirstInside || isSecondInside)
+            at.across.push_back(layerIds[row]);
+    }
+    return at;
 }
 
 // The components through which an element kept outside acts on a grid point (COMPONENTWISE_CARDS).
@@ -277,6 +312,9 @@ void ZoneContour::resolve(std::size_t d, std::span<const ZoneSubcaseConstraint> 
     }
     std::sort(memberIds.begin(), memberIds.end());
     memberIds.erase(std::unique(memberIds.begin(), memberIds.end()), memberIds.end());
+    const LayerAtZone layer = layerAtZone(snapshot, memberIds);
+    memberIds.insert(memberIds.end(), layer.inside.begin(), layer.inside.end());
+    std::sort(memberIds.begin(), memberIds.end());
     report.elements = memberIds;
     if (memberIds.empty())
         refuse(zoneProblem(definition, base::Severity::Error, "zone-empty",
@@ -286,6 +324,7 @@ void ZoneContour::resolve(std::size_t d, std::span<const ZoneSubcaseConstraint> 
     std::vector<std::int32_t> wanted = memberIds;
     for (const EnclosedElement* enclosed : keptOutside)
         wanted.push_back(enclosed->elementId);
+    wanted.insert(wanted.end(), layer.across.begin(), layer.across.end());
     std::sort(wanted.begin(), wanted.end());
     wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
     std::vector<std::pair<std::size_t, std::int64_t>> where(wanted.size(), {0, -1});
@@ -340,7 +379,8 @@ void ZoneContour::resolve(std::size_t d, std::span<const ZoneSubcaseConstraint> 
     std::sort(zone.members.begin(), zone.members.end(), [](const Member& a, const Member& b)
               { return std::make_pair(a.batch, a.row) < std::make_pair(b.batch, b.row); });
 
-    // The contour: O_o_Model's boundary, the enclosed elements kept outside, the partial constraints.
+    // The contour: O_o_Model's boundary, the enclosed elements kept outside, the interface layer that joins the zone to
+    // the outside, the partial constraints.
     std::map<std::int32_t, ContourPointReport> contour; // by grid row
     for (const ZoneBoundaryPoint& point : definition.boundary)
     {
@@ -361,25 +401,33 @@ void ZoneContour::resolve(std::size_t d, std::span<const ZoneSubcaseConstraint> 
         entry.causes.insert(entry.causes.end(), point.causes.begin(), point.causes.end());
         zoneRows.insert(*gridRow);
     }
-    std::vector<std::string> warnedElements;
-    for (const EnclosedElement* enclosed : keptOutside)
+    const auto addOutsideElement = [&](std::string_view kind, const std::string& card, std::int32_t elementId)
     {
-        const auto [batch, row] = locate(enclosed->elementId);
+        const auto [batch, row] = locate(elementId);
         if (row < 0)
-            continue; // a rigid element is never kept outside; an element the set lacks has nothing to give
+            return false; // a rigid element is never kept outside; an element the set lacks has nothing to give
         const ElementUse use = elementUse(batches[batch], row);
         for (const auto& [gridRow, mask] : use.grids)
         {
             if (zoneRows.count(gridRow) == 0)
                 continue;
-            const ComponentMask components = outsideComponents(enclosed->card, mask);
+            const ComponentMask components = outsideComponents(card, mask);
             if (components == 0)
                 continue;
             ContourPointReport& entry = contour[gridRow];
             entry.grid = m_dofMap->gridId(gridRow);
             entry.components = static_cast<ComponentMask>(entry.components | components);
-            entry.causes.push_back({"enclosed", enclosed->card, enclosed->elementId, components});
+            entry.causes.push_back({std::string(kind), card, elementId, components});
         }
+        return true;
+    };
+    for (const std::int32_t elementId : layer.across)
+        addOutsideElement("element", std::string(input::GLUE_LAYER_CARD), elementId);
+    std::vector<std::string> warnedElements;
+    for (const EnclosedElement* enclosed : keptOutside)
+    {
+        if (!addOutsideElement("enclosed", enclosed->card, enclosed->elementId))
+            continue;
         if (definition.enclosedPolicy == EnclosedPolicy::Warn)
             warnedElements.push_back(std::string(enclosed->card) + " " + std::to_string(enclosed->elementId));
     }

@@ -1,5 +1,6 @@
 #include "oos/solutions/common/CondensationPlanner.hpp"
 
+#include "GlueLayerPlacement.hpp"
 #include "oos/assembly/constraints/FastenerConstraints.hpp"
 #include "oos/assembly/constraints/MpcEquations.hpp"
 #include "oos/assembly/constraints/MsetCouplings.hpp"
@@ -26,6 +27,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -195,6 +197,30 @@ std::shared_ptr<const reduction::ElementEntityNodes> elementEntityNodesOf(const 
     varying.erase(std::unique(varying.begin(), varying.end()), varying.end());
     table->varyingNodes = std::move(varying);
     return table;
+}
+
+// The grid points of the faces the interface layer of a glued contact joins, each once per contact table.
+std::vector<reduction::GluedPoint> pointsOfGlueLayer(const input::ModelSnapshot& snapshot)
+{
+    std::vector<reduction::GluedPoint> points; // bounded by the faces of the layer
+    const input::GlueLayerTable* layer = snapshot.glueLayer();
+    if (layer == nullptr)
+        return points;
+    for (const input::GlueLayerContact& contact : layer->contacts())
+    {
+        const std::string_view table =
+            snapshot.contact().pairTable(layer->pairs()[static_cast<std::size_t>(contact.pair)].pairRow);
+        for (const std::int32_t face : {contact.firstFace, contact.secondFace})
+            for (const std::int32_t grid : layer->faces()[static_cast<std::size_t>(face)].grids())
+                if (grid != 0)
+                    points.push_back({grid, table});
+    }
+    const auto keyOf = [](const reduction::GluedPoint& point) { return std::make_pair(point.nodeId, point.table); };
+    std::sort(points.begin(), points.end(), [&](const auto& a, const auto& b) { return keyOf(a) < keyOf(b); });
+    points.erase(
+        std::unique(points.begin(), points.end(), [&](const auto& a, const auto& b) { return keyOf(a) == keyOf(b); }),
+        points.end());
+    return points;
 }
 
 } // namespace
@@ -436,7 +462,8 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
 
     // The points of the contacts between bodies: the secondary point of every node pair and the points of the primary
     // face it meets (given only when the contact table has its face column; 0 for a mid-side point the face leaves
-    // out). Every contact counts, glued or not, in every subcase: a spider with a leg there stays on its legs.
+    // out). Every contact counts, glued or not, in every subcase: a spider with a leg there stays on its legs. So do
+    // the points of the faces an interface layer joins, by the contact table of their pair.
     if (snapshot.hasTable(input::TableRole::ContactNodePairs))
     {
         const input::ContactTable& contact = snapshot.contact();
@@ -447,6 +474,8 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
             count += 1 + static_cast<std::size_t>(std::count_if(pair.face.begin(), pair.face.end(),
                                                                 [](std::int32_t nodeId) { return nodeId != 0; }));
         }
+        const std::vector<reduction::GluedPoint> layerPoints = pointsOfGlueLayer(snapshot);
+        count += layerPoints.size();
         m_gluedPoints = base::BudgetedBuffer<reduction::GluedPoint>(budget, count, "plan: points of contact");
         std::size_t filled = 0;
         for (std::int64_t row = 0; row < contact.nodePairCount(); ++row)
@@ -457,6 +486,8 @@ CondensationPlanner::CondensationPlanner(const input::ModelSnapshot& snapshot, b
                 if (nodeId != 0)
                     m_gluedPoints[filled++] = reduction::GluedPoint{nodeId, pair.table};
         }
+        std::copy(layerPoints.begin(), layerPoints.end(), m_gluedPoints.data() + filled);
+        filled += layerPoints.size();
         std::sort(m_gluedPoints.data(), m_gluedPoints.data() + filled,
                   [](const reduction::GluedPoint& a, const reduction::GluedPoint& b)
                   { return a.nodeId != b.nodeId ? a.nodeId < b.nodeId : a.table < b.table; });
@@ -588,8 +619,11 @@ reduction::CondensationPlan CondensationPlanner::plan(const reduction::UnitSet& 
 {
     const reduction::ConnectionSystem system(units, m_snapshot->connectionNodes(), m_snapshot->connectionClusters(),
                                              m_mpcAliases);
-    const reduction::ClusterAbsorption absorption(system,
-                                                  reduction::AbsorptionOptions{absorbsClusters, m_varyingMpcSets});
+    const GlueLayerPlacementInputs layerInputs{m_snapshot, &m_model->connectivity(), m_nodeIds.span(),
+                                               m_unconstrainedDofCounts.span()};
+    const reduction::ClusterAbsorption absorption(
+        system,
+        reduction::AbsorptionOptions{absorbsClusters, m_varyingMpcSets, placeGlueLayer(layerInputs, units, request)});
     std::vector<base::EntityId> retained = request.retainedNodes;
     // The glued points whose equations join units: eliminated at the interface with the connection system's relations,
     // their points on the boundaries (reduction::BoundaryPromotion, through the plan's interface relations).

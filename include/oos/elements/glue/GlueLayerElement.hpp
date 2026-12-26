@@ -37,8 +37,12 @@
 //   - a solid: u = Σ N_i u_i and θ the rotation of its surface, −Σ (n × ∇N_i)(n·u_i) + n Σ ½ (n × ∇N_i)·u_i.
 // In a formulation with its own unknowns, that of the element itself (FormulationModel::facePointMotion).
 //
-// Facets: stiffness. The layer has no mass, no thermal expansion, no output, and, as the fasteners, no differential
-// stiffness. It is neither designed nor condensed (solutions/common/GlueLayerScope refuses these analyses).
+// Facets: stiffness, and its derivatives with respect to a design. The layer has no mass, no thermal expansion, no
+// output, and, as the fasteners, no differential stiffness.
+//
+// Design. The layer has no field of its own: it follows those of the elements it joins, by the thickness, the offset
+// and the moduli of their sections, read in the snapshot it is computed in. Where the bodies meet does not change with
+// a design (input::GlueLayerTable), nor the sides H of the cells: the grid points glued cannot be moved by a shape.
 //
 // Problem reported by check(): a face whose element has no section to take the moduli from.
 
@@ -59,13 +63,19 @@ class GlueLayerElement final : public ElementFamily
 {
 public:
     [[nodiscard]] std::string_view card() const noexcept override;
-    [[nodiscard]] FacetSet facets() const noexcept override { return {Facet::Stiffness}; }
+    [[nodiscard]] FacetSet facets() const noexcept override { return {Facet::Stiffness, Facet::Derivatives}; }
     [[nodiscard]] bool isThermallyInert() const noexcept override { return true; }
     [[nodiscard]] bool isDifferentiallyInert() const noexcept override { return true; }
     // An element between two shells of the mixed hybrid formulation couples a few hundred unknowns.
     [[nodiscard]] std::size_t elementsPerAssemblyPiece() const noexcept override { return 32; }
     void check(const ElementBatchView& view, base::DiagnosticSink& sink) const override;
     void computeStiffness(const ElementBatchView& view, ElementRange range, ElementMatrixBlock& block) const override;
+    [[nodiscard]] FieldUse designFieldUse(const DesignedField& field) const override;
+    // The stiffness of the element of a row with its first face read in the snapshot of one view and its second face in
+    // that of the other, two designs of one model: the derivative with respect to a field of one of the two elements
+    // joined, the other left as it is (design/aids/SensitivityMap).
+    static void computeStiffnessBetween(const ElementBatchView& firstSide, const ElementBatchView& secondSide,
+                                        std::int64_t row, ElementMatrixBlock& block);
 };
 
 } // namespace oos::elements

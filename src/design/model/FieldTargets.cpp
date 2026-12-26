@@ -7,7 +7,6 @@
 #include "oos/input/contract/TableRole.hpp"
 #include "oos/input/tables/NestedListView.hpp"
 #include "oos/reduction/units/UnitSet.hpp"
-#include "oos/solutions/common/GlueLayerScope.hpp"
 
 #include <algorithm>
 #include <array>
@@ -551,9 +550,9 @@ private:
         return {units.begin(), units.end()};
     }
 
-    // Among the grid points `moving`, those whose positions a table derived by O_o_Model reads (the elements
-    // Fastener and Weld pierce and those under their footprints, glued contact), with the first thing found that
-    // reads them, for the refusals of refuseMove.
+    // Among the grid points `moving`, those whose positions are read once, when the snapshot is taken (by a table
+    // O_o_Model derives: the elements Fastener and Weld pierce and those under their footprints, glued contact; by the
+    // interface layer of a glued contact), with the first thing found that reads them, for the refusals of refuseMove.
     void prepareShapeRefusals(const std::set<std::int32_t>& moving)
     {
         const auto add = [&](std::int32_t grid, const auto& describe)
@@ -620,6 +619,20 @@ private:
                             });
             }
         }
+        // Before the pairs of the contact, which a model held by the layer does not use.
+        if (const input::GlueLayerTable* layer = m_snapshot.glueLayer())
+            for (const input::GlueLayerFace& face : layer->faces())
+                for (const std::int32_t grid : face.grids())
+                    if (grid != 0)
+                        add(grid,
+                            [&]
+                            {
+                                return base::concatenate(
+                                    {"the interface layer of the glued contact on a face of "
+                                     "element ",
+                                     std::to_string(face.elementId),
+                                     " (the faces that meet are found once, in the model)"});
+                            });
         if (m_snapshot.hasTable(input::TableRole::ContactNodePairs))
         {
             const input::ContactTable& contact = m_snapshot.contact();
@@ -765,7 +778,6 @@ FieldTargets::FieldTargets(const DesignModel& model, const input::ModelSnapshot&
                            std::shared_ptr<const SectionLibrary> sections, const reduction::UnitSet* units)
     : m_sections(std::move(sections))
 {
-    solutions::refuseGlueLayerOn(snapshot, "an optimisation or its sensitivities");
     Binder binder(model, snapshot, units);
     binder.bind(m_targets, m_unitIds, m_derivedProperties);
     binder.bindShapes(m_shapeTargets, m_movedRows, m_basePositions, m_unitIds.size(), m_derived);

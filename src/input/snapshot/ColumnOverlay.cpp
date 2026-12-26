@@ -605,8 +605,9 @@ ModelSnapshot ColumnOverlay::applyTo(const ModelSnapshot& base, const std::share
     }
     if (base.nodes().hasCdRotations())
         builder.setCdRotations(BorrowedArray<double>(base.nodes().cdRotations(), keepAlive));
+    builder.setGlueLayer(base.sharedGlueLayer());
     for (const ElementBatch& batch : base.elementBatches())
-        if (batch.card() != GLUE_LAYER_CARD) // the builder makes that batch again from the surfaces of the bodies
+        if (batch.card() != GLUE_LAYER_CARD) // the builder makes that batch, with the layer of the base
             builder.addElementBatch(batch.card(), share(ELEMENTS_PREFIX + batch.card(), batch.reader()));
     for (const CardTable& table : base.propertyTables())
         builder.addPropertyTable(table.card(), share(PROPERTIES_PREFIX + table.card(), table.reader()));

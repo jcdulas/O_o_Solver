@@ -74,6 +74,8 @@ struct ConstrainedSystemOptions
     // are assembled, before the m set is eliminated. Empty: none.
     std::span<const base::DofIndex> heldDofs;
     linalg::NodeGroupList extraCouplings;
+    // The grid components no kept element of the element formulation determines (UsedElsewhere::undetermined).
+    std::span<const base::DofIndex> undeterminedDofs;
     std::function<void(linalg::BlockSparseMatrix&)> addStiffness;
     // DOFs the grid point singularity processor leaves free whatever their stiffness, sorted: the generalised
     // coordinates of the superelements of a deck (the q set), whose stiffness K_qq (the eigenvalues of their

@@ -70,7 +70,9 @@ struct SensitivityMapResult
 // moved at once (ColumnPerturbation: an element reads its own value only), its explicit part from the item's own
 // dependence on that element (an element item of e itself, the SPC forces through −wᵀ·q_e, the mass of e for WEIGHT,
 // VOLUME and FRMASS, the thickness of e in the mean thickness of a deflection over thickness, the share of e in the
-// total energy of ESE item 3; an equation chains those of its arguments and solves its chained adjoint). The sum over
+// total energy of ESE item 3; an equation chains those of its arguments and solves its chained adjoint). The interface
+// layer of a glued contact takes its stiffness from the two elements it joins: the part of the layer that follows the
+// value of one of them counts with that one. The sum over
 // the elements of a property is the gradient with respect to that property's value, which the tests check, and the
 // element values equal the gradients of a model where each element has its own property.
 //

@@ -339,8 +339,7 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         {
             const std::vector<std::int64_t> driven = drivenUnits();
             for (const reduction::UnitPlan& unit : options.condensation->units())
-                if (unit.decision == reduction::UnitDecision::Condensed &&
-                    std::find(driven.begin(), driven.end(), unit.unitId) != driven.end())
+                if (unit.decision == reduction::UnitDecision::Condensed && unit.follows(driven))
                     drivenUnitIsCondensed = true;
         }
         if (isCondensed && !drivenUnitIsCondensed)
@@ -496,8 +495,7 @@ StaticDesignEvaluation DesignProblem::evaluateAnalyses(std::span<const double> x
         std::int64_t first = 0;
         for (const reduction::UnitPlan& unit : options.condensation->units())
             if (unit.decision == reduction::UnitDecision::Condensed &&
-                unit.reduction == reduction::ReductionKind::CraigBampton &&
-                std::find(driven.begin(), driven.end(), unit.unitId) != driven.end() && count++ == 0)
+                unit.reduction == reduction::ReductionKind::CraigBampton && unit.follows(driven) && count++ == 0)
                 first = unit.unitId;
         if (count > 0)
         {

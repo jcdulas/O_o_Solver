@@ -80,6 +80,10 @@ struct GlueLayerPair
 // pair: its errorTolerance when given, else GLUE_LAYER_TOLERANCE_SHARE of the mean side of the primary faces, the
 // tolerance of the tie (assembly::GlueConstraints).
 //
+// The layer is found once, in the model: the snapshots of a design (ColumnOverlay), which change the values of some
+// properties, share it. The bodies stay glued where they are in the model, whatever the thickness of their shells in
+// the design (GlueLayerGeometry).
+//
 // Thread-safety: immutable once the snapshot is built; concurrent reads are safe. Ownership: owns its copies of the
 // faces that meet another one.
 class GlueLayerTable
@@ -97,8 +101,10 @@ public:
     [[nodiscard]] std::span<const GlueLayerPair> pairs() const noexcept { return m_pairs; }
     [[nodiscard]] std::span<const GlueLayerFace> faces() const noexcept { return m_faces; }
     [[nodiscard]] std::span<const GlueLayerContact> contacts() const noexcept { return m_contacts; }
-    // Appends the points of a contact.
-    void appendPoints(const GlueLayerContact& contact, std::vector<GlueLayerPoint>& points) const;
+    // Appends the points of a contact, `first` and `second` its two faces: those of faces(), the shells with the
+    // thickness and the offset they have now.
+    void appendPoints(const GlueLayerContact& contact, const GlueLayerFace& first, const GlueLayerFace& second,
+                      std::vector<GlueLayerPoint>& points) const;
 
 private:
     std::optional<std::int32_t> m_contactId;

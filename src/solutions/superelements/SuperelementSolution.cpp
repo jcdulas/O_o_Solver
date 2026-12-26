@@ -31,7 +31,6 @@
 #include "oos/solutions/common/EigenvectorScaling.hpp"
 #include "oos/solutions/common/FsetOrdering.hpp"
 #include "oos/solutions/common/FsetSolver.hpp"
-#include "oos/solutions/common/GlueLayerScope.hpp"
 #include "oos/solutions/common/ModeRecovery.hpp"
 #include "oos/solutions/common/RunChecks.hpp"
 #include "oos/solutions/sol101/StaticLoadCases.hpp"
@@ -1370,11 +1369,6 @@ SuperelementResults SuperelementSolution::run(base::MemoryBudget& budget) const
                 base::concatenate({"SuperelementSolution: superelement ", std::to_string(part.superelementId),
                                    " has neither a snapshot (a part) nor matrices (an external superelement); give "
                                    "one of them"}));
-    constexpr std::string_view PATH = "an analysis with superelements";
-    refuseGlueLayerOn(*m_residual, PATH);
-    for (const SuperelementPart& part : m_options.parts)
-        if (part.snapshot)
-            refuseGlueLayerOn(*part.snapshot, PATH);
     const std::vector<elements::NeighbourShells> neighbours = neighbourShellsOf(*m_residual, m_options, budget);
     Residual residual;
     AnalysisModelOptions modelOptions;

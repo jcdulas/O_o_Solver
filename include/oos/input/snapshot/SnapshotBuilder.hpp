@@ -48,6 +48,9 @@ public:
     // contact bodies serve nothing else. To be asked once the formulation (setModelFormulation) and the model
     // parameters (the table Params) are given: both decide.
     [[nodiscard]] bool needsContactFaces() const;
+    // The interface layer of the glued contacts found in another snapshot of the same model, which this one shares
+    // instead of finding it again (null: it finds its own).
+    void setGlueLayer(std::shared_ptr<const GlueLayerTable> layer) { m_glueLayer = std::move(layer); }
     void setCdRotations(BorrowedArray<double> rotations);
     // The model's ModelParams OffsetDefinition (ModelSnapshot::offsetDefinition); ElemOffsetsOnly, the default, without
     // this call.
@@ -136,6 +139,7 @@ private:
     std::optional<FormulationGeometry> m_formulationGeometry;
     std::map<TableRole, base::ImportedTable> m_tables;
     std::optional<ParamTable> m_params; // the table Params, read as it is given (needsContactFaces)
+    std::shared_ptr<const GlueLayerTable> m_glueLayer;
     BorrowedArray<double> m_cdRotations;
     std::vector<CardEntry> m_elementTables;
     std::vector<CardEntry> m_propertyTables;

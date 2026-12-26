@@ -312,11 +312,15 @@ plates of 100 × 80 mm in sheets of 1 mm, their first frequency against the plat
 In `ClassicFormulation` what remains is mostly the error of the coarse plate itself. `GlueOption` has no part in the
 layer: a shell that ends on the other body, by its edge, is held over the section of that edge, moment included.
 
-- It runs in linear statics, normal modes and buckling on the full path, in both formulations. The condensed path, the
-  superelements, the units computed elsewhere, the sensitivities and the optimization refuse it, and
-  `condensation: "automatic"` takes the full path. A glued model in `MixedHybridFormulation` asks for
-  `Parameter;GlueMethod;PointTie` to run there; give it to the other analyses of a study too, whose results are then
-  those of the same joint.
+- It runs wherever the elements do, in both formulations: linear statics, normal modes and buckling, on the full and the
+  condensed path, in the sensitivities and the optimization, in the residual structure and in the parts of a run with
+  superelements (a part refuses the point tie), and beside external units.
+- A design changes the thickness, the offset and the materials of the glued shells, and the layer follows. The faces
+  that meet are found once, in the model: the bodies stay glued where they are in it, and the move of a grid point of a
+  glued face is refused.
+- An external unit whose zone holds both bodies replaces their layer with them. In `ClassicFormulation` the layer may
+  also join a zone to the rest: its points are contour points, added to those the caller gives. In
+  `MixedHybridFormulation`, whose layer acts on edges and faces, that is refused (`external-unit-glue-contour`).
 - It is a part of the structure: every subcase selects the same contact (`glue-layer-one-contact`), where the point tie
   takes one contact per subcase.
 - It is an element of the results: `GlueLayer`, with IDs after those of the model, has rows in the grid point forces

@@ -3,10 +3,12 @@
 #include "oos/assembly/assemble/MassAssembler.hpp"
 #include "oos/assembly/assemble/ParamLookup.hpp"
 #include "oos/assembly/constraints/FormulationConstraints.hpp"
+#include "oos/assembly/constraints/GlueConstraints.hpp"
 #include "oos/assembly/constraints/SpcSet.hpp"
 #include "oos/assembly/singularities/GridPointSingularities.hpp"
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
+#include "oos/input/tables/GlueLayerTable.hpp"
 #include "oos/linalg/ordering/NodeGraph.hpp"
 #include "oos/linalg/sparse/BlockSparseMatrix.hpp"
 #include "oos/linalg/sparse/SparsePattern.hpp"
@@ -204,13 +206,7 @@ void PartReduction::buildConstraints(const Inputs& inputs, base::MemoryBudget& b
                                            ": its subcases select different MultiPointConstrSelection sets; select the "
                                            "same MultiPointConstrSelection set "
                                            "in every subcase that applies to the part"})));
-    if (common.commonContact)
-        sink.report(
-            partProblem(m_superelementId, "superelement-contact",
-                        base::concatenate({partName(m_superelementId),
-                                           ": glued contact (ContactSelection) inside a part superelement is not "
-                                           "supported by this version; glue the bodies in the residual "
-                                           "structure, or merge the part into it"})));
+    checkContact(common.commonContact, budget, sink);
     const input::ConstraintTable* constraints =
         snapshot.hasTable(input::TableRole::Spc) ? &snapshot.constraints() : nullptr;
     const input::RigidTable* rigidElements =
@@ -226,6 +222,30 @@ void PartReduction::buildConstraints(const Inputs& inputs, base::MemoryBudget& b
         common.formulationRelations.get());
     m_elementIndex = std::make_unique<reduction::UnitElementIndex>(m_model->elementSet(), budget);
     m_shares = std::make_unique<assembly::NonStructuralMassShares>(m_model->elementSet());
+}
+
+// The glued contact of the part: an interface layer is elements of the part, reduced with the others; the relations of
+// a point tie are not among those a part eliminates.
+void PartReduction::checkContact(std::optional<base::EntityId> contact, base::MemoryBudget& budget,
+                                 base::DiagnosticSink& sink) const
+{
+    const input::ModelSnapshot& snapshot = m_model->snapshot();
+    if (snapshot.glueLayer() == nullptr)
+    {
+        if (contact)
+            sink.report(partProblem(
+                m_superelementId, "superelement-contact",
+                base::concatenate({partName(m_superelementId),
+                                   ": a glued contact (ContactSelection) made by the point tie is not supported inside "
+                                   "a part superelement by this version; give the part the model parameter ",
+                                   input::GLUE_METHOD_PARAMETER, " = ", input::GLUE_METHOD_INTERFACE_LAYER,
+                                   ", glue the bodies in the residual structure, or merge the part into it"})));
+        return;
+    }
+    // With a layer these ties are none: they report the pairs it holds, and a subcase that selects another contact.
+    if (!m_subcases.empty())
+        (void)assembly::GlueConstraints(snapshot, contact, m_subcases.front().label, m_model->dofMap(),
+                                        assembly::GlueContext{}, budget, sink);
 }
 
 void PartReduction::describe(const SuperelementPart& part, base::DiagnosticSink& sink)

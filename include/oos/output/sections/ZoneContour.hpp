@@ -39,7 +39,9 @@ inline constexpr double SAME_FRAME_TOLERANCE = 1.0e-12;
 // on it: O_o_Model's boundary of the zone as a group of elements (zoneBoundaries: the elements, rigid elements, MPC
 // equations and connectors outside, the grid points of the element a fastener pierces when its other side is outside),
 // with the components through which they act; the enclosed elements kept outside (enclosed="warn" or "exclude": the
-// components their stiffness uses there, by kind, the exact ones for a spring or a Bushing); and the grid points
+// components their stiffness uses there, by kind, the exact ones for a spring or a Bushing); the elements of the
+// interface layer of a glued contact with one face in the zone (input::GlueLayerTable: those with both faces in it
+// are elements of the zone, though no list names them); and the grid points
 // constrained in some of the subcases only (the components constrained in some but not in every subcase), so that the
 // contour does not change from one subcase to the next. The other grid points of the zone are interior; the
 // components constrained in every subcase are held constraints of the zone (its local model is held there too).

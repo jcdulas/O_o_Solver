@@ -64,16 +64,18 @@ global model.
   was done with each (added, held, included, kept outside, excluded), the constraints held in every subcase, the
   diagnostics; `text()` the report a person reads.
 - `ZoneContour`: the zones resolved on an element set and the DOF map (every problem a diagnostic: empty zone, unknown
-  element or grid point, a frame that is not rectangular, a contour point where rigid elements or MultiPointConstr equations of the
-  zone and of the rest of the model both act). The rigid elements whose grid points are all in the zone are held, the
-  0D elements on one of its points added, the other enclosed elements by the policy (kept outside: their grid points
-  join the contour, with the components of their non-zero stiffness rows); the grid points constrained in some
-  subcases only join the contour (cause "constraint"), those constrained in every subcase are interior (held). `rows`
-  builds the rows of a zone (`ZoneRows`, sparse, from the element stiffness matrices of its members): the contour
-  displacements in the zone's system (exact components when the frames agree, else the whole triples), the contour
-  forces Σ_{e∈zone} K_e·u_e at each point less the MultiPointConstr forces where only the zone's rigid rows act, the interior loads,
-  and the rows of the equilibrium check (resultants about the origin of the zone's system); `thermalPart` the element
-  thermal loads of the members (−Σ f_e,T at the contour, a constant per thermal case).
+  element or grid point, a frame that is not rectangular, a contour point where rigid elements or MultiPointConstr
+  equations of the zone and of the rest of the model both act). The rigid elements whose grid points are all in the zone
+  are held, the 0D elements on one of its points added, the other enclosed elements by the policy (kept outside: their
+  grid points join the contour, with the components of their non-zero stiffness rows); the elements of the interface
+  layer of a glued contact are of the zone when they join two of its elements, and put on the contour the points of its
+  elements they join to the outside; the grid points constrained in some subcases only join the contour (cause
+  "constraint"), those constrained in every subcase are interior (held). `rows` builds the rows of a zone (`ZoneRows`,
+  sparse, from the element stiffness matrices of its members): the contour displacements in the zone's system (exact
+  components when the frames agree, else the whole triples), the contour forces Σ_{e∈zone} K_e·u_e at each point less
+  the MultiPointConstr forces where only the zone's rigid rows act, the interior loads, and the rows of the equilibrium
+  check (resultants about the origin of the zone's system); `thermalPart` the element thermal loads of the members (−Σ
+  f_e,T at the contour, a constant per thermal case).
 - `ZoneTable`: the data of one zone in one run: labels, cases, values (contour DOFs or interior DOFs × cases), the
   equilibrium (12 × cases) and its residual per case (relative to the gross loads: Σ|F| at the contour, Σ|P| inside,
   and the moments scaled by the largest arm), and the data on the load basis per constraint set (`ZoneBasisSet`: the

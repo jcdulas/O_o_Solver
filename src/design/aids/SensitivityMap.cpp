@@ -1,10 +1,12 @@
 #include "oos/design/aids/SensitivityMap.hpp"
 
+#include "../sensitivity/GlueLayerNeighbours.hpp"
 #include "../sensitivity/SensitivityComputation.hpp"
 #include "oos/design/aids/ColumnPerturbation.hpp"
 #include "oos/design/responses/ElementCatalog.hpp"
 #include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/elements/core/ElementVectorBlock.hpp"
+#include "oos/elements/glue/GlueLayerElement.hpp"
 #include "oos/linalg/dense/DenseMatrix.hpp"
 
 #include <algorithm>
@@ -46,10 +48,13 @@ void collectMaterialIds(const base::ContractReader& reader, std::int64_t row, st
     }
 }
 
-// One element the map reaches: its place in the element set, the ID of the row of the column it reads, its labels.
+// One element the map reaches: its place in the element set, the ID of the row of the column it reads, its labels. An
+// element of the interface layer of a glued contact reads the sections of the two elements it joins: it is reached once
+// by each (joinedSide), with the labels of that one, the other left as it is.
 struct MapElement
 {
     ElementRef ref;
+    std::optional<std::size_t> joinedSide; // of a layer element: 0 or 1, the side whose value is moved
     std::int32_t key = 0;
     std::string card;
     std::int32_t elementId = 0;
@@ -181,6 +186,38 @@ private:
         }
         for (std::size_t e = 0; e < m_elements.size(); ++e)
             m_elementOf[m_elements[e].ref] = e;
+        collectGlueLayer();
+    }
+
+    // The elements of the interface layer on the faces of those reached, after them.
+    void collectGlueLayer()
+    {
+        const GlueLayerNeighbours glueLayer(m_set);
+        for (std::size_t row = 0; row < glueLayer.joined().size(); ++row)
+            for (std::size_t side = 0; side < 2; ++side)
+            {
+                const auto found = m_elementOf.find(glueLayer.joined()[row][side]);
+                if (found == m_elementOf.end())
+                    continue;
+                MapElement element = m_elements[found->second];
+                element.ref = {*glueLayer.batch(), static_cast<std::int64_t>(row)};
+                element.joinedSide = side;
+                m_elements.push_back(std::move(element));
+            }
+    }
+
+    // The stiffness of an element of the map on a side of the column, `moved` its view there and `kept` that of the
+    // design point: an element of an interface layer reads there the section of one of the two elements it joins.
+    static void computeStiffnessOf(const elements::ElementFamily& family, const MapElement& element,
+                                   const elements::ElementBatchView& moved, const elements::ElementBatchView& kept,
+                                   elements::ElementMatrixBlock& block)
+    {
+        const std::int64_t row = element.ref.row;
+        if (!element.joinedSide)
+            family.computeStiffness(moved, {row, row + 1}, block);
+        else
+            elements::GlueLayerElement::computeStiffnessBetween(*element.joinedSide == 0 ? moved : kept,
+                                                                *element.joinedSide == 1 ? moved : kept, row, block);
     }
 
     // The material ID of the map's card that an element reads (its property's MIDs, its own, the plies of its
@@ -307,7 +344,7 @@ private:
             {
                 std::array<elements::ElementMatrixBlock, FIELD_SIDE_COUNT> blocks;
                 for (std::size_t side = 0; side < FIELD_SIDE_COUNT; ++side)
-                    family.computeStiffness(viewOf(side), {row, row + 1}, blocks[side]);
+                    computeStiffnessOf(family, element, viewOf(side), batch.view, blocks[side]);
                 if (!blocks[0].empty())
                 {
                     for (const elements::ElementMatrixBlock& block : blocks)
@@ -548,11 +585,13 @@ private:
             stiffness.values = element.stiffness;
             ElementMatrixDerivative modalStiffness;
             if (m_modalSet && m_eigen->hasModalItems() && family.designFieldUse(designed).changesStiffness)
+            {
+                const elements::ElementBatchView kept = batch.view.forLayout(elements::EntityLayout::Kind::Modal);
                 modalStiffness =
                     differenced(elements::EntityLayout::Kind::Modal,
-                                [&](const elements::ElementBatchView& view, elements::ElementMatrixBlock& block) {
-                                    family.computeStiffness(view, {row, row + 1}, block);
-                                });
+                                [&](const elements::ElementBatchView& view, elements::ElementMatrixBlock& block)
+                                { computeStiffnessOf(family, element, view, kept, block); });
+            }
             const auto massOf = [&](const elements::MassOptions& options)
             {
                 return differenced(elements::EntityLayout::Kind::Modal,
@@ -637,6 +676,8 @@ private:
             };
             for (std::size_t e = 0; e < m_elements.size(); ++e)
             {
+                if (m_elements[e].joinedSide)
+                    continue; // the mass of the element it joins is counted with that one
                 const std::int32_t elementId = m_elements[e].elementId;
                 const double derivative =
                     m_column->derivative(m_elements[e].key, valueOf(sides[0], elementId), valueOf(sides[1], elementId),
@@ -664,7 +705,7 @@ private:
                 thickness[side][element.elementId] = element.thickness;
         std::unordered_map<std::int32_t, std::size_t> elementOfId;
         for (std::size_t e = 0; e < m_elements.size(); ++e)
-            elementOfId[m_elements[e].elementId] = e;
+            elementOfId.emplace(m_elements[e].elementId, e); // the element itself, before the layer on its faces
         for (const detail::PointItem& item : m_pointItems)
         {
             const ShellPointGeometry* point = linearity().findShellPoint(item.grid);

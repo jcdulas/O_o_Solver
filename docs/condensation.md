@@ -73,10 +73,10 @@ connections whose points are all in it), its boundary and its revision stamp, so
 
 **Components.** The units are the components of the model: the sets of elements joined through shared grid points, with
 the rigid elements, interpolation elements, multipoint constraints, fasteners, springs and glued contacts between them
-as connections (a contact glued by an [interface layer](comparing-solvers.md#the-interface-layer), the default in
-`MixedHybridFormulation`, is refused: give `Parameter;GlueMethod;PointTie`). This suits an assembly whose parts are the
-natural units (a part that changes alone, a part whose results are asked alone). A model of one component and no
-connection has one unit, and takes the full path.
+as connections. The elements of the [interface layer](comparing-solvers.md#the-interface-layer) that glues two
+components, the default in `MixedHybridFormulation`, belong to one of the two, whose boundary takes the points of the
+other under the layer. This suits an assembly whose parts are the natural units (a part that changes alone, a part whose
+results are asked alone). A model of one component and no connection has one unit, and takes the full path.
 
 Whatever the units, an analysis says which of them it condenses: all, those the plan recommends, or a list. The
 model lists what each unit is made of, its elements and the grid points of its boundary, for a program that shows

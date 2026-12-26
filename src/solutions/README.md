@@ -193,8 +193,12 @@ The PARAMs read in addition: CoupledMass and WeightToMass for the mass of the mo
 - `common/GlueUnitCheck`: the glued points whose equations join units (their face's corners in another unit), handed
   by `plan()` to the plan as interface relations; the glue of the BCONTACT every subcase selects is in the planner's
   Gm, one relation per glued point (`reduction::glueRelationKey`).
-- `common/GlueLayerScope`: the check of the model parameter GlueMethod, and the refusal of a glue by an interface
-  layer on the paths that do not carry it (condensation, superelements, external units, sensitivities).
+- `common/GlueLayerScope`: the check of the model parameter GlueMethod.
+- `common/GlueLayerPlacement`: the unit of each element of the interface layer of a glued contact, which no list of
+  O_o_Model names: that of a full unit it joins when there is one, else the only unit it has interior points of, else,
+  between two units, the one with the more DOFs under the layer (one choice for the pair of units, whose boundary then
+  takes the points of the other side alone). The unit is condensed again when a design changes the other unit too
+  (`reduction::UnitPlan::readUnits`): the layer reads the sections of both.
 
 ## The condensed SOL 101
 

@@ -294,8 +294,8 @@ output::ResultArrays LoadBasisRecovery::recover(std::span<const std::int32_t> un
             return point->kind == input::PointKind::Scalar ? dofMap.gridCount() + point->row : point->row;
         };
         if (gridPointForces->isAll)
-            for (std::size_t node = 0; node < nodeCount; ++node)
-                rowNodes.push_back(static_cast<std::int32_t>(node));
+            for (std::int32_t node = 0; node < dofMap.firstEntityNode(); ++node)
+                rowNodes.push_back(node);
         else
             for (const std::int32_t id : gridPointForces->members)
                 if (const std::int32_t node = nodeOf(id); node >= 0)
@@ -310,9 +310,7 @@ output::ResultArrays LoadBasisRecovery::recover(std::span<const std::int32_t> un
                     isForceNode[static_cast<std::size_t>(node)] = 1;
         for (std::size_t node = 0; node < nodeCount && !isEveryUnit; ++node)
             if (isForceNode[node] != 0)
-                touchedPoints.push_back(node < static_cast<std::size_t>(dofMap.gridCount())
-                                            ? dofMap.gridId(static_cast<std::int32_t>(node))
-                                            : dofMap.scalarId(static_cast<std::int32_t>(node) - dofMap.gridCount()));
+                touchedPoints.push_back(dofMap.nodeIdOf(static_cast<std::int32_t>(node)));
     }
     const std::vector<std::uint8_t> isUnitRead = condensedUnitsRead(
         isEveryUnit, withDisplacements ? points : std::span<const std::int32_t>{}, elementIds, touchedPoints);

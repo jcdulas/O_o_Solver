@@ -2,8 +2,10 @@
 
 #include "oos/base/errors/ErrorMessage.hpp"
 #include "oos/elements/core/ElementFormulation.hpp"
+#include "oos/elements/core/ElementMatrixBlock.hpp"
 #include "oos/elements/core/FormulationModel.hpp"
 #include "oos/elements/shells/ShellDirectors.hpp"
+#include "oos/input/tables/GlueLayerTable.hpp"
 #include "oos/reduction/cache/CacheHasher.hpp"
 
 #include <algorithm>
@@ -100,6 +102,25 @@ void mixSharedNormals(CacheHasher& hasher, const elements::ShellDirectors& direc
         hasher.mix(shared->x());
         hasher.mix(shared->y());
         hasher.mix(shared->z());
+    }
+}
+
+// Mixes the matrix of an element of the interface layer of a glued contact: it follows the sections, the geometry and
+// the surroundings of two elements, one of which may be of another unit, and the solver makes it, so that no stamp of
+// O_o_Model sees it. Its matrix says all of them, at the cost of forming it once more.
+void mixGlueLayer(CacheHasher& hasher, const assembly::AssemblyBatch& batch, std::int64_t row)
+{
+    elements::ElementMatrixBlock block;
+    batch.family->computeStiffness(batch.view, {row, row + 1}, block);
+    for (std::size_t k = 0; k < block.size(); ++k)
+    {
+        for (const elements::ElementDof& dof : block.dofs(k))
+        {
+            hasher.mix(static_cast<std::uint64_t>(dof.kind));
+            hasher.mix(static_cast<std::int64_t>(dof.row));
+            hasher.mix(static_cast<std::int64_t>(dof.component));
+        }
+        hasher.mix(block.matrix(k));
     }
 }
 
@@ -202,7 +223,8 @@ std::string CacheKey::differenceFrom(const CacheKey& stored) const
     if (inputStamp != stored.inputStamp)
         return "the unit's inputs changed while its stamps did not (its points' positions or displacement systems, "
                "the order of its elements, the normals its shells share at their grid points (an element beside the "
-               "unit, a ShellNormal card), the relations inside it, the non-structural mass selected or the options "
+               "unit, a ShellNormal card), the interface layer of a glued contact, the relations inside it, the "
+               "non-structural mass selected or the options "
                "of its assembly)";
     return {};
 }
@@ -313,6 +335,8 @@ std::uint64_t unitInputStamp(const UnitModel& model, const UnitDescription& desc
         // The normals a director shell shares at its grid points with the elements around it and takes from the
         // ShellNormal cards (mixSharedNormals).
         const assembly::AssemblyBatch& batch = batches[place->batchIndex];
+        if (batch.view.card() == input::GLUE_LAYER_CARD)
+            mixGlueLayer(hasher, batch, place->row);
         const std::size_t directorNodes = directorNodeCountOf(batch);
         if (directorNodes == 0)
             continue;

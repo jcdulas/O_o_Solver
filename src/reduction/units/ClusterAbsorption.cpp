@@ -123,6 +123,9 @@ ClusterAbsorption::ClusterAbsorption(const ConnectionSystem& system, const Absor
                 absorbed.elementIds.push_back(system.connections()[connection].id);
     }
     sortAndMakeUnique(m_connectionNodes);
+    std::map<std::size_t, std::vector<const PlacedElement*>> placedIn; // by root index
+    for (const PlacedElement& element : options.placedElements)
+        placedIn[target[indexOf(element.unitId)]].push_back(&element);
 
     for (auto& [root, absorbed] : result)
     {
@@ -143,7 +146,18 @@ ClusterAbsorption::ClusterAbsorption(const ConnectionSystem& system, const Absor
         }
         for (const std::size_t c : absorbed.absorbedClusters)
             hasher.mix(clusters[c].stamp);
-        absorbed.revision = absorbed.absorbedClusters.empty() && absorbed.memberUnits.size() == 1
+        const std::vector<const PlacedElement*>& placed = placedIn[root];
+        for (const PlacedElement* element : placed)
+        {
+            hasher.mix(static_cast<std::int64_t>(element->elementId));
+            absorbed.elementIds.push_back(element->elementId);
+            absorbed.nodeIds.insert(absorbed.nodeIds.end(), element->nodeIds.begin(), element->nodeIds.end());
+            for (const std::int64_t unit : element->readUnits)
+                if (target[indexOf(unit)] != root)
+                    absorbed.readUnits.push_back(unit);
+        }
+        sortAndMakeUnique(absorbed.readUnits);
+        absorbed.revision = absorbed.absorbedClusters.empty() && absorbed.memberUnits.size() == 1 && placed.empty()
                                 ? set.find(absorbed.id)->revision
                                 : hasher.stamp();
         absorbed.nodeIds.insert(absorbed.nodeIds.end(), absorbed.absorbedNodeIds.begin(),

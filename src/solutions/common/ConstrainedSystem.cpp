@@ -71,6 +71,7 @@ ConstrainedSystem::ConstrainedSystem(const AnalysisModel& model, const Constrain
         usedElsewhere.markConcentratedLoads(snapshot, dofMap);
         usedElsewhere.markStiffened(model.connectivity().usedComponents(), dofMap);
         usedElsewhere.markIndependentTerms(*m_gm);
+        usedElsewhere.undetermined = options.undeterminedDofs;
         // The grid points the dense K* of an external unit couples: its matrix may act on any of their components.
         const linalg::NodeGroupList& couplings = options.extraCouplings;
         for (std::size_t g = 0; g < couplings.groupCount(); ++g)
